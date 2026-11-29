@@ -1967,7 +1967,11 @@ fn unrequested_resume_replaces_startup_identity_but_exact_resume_does_not() {
         let rejected = fields(&db, &session).unwrap();
         assert_eq!(rejected.conversation.unwrap().session_id, resumed);
         assert_eq!(rejected.error.as_deref(), Some(IDENTITY_ERROR));
-        write(&exact_run, "55555555-5555-4555-8555-555555555555", "startup");
+        write(
+            &exact_run,
+            "55555555-5555-4555-8555-555555555555",
+            "startup",
+        );
         reconcile(&db, &session, &project, false).unwrap();
         let still_rejected = fields(&db, &session).unwrap();
         assert_eq!(still_rejected.conversation.unwrap().session_id, resumed);
