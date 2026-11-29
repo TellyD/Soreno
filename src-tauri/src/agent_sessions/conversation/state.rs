@@ -130,6 +130,7 @@ impl State {
             }
             "agent_start" => self.working = true,
             // OMP 19.3.0 exits before `ready`, and any subscriber, when a resumed model is gone.
+            // shortcut: a dtach reattach during that failing startup replays the notice, which the replay filter drops, so no model picker; admit it there if reattaches hit it.
             "notice" if field("source") == Some("session-model-restore") => {
                 self.model_restore = field("message").map(str::to_owned);
             }

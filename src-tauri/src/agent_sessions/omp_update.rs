@@ -13,31 +13,55 @@ pub(super) fn available(project: &AgentProject) -> Result<Option<String>> {
     Ok(newer_version(&run(
         project,
         &["update", "--check"],
+        None,
         CHECK_TIMEOUT,
     )?))
 }
 
 /// `omp update` exits 0 without updating a Nix install: a version still pending fails with its output.
 pub(super) fn install(project: &AgentProject) -> Result<()> {
-    let output = run(project, &["update"], UPDATE_TIMEOUT)?;
+    let output = run(project, &["update"], None, UPDATE_TIMEOUT)?;
     match available(project)? {
         None => Ok(()),
         Some(_) => Err(output.trim().into()),
     }
 }
 
-/// The chat models `omp models --json` lists, those of its configured providers.
+/// The chat models `omp models --json` lists, run in the project for its own OMP config.
 pub(super) fn models(project: &AgentProject) -> Result<serde_json::Value> {
-    let output = run(project, &["models", "--json"], CHECK_TIMEOUT)?;
-    serde_json::from_str::<serde_json::Value>(&output)
-        .ok()
-        .and_then(|mut list| list.get_mut("models").map(serde_json::Value::take))
+    parse_models(&run(
+        project,
+        &["models", "--json"],
+        Some(project.path.as_str()),
+        CHECK_TIMEOUT,
+    )?)
+}
+
+/// The JSON line holding `models`; a shell profile's banner may precede it.
+fn parse_models(output: &str) -> Result<serde_json::Value> {
+    output
+        .lines()
+        .rev()
+        .find_map(|line| {
+            serde_json::from_str::<serde_json::Value>(line.trim())
+                .ok()?
+                .get_mut("models")
+                .map(serde_json::Value::take)
+        })
         .ok_or_else(|| "Liste des modèles d’OMP illisible.".into())
 }
 
-/// `omp`'s stdout, or its error output when it fails.
-fn run(project: &AgentProject, args: &[&str], timeout: Duration) -> Result<String> {
-    let script = crate::ssh::login_shell_script(&format!("exec omp {}", args.join(" ")));
+/// `omp`'s stdout, or its error output when it fails; `directory` is entered first.
+fn run(
+    project: &AgentProject,
+    args: &[&str],
+    directory: Option<&str>,
+    timeout: Duration,
+) -> Result<String> {
+    let cd = directory
+        .map(|directory| format!("cd -- {} && ", crate::ssh::quote(directory)))
+        .unwrap_or_default();
+    let script = crate::ssh::login_shell_script(&format!("{cd}exec omp {}", args.join(" ")));
     let (success, stdout, stderr) = if project.environment.kind == "ssh" {
         let connection = project.environment.ssh_connection()?;
         let _access = crate::ssh::begin_access(connection)?;
@@ -50,7 +74,7 @@ fn run(project: &AgentProject, args: &[&str], timeout: Duration) -> Result<Strin
         )
     } else {
         let output = run_command_output(
-            &mut command(project, args, &script)?,
+            &mut command(project, args, directory, &script)?,
             timeout,
             true,
             OUTPUT_LIMIT as u64,
@@ -70,7 +94,12 @@ fn run(project: &AgentProject, args: &[&str], timeout: Duration) -> Result<Strin
     }
 }
 
-fn command(project: &AgentProject, args: &[&str], script: &str) -> Result<std::process::Command> {
+fn command(
+    project: &AgentProject,
+    args: &[&str],
+    directory: Option<&str>,
+    script: &str,
+) -> Result<std::process::Command> {
     if project.environment.kind == "wsl" {
         #[cfg(windows)]
         return Ok(crate::subscription_usage::wsl_command(
@@ -86,7 +115,7 @@ fn command(project: &AgentProject, args: &[&str], script: &str) -> Result<std::p
     }
     #[cfg(unix)]
     {
-        let _ = args;
+        let _ = (args, directory);
         let mut command = std::process::Command::new("/bin/sh");
         command.args(["-c", script]);
         Ok(command)
@@ -101,6 +130,9 @@ fn command(project: &AgentProject, args: &[&str], script: &str) -> Result<std::p
             "-EncodedCommand",
             &super::windows_launcher("omp", &args, true)?,
         ]);
+        if let Some(directory) = directory {
+            command.current_dir(directory);
+        }
         Ok(command)
     }
 }
@@ -116,7 +148,7 @@ fn newer_version(output: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::newer_version;
+    use super::{newer_version, parse_models};
 
     #[test]
     fn reads_the_newer_version_omp_reports() {
@@ -132,5 +164,15 @@ mod tests {
             newer_version("omp is installed and kept up to date by brew; update it from brew.\n"),
             None
         );
+    }
+
+    #[test]
+    fn reads_the_models_after_a_shell_banner() {
+        assert_eq!(
+            parse_models("Welcome\n{\"models\":[{\"id\":\"a\"}]}\n").unwrap(),
+            serde_json::json!([{ "id": "a" }])
+        );
+        assert!(parse_models("Welcome\n").is_err());
+        assert!(parse_models("Welcome\n{\"other\":1}\n").is_err());
     }
 }
