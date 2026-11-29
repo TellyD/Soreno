@@ -69,6 +69,7 @@ exit 0
 "#;
 pub(super) const WINDOWS_HOOK_SCRIPT: &str = r#"param([string]$Event)
 $ErrorActionPreference = 'Stop'
+try {
 $payload = [Console]::In.ReadToEnd().TrimEnd([char[]](13, 10))
 if (($env:SORENO_CONVERSATION_PROVIDER -eq 'claude' -and $env:CLAUDE_JOB_DIR) -or ($env:SORENO_CONVERSATION_PROVIDER -eq 'codex' -and $payload -match '"agent_id"\s*:\s*"[^"]+"')) {
     return
@@ -113,6 +114,8 @@ if ($Event -eq 'end' -and [IO.File]::Exists($env:SORENO_CONVERSATION_METADATA)) 
 if ($Event -ne 'end' -or -not [IO.File]::Exists($env:SORENO_CONVERSATION_METADATA)) {
     Write-Atomic $env:SORENO_CONVERSATION_METADATA $data
 }
+} catch {}
+exit 0
 "#;
 
 pub(super) const WINDOWS_HOOK_SCRIPT_VARIABLE: &str = "SORENO_HOOK";

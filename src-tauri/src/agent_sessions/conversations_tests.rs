@@ -1937,6 +1937,12 @@ fn unrequested_resume_replaces_startup_identity_but_exact_resume_does_not() {
         let resumed = "22222222-2222-4222-8222-222222222222";
         write(&first_run, startup, "startup");
         reconcile(&db, &session, &project, false).unwrap();
+        let restarted = "44444444-4444-4444-8444-444444444444";
+        write(&first_run, restarted, "startup");
+        reconcile(&db, &session, &project, false).unwrap();
+        let switched = fields(&db, &session).unwrap();
+        assert_eq!(switched.conversation.unwrap().session_id, restarted);
+        assert!(switched.error.is_none());
         write(&first_run, resumed, "resume");
 
         let reopened = prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
@@ -1961,6 +1967,11 @@ fn unrequested_resume_replaces_startup_identity_but_exact_resume_does_not() {
         let rejected = fields(&db, &session).unwrap();
         assert_eq!(rejected.conversation.unwrap().session_id, resumed);
         assert_eq!(rejected.error.as_deref(), Some(IDENTITY_ERROR));
+        write(&exact_run, "55555555-5555-4555-8555-555555555555", "startup");
+        reconcile(&db, &session, &project, false).unwrap();
+        let still_rejected = fields(&db, &session).unwrap();
+        assert_eq!(still_rejected.conversation.unwrap().session_id, resumed);
+        assert_eq!(still_rejected.error.as_deref(), Some(IDENTITY_ERROR));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

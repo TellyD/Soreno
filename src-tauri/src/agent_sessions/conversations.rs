@@ -501,8 +501,13 @@ fn reconcile_with_remote_history(
             .is_some_and(|linked| linked.session_id != session_id);
         let unrequested_resume =
             sidecar.source.as_deref() == Some("resume") && record.requested_session_id.is_none();
+        // Codex reports `/new` as `startup`; after a requested resume, only once that resume has linked.
+        let new_thread = sidecar.source.as_deref() == Some("startup")
+            && (record.requested_session_id.is_none()
+                || !record.pending && record.conversation_error.is_none());
         if identity_changed
             && !unrequested_resume
+            && !new_thread
             && !matches!(sidecar.source.as_deref(), Some("clear" | "fork"))
         {
             let mut record = record;
