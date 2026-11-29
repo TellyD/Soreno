@@ -56,20 +56,11 @@ it("keeps Pi responsive with a static working indicator", () => {
   expect(run.context.ui.setWorkingIndicator).toHaveBeenCalledExactlyOnceWith({ frames: ["•"] });
 });
 
-it("publishes a Chat conversation from its main agent only", () => {
-  const chat = bridge("omp", { mode: "rpc" });
-  Object.assign(chat.context, { mode: "rpc", agent: { kind: "sub" } });
-  chat.emit("session_start");
-  expect(existsSync(chat.config.metadataPath)).toBe(false);
-  chat.context.agent = { kind: "main" };
-  chat.emit("session_start");
-  expect(chat.read()).toMatchObject({ provider: "omp", runId: "private-run", sessionId: firstId, error: null });
-
-  // A terminal launch still ignores RPC contexts.
-  const terminal = bridge("omp", { metadataPath: join(directory, "terminal.json") });
-  Object.assign(terminal.context, { mode: "rpc", agent: { kind: "main" } });
-  terminal.emit("session_start");
-  expect(existsSync(terminal.config.metadataPath)).toBe(false);
+it("ignores RPC contexts, even a main agent", () => {
+  const run = bridge("omp");
+  Object.assign(run.context, { mode: "rpc", agent: { kind: "main" } });
+  run.emit("session_start");
+  expect(existsSync(run.config.metadataPath)).toBe(false);
 });
 
 it("does not pretend OMP exposes the Pi working indicator API", () => {
@@ -221,26 +212,6 @@ describe.each(["pi", "omp"])("%s conversation bridge", (provider) => {
     writeFileSync(run.active.file, "");
     vi.advanceTimersByTime(250);
     expect(run.read().materialized).toBe(true);
-  });
-
-  it("tells a deleted history from one not written yet, across a reload", () => {
-    const run = bridge(provider);
-    run.emit("session_start");
-    expect(run.read()).toMatchObject({ materialized: false, deleted: false });
-    writeFileSync(run.active.file, "");
-    vi.advanceTimersByTime(250);
-    rmSync(run.active.file);
-    vi.advanceTimersByTime(250);
-    expect(run.read()).toMatchObject({ materialized: false, deleted: true });
-
-    const reloaded = bridge(provider);
-    reloaded.emit("session_start");
-    expect(reloaded.read()).toMatchObject({ materialized: false, deleted: true });
-
-    reloaded.active.id = nextId;
-    reloaded.active.file = join(directory, "next.jsonl");
-    vi.advanceTimersByTime(250);
-    expect(reloaded.read()).toMatchObject({ sessionId: nextId, materialized: false, deleted: false });
   });
 
   it("publishes identity and durable names, including a rename without a lifecycle event", () => {

@@ -39,15 +39,12 @@ type MarkdownContentProps = {
   content: string;
   // Must keep its identity across renders, like any memoized prop.
   localLinks?: MarkdownLocalLinks;
-  // False where the stylesheet fits tables to the width: nothing to scroll, so no Tab stop.
-  scrollableTables?: boolean;
 };
 
 export const MarkdownContent = memo(function MarkdownContent({
   className,
   content,
   localLinks,
-  scrollableTables = true,
 }: MarkdownContentProps) {
   const blocks = parseMarkdownContent(content, localLinks?.accepts);
 
@@ -58,7 +55,7 @@ export const MarkdownContent = memo(function MarkdownContent({
   return (
     <div className={`markdown-content ${className}`}>
       {blocks.map((block, index) =>
-        renderBlock(block, index, className, scrollableTables, localLinks),
+        renderBlock(block, index, className, localLinks),
       )}
     </div>
   );
@@ -89,7 +86,6 @@ function renderBlock(
   block: MarkdownContentBlock,
   index: number,
   className: string,
-  scrollableTables: boolean,
   localLinks: MarkdownLocalLinks | undefined,
 ) {
   if (block.type === "paragraph" || block.type === "blockquote") {
@@ -126,13 +122,7 @@ function renderBlock(
               localLinks,
             )}
             {item.children?.map((child, childIndex) =>
-              renderBlock(
-                child,
-                childIndex,
-                className,
-                scrollableTables,
-                localLinks,
-              ),
+              renderBlock(child, childIndex, className, localLinks),
             )}
           </li>
         ))}
@@ -151,13 +141,7 @@ function renderBlock(
               localLinks,
             )}
             {item.children?.map((child, childIndex) =>
-              renderBlock(
-                child,
-                childIndex,
-                className,
-                scrollableTables,
-                localLinks,
-              ),
+              renderBlock(child, childIndex, className, localLinks),
             )}
           </li>
         ))}
@@ -173,11 +157,7 @@ function renderBlock(
     const cellStyle = (column: number) =>
       block.align[column] ? { textAlign: block.align[column] } : undefined;
     return (
-      <MarkdownTable
-        key={index}
-        className={className}
-        scrollable={scrollableTables}
-      >
+      <MarkdownTable key={index} className={className}>
         <table>
           <thead>
             <tr>
@@ -218,11 +198,9 @@ function renderBlock(
 function MarkdownTable({
   children,
   className,
-  scrollable,
 }: {
   children: ReactNode;
   className: string;
-  scrollable: boolean;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [overflowing, setOverflowing] = useState(false);
@@ -236,9 +214,8 @@ function MarkdownTable({
     );
     observer.observe(table);
     return () => observer.disconnect();
-  }, [scrollable]);
+  }, []);
 
-  if (!scrollable) return <div className="markdown-table">{children}</div>;
   return (
     <div className="markdown-table-frame">
       <div ref={scrollerRef} className="markdown-table" tabIndex={0}>

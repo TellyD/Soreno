@@ -19,7 +19,7 @@ pub(super) struct Sidecar {
     pub cwd: Option<String>,
     #[serde(default = "default_true")]
     pub materialized: bool,
-    /// Read by the mobile service only.
+    // shortcut: bridges launched by Soreno 1.4.8 or earlier still write it, drop once those runs are gone.
     #[serde(default, rename = "deleted")]
     _deleted: serde::de::IgnoredAny,
     #[serde(default)]

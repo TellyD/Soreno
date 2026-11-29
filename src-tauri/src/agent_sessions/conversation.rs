@@ -232,17 +232,14 @@ pub(super) fn status(
 
 /// `launch_args` plus an extension telling OMP to request Kanban issues through files in the run's
 /// private directory, and, with `config`, the config overlay that lets a goal run; like terminal
-/// agents, the run starts without them when they cannot be written. With `link` (run token,
-/// metadata path), the extension also publishes the conversation's metadata. `attachments` go in
-/// the same directory, which the returned `initial_prompt` names; they cannot be left out.
-#[allow(clippy::too_many_arguments)]
+/// agents, the run starts without them when they cannot be written. `attachments` go in the same
+/// directory, which the returned `initial_prompt` names; they cannot be left out.
 fn with_instruction(
     environment: &AgentEnvironment,
     launch_args: &[String],
     local: Option<&Path>,
     remote: Option<&RemoteClipboard>,
     config: bool,
-    link: Option<(&str, &str)>,
     initial_prompt: Option<&str>,
     attachments: &[PromptAttachment],
 ) -> Result<(Vec<String>, Option<String>)> {
@@ -251,7 +248,6 @@ fn with_instruction(
             filename: INSTRUCTION_FILENAME.into(),
             bytes: super::conversations::system_append_extension(
                 &super::issue_requests::instruction(directory),
-                link,
             )
             .into_bytes(),
         }];
@@ -314,13 +310,12 @@ pub(super) fn launch_model(model: &str) -> Result<String> {
 }
 
 /// Starts `omp` in the project's environment, resuming `conversation` when it has a history.
-/// `local_files` receives the files attached by path to a local or WSL run; `label` lists a
-/// dtach run on the server. `attachments` accompany `initial_prompt`.
+/// `local_files` receives the files attached by path to a local or WSL run. `attachments`
+/// accompany `initial_prompt`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn start(
     project: &AgentProject,
     session_id: &str,
-    label: &str,
     conversation: Option<Conversation>,
     initial_prompt: Option<&str>,
     attachments: &[PromptAttachment],
@@ -352,7 +347,6 @@ pub(super) fn start(
                 return start_detachable(
                     project,
                     session_id,
-                    label,
                     &dtach,
                     conversation,
                     initial_prompt,
@@ -369,7 +363,6 @@ pub(super) fn start(
                 None,
                 Some(&files),
                 true,
-                None,
                 initial_prompt,
                 attachments,
             )?;
@@ -398,7 +391,6 @@ pub(super) fn start(
                 local_files.as_deref(),
                 None,
                 true,
-                None,
                 initial_prompt,
                 attachments,
             )?;
@@ -433,7 +425,6 @@ pub(super) fn start(
                 local_files.as_deref(),
                 None,
                 true,
-                None,
                 initial_prompt,
                 attachments,
             )?;
@@ -494,7 +485,6 @@ pub(super) fn start(
 fn start_detachable(
     project: &AgentProject,
     session_id: &str,
-    label: &str,
     dtach: &str,
     conversation: Option<Conversation>,
     initial_prompt: Option<&str>,
@@ -525,17 +515,12 @@ fn start_detachable(
             .as_deref()
             .and_then(|clipboard| clipboard.rsplit_once('/'))
             .map(|(session, _)| session);
-        // In the session directory, where the mobile page finds it beside the socket.
-        let metadata = session.map(|session| format!("{session}/metadata.json"));
         let (launch_args, initial_prompt) = with_instruction(
             &project.environment,
             launch_args,
             None,
             Some(&files),
             false,
-            metadata
-                .as_deref()
-                .map(|metadata| (run_token.as_str(), metadata)),
             initial_prompt,
             attachments,
         )?;
@@ -550,7 +535,6 @@ fn start_detachable(
             dtach,
             host,
             session_id,
-            label,
             files.prompt_directory()?.as_deref(),
             &inner,
         ),

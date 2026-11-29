@@ -55,20 +55,9 @@ pub(super) const INITIAL_PROMPT_MESSAGE: &str =
     "An initial prompt can only start a new agent conversation.";
 const BRIDGE: &str = include_str!("pi_omp_bridge.mjs");
 
-/// The bridge for `omp --mode rpc-ui`: with `link` (run token, metadata path) it also publishes
-/// the conversation's metadata, else it only appends `text` to the system prompt.
-pub(super) fn system_append_extension(text: &str, link: Option<(&str, &str)>) -> String {
-    let config = match link {
-        Some((run_id, metadata_path)) => serde_json::json!({
-            "version": 1,
-            "provider": "omp",
-            "runId": run_id,
-            "metadataPath": metadata_path,
-            "mode": "rpc",
-            "systemAppend": text,
-        }),
-        None => serde_json::json!({ "systemAppend": text }),
-    };
+/// The bridge for `omp --mode rpc-ui`: it only appends `text` to the system prompt.
+pub(super) fn system_append_extension(text: &str) -> String {
+    let config = serde_json::json!({ "systemAppend": text });
     format!("const soreno = {config};\n{BRIDGE}")
 }
 

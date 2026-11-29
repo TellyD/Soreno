@@ -3,7 +3,6 @@ import type { ReactNode, RefObject } from "react";
 import type { AgentProject } from "../../domain/agentSessions";
 import type { SshConnectionState } from "../../domain/agentWorkspaceView";
 import type { AgentStrings } from "./agentStrings";
-import { SshMobileAccessControl } from "./SshMobileAccessControl";
 import { SshPortForwardControl } from "./SshPortForwardControl";
 
 export type SshTransition = { projectId: string; connected: boolean };
@@ -93,14 +92,6 @@ export function AgentSshStatusControl({
       {servicesToggle}
       <SshPortForwardControl
         key={selectedProject.id}
-        address={sshAddress}
-        disabled={disabled}
-        disconnected={selectedProjectDisconnected}
-        onBusyChange={handleSshForwardBusyChange}
-        projectId={selectedProject.id}
-      />
-      <SshMobileAccessControl
-        key={`mobile:${selectedProject.id}`}
         address={sshAddress}
         disabled={disabled}
         disconnected={selectedProjectDisconnected}

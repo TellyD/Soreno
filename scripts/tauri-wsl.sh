@@ -94,19 +94,8 @@ run_windows_tauri() {
   )
 }
 
-build_windows_remote() {
-  (
-    cd /mnt/c
-    run_windows_command "$windows_cargo_env node.exe scripts\\build-remote.mjs"
-  )
-}
-
 echo "Soreno: preparing the Windows Tauri CLI…"
 install_windows_cli
-
-# The Windows-side configs drop the before* commands: the embedded binaries are built here.
-echo "Soreno: building the soreno-remote binaries…"
-build_windows_remote
 
 if [[ "$action" == "build" ]]; then
   env PATH="$node_path:$PATH" TAURI_ENV_PLATFORM=windows npm run build

@@ -11,7 +11,6 @@ import type {
   AgentProjectWorktreeGroup,
   AgentProvider,
   AgentWorkspace as WorkspaceData,
-  SshMobileStatus,
 } from "../../domain/agentSessions";
 import type { KanbanIssueSelection } from "../../domain/kanban";
 import type { GitWorktree } from "../../domain/projectGit";
@@ -97,11 +96,6 @@ vi.mock("../../data/agentSessionsApi", () => ({
   listAgentSshPortForwards: vi.fn(),
   startAgentSshPortForward: vi.fn(),
   stopAgentSshPortForward: vi.fn(),
-  loadAgentSshMobileStatus: vi.fn(),
-  enableAgentSshMobile: vi.fn(),
-  pairAgentSshMobile: vi.fn(),
-  revokeAgentSshMobile: vi.fn(),
-  disableAgentSshMobile: vi.fn(),
   saveAgentSession: vi.fn(),
   deleteAgentSession: vi.fn(),
   startAgentSession: vi.fn(),
@@ -396,17 +390,6 @@ beforeEach(() => {
   });
   vi.mocked(api.stopAgentSshPortForward).mockResolvedValue();
   vi.mocked(api.setAgentRemoteLabel).mockResolvedValue();
-  const mobileOff = mobileStatus({});
-  vi.mocked(api.loadAgentSshMobileStatus).mockResolvedValue(mobileOff);
-  vi.mocked(api.enableAgentSshMobile).mockResolvedValue(mobileOff);
-  vi.mocked(api.pairAgentSshMobile).mockResolvedValue({
-    id: "0123456789abcdef",
-    url: "https://relay.example/#p=server.secret",
-    qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
-    expiresAt: Date.now() + 600_000,
-  });
-  vi.mocked(api.revokeAgentSshMobile).mockResolvedValue(mobileOff);
-  vi.mocked(api.disableAgentSshMobile).mockResolvedValue(mobileOff);
   vi.mocked(api.listAgentWorktrees)
     .mockReset()
     .mockResolvedValue({ groups: [], complete: true, missingProjectIds: [] });
@@ -1281,25 +1264,6 @@ async function retryFromNotification() {
   await act(async () => retry.action!.onAction());
 }
 
-function mobileStatus(patch: Partial<SshMobileStatus>): SshMobileStatus {
-  return {
-    platform: "Linux/x86_64",
-    supported: true,
-    installed: false,
-    upToDate: false,
-    active: false,
-    legacy: false,
-    connected: false,
-    stateFresh: false,
-    host: null,
-    server: null,
-    devices: [],
-    pairings: [],
-    pairingsUsed: [],
-    ...patch,
-  };
-}
-
 export {
   runtime,
   container,
@@ -1349,7 +1313,6 @@ export {
   tabNames,
   projectNames,
   sshStatusHost,
-  mobileStatus,
   servicesManifest,
   enableProjectServices,
   servicesToggle,

@@ -1,6 +1,6 @@
 //! Launch directories hold a run's sidecar, hooks, Pi/OMP bridge and OMP config. Resume and crash
-//! recovery only read the latest run of each session, the one its record names; on a server, the
-//! directory of a live dtach session also feeds mobile access. Any other directory is purged once
+//! recovery only read the latest run of each session, the one its record names; on a server, a
+//! live dtach session also keeps the directory it runs from. Any other directory is purged once
 //! nothing in it changed for `RETENTION_DAYS`, which covers launches in progress and other Soreno
 //! instances sharing the profile or the server.
 use super::{get, ConversationRecord, Result};

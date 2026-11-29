@@ -31,10 +31,8 @@ mod output;
 mod program_status;
 mod remote_dtach;
 mod remote_host;
-mod remote_mobile;
 #[cfg(unix)]
 mod shell_history;
-pub(crate) use remote_mobile::{SshMobilePairing, SshMobileStatus};
 mod terminal_history;
 mod validation;
 pub(crate) use validation::validate_project;
@@ -1115,27 +1113,6 @@ impl AgentSessions {
     pub(crate) fn update_omp(&self, project_id: &str) -> Result<()> {
         omp_update::install(&self.project(project_id)?)
     }
-    pub(crate) fn ssh_mobile_status(&self, project_id: &str) -> Result<SshMobileStatus> {
-        self.with_project_ssh_connection(project_id, remote_mobile::status)
-    }
-    pub(crate) fn ssh_mobile_enable(&self, project_id: &str) -> Result<SshMobileStatus> {
-        self.with_project_ssh_connection(project_id, remote_mobile::enable)
-    }
-    pub(crate) fn ssh_mobile_pair(&self, project_id: &str) -> Result<SshMobilePairing> {
-        self.with_project_ssh_connection(project_id, remote_mobile::pair)
-    }
-    pub(crate) fn ssh_mobile_revoke(
-        &self,
-        project_id: &str,
-        device_id: &str,
-    ) -> Result<SshMobileStatus> {
-        self.with_project_ssh_connection(project_id, |connection| {
-            remote_mobile::revoke(connection, device_id)
-        })
-    }
-    pub(crate) fn ssh_mobile_disable(&self, project_id: &str) -> Result<SshMobileStatus> {
-        self.with_project_ssh_connection(project_id, remote_mobile::disable)
-    }
     pub(crate) fn begin_git_operation(&self, project_id: &str) -> Result<GitOperationLease<'_>> {
         id(project_id)?;
         let mut store = lock(&self.store)?;
@@ -2164,7 +2141,7 @@ impl AgentSessions {
         initial_prompt: Option<&str>,
         attachments: &[PromptAttachment],
     ) -> Result<()> {
-        let (label, project, resumed, launch_args, token, local_files, _starting) = {
+        let (project, resumed, launch_args, token, local_files, _starting) = {
             let mut store = lock(&self.store)?;
             if store.closing {
                 return Err("L’application est en cours de fermeture.".into());
@@ -2207,7 +2184,6 @@ impl AgentSessions {
             let token = run_token(&store.db)?;
             store.starting_conversations.insert(session_id.into());
             (
-                format!("{} · {}", project.name, session.display_name()),
                 project,
                 resumed,
                 launch_args,
@@ -2227,7 +2203,6 @@ impl AgentSessions {
         let runtime = conversation::start(
             &project,
             session_id,
-            &label,
             resumed,
             initial_prompt,
             attachments,
@@ -2425,36 +2400,29 @@ impl AgentSessions {
             }
         }
     }
-    /// Never reaches a disconnected, dormant or deleted project.
+    /// Terminal sessions only; never reaches a disconnected, dormant or deleted project.
     pub fn set_remote_label(&self, session_id: &str, label: &str) -> Result<()> {
         id(session_id)?;
         // Held until the label is sent so that removing the project cannot revive its SSH relay.
         let _connection_change = lock(&self.connection_changes)?;
-        let (root, connection) = {
+        let connection = {
             let store = lock(&self.store)?;
             let session = require_session(&store, session_id)?;
+            if session.kind == conversation::KIND {
+                return Err("Une conversation OMP n’a pas de libellé distant.".into());
+            }
             let project = require_project_connected(&store, &session.project_id)?;
-            let (root, exited) = if session.kind == conversation::KIND {
-                let conversation = store
-                    .omp_conversations
-                    .get(session_id)
-                    .ok_or("Démarrez la session avant de la renommer.")?;
-                (remote_host::CONVERSATIONS, conversation.exited())
-            } else {
-                let runtime = store
-                    .runtimes
-                    .get(session_id)
-                    .ok_or("Démarrez la session avant de la renommer.")?;
-                (remote_host::TERMINALS, lock(&runtime.output)?.exited)
-            };
-            if exited {
+            let runtime = store
+                .runtimes
+                .get(session_id)
+                .ok_or("Démarrez la session avant de la renommer.")?;
+            if lock(&runtime.output)?.exited {
                 return Err("Cette session est terminée.".into());
             }
-            let connection = connected_ssh(&store, &project)?
-                .ok_or("Le libellé distant est réservé aux projets SSH.")?;
-            (root, connection)
+            connected_ssh(&store, &project)?
+                .ok_or("Le libellé distant est réservé aux projets SSH.")?
         };
-        remote_host::set_label(&connection, root, session_id, label)
+        remote_host::set_label(&connection, session_id, label)
     }
     pub fn attach_file(&self, session_id: &str, filename: &str, bytes: &[u8]) -> Result<String> {
         attachment_filename(filename)?;

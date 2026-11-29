@@ -30,45 +30,6 @@ export type SshPortForwardStart = {
   ignoredPorts: string[];
 };
 
-type SshMobileDevice = {
-  id: string;
-  label: string;
-  pairedAt: number;
-  lastSeenAt: number | null;
-};
-
-/** Mobile access is paused until its security review is settled: only an installed service shows, to be disabled. */
-export const MOBILE_ACCESS_PAUSED = true;
-
-export type SshMobileStatus = {
-  platform: string;
-  supported: boolean;
-  installed: boolean;
-  upToDate: boolean;
-  active: boolean;
-  /** An older Tailscale installation, to convert with an update. */
-  legacy: boolean;
-  connected: boolean;
-  stateFresh: boolean;
-  host: string | null;
-  server: string | null;
-  /** `null` when the server could not read its authorizations; empty without a current binary. */
-  devices: SshMobileDevice[] | null;
-  /** Ids of the pairing secrets still waiting for a phone; `null` like `devices`. */
-  pairings: string[] | null;
-  /** Ids of the pairing secrets a phone spent, kept until they would have expired; `null` like `devices`. */
-  pairingsUsed: string[] | null;
-};
-
-export type SshMobilePairing = {
-  id: string;
-  /** Carries the pairing secret: never displayed nor copied. */
-  url: string;
-  qrSvg: string;
-  /** On this desktop's clock. */
-  expiresAt: number;
-};
-
 export type AgentEnvironment = {
   kind: "local" | "wsl" | "ssh";
   distribution: string | null;

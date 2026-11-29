@@ -17,8 +17,8 @@ name = "soreno_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [workspace]
-members = ["crates/soreno-terminal-grid", "crates/soreno-remote", "crates/soreno-mobile-protocol", "crates/soreno-relay"]
-default-members = [".", "crates/soreno-terminal-grid", "crates/soreno-remote", "crates/soreno-mobile-protocol", "crates/soreno-relay"]
+members = ["crates/soreno-terminal-grid"]
+default-members = [".", "crates/soreno-terminal-grid"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -41,7 +41,6 @@ tauri-plugin-clipboard-manager = "2"
 tauri-plugin-window-state = "2"
 rusqlite = { version = "0.32.1", features = ["bundled"] }
 regex = "1"
-qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 semver = "1"

@@ -151,26 +151,6 @@ function tagExistsOnOrigin(tag) {
   throw new Error("Cannot check the tags of the origin repository");
 }
 
-// One page serves phones of every Soreno version: it must already read what this release's server sends.
-async function checkMobilePage(npm) {
-  const origin = readFileSync(
-    resolve(projectDir, "src-tauri/src/agent_sessions/remote_mobile.rs"),
-    "utf8",
-  ).match(/RELAY_ORIGIN: &str = "([^"]+)"/)?.[1];
-  if (!origin) throw new Error("Mobile page address not found");
-  command(npm.command, [...npm.args, "run", "build:mobile"]);
-  const built = readFileSync(resolve(projectDir, "dist/mobile/index.html"), "utf8");
-  const response = await fetch(`${origin}/`, { cache: "no-store" });
-  if (!response.ok) {
-    throw new Error(`Mobile page unreachable: HTTP ${response.status}`);
-  }
-  if ((await response.text()) !== built) {
-    throw new Error(
-      "The mobile page served by Vercel is not this repository's: wait for the soreno-mobile project to deploy from main (or redeploy it), then run the release again",
-    );
-  }
-}
-
 async function main() {
   const [version, ...extraArguments] = process.argv.slice(2);
   if (!version || extraArguments.length > 0 || !stableVersion.test(version)) {
@@ -213,7 +193,6 @@ async function main() {
   }
 
   const npm = createNpmInvocation(process.execPath, process.env.npm_execpath);
-  await checkMobilePage(npm);
   command(npm.command, [...npm.args, "test"]);
   command(npm.command, [...npm.args, "run", "test:scripts"]);
   command(npm.command, [...npm.args, "run", "build"]);

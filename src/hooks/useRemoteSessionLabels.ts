@@ -8,7 +8,7 @@ const LABEL_LIMIT = 120;
 const cleanLabel = (label: string) =>
   [...label.replace(/\p{Cc}/gu, "")].slice(0, LABEL_LIMIT).join("");
 
-/** Names each running SSH session in its remote directory, for `soreno-attach` and the phone. */
+/** Names each running SSH terminal session in its remote directory, for `soreno-attach`. */
 export function useRemoteSessionLabels(labels: ReadonlyMap<string, string>) {
   const wanted = useRef(new Map<string, string>());
   const pushed = useRef(new Map<string, string>());

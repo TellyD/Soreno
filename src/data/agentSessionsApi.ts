@@ -21,8 +21,6 @@ import type {
   SshBrowseResult,
   SshConnection,
   SshHostKey,
-  SshMobilePairing,
-  SshMobileStatus,
   SshPortForward,
   SshPortForwardStart,
 } from "../domain/agentSessions";
@@ -148,16 +146,6 @@ export const startAgentSshPortForward = (projectId: string, ports: string) =>
   invoke<SshPortForwardStart>("agent_ssh_forward_start", { projectId, ports });
 export const stopAgentSshPortForward = (projectId: string) =>
   invoke<void>("agent_ssh_forward_stop", { projectId });
-export const loadAgentSshMobileStatus = (projectId: string) =>
-  invoke<SshMobileStatus>("agent_ssh_mobile_status", { projectId });
-export const enableAgentSshMobile = (projectId: string) =>
-  invoke<SshMobileStatus>("agent_ssh_mobile_enable", { projectId });
-export const pairAgentSshMobile = (projectId: string) =>
-  invoke<SshMobilePairing>("agent_ssh_mobile_pair", { projectId });
-export const revokeAgentSshMobile = (projectId: string, deviceId: string) =>
-  invoke<SshMobileStatus>("agent_ssh_mobile_revoke", { projectId, deviceId });
-export const disableAgentSshMobile = (projectId: string) =>
-  invoke<SshMobileStatus>("agent_ssh_mobile_disable", { projectId });
 export const saveAgentSession = (session: AgentSession) =>
   invoke<void>("agent_save_session", { session });
 export const deleteAgentSession = (sessionId: string) =>

@@ -11,13 +11,10 @@ commits, security): [AGENTS.md](AGENTS.md).
   calls; `src/settings/`, `src/theme/`, `src/notifications/`: app-wide providers.
 - `src/i18n/locales/`: UI strings; every new string goes in both `en.ts` and
   `fr.ts`.
-- `src/mobile/`: mobile web client (`npm run dev:mobile`, `build:mobile`).
 - `src-tauri/src/`: `lib.rs` wires up Tauri, `app_state.rs` initializes state,
   `commands/` adapts IPC; the other modules hold business logic and persistence.
-- `src-tauri/crates/`: terminal grid emulator, and mobile access (relay, server
-  bridge `soreno-remote`, shared protocol).
-- `scripts/`: WSL launchers, Windows portable build, relay, release and their
-  tests.
+- `src-tauri/crates/`: terminal grid emulator.
+- `scripts/`: WSL launchers, Windows portable build, release and their tests.
 - `docs/`: feature notes, [WSL development](docs/development-wsl.md),
   [release](docs/release.md) and changelogs (`docs/changelog/X.Y.Z.{en,fr}.md`).
 

@@ -717,43 +717,26 @@ mod processes {
     }
 
     #[test]
-    fn a_linked_instruction_configures_the_bridge_to_publish_metadata() {
+    fn a_chat_instruction_only_appends_to_the_system_prompt() {
         let root = temporary("link");
         let local = AgentEnvironment {
             kind: "local".into(),
             distribution: None,
             ssh: None,
         };
-        let config = |link| {
-            let (args, _) =
-                with_instruction(&local, &[], Some(&root), None, false, link, None, &[]).unwrap();
-            assert_eq!(args[0], "-e");
-            let extension = std::fs::read_to_string(&args[1]).unwrap();
-            let line = extension.lines().next().unwrap();
-            let json = line
-                .strip_prefix("const soreno = ")
-                .and_then(|line| line.strip_suffix(';'))
-                .unwrap();
-            serde_json::from_str::<Value>(json).unwrap()
-        };
-        let linked = config(Some((
-            "run-token",
-            "/home/u/.cache/soreno/conversations/k/metadata.json",
-        )));
-        let instruction = linked["systemAppend"].clone();
+        let (args, _) = with_instruction(&local, &[], Some(&root), None, false, None, &[]).unwrap();
+        assert_eq!(args[0], "-e");
+        let extension = std::fs::read_to_string(&args[1]).unwrap();
+        let line = extension.lines().next().unwrap();
+        let json = line
+            .strip_prefix("const soreno = ")
+            .and_then(|line| line.strip_suffix(';'))
+            .unwrap();
+        let config = serde_json::from_str::<Value>(json).unwrap();
+        let instruction = config["systemAppend"].clone();
         assert!(instruction.as_str().is_some_and(|text| !text.is_empty()));
-        assert_eq!(
-            linked,
-            json!({
-                "version": 1,
-                "provider": "omp",
-                "runId": "run-token",
-                "metadataPath": "/home/u/.cache/soreno/conversations/k/metadata.json",
-                "mode": "rpc",
-                "systemAppend": instruction,
-            })
-        );
-        assert_eq!(config(None), json!({ "systemAppend": instruction }));
+        // Without `runId`, the bridge publishes no metadata sidecar.
+        assert_eq!(config, json!({ "systemAppend": instruction }));
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -769,17 +752,8 @@ mod processes {
             filename: "issue.md".into(),
             bytes: b"# Issue".to_vec(),
         }];
-        let (args, prompt) = with_instruction(
-            &local,
-            &[],
-            Some(&root),
-            None,
-            false,
-            None,
-            Some("Do it"),
-            &issue,
-        )
-        .unwrap();
+        let (args, prompt) =
+            with_instruction(&local, &[], Some(&root), None, false, Some("Do it"), &issue).unwrap();
         let directory = args[1]
             .strip_suffix(&format!("/{INSTRUCTION_FILENAME}"))
             .unwrap();
@@ -792,9 +766,7 @@ mod processes {
             b"# Issue"
         );
         // The prompt would name files that never reached the agent.
-        assert!(
-            with_instruction(&local, &[], None, None, false, None, Some("Do it"), &issue).is_err()
-        );
+        assert!(with_instruction(&local, &[], None, None, false, Some("Do it"), &issue).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 

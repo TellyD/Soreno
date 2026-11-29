@@ -1129,6 +1129,7 @@ export function AgentWorkspace({
       (project) => project.id === session.projectId,
     );
     if (
+      session.kind !== "conversation" &&
       project?.environment.kind === "ssh" &&
       !unreachableProjectIds.has(project.id) &&
       statusOf(session.id)?.state === "running"

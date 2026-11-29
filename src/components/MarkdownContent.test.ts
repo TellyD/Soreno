@@ -36,7 +36,7 @@ it("does not reparse unchanged messages during unrelated renders", async () => {
   }
 });
 
-it("makes tables a Tab stop only when they can scroll", async () => {
+it("makes tables a keyboard-scrollable Tab stop", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -47,17 +47,6 @@ it("makes tables a Tab stop only when they can scroll", async () => {
       root.render(createElement(MarkdownContent, { className: "", content })),
     );
     expect(table()?.getAttribute("tabindex")).toBe("0");
-    await act(async () =>
-      root.render(
-        createElement(MarkdownContent, {
-          className: "",
-          content,
-          scrollableTables: false,
-        }),
-      ),
-    );
-    expect(table()).not.toBeNull();
-    expect(table()?.hasAttribute("tabindex")).toBe(false);
   } finally {
     await act(async () => root.unmount());
   }

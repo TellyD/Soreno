@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
 
 const DETECT: &str = "set -eu; printf '%s\\0%s\\0' \"$(uname -s)\" \"$(uname -m)\"";
-pub(super) const HASH_FILE: &str = r#"hash_file() {
+const HASH_FILE: &str = r#"hash_file() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
   elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}'
   else return 1

@@ -111,45 +111,6 @@ pub(crate) async fn agent_conversation_launch_model(
     .await
 }
 #[tauri::command]
-pub(crate) async fn agent_ssh_mobile_status(
-    app: AppHandle,
-    project_id: String,
-) -> Result<crate::agent_sessions::SshMobileStatus, String> {
-    blocking(app, move |state| state.ssh_mobile_status(&project_id)).await
-}
-#[tauri::command]
-pub(crate) async fn agent_ssh_mobile_enable(
-    app: AppHandle,
-    project_id: String,
-) -> Result<crate::agent_sessions::SshMobileStatus, String> {
-    blocking(app, move |state| state.ssh_mobile_enable(&project_id)).await
-}
-#[tauri::command]
-pub(crate) async fn agent_ssh_mobile_pair(
-    app: AppHandle,
-    project_id: String,
-) -> Result<crate::agent_sessions::SshMobilePairing, String> {
-    blocking(app, move |state| state.ssh_mobile_pair(&project_id)).await
-}
-#[tauri::command]
-pub(crate) async fn agent_ssh_mobile_revoke(
-    app: AppHandle,
-    project_id: String,
-    device_id: String,
-) -> Result<crate::agent_sessions::SshMobileStatus, String> {
-    blocking(app, move |state| {
-        state.ssh_mobile_revoke(&project_id, &device_id)
-    })
-    .await
-}
-#[tauri::command]
-pub(crate) async fn agent_ssh_mobile_disable(
-    app: AppHandle,
-    project_id: String,
-) -> Result<crate::agent_sessions::SshMobileStatus, String> {
-    blocking(app, move |state| state.ssh_mobile_disable(&project_id)).await
-}
-#[tauri::command]
 pub(crate) async fn agent_ssh_pick_identity(
     app: AppHandle,
     window: Window,

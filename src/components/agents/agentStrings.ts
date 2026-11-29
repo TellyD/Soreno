@@ -4,7 +4,6 @@ import {
   agentConversationStringsFr,
 } from "./agentConversationStrings";
 import { sshForwardStringsEn, sshForwardStringsFr } from "./sshForwardStrings";
-import { sshMobileStringsEn, sshMobileStringsFr } from "./sshMobileStrings";
 
 const en = {
   title: "Agents",
@@ -493,7 +492,6 @@ const en = {
   sshSessionError: "Session error",
   sshOnDemand: "On demand",
   ...sshForwardStringsEn,
-  ...sshMobileStringsEn,
   sshStatusTitle: (address: string, state: string, disconnected = false) =>
     disconnected
       ? `${address} · ${state}. Git is suspended until you reconnect.`
@@ -998,7 +996,6 @@ const fr: typeof en = {
   sshSessionError: "Session en erreur",
   sshOnDemand: "À la demande",
   ...sshForwardStringsFr,
-  ...sshMobileStringsFr,
   sshStatusTitle: (address: string, state: string, disconnected = false) =>
     disconnected
       ? `${address} · ${state}. Git est suspendu jusqu’à la reconnexion.`

@@ -4,7 +4,7 @@ import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "n
 import { isAbsolute } from "node:path";
 
 export default function (api) {
-  // A conversation (`omp --mode rpc-ui`) without `runId` reports only through RPC: it only takes the instruction.
+  // A Chat conversation (`omp --mode rpc-ui`) has no `runId` and reports through RPC: it only takes the instruction.
   if (soreno.runId) installBridge(api, soreno);
   else appendSystemPrompt(api, soreno.systemAppend);
 }
@@ -23,8 +23,6 @@ export function installBridge(api, config) {
   const pendingQuestions = new Set();
   // OMP replays the whole active history in agent_end, even when no model replied.
   let summarizedReply;
-  // The history file seen on disk during this run: its disappearance means it was deleted.
-  let materializedFile = null;
   // /reload recreates extensions, not the CLI run. A previously accepted /new
   // must not be compared again with the conversation originally resumed.
   try {
@@ -34,7 +32,6 @@ export function installBridge(api, config) {
         && saved.provider === config.provider && saved.error === null
         && typeof saved.sessionId === "string" && typeof saved.sessionFile === "string";
       if (established && typeof saved.turn?.id === "string" && typeof saved.turn.message === "string") turn = saved.turn;
-      if (established && (saved.materialized === true || saved.deleted === true)) materializedFile = saved.sessionFile;
     }
   } catch { /* A new run has no sidecar yet. */ }
 
@@ -67,7 +64,7 @@ export function installBridge(api, config) {
     if (!context || rejected) return;
     let snapshot = {
       version: 1, runId: config.runId, provider: config.provider,
-      sessionId: null, sessionFile: null, name: null, working: null, materialized: false, deleted: false, error: null, turn,
+      sessionId: null, sessionFile: null, name: null, working: null, materialized: false, error: null, turn,
       awaiting: pendingQuestions.size > 0,
     };
     try {
@@ -85,13 +82,11 @@ export function installBridge(api, config) {
       }
       const name = manager.getSessionName();
       const materialized = existsSync(sessionFile);
-      if (materialized) materializedFile = sessionFile;
       snapshot = {
         ...snapshot, sessionId, sessionFile,
         name: typeof name === "string" ? Array.from(name.split(/\r?\n/, 1)[0].replace(/[\x00-\x1f\x7f]/g, "").trim()).slice(0, 512).join("") || null : null,
         working: hasWorkingSubagents() || (typeof context.isIdle === "function" ? context.isIdle() === false : null),
         materialized,
-        deleted: !materialized && materializedFile === sessionFile,
       };
     } catch (error) {
       snapshot.error = error instanceof Error ? error.message : String(error);
@@ -118,7 +113,6 @@ export function installBridge(api, config) {
   function isMainSession(ctx) {
     // OMP reuses explicit extension paths for its SDK subagents. Their metadata
     // belongs to a different conversation, even if they can forward UI requests.
-    if (config.mode === "rpc") return ctx.mode === "rpc" && ctx.agent?.kind === "main";
     return ctx.mode === undefined ? ctx.hasUI === true : ctx.mode === "tui";
   }
 

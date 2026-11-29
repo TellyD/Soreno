@@ -1,5 +1,5 @@
 //! Remote SSH sessions run under dtach so they outlive the local `ssh` client.
-use super::{remote_dtach, remote_mobile, Result, Runtime};
+use super::{remote_dtach, Result, Runtime};
 use crate::ssh::{quote, SshConnection};
 use portable_pty::PtySize;
 use sha2::{Digest, Sha256};
@@ -9,9 +9,9 @@ use std::{
     time::Duration,
 };
 
-/// Terminal sessions, which `soreno-attach` and the mobile page list.
+/// Terminal sessions, which `soreno-attach` lists.
 pub(super) const TERMINALS: &str = "sessions";
-/// OMP Chat sessions: RPC JSON lines over their terminal; the mobile page lists them too.
+/// OMP Chat sessions: RPC JSON lines over their terminal.
 pub(super) const CONVERSATIONS: &str = "conversations";
 // Removes the run's prompt directory (`upload_prompt_files`) named in `$d/prompt`, read from `$d`.
 macro_rules! purge_prompt {
@@ -120,13 +120,57 @@ const VERIFY_RUN: &str = r#"is_run() {
   printf '%s\n' "$args" | grep -F -- "$token" >/dev/null 2>&1
 }"#;
 
-// Also revives a standalone mobile service before each session start, at no extra round trip.
+// shortcut: removes the `soreno-remote` service of the withdrawn mobile access, silently and best
+// effort, before each session start; delete once servers had time to be cleaned.
+// A service still stopping (`--no-block`, the probe must not wait on systemd) or a standalone one
+// that outlives ~6 s keeps its files, for a later start to retry.
+// shortcut: Tailscale-era installs keep their tailnet-only `tailscale serve` on ports 8443/8444,
+// remove them by hand if a server still has one.
+// shortcut: ignores the `start.lock` of a Soreno 1.4.8 or older starting the standalone service at the
+// same moment on the same server, which can orphan that process; lock first if this is ever seen.
+// Only a regular unit running a Soreno binary is stopped, only a non-symlinked `remote` holding the
+// service's identity or binary is deleted: anything else is left alone.
+const REMOVE_MOBILE_SERVICE: &str = r#"(
+root="$HOME/.cache/soreno"
+base="$root/remote"
+unit="$HOME/.config/systemd/user/soreno-remote.service"
+[ -e "$base" ] || [ -e "$unit" ] || exit 0
+if [ -f "$unit" ] && [ ! -L "$unit" ] && grep -q '^ExecStart=%h/\.cache/soreno/remote/[^/][^/]*/soreno-remote serve ' "$unit"; then
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user disable --now --no-block soreno-remote.service
+    case "$(systemctl --user is-active soreno-remote.service)" in inactive|failed) ;; *) exit 0 ;; esac
+  fi
+  rm -f -- "$unit"
+  systemctl --user daemon-reload || :
+fi
+[ ! -L "$root" ] && [ -d "$base" ] && [ ! -L "$base" ] || exit 0
+set -- "$base"/*/soreno-remote
+[ -f "$base/identity.json" ] || [ -f "$1" ] || exit 0
+pid=
+read -r pid < "$base/pid" || pid=
+real=$(cd -- "$base" && pwd -P) || real=
+runs() { [ -n "$real" ] && case "$(readlink "/proc/$pid/exe")" in "$real"/*/soreno-remote) ;; *) false ;; esac; }
+case "$pid" in
+  ''|*[!0-9]*) ;;
+  *)
+    # The service writes a last state.json on SIGTERM: deleting before it exits leaves it behind.
+    if runs; then
+      kill "$pid"
+      tries=0
+      while runs; do
+        tries=$((tries + 1))
+        [ "$tries" -ne 25 ] || kill -9 "$pid"
+        [ "$tries" -le 30 ] || exit 0
+        sleep 0.2
+      done
+    fi
+    ;;
+esac
+rm -rf -- "$base"
+) < /dev/null > /dev/null 2>&1 || :"#;
+
 fn probe_script(root: &str, session_id: &str) -> String {
-    format!(
-        "{}\n{}",
-        remote_mobile::revive_script(),
-        probe_body(root, session_id)
-    )
+    format!("{REMOVE_MOBILE_SERVICE}\n{}", probe_body(root, session_id))
 }
 
 /// Prints `live`, `absent` or `inspection_error` for the session's dtach run, then exits 0.
@@ -174,7 +218,7 @@ pub(super) fn probe(
     }
 }
 
-// Lists the session in `soreno-attach` and the mobile page; best effort, it must never block the launch.
+// Lists the session in `soreno-attach`; best effort, it must never block the launch.
 fn label_line(label: &str) -> String {
     let label: String = label
         .chars()
@@ -199,22 +243,17 @@ fn listing_lines(label: &str, agent: Option<&str>) -> String {
     format!("{}\n{agent}", label_line(label))
 }
 
-// Renames a running session of `root`; a missing directory means it is not under dtach.
-fn label_script(root: &str, session_id: &str, label: &str) -> String {
+// Renames a running terminal session; a missing directory means it is not under dtach.
+fn label_script(session_id: &str, label: &str) -> String {
     format!(
         "d={}\n[ -d \"$d\" ] || exit 0\n{}",
-        session_dir(root, session_id),
+        session_dir(TERMINALS, session_id),
         label_line(label)
     )
 }
 
-pub(super) fn set_label(
-    connection: &SshConnection,
-    root: &str,
-    session_id: &str,
-    label: &str,
-) -> Result<()> {
-    crate::ssh::run(connection, &label_script(root, session_id, label), None, 64).map(|_| ())
+pub(super) fn set_label(connection: &SshConnection, session_id: &str, label: &str) -> Result<()> {
+    crate::ssh::run(connection, &label_script(session_id, label), None, 64).map(|_| ())
 }
 
 /// `prompt` is the run's prompt directory, which the run removes when it ends.
@@ -356,19 +395,12 @@ pub(super) fn conversation_script(
     dtach: &str,
     host: RemoteHost,
     session_id: &str,
-    label: &str,
     prompt: Option<&str>,
     inner: &str,
 ) -> String {
     match host {
-        RemoteHost::Absent => spawn_script(
-            dtach,
-            &CONVERSATION,
-            session_id,
-            &listing_lines(label, None),
-            prompt,
-            inner,
-        ),
+        // Nothing lists Chat sessions on the server, so no label.
+        RemoteHost::Absent => spawn_script(dtach, &CONVERSATION, session_id, "", prompt, inner),
         RemoteHost::Live => format!(
             "d={}\n{DETACH_OTHERS}\n{} -a \"$d/socket\" {}\n{}",
             session_dir(CONVERSATIONS, session_id),

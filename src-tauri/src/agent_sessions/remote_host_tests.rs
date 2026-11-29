@@ -360,10 +360,7 @@ fn launches_label_the_session_without_control_characters() {
 #[test]
 fn renaming_replaces_the_label_only_in_an_existing_session_directory() {
     let sandbox = Sandbox::new("rename");
-    let missing = sandbox.run(
-        &label_script(TERMINALS, "s", "Soreno · revue"),
-        "/usr/bin:/bin",
-    );
+    let missing = sandbox.run(&label_script("s", "Soreno · revue"), "/usr/bin:/bin");
     assert!(missing.status.success());
     assert!(!sandbox.session_dir("s").exists());
 
@@ -371,24 +368,10 @@ fn renaming_replaces_the_label_only_in_an_existing_session_directory() {
     std::fs::create_dir_all(sandbox.session_dir("s")).unwrap();
     std::fs::write(&label, "Ancien\n").unwrap();
     let renamed = sandbox.run(
-        &label_script(TERMINALS, "s", "Soreno · \u{1b}[31mrevue\n"),
+        &label_script("s", "Soreno · \u{1b}[31mrevue\n"),
         "/usr/bin:/bin",
     );
     assert!(renamed.status.success());
-    assert_eq!(
-        std::fs::read_to_string(&label).unwrap(),
-        "Soreno · [31mrevue\n"
-    );
-
-    // A Chat session is renamed under its own root.
-    let chat = sandbox.root_dir(CONVERSATIONS, "s").join("label");
-    std::fs::create_dir_all(chat.parent().unwrap()).unwrap();
-    let renamed = sandbox.run(
-        &label_script(CONVERSATIONS, "s", "Soreno · chat"),
-        "/usr/bin:/bin",
-    );
-    assert!(renamed.status.success());
-    assert_eq!(std::fs::read_to_string(&chat).unwrap(), "Soreno · chat\n");
     assert_eq!(
         std::fs::read_to_string(&label).unwrap(),
         "Soreno · [31mrevue\n"
@@ -396,27 +379,19 @@ fn renaming_replaces_the_label_only_in_an_existing_session_directory() {
 }
 
 #[test]
-fn a_new_chat_session_is_listed_with_its_label_and_no_agent_pointer() {
+fn a_new_chat_session_has_no_label_and_no_agent_pointer() {
     let sandbox = Sandbox::new("chat-label");
     let directory = sandbox.root_dir(CONVERSATIONS, "c");
     std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("label"), "Ancien\n").unwrap();
     std::fs::write(directory.join("agent"), "/stale\n").unwrap();
     let created = sandbox.run(
-        &conversation_script(
-            "dtach",
-            RemoteHost::Absent,
-            "c",
-            "Soreno · Chat",
-            None,
-            "true",
-        ),
+        &conversation_script("dtach", RemoteHost::Absent, "c", None, "true"),
         &sandbox.with_dtach(),
     );
     assert!(created.status.success());
-    assert_eq!(
-        std::fs::read_to_string(directory.join("label")).unwrap(),
-        "Soreno · Chat\n"
-    );
+    assert!(directory.exists());
+    assert!(!directory.join("label").exists());
     assert!(!directory.join("agent").exists());
 }
 
@@ -574,4 +549,128 @@ fn clipboard_directory_must_belong_to_the_session() {
     assert!(clipboard_directory(expected[1..].as_bytes().to_vec(), TERMINALS, "s").is_err());
     let control = format!("/home/u\n/.cache/soreno/sessions/{}/clipboard", key("s"));
     assert!(clipboard_directory(control.into_bytes(), TERMINALS, "s").is_err());
+}
+
+/// A fake `systemctl` that logs its calls and reports `$HOME/state` for `is-active`.
+#[cfg(target_os = "linux")]
+fn fake_systemctl(sandbox: &Sandbox) -> PathBuf {
+    let log = sandbox.home.join("systemctl.log");
+    let systemctl = sandbox.bin.join("systemctl");
+    std::fs::write(
+        &systemctl,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$*\" in *is-active*) cat \"$HOME/state\" ;; esac\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&systemctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    log
+}
+
+/// Starts `script` as a standalone `soreno-remote` recorded in `$base/pid`.
+#[cfg(target_os = "linux")]
+fn standalone_service(base: &Path, script: &str) -> Child {
+    let binary = base.join("0123abcd/soreno-remote");
+    std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+    std::fs::copy("/bin/sh", &binary).unwrap();
+    let service = Command::new(&binary)
+        .args(["-c", script])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::fs::write(base.join("pid"), format!("{}\n", service.id())).unwrap();
+    service
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn probe_removes_the_withdrawn_mobile_service() {
+    use std::os::unix::process::ExitStatusExt;
+    let sandbox = Sandbox::new("mobile");
+    let log = fake_systemctl(&sandbox);
+    let unit = sandbox
+        .home
+        .join(".config/systemd/user/soreno-remote.service");
+    std::fs::create_dir_all(unit.parent().unwrap()).unwrap();
+    std::fs::write(
+        &unit,
+        "[Service]\nExecStart=%h/.cache/soreno/remote/0123abcd/soreno-remote serve --listen 127.0.0.1:8765\n",
+    )
+    .unwrap();
+    let base = sandbox.home.join(".cache/soreno/remote");
+    let mut service = standalone_service(&base, "read line");
+
+    // A unit still stopping keeps every file, and the session still starts.
+    std::fs::write(sandbox.home.join("state"), "deactivating\n").unwrap();
+    assert_eq!(probe_output(&sandbox, "s", &sandbox.with_dtach()), "absent");
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        calls.contains("--user disable --now --no-block soreno-remote.service\n"),
+        "{calls}"
+    );
+    assert!(unit.exists() && base.exists());
+
+    std::fs::write(sandbox.home.join("state"), "inactive\n").unwrap();
+    assert_eq!(probe_output(&sandbox, "s", &sandbox.with_dtach()), "absent");
+    assert!(!unit.exists() && !base.exists());
+    assert_eq!(service.wait().unwrap().signal(), Some(libc::SIGTERM));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn probe_leaves_a_foreign_unit_behind_the_service_name_alone() {
+    let sandbox = Sandbox::new("foreign-unit");
+    let log = fake_systemctl(&sandbox);
+    std::fs::write(sandbox.home.join("state"), "inactive\n").unwrap();
+    let units = sandbox.home.join(".config/systemd/user");
+    std::fs::create_dir_all(&units).unwrap();
+    let target = units.join("backup.service");
+    std::fs::write(&target, "[Service]\nExecStart=/usr/bin/backup\n").unwrap();
+    let unit = units.join("soreno-remote.service");
+    std::os::unix::fs::symlink(&target, &unit).unwrap();
+
+    assert_eq!(probe_output(&sandbox, "s", &sandbox.with_dtach()), "absent");
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(!calls.contains("disable"), "{calls}");
+    assert!(unit.symlink_metadata().is_ok() && target.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn probe_never_deletes_a_remote_directory_reached_through_a_symlink() {
+    let sandbox = Sandbox::new("foreign-dir");
+    let elsewhere = sandbox.home.parent().unwrap().join("work");
+    let file = elsewhere.join("remote/notes.txt");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "keep\n").unwrap();
+    std::fs::create_dir_all(sandbox.home.join(".cache")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, sandbox.home.join(".cache/soreno")).unwrap();
+
+    assert_eq!(probe_output(&sandbox, "s", &sandbox.with_dtach()), "absent");
+    assert!(file.exists());
+    // Even a directory looking like the service's, when reached through the symlink.
+    std::fs::write(elsewhere.join("remote/identity.json"), "{}\n").unwrap();
+    assert_eq!(probe_output(&sandbox, "s", &sandbox.with_dtach()), "absent");
+    assert!(file.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn probe_waits_for_the_standalone_service_last_state_before_deleting() {
+    let sandbox = Sandbox::new("standalone");
+    fake_systemctl(&sandbox);
+    let base = sandbox.home.join(".cache/soreno/remote");
+    // Like the real service, its SIGTERM handler writes state.json, recreating the directory.
+    let mut service = standalone_service(
+        &base,
+        &format!(
+            "trap 'sleep 0.3; mkdir -p {0}; echo {{}} > {0}/state.json; exit 0' TERM; while :; do sleep 0.1; done",
+            base.display()
+        ),
+    );
+
+    assert_eq!(probe_output(&sandbox, "s", &sandbox.with_dtach()), "absent");
+    assert!(service.wait().unwrap().success());
+    assert!(!base.exists());
 }
