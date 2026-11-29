@@ -24,7 +24,10 @@ import {
   type RefObject,
 } from "react";
 import { searchProjectFiles } from "../../data/projectFilesApi";
-import type { AgentConversationState } from "../../domain/agentConversation";
+import type {
+  AgentConversationModel,
+  AgentConversationState,
+} from "../../domain/agentConversation";
 import {
   agentConversationCommandAt,
   agentConversationCommandMatches,
@@ -120,6 +123,18 @@ type AgentConversationComposerProps = {
 /** `provider/id`: two providers may serve the same model id. */
 export const modelKey = (model: { provider: string; id: string }) =>
   `${model.provider}/${model.id}`;
+
+export const modelSelectOptions = (models: readonly AgentConversationModel[]) =>
+  models.map((model) => ({
+    value: modelKey(model),
+    label: model.name,
+    // Second line: dated snapshots share their family's name, the id tells them apart.
+    description: models.some(
+      (other) => other !== model && other.name === model.name,
+    )
+      ? `${model.provider} · ${model.id}`
+      : model.provider,
+  }));
 
 export function AgentConversationComposer({
   mentionRoots,
@@ -418,16 +433,7 @@ export function AgentConversationComposer({
 
   const models = conversation.models;
   const currentModel = conversation.model;
-  const modelOptions = models.map((model) => ({
-    value: modelKey(model),
-    label: model.name,
-    // Second line: dated snapshots share their family's name, the id tells them apart.
-    description: models.some(
-      (other) => other !== model && other.name === model.name,
-    )
-      ? `${model.provider} · ${model.id}`
-      : model.provider,
-  }));
+  const modelOptions = modelSelectOptions(models);
   // The running model may not be in the list (credentials removed since): keep it shown.
   if (
     currentModel &&

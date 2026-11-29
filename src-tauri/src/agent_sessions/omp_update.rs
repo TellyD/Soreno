@@ -1,11 +1,12 @@
-//! Checks and installs updates of the `omp` a project's conversations run, in its environment.
+//! Runs the `omp` of a project's conversations in its environment: updates, model list.
 use super::{AgentProject, Result};
 use crate::codex_cli::process::{run_command_output, CommandFailure};
 use std::time::Duration;
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(300);
-const OUTPUT_LIMIT: usize = 64 * 1024;
+// `omp models --json` lists every model of every configured provider.
+const OUTPUT_LIMIT: usize = 4 * 1024 * 1024;
 
 /// The newer version `omp update --check` reports; none when up to date or managed elsewhere.
 pub(super) fn available(project: &AgentProject) -> Result<Option<String>> {
@@ -23,6 +24,15 @@ pub(super) fn install(project: &AgentProject) -> Result<()> {
         None => Ok(()),
         Some(_) => Err(output.trim().into()),
     }
+}
+
+/// The chat models `omp models --json` lists, those of its configured providers.
+pub(super) fn models(project: &AgentProject) -> Result<serde_json::Value> {
+    let output = run(project, &["models", "--json"], CHECK_TIMEOUT)?;
+    serde_json::from_str::<serde_json::Value>(&output)
+        .ok()
+        .and_then(|mut list| list.get_mut("models").map(serde_json::Value::take))
+        .ok_or_else(|| "Liste des modèles d’OMP illisible.".into())
 }
 
 /// `omp`'s stdout, or its error output when it fails.

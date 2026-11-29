@@ -83,3 +83,13 @@ export async function updateOmp(projectId: string): Promise<void> {
     ompUpdates.delete(projectId);
   }
 }
+
+/** The chat models of the project's OMP, as `omp models --json` lists them. */
+export const ompModels = (projectId: string) =>
+  invoke<unknown>("agent_omp_models", { projectId });
+
+/** The model, as `provider/id`, that the conversation's next start passes to OMP. */
+export const setAgentConversationLaunchModel = (
+  sessionId: string,
+  model: string,
+) => invoke<void>("agent_conversation_launch_model", { sessionId, model });

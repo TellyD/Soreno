@@ -174,6 +174,8 @@ pub fn run() {
             commands::agents::agent_ssh_forward_stop,
             commands::agents::agent_omp_update_available,
             commands::agents::agent_update_omp,
+            commands::agents::agent_omp_models,
+            commands::agents::agent_conversation_launch_model,
             commands::agents::agent_ssh_mobile_status,
             commands::agents::agent_ssh_mobile_enable,
             commands::agents::agent_ssh_mobile_disable,

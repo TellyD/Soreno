@@ -93,6 +93,24 @@ pub(crate) async fn agent_update_omp(app: AppHandle, project_id: String) -> Resu
     blocking(app, move |state| state.update_omp(&project_id)).await
 }
 #[tauri::command]
+pub(crate) async fn agent_omp_models(
+    app: AppHandle,
+    project_id: String,
+) -> Result<serde_json::Value, String> {
+    blocking(app, move |state| state.omp_models(&project_id)).await
+}
+#[tauri::command]
+pub(crate) async fn agent_conversation_launch_model(
+    app: AppHandle,
+    session_id: String,
+    model: String,
+) -> Result<(), String> {
+    blocking(app, move |state| {
+        state.set_conversation_launch_model(&session_id, &model)
+    })
+    .await
+}
+#[tauri::command]
 pub(crate) async fn agent_ssh_mobile_status(
     app: AppHandle,
     project_id: String,

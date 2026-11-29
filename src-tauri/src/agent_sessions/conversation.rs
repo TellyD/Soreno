@@ -298,6 +298,21 @@ fn with_instruction(
     Ok((args, initial_prompt))
 }
 
+/// A model for the next start, as `omp models` names it: one argument, never an option.
+pub(super) fn launch_model(model: &str) -> Result<String> {
+    let valid = model.len() <= 256
+        && !model.starts_with('-')
+        && !model.chars().any(char::is_control)
+        && model
+            .split_once('/')
+            .is_some_and(|(provider, id)| !provider.is_empty() && !id.is_empty());
+    if valid {
+        Ok(model.to_owned())
+    } else {
+        Err("Modèle OMP invalide.".into())
+    }
+}
+
 /// Starts `omp` in the project's environment, resuming `conversation` when it has a history.
 /// `local_files` receives the files attached by path to a local or WSL run; `label` lists a
 /// dtach run on the server. `attachments` accompany `initial_prompt`.
@@ -658,6 +673,8 @@ struct State {
     /// Unanswered dialog requests, by id, as received.
     dialogs: Vec<(String, String)>,
     stderr: String,
+    /// OMP's refusal to resume with a model it can no longer use.
+    model_restore: Option<String>,
     requests: u64,
     /// Delivered prompts awaiting OMP's acceptance, by request id.
     acknowledgements: HashMap<String, mpsc::Sender<Result<()>>>,

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "../../data/agentConversationApi";
@@ -21,6 +21,33 @@ vi.mock("../../theme/ThemeProvider", () => ({
 vi.mock("../../data/agentConversationApi", () => ({
   subscribeAgentConversation: vi.fn(),
   sendAgentConversationCommand: vi.fn(),
+  ompModels: vi.fn(),
+  setAgentConversationLaunchModel: vi.fn(),
+}));
+// The searchable Select's popup never opens under jsdom: a native select stands in.
+vi.mock("../ui/Select", () => ({
+  Select: (props: {
+    "aria-label"?: string;
+    disabled?: boolean;
+    value: string;
+    valueLabel?: ReactNode;
+    options: readonly { value: string; label: string }[];
+    onValueChange: (value: string) => void;
+  }) => (
+    <select
+      aria-label={props["aria-label"]}
+      disabled={props.disabled}
+      value={props.value}
+      onChange={(event) => props.onValueChange(event.target.value)}
+    >
+      <option value="">{props.valueLabel}</option>
+      {props.options.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  ),
 }));
 vi.mock("../../data/projectFilesApi", () => ({ searchProjectFiles: vi.fn() }));
 vi.mock("../../data/agentSessionsApi", () => ({ attachAgentFile: vi.fn() }));
@@ -1441,6 +1468,66 @@ it("reports a dropped SSH connection as such, not as an OMP crash", async () => 
   );
   expect(container.textContent).toContain(s.crashed(255));
   expect(container.textContent).toContain(stderr);
+});
+
+it("offers another model when OMP can no longer resume with the conversation's", async () => {
+  let emit = (_record: AgentConversationRecord) => {};
+  vi.mocked(api.subscribeAgentConversation).mockImplementation(
+    async (_sessionId, onRecord) => {
+      emit = onRecord;
+      return () => {};
+    },
+  );
+  vi.mocked(api.sendAgentConversationCommand).mockResolvedValue(undefined);
+  vi.mocked(api.ompModels).mockResolvedValue([
+    { provider: "moonshot", id: "kimi-k3", name: "Kimi K3" },
+    { provider: "anthropic", id: "claude-opus-5-5", name: "Claude Opus 5.5" },
+  ]);
+  vi.mocked(api.setAgentConversationLaunchModel).mockResolvedValue(undefined);
+  const onStart = vi.fn();
+  await act(async () =>
+    root.render(
+      <AgentConversation
+        sessionId="s1"
+        projectId="p1"
+        name="Chat"
+        state="exited"
+        resumable
+        starting={false}
+        visible
+        runRevision={1}
+        focusRequest={null}
+        onStart={onStart}
+        onRestart={() => {}}
+      />,
+    ),
+  );
+  const message = "Could not restore model moonshot/kimi-k2";
+  await act(async () =>
+    emit({
+      type: "soreno_exited",
+      exitCode: 1,
+      stderr: `SessionModelRestoreError: ${message}\n    at gx (cli.js:34631:19)`,
+      modelRestore: message,
+    }),
+  );
+  expect(api.ompModels).toHaveBeenCalledWith("p1");
+  expect(container.textContent).toContain(s.modelUnavailable);
+  expect(container.textContent).toContain(message);
+  expect(container.textContent).not.toContain("SessionModelRestoreError");
+
+  const picker = container.querySelector<HTMLSelectElement>(
+    `select[aria-label="${s.chooseModel}"]`,
+  )!;
+  await act(async () => {
+    picker.value = "anthropic/claude-opus-5-5";
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(api.setAgentConversationLaunchModel).toHaveBeenCalledWith(
+    "s1",
+    "anthropic/claude-opus-5-5",
+  );
+  expect(onStart).toHaveBeenCalledOnce();
 });
 
 it("asks nothing of a run that exited before the view subscribed", async () => {

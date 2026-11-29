@@ -25,12 +25,15 @@ impl State {
         }
     }
     pub(super) fn exit_record(&self) -> String {
-        serde_json::json!({
+        let mut record = serde_json::json!({
             "type": "soreno_exited",
             "exitCode": self.exit_code,
             "stderr": self.stderr,
-        })
-        .to_string()
+        });
+        if let Some(message) = &self.model_restore {
+            record["modelRestore"] = message.as_str().into();
+        }
+        record.to_string()
     }
     pub(super) fn next_id(&mut self, prefix: &str) -> String {
         self.requests += 1;
@@ -126,6 +129,10 @@ impl State {
                 }
             }
             "agent_start" => self.working = true,
+            // OMP 19.3.0 exits before `ready`, and any subscriber, when a resumed model is gone.
+            "notice" if field("source") == Some("session-model-restore") => {
+                self.model_restore = field("message").map(str::to_owned);
+            }
             "session_settled" => {
                 self.working = false;
                 // An abort dismisses pending dialogs without a record of its own.

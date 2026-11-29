@@ -46,6 +46,9 @@ export const agentConversationStringsEn = {
       ? "OMP stopped unexpectedly."
       : `OMP stopped unexpectedly (code ${code}).`,
   connectionLost: "The connection to the remote machine was lost.",
+  modelUnavailable:
+    "OMP can no longer use this conversation’s model: its provider was renamed or removed, or its credentials are missing.",
+  chooseModel: "Choose another model",
   queued: "Waiting for the current step",
   removeQueued: "Cancel this message",
   restoreIncomplete: "Some queued messages or images could not be restored.",
@@ -291,6 +294,9 @@ export const agentConversationStringsFr: typeof agentConversationStringsEn = {
       ? "OMP s’est arrêté de façon inattendue."
       : `OMP s’est arrêté de façon inattendue (code ${code}).`,
   connectionLost: "La connexion à la machine distante a été perdue.",
+  modelUnavailable:
+    "OMP ne peut plus utiliser le modèle de cette conversation : son provider a été renommé ou retiré, ou ses identifiants manquent.",
+  chooseModel: "Choisir un autre modèle",
   queued: "En attente de l’étape en cours",
   removeQueued: "Annuler ce message",
   restoreIncomplete:

@@ -220,7 +220,12 @@ export type AgentConversationState = {
   thinkingLevels: string[];
   /** OMP 19.1.0 offers per-turn `auto` effort on top of the model's levels. */
   thinkingAuto: boolean;
-  exit: { exitCode: number | null; stderr: string } | null;
+  exit: {
+    exitCode: number | null;
+    stderr: string;
+    /** OMP 19.3.0 refused to resume with a model it can no longer use. */
+    modelRestore: string | null;
+  } | null;
   /** The user stopped the run: OMP reports the interrupted request as an error. */
   aborting: boolean;
   /** OMP answered `get_messages`: an empty transcript is then a new conversation. */
@@ -354,6 +359,15 @@ function model(value: unknown): AgentConversationModel | null {
     name: text(value.name) || value.id,
     images: Array.isArray(value.input) && value.input.includes("image"),
   };
+}
+
+/** Models as `get_available_models` and `omp models --json` list them. */
+export function agentConversationModels(
+  value: unknown,
+): AgentConversationModel[] {
+  return (Array.isArray(value) ? value : [])
+    .map(model)
+    .filter((entry): entry is AgentConversationModel => entry !== null);
 }
 
 function resultOutput(result: unknown, fallback: string) {
@@ -742,9 +756,7 @@ function response(
     case "get_available_models":
       return {
         ...state,
-        models: (Array.isArray(data.models) ? data.models : [])
-          .map(model)
-          .filter((value): value is AgentConversationModel => value !== null),
+        models: agentConversationModels(data.models),
       };
     case "get_available_commands":
       return { ...state, commands: agentConversationCommands(data.commands) };
@@ -1077,6 +1089,7 @@ export function applyAgentConversationRecord(
           exitCode:
             typeof record.exitCode === "number" ? record.exitCode : null,
           stderr: text(record.stderr),
+          modelRestore: text(record.modelRestore) || null,
         },
       };
     }

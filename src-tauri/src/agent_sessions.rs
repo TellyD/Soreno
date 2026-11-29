@@ -634,6 +634,8 @@ struct Store {
     omp_conversations: HashMap<String, Arc<conversation::ConversationProcess>>,
     // Conversations launching outside the store lock: they count as running until published.
     starting_conversations: HashSet<String>,
+    // The model the next start of a conversation passes as `--model`, by session.
+    conversation_models: HashMap<String, String>,
     session_operations: HashMap<String, Arc<Mutex<()>>>,
     closing: bool,
     git_busy: bool,
@@ -956,6 +958,7 @@ impl AgentSessions {
                 runtimes: HashMap::new(),
                 omp_conversations: HashMap::new(),
                 starting_conversations: HashSet::new(),
+                conversation_models: HashMap::new(),
                 session_operations: HashMap::new(),
                 closing: false,
                 git_busy: false,
@@ -1093,6 +1096,21 @@ impl AgentSessions {
     }
     pub(crate) fn omp_update_available(&self, project_id: &str) -> Result<Option<String>> {
         omp_update::available(&self.project(project_id)?)
+    }
+    pub(crate) fn omp_models(&self, project_id: &str) -> Result<serde_json::Value> {
+        omp_update::models(&self.project(project_id)?)
+    }
+    pub(crate) fn set_conversation_launch_model(
+        &self,
+        session_id: &str,
+        model: &str,
+    ) -> Result<()> {
+        id(session_id)?;
+        let model = conversation::launch_model(model)?;
+        let mut store = lock(&self.store)?;
+        require_session(&store, session_id)?;
+        store.conversation_models.insert(session_id.into(), model);
+        Ok(())
     }
     pub(crate) fn update_omp(&self, project_id: &str) -> Result<()> {
         omp_update::install(&self.project(project_id)?)
@@ -2151,6 +2169,8 @@ impl AgentSessions {
             if store.closing {
                 return Err("L’application est en cours de fermeture.".into());
             }
+            // Taken first: a start that fails must not leave it to a later one.
+            let model = store.conversation_models.remove(session_id);
             let session = require_session(&store, session_id)?;
             if store.git_stopped_projects.contains(&session.project_id) {
                 return Err("[Git/busy] Une opération Git est en cours sur ce projet.".into());
@@ -2175,6 +2195,9 @@ impl AgentSessions {
                     &members,
                     cfg!(windows) && project.environment.kind == "local",
                 );
+            }
+            if let Some(model) = model {
+                launch_args.extend(["--model".into(), model]);
             }
             // The run being replaced may hold a conversation not yet persisted.
             let previous = store.omp_conversations.get(session_id).map(Arc::as_ref);

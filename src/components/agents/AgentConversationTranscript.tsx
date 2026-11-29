@@ -21,16 +21,20 @@ import type {
   AgentConversationBlock,
   AgentConversationDiffLine,
   AgentConversationEntry,
+  AgentConversationModel,
   AgentConversationSubagent,
   AgentConversationTool,
+  AgentConversationState,
 } from "../../domain/agentConversation";
 import { splitAgentConversationPrompt } from "../../domain/agentConversationAttachments";
 import { sorenoNotices } from "../../domain/agentSessions";
 import { withoutIssueSummaryTags } from "../../domain/kanbanAgent";
 import { MarkdownContent } from "../MarkdownContent";
 import { Button } from "../ui/Button";
+import { Select } from "../ui/Select";
 import { IconButton } from "../ui/IconButton";
 import { AgentImagePreview } from "./AgentImagePreview";
+import { modelSelectOptions } from "./AgentConversationComposer";
 import { SubagentList } from "./AgentConversationSubagents";
 import { label } from "./agentConversationStrings";
 import type { AgentStrings } from "./agentStrings";
@@ -554,37 +558,61 @@ export function Stopped({
   idle,
   resumable,
   remote,
+  models,
   onStart,
+  onModel,
   s,
 }: {
-  exit: { exitCode: number | null; stderr: string } | null;
+  exit: AgentConversationState["exit"];
   idle: boolean;
   resumable: boolean;
   remote: boolean;
+  /** Offered when OMP cannot resume with the conversation's model. */
+  models: readonly AgentConversationModel[];
   onStart: () => void;
+  onModel: (modelKey: string) => void;
   s: AgentStrings["conversation"];
 }) {
   // OpenSSH exits 255 when the connection drops, e.g. after the computer slept.
   const connectionLost = remote && exit?.exitCode === 255;
   const crashed = !!exit && exit.exitCode !== 0 && !connectionLost;
+  const modelRestore = exit?.modelRestore ?? null;
+  // OMP's message names the model; its stack trace says nothing more.
+  const details = modelRestore ?? (crashed ? exit.stderr.trim() : "");
   return (
     <div className={`agent-conversation-stopped${crashed ? " is-error" : ""}`}>
       {crashed ? <CircleAlert size={16} aria-hidden="true" /> : null}
       <p>
         {connectionLost
           ? s.connectionLost
-          : crashed
-            ? s.crashed(exit.exitCode)
-            : idle
-              ? s.idle
-              : s.stopped}
+          : modelRestore
+            ? s.modelUnavailable
+            : crashed
+              ? s.crashed(exit.exitCode)
+              : idle
+                ? s.idle
+                : s.stopped}
       </p>
-      {crashed && exit.stderr.trim() ? (
-        <pre className="agent-conversation-tool-output">
-          {exit.stderr.trim()}
-        </pre>
+      {details ? (
+        <pre className="agent-conversation-tool-output">{details}</pre>
       ) : null}
-      <Button size="small" variant="primary" onClick={onStart}>
+      {modelRestore && models.length > 0 ? (
+        <Select
+          size="small"
+          popupClassName="agent-conversation-select-popup"
+          aria-label={s.chooseModel}
+          value=""
+          valueLabel={s.chooseModel}
+          options={modelSelectOptions(models)}
+          onValueChange={onModel}
+          search={{ placeholder: s.modelSearch, empty: s.noModel }}
+        />
+      ) : null}
+      <Button
+        size="small"
+        variant={modelRestore ? "secondary" : "primary"}
+        onClick={onStart}
+      >
         {resumable ? s.resume : s.start}
       </Button>
     </div>

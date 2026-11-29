@@ -59,6 +59,34 @@ const FORWARD: Handling = Handling {
 };
 
 #[test]
+fn a_model_omp_cannot_restore_reaches_the_exit_and_only_a_named_model_launches() {
+    let mut state = State::default();
+    handle(
+        &mut state,
+        json!({ "type": "notice", "level": "error", "message": "Disk full", "source": "session-persistence" }),
+    );
+    assert!(!state.exit_record().contains("modelRestore"));
+    let message = "Could not restore model moonshot/kimi-k2";
+    assert_eq!(
+        handle(
+            &mut state,
+            json!({ "type": "notice", "level": "error", "message": message, "source": "session-model-restore" }),
+        ),
+        FORWARD
+    );
+    let exit: Value = serde_json::from_str(&state.exit_record()).unwrap();
+    assert_eq!(exit["modelRestore"], message);
+
+    assert_eq!(
+        launch_model("moonshot/kimi-k2").unwrap(),
+        "moonshot/kimi-k2"
+    );
+    for invalid in ["", "kimi-k2", "/kimi-k2", "moonshot/", "--help/x", "a/b\nc"] {
+        assert!(launch_model(invalid).is_err(), "{invalid:?}");
+    }
+}
+
+#[test]
 fn working_follows_runs_until_the_session_settles() {
     let mut state = State::default();
     handle(&mut state, json!({ "type": "agent_start" }));

@@ -10,13 +10,21 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import {
+  ompModels,
+  setAgentConversationLaunchModel,
+} from "../../data/agentConversationApi";
 import { attachAgentFile } from "../../data/agentSessionsApi";
 import {
   blobBase64,
   readTerminalClipboard,
   writeClipboardText,
 } from "../../data/clipboard";
-import type { AgentConversationImage } from "../../domain/agentConversation";
+import {
+  agentConversationModels,
+  type AgentConversationImage,
+  type AgentConversationModel,
+} from "../../domain/agentConversation";
 import type { AgentConversationMentionRoot } from "../../domain/agentConversationMentions";
 import {
   AGENT_CONVERSATION_ATTACHMENT_LIMIT,
@@ -619,6 +627,34 @@ export function AgentConversation({
   ) : null;
   const { ompUpdate, ompUpdated, setOmpUpdated, updatingOmp, updateOmp } =
     useOmpUpdate(projectId, empty, onRestart, s.updateError);
+  // OMP 19.3.0 refuses to resume with a model it can no longer use: offer the others.
+  const modelRestore = state.exit?.modelRestore ?? null;
+  const [launchModels, setLaunchModels] = useState<AgentConversationModel[]>(
+    [],
+  );
+  useEffect(() => {
+    if (!modelRestore) return;
+    let current = true;
+    ompModels(projectId).then(
+      (models) => {
+        if (current) setLaunchModels(agentConversationModels(models));
+      },
+      (reason: unknown) => {
+        if (current) reportError(reason);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [modelRestore, projectId, reportError]);
+  async function startWithModel(model: string) {
+    try {
+      await setAgentConversationLaunchModel(sessionId, model);
+      onStart();
+    } catch (reason) {
+      reportError(reason);
+    }
+  }
 
   return (
     <section
@@ -729,7 +765,9 @@ export function AgentConversation({
                   idle={runState === "idle"}
                   resumable={resumable}
                   remote={remote}
+                  models={launchModels}
                   onStart={onStart}
+                  onModel={(model) => void startWithModel(model)}
                   s={s}
                 />
               ))
