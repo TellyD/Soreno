@@ -5,6 +5,7 @@ import {
   type AgentProject,
 } from "../../domain/agentSessions";
 import type { DesignBoard } from "../../domain/design";
+import { useLastAgentPreset } from "../../hooks/useKanbanController";
 import { useI18n } from "../../i18n";
 import { useAppSettings } from "../../settings";
 import { FormDialog } from "../agents/AgentForms";
@@ -63,7 +64,12 @@ export function DesignBoardForm({
   const [name, setName] = useState(board?.name ?? "");
   // The picker's choice only: a fixed project is read at submit, as it may change while open.
   const [projectId, setProjectId] = useState("");
-  const [executable, setExecutable] = useState<string>(presets[0].executable);
+  const [lastPreset, setLastPreset] = useLastAgentPreset();
+  const [executable, setExecutable] = useState<string>(
+    () =>
+      presets.find((preset) => preset.executable === lastPreset)?.executable ??
+      presets[0].executable,
+  );
   const [effort, setEffort] = useState("");
 
   return createPortal(
@@ -75,14 +81,15 @@ export function DesignBoardForm({
       submitDisabled={!name.trim()}
       returnFocusRef={returnFocusRef}
       onCancel={onCancel}
-      onSubmit={() =>
+      onSubmit={() => {
+        if (!board) setLastPreset(executable);
         onSubmit({
           name: name.trim(),
           projectId: fixedProject?.id ?? (projectId || null),
           executable,
           effort: effort || null,
-        })
-      }
+        });
+      }}
     >
       {board ? null : (
         <p className="agent-form-hint">{t("design.newBoardDescription")}</p>
