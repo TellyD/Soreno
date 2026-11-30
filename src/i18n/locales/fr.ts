@@ -924,6 +924,7 @@ export const fr = {
   "design.closeLogs": "Fermer les logs",
   "design.undo": "Annuler",
   "design.redo": "Rétablir",
+  "design.tidy": "Ranger les écrans",
   "design.queued": "En attente de l’agent…",
   "design.sending": "Envoi…",
   "design.drawing": "L’agent dessine…",

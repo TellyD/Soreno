@@ -1,5 +1,6 @@
 import { isTauri } from "@tauri-apps/api/core";
 import {
+  AlignHorizontalSpaceAround,
   ArrowUp,
   Crosshair,
   FileText,
@@ -51,6 +52,7 @@ import {
   type DesignFrame,
   type DesignTarget,
 } from "../../domain/design";
+import { designTidy } from "../../domain/designCanvas";
 import type { DesignFrameMode } from "../../domain/designFrameDocument";
 import { errorMessage } from "../../domain/errors";
 import { isImeComposing, isTextFieldTarget } from "../../domain/keyboard";
@@ -93,6 +95,8 @@ type DesignBoardViewProps = {
   onClose: () => void;
   onStart: (session: AgentSession) => void;
   onFrameChange: (frame: DesignFrame) => void;
+  /** Re-lays each row of frames in its order, one gap apart. */
+  onTidy: () => void;
   onDuplicate: (frameId: string) => void;
   onDelete: (frameId: string) => void;
   history: {
@@ -132,6 +136,7 @@ export function DesignBoardView({
   onClose,
   onStart,
   onFrameChange,
+  onTidy,
   onDuplicate,
   onDelete,
   history,
@@ -496,6 +501,14 @@ export function DesignBoardView({
           onClick={history.redo}
         >
           <Redo2 />
+        </IconButton>
+        <IconButton
+          aria-label={t("design.tidy")}
+          title={t("design.tidy")}
+          disabled={!designTidy(frames).length}
+          onClick={onTidy}
+        >
+          <AlignHorizontalSpaceAround />
         </IconButton>
         {agents}
         <DesignImplement

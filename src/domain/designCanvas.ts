@@ -213,15 +213,36 @@ export function designBringToFront(
   return frame.z > top ? frame : { ...frame, z: top + 1 };
 }
 
-/** `frames` row by row, top to bottom then left to right; a frame starting above a row's first frame's middle joins that row. */
-export function designReadingOrder<T extends DesignRect>(
-  frames: readonly T[],
-): T[] {
+function designReadingRows<T extends DesignRect>(frames: readonly T[]): T[][] {
   const rows: T[][] = [];
   for (const frame of [...frames].sort((a, b) => a.y - b.y)) {
     const row = rows[rows.length - 1];
     if (row && frame.y < row[0].y + row[0].height / 2) row.push(frame);
     else rows.push([frame]);
   }
-  return rows.flatMap((row) => row.sort((a, b) => a.x - b.x));
+  return rows.map((row) => row.sort((a, b) => a.x - b.x));
+}
+
+/** `frames` row by row, top to bottom then left to right; a frame starting above a row's first frame's middle joins that row. */
+export function designReadingOrder<T extends DesignRect>(
+  frames: readonly T[],
+): T[] {
+  return designReadingRows(frames).flat();
+}
+
+// FRAME_GAP in design.rs, the gap the agent's frames are placed with.
+const DESIGN_FRAME_GAP = 80;
+
+// shortcut: after alignment any frame of a row can become its reference, so a next-row frame starting within half of a taller, lower frame's height joins the row on the next read; break y ties by height if users hit it.
+/** The frames a tidy-up moves, at their new place: each row keeps its order, starts at its leftmost frame and top, one gap apart. */
+export function designTidy<T extends DesignRect>(frames: readonly T[]): T[] {
+  return designReadingRows(frames).flatMap((row) => {
+    const y = Math.min(...row.map((frame) => frame.y));
+    let x = row[0].x;
+    return row.flatMap((frame) => {
+      const placed = { ...frame, x, y };
+      x += frame.width + DESIGN_FRAME_GAP;
+      return frame.x === placed.x && frame.y === y ? [] : [placed];
+    });
+  });
 }

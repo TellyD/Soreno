@@ -414,6 +414,7 @@ export function DesignWorkspace({
           onClose={() => design.selectBoard(null)}
           onStart={onStart}
           onFrameChange={(frame) => void design.updateFrame(frame)}
+          onTidy={() => void design.tidyFrames()}
           onDuplicate={(frameId) => void design.duplicateFrame(frameId)}
           onDelete={(frameId) => void design.deleteFrame(frameId)}
           history={{

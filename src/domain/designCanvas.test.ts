@@ -6,6 +6,7 @@ import {
   designEscapeTarget,
   designFitView,
   designReadingOrder,
+  designTidy,
   designResize,
   designSnap,
   designZoomAt,
@@ -201,5 +202,26 @@ describe("design canvas", () => {
       "below",
       "below-right",
     ]);
+  });
+
+  it("tidies each row in its order, closing gaps and overlaps", () => {
+    const frames = [
+      frame("a", 100, 10, 400, 300),
+      frame("inserted", 450, 0, 400, 300),
+      frame("b", 520, 20, 400, 300),
+      frame("next-row", 0, 1000, 400, 300),
+      frame("far", 2000, 1010, 400, 300),
+    ];
+    const moved = designTidy(frames);
+    expect(moved.map(({ id, x, y }) => [id, x, y])).toEqual([
+      ["a", 100, 0],
+      ["inserted", 580, 0],
+      ["b", 1060, 0],
+      ["far", 480, 1000],
+    ]);
+    const tidied = frames.map(
+      (item) => moved.find(({ id }) => id === item.id) ?? item,
+    );
+    expect(designTidy(tidied)).toEqual([]);
   });
 });

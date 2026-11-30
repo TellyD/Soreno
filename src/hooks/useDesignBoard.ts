@@ -5,6 +5,7 @@ import type {
   DesignFrame,
   DesignFrameGeometry,
 } from "../domain/design";
+import { designTidy } from "../domain/designCanvas";
 import {
   emptyDesignHistory,
   recordDesignAction,
@@ -316,11 +317,28 @@ export function useDesignBoard(
     if (!previous) return;
     const entry: DesignHistoryEntry = {
       kind: "update",
-      frameId: gesture.id,
-      before: frameGeometry(previous),
-      after: frameGeometry(gesture),
+      before: [frameGeometry(previous)],
+      after: [frameGeometry(gesture)],
     };
     if (await saveGeometry(gesture, true)) record(gesture.boardId, entry);
+  }
+  // shortcut: each frame saves on its own, so a failed save leaves the others tidied; save them in one transaction if users hit it.
+  async function tidyFrames() {
+    if (!boardId) return;
+    const id = boardId;
+    const moved = designTidy(framesRef.current);
+    if (!moved.length) return;
+    const entry: DesignHistoryEntry = {
+      kind: "update",
+      before: moved.map((frame) =>
+        frameGeometry(framesRef.current.find((item) => item.id === frame.id)!),
+      ),
+      after: moved.map(frameGeometry),
+    };
+    const saved = await Promise.all(
+      moved.map((frame) => saveGeometry(frame, true)),
+    );
+    if (saved.some(Boolean)) record(id, entry);
   }
   async function duplicateFrame(frameId: string) {
     if (!boardId) return;
@@ -358,7 +376,13 @@ export function useDesignBoard(
     let settled = entry;
     let done: boolean;
     if (entry.kind === "update")
-      done = await saveGeometry(forward ? entry.after : entry.before, false);
+      done = (
+        await Promise.all(
+          (forward ? entry.after : entry.before).map((geometry) =>
+            saveGeometry(geometry, false),
+          ),
+        )
+      ).every(Boolean);
     else if (removal) {
       // The inverse restores the frame as the server deleted it, agent edits included.
       const deleted = await removeFrame(id, entry.frame.id);
@@ -381,6 +405,7 @@ export function useDesignBoard(
     renameBoard,
     deleteBoard,
     updateFrame,
+    tidyFrames,
     duplicateFrame,
     deleteFrame,
     undo: () => replay("undo"),

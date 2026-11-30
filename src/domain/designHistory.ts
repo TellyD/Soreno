@@ -3,9 +3,8 @@ import type { DesignFrame, DesignFrameGeometry } from "./design";
 export type DesignHistoryEntry =
   | {
       kind: "update";
-      frameId: string;
-      before: DesignFrameGeometry;
-      after: DesignFrameGeometry;
+      before: readonly DesignFrameGeometry[];
+      after: readonly DesignFrameGeometry[];
     }
   | { kind: "duplicate"; frame: DesignFrame }
   | { kind: "delete"; frame: DesignFrame };

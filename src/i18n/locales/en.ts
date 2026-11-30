@@ -909,6 +909,7 @@ export const en = {
   "design.closeLogs": "Close logs",
   "design.undo": "Undo",
   "design.redo": "Redo",
+  "design.tidy": "Tidy up frames",
   "design.queued": "Waiting for the agent…",
   "design.sending": "Sending…",
   "design.drawing": "The agent is drawing…",
