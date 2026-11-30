@@ -1,4 +1,5 @@
 import { compareDate } from "./dateTime";
+import { designReadingOrder } from "./designCanvas";
 import { fitTitle } from "./kanbanAgent";
 
 export type DesignBoard = {
@@ -93,7 +94,7 @@ export function designPrompt(
     "",
     "Frames on the board:",
     ...(frames.length
-      ? frames.map(
+      ? designReadingOrder(frames).map(
           (item) =>
             `- ${item.id} "${item.title}" ${Math.round(item.width)}x${Math.round(item.height)}`,
         )

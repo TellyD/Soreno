@@ -11,6 +11,8 @@ static ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static DIMENSION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(width|height)\s*=\s*(\d+(?:\.\d+)?)").unwrap());
+static AFTER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bafter\s*=\s*([a-z0-9._-]+)").unwrap());
 
 fn decode_entities(text: &str) -> String {
     text.replace("&lt;", "<")
@@ -34,13 +36,19 @@ fn attribute<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
     })
 }
 
+/// The `content` of every `soreno-frame` meta.
+fn frame_metas(html: &str) -> impl Iterator<Item = &str> {
+    META.find_iter(html).filter_map(|tag| {
+        attribute(tag.as_str(), "name")?
+            .eq_ignore_ascii_case("soreno-frame")
+            .then(|| attribute(tag.as_str(), "content"))?
+    })
+}
+
 pub(super) fn meta_size(html: &str) -> Option<(f64, f64)> {
-    META.find_iter(html).find_map(|tag| {
-        if !attribute(tag.as_str(), "name")?.eq_ignore_ascii_case("soreno-frame") {
-            return None;
-        }
+    frame_metas(html).find_map(|content| {
         let (mut width, mut height) = (None, None);
-        for dimension in DIMENSION.captures_iter(attribute(tag.as_str(), "content")?) {
+        for dimension in DIMENSION.captures_iter(content) {
             let value = dimension[2].parse::<f64>().ok();
             if dimension[1].eq_ignore_ascii_case("width") {
                 width = value;
@@ -50,6 +58,10 @@ pub(super) fn meta_size(html: &str) -> Option<(f64, f64)> {
         }
         Some((clamp_size(width?), clamp_size(height?)))
     })
+}
+
+pub(super) fn meta_after(html: &str) -> Option<String> {
+    frame_metas(html).find_map(|content| Some(AFTER.captures(content)?[1].to_owned()))
 }
 
 /// Errors go to the agent: they are in English.
@@ -85,6 +97,7 @@ pub(in crate::agent_sessions) fn parse_frame(bytes: &[u8]) -> Result<FrameFile> 
     Ok(FrameFile {
         title,
         size: meta_size(html),
+        after: meta_after(html),
         html: html.to_owned(),
     })
 }

@@ -18,6 +18,7 @@ import {
   type DesignFrame,
   type DesignTarget,
 } from "../../domain/design";
+import { designReadingOrder } from "../../domain/designCanvas";
 import { errorMessage } from "../../domain/errors";
 import { useLastAgentPreset } from "../../hooks/useKanbanController";
 import { useI18n } from "../../i18n";
@@ -81,11 +82,10 @@ export function DesignImplement({
     ? boardProject(board.projectId)
     : projects.find(({ id }) => id === form?.projectId);
   const overview = !!project && overviewProjectIds.has(project.id);
-  // Reading order on the board: left to right, then top to bottom.
   const shown =
     form?.scope === "frame" && targetFrame
       ? [targetFrame]
-      : [...frames].sort((left, right) => left.x - right.x || left.y - right.y);
+      : designReadingOrder(frames);
   const instructionsAccepted =
     !form || designInstructionsAccepted(form.instructions);
   async function start() {

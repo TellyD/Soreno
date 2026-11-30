@@ -38,14 +38,18 @@ const frame = (id: string, html = `<p>${id}</p>`): DesignFrame => ({
 });
 const frames = [frame("home"), frame("login")];
 
-it("lists every frame and targets the whole board without frame HTML", () => {
-  const body = designPrompt("  Ajoute un pied de page  ", frames, {
-    kind: "board",
-  });
+it("lists every frame in board reading order and targets the whole board without frame HTML", () => {
+  const body = designPrompt(
+    "  Ajoute un pied de page  ",
+    [frame("home"), { ...frame("login"), x: -2000 }],
+    { kind: "board" },
+  );
 
   expect(body).toContain("Ajoute un pied de page");
-  expect(body).toContain('- home "Title home" 1280x800');
-  expect(body).toContain('- login "Title login" 1280x800');
+  expect(body.indexOf('- login "Title login" 1280x800')).toBeGreaterThan(-1);
+  expect(body.indexOf('- home "Title home" 1280x800')).toBeGreaterThan(
+    body.indexOf("- login"),
+  );
   expect(body).toContain("the whole board");
   expect(body).toContain("keep everything else identical");
   expect(body).not.toContain("<p>home</p>");

@@ -192,6 +192,69 @@ fn ingested_frames_are_placed_once_then_keep_their_geometry() {
 }
 
 #[test]
+fn after_moves_a_frame_behind_its_anchor_within_the_row() {
+    let (state, directory) = board_state();
+    let board = create_board(&state, Some("project"), &directory);
+    for id in ["a", "b", "c"] {
+        ingest(&state, &board, id, "<p>").unwrap();
+    }
+    let row = || {
+        let mut frames = state.design_frames(&board.id).unwrap();
+        frames.sort_by(|left, right| left.x.total_cmp(&right.x));
+        frames
+            .iter()
+            .map(|frame| format!("{}@{},{}", frame.id, frame.x, frame.y))
+            .collect::<Vec<_>>()
+    };
+    ingest(
+        &state,
+        &board,
+        "new",
+        "<meta name=soreno-frame content=after=a><p>",
+    )
+    .unwrap();
+    assert_eq!(row(), ["a@0,0", "new@1360,0", "b@2720,0", "c@4080,0"]);
+    // The frames after it close its gap; the anchor's next frame makes room.
+    ingest(
+        &state,
+        &board,
+        "a",
+        "<meta name=soreno-frame content=after=b><p>",
+    )
+    .unwrap();
+    assert_eq!(row(), ["new@0,0", "b@1360,0", "a@2720,0", "c@4080,0"]);
+    // A draft copied from the mirror keeps `after`: the user's move stays.
+    state
+        .update_design_frame(&board.id, "a", 2720.0, 2000.0, 1280.0, 800.0, 1)
+        .unwrap();
+    ingest(
+        &state,
+        &board,
+        "a",
+        "<meta name=soreno-frame content=after=b><p>v2",
+    )
+    .unwrap();
+    ingest(
+        &state,
+        &board,
+        "lost",
+        "<meta name=soreno-frame content=after=gone><p>",
+    )
+    .unwrap();
+    assert_eq!(
+        row(),
+        [
+            "new@0,0",
+            "b@1360,0",
+            "a@2720,2000",
+            "c@4080,0",
+            "lost@5440,0"
+        ]
+    );
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
 fn invalid_frame_files_are_refused() {
     for refused in [
         b"\xff\xfe</html>".as_slice(),
@@ -518,6 +581,10 @@ fn a_running_agent_receives_the_frames_and_a_message_naming_them() {
     let (state, directory) = board_state();
     let board = create_board(&state, Some("project"), &directory);
     ingest(&state, &board, "home", "<title>Home</title>").unwrap();
+    ingest(&state, &board, "card", "<title>Card</title>").unwrap();
+    state
+        .update_design_frame(&board.id, "card", -2000.0, 0.0, 1280.0, 800.0, 9)
+        .unwrap();
     coder(&state);
     assert!(state
         .send_design_to_session("coder", &board.id, None, false)
@@ -542,6 +609,8 @@ fn a_running_agent_receives_the_frames_and_a_message_naming_them() {
         .unwrap();
     assert!(index.starts_with(&private) && index.ends_with("design-board.md"));
     let index = std::fs::read_to_string(&index).unwrap();
+    // Reading order on the board, not stacking order.
+    assert!(index.find("- Card").unwrap() < index.find("- Home").unwrap());
     let path = index
         .split_once("- Home (1280×800): `")
         .and_then(|(_, rest)| rest.split_once('`'))
