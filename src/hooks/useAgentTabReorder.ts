@@ -7,14 +7,11 @@ import {
 } from "react";
 
 const dragThreshold = 4;
-// Splitting drags far below the tab bar; a few pixels of click jitter must not.
-const splitDragThreshold = 12;
 const edgeSize = 24;
 const scrollSpeed = 360;
 const clickSuppressionMs = 250;
 
 type ReorderAxis = "horizontal" | "vertical";
-export type SplitDropSide = "left" | "right";
 
 export type AgentTabReorder = {
   containerRef: RefObject<HTMLElement | null>;
@@ -23,7 +20,6 @@ export type AgentTabReorder = {
   draggingId: string | null;
   dropBeforeId: string | null;
   dropAtEnd: boolean;
-  splitDropSide: SplitDropSide | null;
   isReordering: boolean;
 };
 
@@ -39,7 +35,6 @@ type DragState = {
   projectId: string | undefined;
   sourceIds: string[];
   sourceIndex: number;
-  splitDropSide: SplitDropSide | null;
   startPosition: number;
 };
 
@@ -47,7 +42,6 @@ type Indicator = {
   draggingId: string;
   dropAtEnd: boolean;
   dropBeforeId: string | null;
-  splitDropSide: SplitDropSide | null;
 };
 
 type UseAgentTabReorderOptions = {
@@ -56,11 +50,8 @@ type UseAgentTabReorderOptions = {
   projectId: string | undefined;
   disabled: boolean;
   onReorder: (id: string, index: number) => void;
-  canSplit?: (id: string, side: SplitDropSide) => boolean;
   // Inclusive insertion bounds, as indices among the ids without the dragged one.
   dropIndexBounds?: (id: string) => readonly [number, number];
-  onSplit?: (id: string, side: SplitDropSide) => void;
-  splitTargetRef?: RefObject<HTMLElement | null>;
 };
 
 function maximumScroll(container: HTMLElement, axis: ReorderAxis) {
@@ -78,10 +69,7 @@ export function useAgentTabReorder({
   projectId,
   disabled,
   onReorder,
-  canSplit,
-  onSplit,
   dropIndexBounds,
-  splitTargetRef,
 }: UseAgentTabReorderOptions): AgentTabReorder {
   const containerRef = useRef<HTMLElement | null>(null);
   const itemRefs = useRef(new Map<string, HTMLElement>());
@@ -93,10 +81,7 @@ export function useAgentTabReorder({
     idsKey: JSON.stringify(ids),
     onReorder,
     projectId,
-    canSplit,
-    onSplit,
     dropIndexBounds,
-    splitTargetRef,
   });
   const rafRef = useRef<number | null>(null);
   const rafTimestampRef = useRef<number | null>(null);
@@ -113,10 +98,7 @@ export function useAgentTabReorder({
     idsKey,
     onReorder,
     projectId,
-    canSplit,
-    onSplit,
     dropIndexBounds,
-    splitTargetRef,
   };
 
   function clearClickSuppression() {
@@ -180,42 +162,19 @@ export function useAgentTabReorder({
     return Math.min(Math.max(dropIndex, bounds[0]), bounds[1]);
   }
 
-  function splitSideAt(clientX: number, clientY: number, id: string) {
-    const current = optionsRef.current;
-    const rect = current.splitTargetRef?.current?.getBoundingClientRect();
-    if (
-      !rect ||
-      !current.onSplit ||
-      !current.canSplit ||
-      clientX < rect.left ||
-      clientX > rect.right ||
-      clientY < rect.top ||
-      clientY > rect.bottom
-    )
-      return null;
-    const side = clientX < rect.left + rect.width / 2 ? "left" : "right";
-    return current.canSplit(id, side) ? side : null;
-  }
-
   function publishIndicator(drag: DragState, insideContainer = true) {
     const remaining = remainingIds(drag);
     const next = {
       draggingId: drag.id,
-      dropAtEnd:
-        !drag.splitDropSide &&
-        insideContainer &&
-        drag.dropIndex >= remaining.length,
-      dropBeforeId:
-        !drag.splitDropSide && insideContainer
-          ? (remaining[drag.dropIndex] ?? null)
-          : null,
-      splitDropSide: drag.splitDropSide,
+      dropAtEnd: insideContainer && drag.dropIndex >= remaining.length,
+      dropBeforeId: insideContainer
+        ? (remaining[drag.dropIndex] ?? null)
+        : null,
     };
     setIndicator((current) =>
       current?.draggingId === next.draggingId &&
       current.dropAtEnd === next.dropAtEnd &&
-      current.dropBeforeId === next.dropBeforeId &&
-      current.splitDropSide === next.splitDropSide
+      current.dropBeforeId === next.dropBeforeId
         ? current
         : next,
     );
@@ -316,16 +275,10 @@ export function useAgentTabReorder({
     }
     const position = drag.axis === "horizontal" ? event.clientX : event.clientY;
     if (!drag.isDragging) {
-      const alongAxis = Math.abs(position - drag.startPosition);
-      const distance = Math.hypot(
-        event.clientX - drag.lastX,
-        event.clientY - drag.lastY,
-      );
       // A release never starts a drag: it would swallow the click it ends.
       if (
         isPointerUp ||
-        (alongAxis < dragThreshold &&
-          (!optionsRef.current.splitTargetRef || distance < splitDragThreshold))
+        Math.abs(position - drag.startPosition) < dragThreshold
       )
         return false;
     }
@@ -337,12 +290,10 @@ export function useAgentTabReorder({
     if (event.cancelable) event.preventDefault();
     drag.lastX = event.clientX;
     drag.lastY = event.clientY;
-    drag.splitDropSide = splitSideAt(event.clientX, event.clientY, drag.id);
     const insideContainer = isInsideContainer(event.clientX, event.clientY);
     if (insideContainer) drag.dropIndex = getDropIndex(position, drag);
     publishIndicator(drag, insideContainer);
-    if (drag.splitDropSide) stopAutoScroll();
-    else syncAutoScroll();
+    syncAutoScroll();
     return true;
   }
 
@@ -371,14 +322,11 @@ export function useAgentTabReorder({
       }
 
       const dropIndex = drag.dropIndex;
-      const splitDropSide = drag.splitDropSide;
       const shouldReorder =
-        !splitDropSide &&
         isInsideContainer(event.clientX, event.clientY) &&
         dropIndex !== drag.sourceIndex;
       finishDrag(true);
-      if (splitDropSide) optionsRef.current.onSplit?.(drag.id, splitDropSide);
-      else if (shouldReorder) optionsRef.current.onReorder(drag.id, dropIndex);
+      if (shouldReorder) optionsRef.current.onReorder(drag.id, dropIndex);
     }
 
     function handlePointerCancel(event: globalThis.PointerEvent) {
@@ -483,7 +431,6 @@ export function useAgentTabReorder({
       projectId: current.projectId,
       sourceIds: [...current.ids],
       sourceIndex,
-      splitDropSide: null,
       startPosition:
         current.axis === "horizontal" ? event.clientX : event.clientY,
     };
@@ -496,7 +443,6 @@ export function useAgentTabReorder({
     draggingId: indicator?.draggingId ?? null,
     dropBeforeId: indicator?.dropBeforeId ?? null,
     dropAtEnd: indicator?.dropAtEnd ?? false,
-    splitDropSide: indicator?.splitDropSide ?? null,
     isReordering: indicator !== null,
   };
 }

@@ -93,12 +93,10 @@ export type AgentTerminalProps = {
   visible: boolean;
   state: AgentSessionStatus["state"];
   runRevision: number;
-  /** Null while another pane of the same split holds the focus target. */
   focusRequest: number | null;
   imagePasteSequence?: string;
   remote?: boolean;
   onTitleChange?: (sessionId: string, title: string) => void;
-  onFocus?: (sessionId: string) => void;
   /** Covers the terminal output, e.g. when its executable is missing. */
   notice?: ReactNode;
 };
@@ -113,7 +111,6 @@ export const AgentTerminal = memo(function AgentTerminal({
   imagePasteSequence = "\x16",
   remote = false,
   onTitleChange,
-  onFocus,
   notice,
 }: AgentTerminalProps) {
   const s = useAgentStrings();
@@ -1082,7 +1079,6 @@ export const AgentTerminal = memo(function AgentTerminal({
       className="agent-terminal"
       hidden={!visible}
       aria-label={`${s.terminal} · ${name}`}
-      onFocus={onFocus ? () => onFocus(sessionId) : undefined}
       {...fileDrop.handlers}
     >
       {fileDrop.active ? (

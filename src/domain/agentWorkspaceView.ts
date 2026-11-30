@@ -69,7 +69,7 @@ export function projectIdsWithAgents(
   return ids;
 }
 
-/** Tabs in project order, pinned first; split children live inside their parent's tab. */
+/** Tabs in project order, pinned first. */
 export function visibleAgentSessions({
   projects,
   sessions,
@@ -77,7 +77,6 @@ export function visibleAgentSessions({
   pinnedIds,
   hiddenIds,
   closedIds,
-  terminalSplits,
 }: {
   projects: readonly AgentProject[];
   sessions: readonly AgentSession[];
@@ -85,9 +84,7 @@ export function visibleAgentSessions({
   pinnedIds: ReadonlySet<string>;
   hiddenIds: ReadonlySet<string>;
   closedIds: ReadonlySet<string>;
-  terminalSplits: Readonly<Record<string, string>>;
 }): AgentSession[] {
-  const splitChildIds = new Set(Object.values(terminalSplits));
   return projects
     .flatMap((project) =>
       pinnedAgentItemsFirst(
@@ -104,10 +101,7 @@ export function visibleAgentSessions({
       ),
     )
     .filter(
-      (session) =>
-        !hiddenIds.has(session.id) &&
-        !closedIds.has(session.id) &&
-        !splitChildIds.has(session.id),
+      (session) => !hiddenIds.has(session.id) && !closedIds.has(session.id),
     );
 }
 

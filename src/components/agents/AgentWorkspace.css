@@ -936,9 +936,6 @@ body.is-resizing-services iframe {
   flex-shrink: 1;
   min-width: 86px;
 }
-.agent-session-tabs > .agent-session-tab-item.is-split:not(.is-pinned) {
-  min-width: 172px;
-}
 .agent-session-tabs
   > .agent-session-tab-item:not(.is-pinned)
   > .agent-session-pane {
@@ -960,31 +957,10 @@ body.is-resizing-services iframe {
   color: var(--text-heading);
   background: var(--surface-selected);
 }
-.agent-session-tab-item.is-split {
-  max-width: 360px;
-}
 .agent-session-pane {
   display: flex;
   align-items: center;
   min-width: 0;
-}
-.agent-session-pane + .agent-session-pane {
-  position: relative;
-}
-/* --border-muted vanishes on --surface-selected in both themes. */
-.agent-session-pane + .agent-session-pane::before {
-  position: absolute;
-  top: 7px;
-  bottom: 7px;
-  left: 0;
-  width: 1px;
-  background: color-mix(in srgb, var(--text-muted) 55%, transparent);
-  content: "";
-  pointer-events: none;
-}
-.agent-session-tab-item.is-selected.is-split
-  .agent-session-pane:not(.is-active) {
-  color: var(--text-soft);
 }
 .agent-session-tab {
   display: flex;

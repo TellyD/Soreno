@@ -107,7 +107,6 @@ type AgentProjectRailProps = {
   onlyWithAgents: boolean;
   quickWorktreeLoadingProjectId: string | null;
   startingSessionId: string | null;
-  terminalSplits: Readonly<Record<string, string>>;
   statusOf: (id: string) => AgentSessionStatus | undefined;
   isWorking: (id: string) => boolean;
   attentionOf: (id: string) => AgentSessionAttention | null;
@@ -186,7 +185,6 @@ export function AgentProjectRail({
   onlyWithAgents,
   quickWorktreeLoadingProjectId,
   startingSessionId,
-  terminalSplits,
   statusOf,
   isWorking,
   attentionOf,
@@ -250,9 +248,6 @@ export function AgentProjectRail({
       )
     : allVisibleSessions;
   const busy = (id: string) => startingSessionId === id || isWorking(id);
-  // A split tab is live while either pane is: the secondary pane can outlive the parent.
-  const tabPanes = (id: string) =>
-    terminalSplits[id] ? [id, terminalSplits[id]] : [id];
   const railLayout = agentRailLayout({
     projects,
     groups,
@@ -273,10 +268,7 @@ export function AgentProjectRail({
       ]),
     ])
       if (!railRank.has(id)) railRank.set(id, railRank.size);
-  const isLive = (id: string) =>
-    tabPanes(id).some(
-      (paneId) => busy(paneId) || statusOf(paneId)?.state === "running",
-    );
+  const isLive = (id: string) => busy(id) || statusOf(id)?.state === "running";
   const priority = agentPrioritySections(
     [...visibleSessions].sort((a, b) =>
       newestFirst
@@ -285,7 +277,7 @@ export function AgentProjectRail({
           (railRank.get(b.projectId) ?? railRank.size),
     ),
     attentionOf,
-    (id) => tabPanes(id).some(busy),
+    busy,
     isLive,
   );
   const appearanceItem =
@@ -1078,7 +1070,7 @@ export function AgentProjectRail({
               className={`agent-status-dot is-${mark}`}
               aria-hidden="true"
             />
-          ) : tabPanes(session.id).some(busy) ? (
+          ) : busy(session.id) ? (
             <LoaderCircle
               size={12}
               className="app-loading-spinner"
@@ -1099,7 +1091,6 @@ export function AgentProjectRail({
                 : s.notificationFinished}
             </span>
           ) : null}
-          {/* shortcut: the spoken status reads the tab's parent only, so a working split pane under an exited parent is announced stopped; aggregate both panes if split screen-reader use shows up. */}
           <span className="sr-only">
             {startingSessionId === session.id
               ? s.startingShort

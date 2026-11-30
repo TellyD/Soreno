@@ -318,7 +318,6 @@ const register = (value: AgentTransitionGuard) => {
   return () => {};
 };
 const worktreeCacheKey = "soreno.agents.worktree-groups.v1";
-const terminalSplitsKey = "soreno.agents.terminal-splits.v1";
 const worktreeScope = (workspace: WorkspaceData) =>
   JSON.stringify({
     projects: workspace.projects.map(({ id, path, environment }) => [
@@ -861,33 +860,6 @@ async function newAgent(name: string, projectName = "Soreno") {
   await click(`Nouvelle session · ${projectName}`);
   await click(name, document.querySelector('[role="menu"]')!);
 }
-async function splitAgent(name: string, projectName = "Soreno") {
-  const label = `Nouvelle session · ${projectName}`;
-  // Splitting needs a selected session.
-  if (!container.querySelector(".agent-session-tab-item.is-selected"))
-    await act(async () =>
-      container.querySelector<HTMLButtonElement>(".agent-session-tab")!.click(),
-    );
-  await click(label, container.querySelector(".agent-session-tabs")!);
-  await click("Diviser le terminal", document.querySelector('[role="menu"]')!);
-  const menus = document.querySelectorAll('[role="menu"]');
-  await click(name, menus[menus.length - 1]);
-}
-/** Detaches the secondary pane from the new-session menu, as the toolbar offers it. */
-async function detachSplit(projectName = "Soreno") {
-  const trigger = button(
-    `Nouvelle session · ${projectName}`,
-    container.querySelector(".agent-session-tabs")!,
-  );
-  await act(async () => trigger.click());
-  // A tab drag just before swallows the next click, as after a real drag.
-  if (trigger.getAttribute("aria-expanded") !== "true")
-    await act(async () => trigger.click());
-  await click(
-    "Détacher le volet secondaire",
-    document.querySelector('[role="menu"]')!,
-  );
-}
 
 function projectGeometry() {
   const nav = container.querySelector<HTMLElement>(".agent-project-list")!;
@@ -999,20 +971,6 @@ function projectGeometry() {
       } as DOMRect;
     });
   }
-}
-function terminalGeometry() {
-  const stack = container.querySelector<HTMLElement>(".agent-terminal-stack")!;
-  vi.spyOn(stack, "getBoundingClientRect").mockImplementation(
-    () =>
-      ({
-        left: 0,
-        right: 400,
-        top: 40,
-        bottom: 440,
-        width: 400,
-        height: 400,
-      }) as DOMRect,
-  );
 }
 function tabGeometry() {
   const nav = container.querySelector<HTMLElement>(".agent-session-tabs")!;
@@ -1274,7 +1232,6 @@ export {
   data,
   guard,
   worktreeCacheKey,
-  terminalSplitsKey,
   cacheWorktrees,
   session,
   setStatus,
@@ -1296,10 +1253,7 @@ export {
   nextAnimationFrame,
   addProject,
   newAgent,
-  splitAgent,
-  detachSplit,
   projectGeometry,
-  terminalGeometry,
   tabGeometry,
   pointer,
   mouseClick,

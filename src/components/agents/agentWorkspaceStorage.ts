@@ -12,7 +12,6 @@ export const selectionKey = "soreno.agents.selection.v1";
 export const terminalTitlesKey = "soreno.agents.terminal-titles.v1";
 export const tabOrderKey = "soreno.agents.tab-order.v1";
 export const pinnedTabsKey = "soreno.agents.pinned-tabs.v1";
-export const terminalSplitsKey = "soreno.agents.terminal-splits.v1";
 export const projectOrderKey = "soreno.agents.project-order.v1";
 export const projectSectionOrderKey = "soreno.agents.project-section-order.v1";
 export const projectGroupsKey = "soreno.agents.project-groups.v1";
@@ -47,37 +46,6 @@ export function readTabOrder(): Record<string, string[]> {
           id,
           [...new Set((ids as unknown[]).slice(0, 1024).filter(validStoredId))],
         ]),
-    );
-  } catch {
-    return {};
-  }
-}
-
-export function readTerminalSplits(): Record<string, string> {
-  try {
-    const value: unknown = JSON.parse(
-      localStorage.getItem(terminalSplitsKey) ?? "null",
-    );
-    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-    const parents = new Set<string>();
-    const children = new Set<string>();
-    return Object.fromEntries(
-      Object.entries(value)
-        .slice(0, 1024)
-        .flatMap(([parentId, childId]) => {
-          if (
-            !validStoredId(parentId) ||
-            !validStoredId(childId) ||
-            parentId === childId ||
-            parents.has(childId) ||
-            children.has(parentId) ||
-            children.has(childId)
-          )
-            return [];
-          parents.add(parentId);
-          children.add(childId);
-          return [[parentId, childId] as const];
-        }),
     );
   } catch {
     return {};

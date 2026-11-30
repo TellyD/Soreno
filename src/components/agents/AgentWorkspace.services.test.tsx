@@ -12,7 +12,7 @@ import {
   click,
   dialog,
   escape,
-  splitAgent,
+  newAgent,
   tabNames,
   servicesManifest,
   enableProjectServices,
@@ -223,17 +223,17 @@ it("keeps persisted service logs and stop access when the manifest drops that se
   );
 });
 
-it("does not retry a stale failed split launch after a later service stop fails", async () => {
+it("does not retry a stale failed launch after a later service stop fails", async () => {
   enableProjectServices();
   data.statuses[1] = { sessionId: "s2", state: "running", exitCode: null };
   vi.mocked(api.startAgentSession).mockRejectedValueOnce(
-    new Error("split launch failed"),
+    new Error("new launch failed"),
   );
   await render();
   await vi.waitFor(servicesToggle);
-  await splitAgent("Terminal");
+  await newAgent("Terminal");
   expect(notificationMessages()).toEqual(["L’opération a échoué. Réessayez."]);
-  expect(container.textContent).not.toContain("split launch failed");
+  expect(container.textContent).not.toContain("new launch failed");
 
   await toggleServices();
   vi.mocked(api.stopAgentSession).mockRejectedValueOnce(

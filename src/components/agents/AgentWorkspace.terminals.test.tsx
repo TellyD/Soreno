@@ -5,10 +5,8 @@ import {
   runtime,
   container,
   gitPanelContainer,
-  root,
   data,
   guard,
-  terminalSplitsKey,
   session,
   setStatus,
   render,
@@ -22,11 +20,6 @@ import {
   nextAnimationFrame,
   addProject,
   newAgent,
-  splitAgent,
-  detachSplit,
-  terminalGeometry,
-  tabGeometry,
-  pointer,
   tabOrderKey,
   tabNames,
   setData,
@@ -65,317 +58,9 @@ it("keeps Terminal and drops the agents hidden in settings from the launcher men
   );
 });
 
-it("shows both panes of a split in one tab and detaches the secondary session", async () => {
-  await render();
-  const primary = container.querySelector<HTMLElement>('[data-terminal="s1"]')!;
-  const initialTabCount = container.querySelectorAll(
-    ".agent-session-tab-item",
-  ).length;
-
-  await splitAgent("Terminal");
-  const saved = vi.mocked(api.saveAgentSession).mock.calls[0][0];
-  const secondary = container.querySelector<HTMLElement>(
-    `[data-terminal="${saved.id}"]`,
-  )!;
-  expect(api.startAgentSession).toHaveBeenCalledExactlyOnceWith(saved.id);
-  expect(saved).toMatchObject({
-    projectId: "p1",
-    name: "Terminal",
-    executable: "",
-  });
-  expect(button("Terminal").getAttribute("aria-current")).toBe("page");
-  expect(button("Pi notes").hasAttribute("aria-current")).toBe(false);
-  expect(container.querySelectorAll(".agent-session-tab-item")).toHaveLength(
-    initialTabCount,
-  );
-  expect(primary.hidden).toBe(false);
-  expect(secondary.hidden).toBe(false);
-  expect(document.activeElement).toBe(secondary);
-  expect(JSON.parse(localStorage.getItem(terminalSplitsKey)!)).toEqual({
-    s1: saved.id,
-  });
-
-  await detachSplit();
-  expect(primary.hidden).toBe(false);
-  expect(secondary.hidden).toBe(true);
-  expect(document.activeElement).toBe(primary);
-  expect(button("Pi notes").getAttribute("aria-current")).toBe("page");
-  expect(container.querySelectorAll(".agent-session-tab-item")).toHaveLength(
-    initialTabCount + 1,
-  );
-  expect(JSON.parse(localStorage.getItem(terminalSplitsKey)!)).toEqual({});
-  expect(api.stopAgentSession).not.toHaveBeenCalled();
-  expect(api.deleteAgentSession).not.toHaveBeenCalled();
-});
-
-it("moves existing terminal tabs into right and left split panes without restarting them", async () => {
-  data.statuses[1] = { sessionId: "s2", state: "running", exitCode: null };
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
-  await render();
-  const primary = container.querySelector<HTMLElement>('[data-terminal="s1"]')!;
-  const secondary = container.querySelector<HTMLElement>(
-    '[data-terminal="s2"]',
-  )!;
-  tabGeometry();
-  terminalGeometry();
-
-  await act(async () => pointer(button("Codex tests"), "pointerdown", 150));
-  await act(async () => pointer(document, "pointermove", 320, 200));
-  const rightOverlay = container.querySelector(
-    ".agent-terminal-split-drop-overlay",
-  )!;
-  expect(rightOverlay.getAttribute("data-active")).toBe("right");
-  await act(async () => pointer(document, "pointerup", 320, 200));
-
-  expect(tabNames()).toEqual(["Pi notes", "Codex tests"]);
-  expect(button("Codex tests").getAttribute("aria-current")).toBe("page");
-  expect(JSON.parse(localStorage.getItem(terminalSplitsKey)!)).toEqual({
-    s1: "s2",
-  });
-  expect(
-    [...container.querySelectorAll<HTMLElement>("[data-terminal]")]
-      .filter((terminal) => !terminal.hidden)
-      .map((terminal) => terminal.dataset.terminal),
-  ).toEqual(["s1", "s2"]);
-  expect(document.activeElement).toBe(secondary);
-  expect(container.querySelector('[data-terminal="s1"]')).toBe(primary);
-  expect(container.querySelector('[data-terminal="s2"]')).toBe(secondary);
-
-  await detachSplit();
-  tabGeometry();
-  await act(async () => pointer(button("Codex tests"), "pointerdown", 150));
-  await act(async () => pointer(document, "pointermove", 80, 200));
-  expect(
-    container
-      .querySelector(".agent-terminal-split-drop-overlay")
-      ?.getAttribute("data-active"),
-  ).toBe("left");
-  await act(async () => pointer(document, "pointerup", 80, 200));
-
-  expect(tabNames()).toEqual(["Codex tests", "Pi notes"]);
-  expect(button("Codex tests").getAttribute("aria-current")).toBe("page");
-  expect(JSON.parse(localStorage.getItem(terminalSplitsKey)!)).toEqual({
-    s2: "s1",
-  });
-  expect(
-    [...container.querySelectorAll<HTMLElement>("[data-terminal]")]
-      .filter((terminal) => !terminal.hidden)
-      .map((terminal) => terminal.dataset.terminal),
-  ).toEqual(["s2", "s1"]);
-  expect(container.querySelector('[data-terminal="s1"]')).toBe(primary);
-  expect(container.querySelector('[data-terminal="s2"]')).toBe(secondary);
-  expect(runtime.unmounts).not.toHaveBeenCalled();
-  expect(api.saveAgentSession).not.toHaveBeenCalled();
-  expect(api.startAgentSession).not.toHaveBeenCalled();
-  expect(api.stopAgentSession).not.toHaveBeenCalled();
-  expect(api.deleteAgentSession).not.toHaveBeenCalled();
-
-  await act(async () => root.render(null));
-  await render();
-  expect(button("Codex tests").getAttribute("aria-current")).toBe("page");
-  expect(
-    [...container.querySelectorAll<HTMLElement>("[data-terminal]")]
-      .filter((terminal) => !terminal.hidden)
-      .map((terminal) => terminal.dataset.terminal),
-  ).toEqual(["s2", "s1"]);
-});
-
-it("offers keyboard split placement through the tab context menu", async () => {
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
-  await render();
-  const menu = await context("Codex tests", true);
-  expect(button("Déplacer dans le volet gauche", menu)).not.toBeNull();
-  expect(button("Déplacer dans le volet droit", menu)).not.toBeNull();
-
-  await click("Déplacer dans le volet droit", menu);
-  expect(JSON.parse(localStorage.getItem(terminalSplitsKey)!)).toEqual({
-    s1: "s2",
-  });
-  expect(tabNames()).toEqual(["Pi notes", "Codex tests"]);
-  expect(api.startAgentSession).not.toHaveBeenCalled();
-});
-
-it("never turns the selected pinned tab into a secondary pane", async () => {
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
-  await render();
-  await action("Pi notes", "Épingler l’onglet");
-
-  const menu = await context("Codex tests", true);
-  expect(() => button("Déplacer dans le volet gauche", menu)).toThrow();
-  await click("Déplacer dans le volet droit", menu);
-  expect(JSON.parse(localStorage.getItem(terminalSplitsKey)!)).toEqual({
-    s1: "s2",
-  });
-  expect(tabNames()).toEqual([]);
-  const [pinnedTab, pinnedSplit] = container.querySelectorAll<HTMLElement>(
-    ".agent-session-tab-item.is-pinned .agent-session-tab",
-  );
-  expect(pinnedTab.hasAttribute("aria-current")).toBe(false);
-  expect(pinnedSplit.getAttribute("aria-current")).toBe("page");
-
-  await detachSplit();
-  tabGeometry();
-  terminalGeometry();
-  await act(async () => pointer(button("Codex tests"), "pointerdown", 150));
-  await act(async () => pointer(document, "pointermove", 80, 200));
-  expect(
-    container.querySelector(".agent-terminal-split-drop-overlay"),
-  ).toBeNull();
-  await act(async () => pointer(document, "pointerup", 80, 200));
-  expect(JSON.parse(localStorage.getItem(terminalSplitsKey)!)).toEqual({});
-  expect(tabNames()).toEqual(["Codex tests"]);
-});
-
-it("protects the secondary pane of a pinned split tab", async () => {
-  localStorage.setItem(terminalSplitsKey, JSON.stringify({ s1: "s2" }));
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
-  await render();
-  await action("Pi notes", "Épingler l’onglet");
-  const child = container.querySelectorAll<HTMLElement>(
-    ".agent-session-tab-item.is-pinned .agent-session-tab",
-  )[1];
-  await act(async () =>
-    child.dispatchEvent(
-      new MouseEvent("auxclick", {
-        button: 1,
-        bubbles: true,
-        cancelable: true,
-      }),
-    ),
-  );
-  await act(async () => child.click());
-  expect(child.getAttribute("aria-current")).toBe("page");
-  await act(async () =>
-    document.body.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "W",
-        ctrlKey: true,
-        shiftKey: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    ),
-  );
-  const menu = await context(child.getAttribute("aria-label")!, true);
-  expect(
-    button("Supprimer la session", menu).getAttribute("aria-disabled"),
-  ).toBe("true");
-  expect(api.stopAgentSession).not.toHaveBeenCalled();
-  expect(api.deleteAgentSession).not.toHaveBeenCalled();
-  expect(JSON.parse(localStorage.getItem(terminalSplitsKey)!)).toEqual({
-    s1: "s2",
-  });
-});
-
-it("selects the parent tab when the selected secondary pane no longer exists", async () => {
-  localStorage.setItem(terminalSplitsKey, JSON.stringify({ s1: "gone" }));
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "gone" }),
-  );
-  // Hidden: a visible terminal's auto-focus would repair the selection on its own.
-  await render(true);
-  expect(JSON.parse(localStorage.getItem(terminalSplitsKey)!)).toEqual({});
-  expect(
-    JSON.parse(localStorage.getItem("soreno.agents.selection.v1")!),
-  ).toEqual({ projectId: "p1", sessionId: "s1" });
-  await render();
-  expect(button("Pi notes").getAttribute("aria-current")).toBe("page");
-  expect(
-    container.querySelector<HTMLElement>('[data-terminal="s1"]')?.hidden,
-  ).toBe(false);
-});
-
-it("keeps a secondary pane's tab position when its parent is pinned", async () => {
-  data.sessions.push({ ...session, id: "s3", name: "Third" });
-  data.statuses.push({ sessionId: "s3", state: "idle", exitCode: null });
-  localStorage.setItem(terminalSplitsKey, JSON.stringify({ s1: "s2" }));
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
-  await render();
-  await action("Pi notes", "Épingler l’onglet");
-  expect(JSON.parse(localStorage.getItem(tabOrderKey)!)).toEqual({
-    p1: ["s1", "s2", "s3"],
-  });
-
-  await detachSplit();
-  expect(tabNames()).toEqual(["Codex tests", "Third"]);
-});
-
-it("rejects a third terminal when the selected split already has two panes", async () => {
-  data.sessions.push({ ...session, id: "s3", name: "Third" });
-  data.statuses.push({ sessionId: "s3", state: "idle", exitCode: null });
-  localStorage.setItem(terminalSplitsKey, JSON.stringify({ s1: "s2" }));
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
-  await render();
-  tabGeometry();
-  terminalGeometry();
-
-  await act(async () => pointer(button("Third"), "pointerdown", 150));
-  await act(async () => pointer(document, "pointermove", 320, 200));
-  expect(
-    container.querySelector(".agent-terminal-split-drop-overlay"),
-  ).toBeNull();
-  await act(async () => pointer(document, "pointerup", 320, 200));
-  expect(JSON.parse(localStorage.getItem(terminalSplitsKey)!)).toEqual({
-    s1: "s2",
-  });
-  expect(tabNames()).toEqual(["Pi notes", "Codex tests", "Third"]);
-  const menu = await context("Third", true);
-  expect(
-    [...menu.querySelectorAll("[role=menuitem]")].some((item) =>
-      item.textContent?.includes("volet"),
-    ),
-  ).toBe(false);
-});
-
-it("selects and closes each pane from its half of the split tab", async () => {
-  await render();
-  await splitAgent("Terminal");
-  const saved = vi.mocked(api.saveAgentSession).mock.calls[0][0];
-  const primary = container.querySelector<HTMLElement>('[data-terminal="s1"]')!;
-  const secondary = container.querySelector<HTMLElement>(
-    `[data-terminal="${saved.id}"]`,
-  )!;
-
-  await click("Pi notes");
-  expect(button("Pi notes").getAttribute("aria-current")).toBe("page");
-  expect(button("Terminal").hasAttribute("aria-current")).toBe(false);
-  expect(document.activeElement).toBe(primary);
-  expect(secondary.hidden).toBe(false);
-
-  await act(async () => secondary.focus());
-  expect(button("Terminal").getAttribute("aria-current")).toBe("page");
-  expect(document.activeElement).toBe(secondary);
-
-  await click("Fermer l’onglet · Terminal");
-  expect(api.stopAgentSession).toHaveBeenCalledExactlyOnceWith(saved.id);
-  expect(api.deleteAgentSession).toHaveBeenCalledExactlyOnceWith(saved.id);
-  expect(button("Pi notes").getAttribute("aria-current")).toBe("page");
-  expect(tabNames()).toEqual(["Pi notes", "Codex tests"]);
-  expect(JSON.parse(localStorage.getItem(terminalSplitsKey)!)).toEqual({});
-});
-
-it("targets the agent of the active split pane for paths typed from Files", async () => {
+it("targets the selected agent for paths typed from Files", async () => {
+  setStatus("s1", "running");
   setStatus("s2", "running");
-  localStorage.setItem(terminalSplitsKey, JSON.stringify({ s1: "s2" }));
   localStorage.setItem(
     "soreno.agents.selection.v1",
     JSON.stringify({ projectId: "p1", sessionId: "s1" }),
@@ -386,16 +71,13 @@ it("targets the agent of the active split pane for paths typed from Files", asyn
   const activeAgent = gitPanelContainer.querySelector("[data-active-agent]")!;
   expect(activeAgent.getAttribute("data-active-agent")).toBe("s1");
 
-  await act(async () =>
-    container.querySelector<HTMLElement>('[data-terminal="s2"]')!.focus(),
-  );
+  await click("Codex tests");
   expect(activeAgent.getAttribute("data-active-agent")).toBe("s2");
 });
 
-it("offers no path target when the active pane agent is stopped", async () => {
+it("offers no path target when the selected agent is stopped", async () => {
   setStatus("s1", "exited");
   setStatus("s2", "running");
-  localStorage.setItem(terminalSplitsKey, JSON.stringify({ s1: "s2" }));
   localStorage.setItem(
     "soreno.agents.selection.v1",
     JSON.stringify({ projectId: "p1", sessionId: "s1" }),
@@ -410,208 +92,32 @@ it("offers no path target when the active pane agent is stopped", async () => {
   ).toBe("");
 });
 
-it("keeps mounted terminal DOM nodes in session order when leaving a split tab", async () => {
+it("keeps mounted terminal DOM nodes in session order when leaving a new tab", async () => {
   data.statuses[1] = { sessionId: "s2", state: "running", exitCode: null };
   await render();
   const existingTerminal = container.querySelector('[data-terminal="s2"]');
 
-  await splitAgent("Terminal");
-  const split = vi.mocked(api.saveAgentSession).mock.calls[0][0];
+  await newAgent("Terminal");
+  const created = vi.mocked(api.saveAgentSession).mock.calls[0][0];
   await click("Codex tests");
 
   expect(
     [...container.querySelectorAll("[data-terminal]")].map((terminal) =>
       terminal.getAttribute("data-terminal"),
     ),
-  ).toEqual(["s1", "s2", split.id]);
+  ).toEqual(["s1", "s2", created.id]);
   expect(container.querySelector('[data-terminal="s2"]')).toBe(
     existingTerminal,
   );
   expect(runtime.unmounts).not.toHaveBeenCalled();
 });
 
-it("restores each tab split after project navigation and remounting", async () => {
-  const otherProject = { ...project, id: "p2", name: "Other project" };
-  data.projects.push(otherProject);
-  data.sessions.push({
-    ...session,
-    id: "s3",
-    projectId: "p2",
-    name: "Other agent",
-  });
-  data.statuses.push({ sessionId: "s3", state: "idle", exitCode: null });
-  await render();
-  await splitAgent("Terminal");
-  const split = vi.mocked(api.saveAgentSession).mock.calls[0][0];
-
-  await click("Other project");
-  expect(
-    container
-      .querySelector(".agent-terminal-stack")
-      ?.classList.contains("is-split"),
-  ).toBe(false);
-  await click("Soreno");
-  expect(
-    container
-      .querySelector(".agent-terminal-stack")
-      ?.classList.contains("is-split"),
-  ).toBe(true);
-  expect(
-    container.querySelector<HTMLElement>(`[data-terminal="${split.id}"]`)
-      ?.hidden,
-  ).toBe(false);
-
-  await act(async () => root.render(null));
-  await render();
-  expect(
-    container
-      .querySelector(".agent-terminal-stack")
-      ?.classList.contains("is-split"),
-  ).toBe(true);
-  expect(button("Terminal").closest(".agent-session-tab-item")).toBe(
-    button("Pi notes").closest(".agent-session-tab-item"),
-  );
-  expect(api.stopAgentSession).not.toHaveBeenCalled();
-});
-
-it("detaches the secondary terminal when its parent tab closes", async () => {
-  await render();
-  await splitAgent("Terminal");
-  const split = vi.mocked(api.saveAgentSession).mock.calls[0][0];
-
-  await click("Fermer l’onglet · Pi notes");
-  expect(api.stopAgentSession).toHaveBeenCalledExactlyOnceWith("s1");
-  expect(api.deleteAgentSession).toHaveBeenCalledExactlyOnceWith("s1");
-  expect(button("Terminal").getAttribute("aria-current")).toBe("page");
-  expect(
-    container.querySelector<HTMLElement>(`[data-terminal="${split.id}"]`)
-      ?.hidden,
-  ).toBe(false);
-  expect(JSON.parse(localStorage.getItem(terminalSplitsKey)!)).toEqual({});
-});
-
-it("restores the split group when closing its parent tab fails", async () => {
-  let failStop!: () => void;
-  vi.mocked(api.stopAgentSession).mockImplementationOnce(
-    () =>
-      new Promise((_, reject) => {
-        failStop = () => reject(new Error("Stop failed"));
-      }),
-  );
-  await render();
-  await splitAgent("Terminal");
-  const split = vi.mocked(api.saveAgentSession).mock.calls[0][0];
-
-  await click("Fermer l’onglet · Pi notes");
-  await act(async () => failStop());
-  expect(notificationMessages()).toEqual([operationFailed]);
-  expect(container.textContent).not.toContain("Stop failed");
-  expect(
-    container
-      .querySelector(".agent-terminal-stack")
-      ?.classList.contains("is-split"),
-  ).toBe(true);
-  expect(button("Terminal").closest(".agent-session-tab-item")).toBe(
-    button("Pi notes").closest(".agent-session-tab-item"),
-  );
-  expect(JSON.parse(localStorage.getItem(terminalSplitsKey)!)).toEqual({
-    s1: split.id,
-  });
-});
-
-it("keeps a restored split parent selected after its close rollback", async () => {
-  const otherProject = { ...project, id: "p2", name: "Other project" };
-  data.projects.push(otherProject);
-  data.sessions.push({
-    ...session,
-    id: "s3",
-    projectId: "p2",
-    name: "Other agent",
-  });
-  data.statuses[1] = { sessionId: "s2", state: "running", exitCode: null };
-  data.statuses.push({ sessionId: "s3", state: "idle", exitCode: null });
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s2" }),
-  );
-  let failStop!: () => void;
-  vi.mocked(api.stopAgentSession).mockImplementationOnce(
-    () =>
-      new Promise((_, reject) => {
-        failStop = () => reject(new Error("Stop failed"));
-      }),
-  );
-  await render();
-  await splitAgent("Terminal");
-
-  await click("Fermer l’onglet · Codex tests");
-  await click("Other project");
-  await act(async () => failStop());
-  expect(button("Other project").getAttribute("aria-current")).toBe("page");
-
-  await click("Soreno");
-  expect(button("Codex tests").getAttribute("aria-current")).toBe("page");
-  expect(
-    container
-      .querySelector(".agent-terminal-stack")
-      ?.classList.contains("is-split"),
-  ).toBe(true);
-});
-
-it("does not split after a failed save", async () => {
-  vi.mocked(api.saveAgentSession).mockRejectedValueOnce(
-    new Error("save failed"),
-  );
-  await render();
-
-  await splitAgent("Terminal");
-  expect(notificationMessages()).toEqual([operationFailed]);
-  expect(container.textContent).not.toContain("save failed");
-  expect(
-    container
-      .querySelector(".agent-terminal-stack")
-      ?.classList.contains("is-split"),
-  ).toBe(false);
-  expect(api.startAgentSession).not.toHaveBeenCalled();
-  await click(
-    "Nouvelle session · Soreno",
-    container.querySelector(".agent-session-tabs")!,
-  );
-  expect(document.querySelector('[role="menu"]')!.textContent).toContain(
-    "Diviser le terminal",
-  );
-});
-
-it("keeps a failed split launch visible and retries that secondary session", async () => {
+it("does not retry a stale failed launch after a later save fails", async () => {
   vi.mocked(api.startAgentSession).mockRejectedValueOnce(
-    new Error("split launch failed"),
+    new Error("launch failed"),
   );
   await render();
-
-  await splitAgent("Terminal");
-  const saved = vi.mocked(api.saveAgentSession).mock.calls[0][0];
-  expect(notificationMessages()).toEqual([operationFailed]);
-  expect(
-    container
-      .querySelector(".agent-terminal-stack")
-      ?.classList.contains("is-split"),
-  ).toBe(true);
-  expect(
-    container.querySelector<HTMLElement>(`[data-terminal="${saved.id}"]`)
-      ?.hidden,
-  ).toBe(false);
-
-  await retryFromNotification();
-  expect(api.startAgentSession).toHaveBeenNthCalledWith(2, saved.id);
-  expect(button("Terminal").getAttribute("aria-current")).toBe("page");
-});
-
-it("does not retry a stale failed split launch after a later save fails", async () => {
-  vi.mocked(api.startAgentSession).mockRejectedValueOnce(
-    new Error("split launch failed"),
-  );
-  await render();
-  await splitAgent("Terminal");
+  await newAgent("Terminal");
   expect(notificationMessages()).toEqual([operationFailed]);
 
   vi.mocked(api.saveAgentSession).mockRejectedValueOnce(
@@ -1720,13 +1226,10 @@ it("refuses close during an explicit launch, then closes without confirmation", 
 
 it("does not invoke terminal APIs or purge saved terminal layout in browser mode", async () => {
   const saved = JSON.stringify({ p1: ["s2", "s1"] });
-  const savedSplits = JSON.stringify({ s1: "s2" });
   localStorage.setItem(tabOrderKey, saved);
-  localStorage.setItem(terminalSplitsKey, savedSplits);
   runtime.desktop = false;
   await render();
   expect(localStorage.getItem(tabOrderKey)).toBe(saved);
-  expect(localStorage.getItem(terminalSplitsKey)).toBe(savedSplits);
   expect(container.textContent).toContain("application de bureau Soreno");
   expect(api.loadAgentWorkspace).not.toHaveBeenCalled();
   expect(api.startAgentSession).not.toHaveBeenCalled();

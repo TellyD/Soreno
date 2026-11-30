@@ -8,7 +8,6 @@ import {
   sidebarContainer,
   gitPanelContainer,
   data,
-  terminalSplitsKey,
   session,
   setStatus,
   render,
@@ -141,18 +140,6 @@ it("ranks sessions when grouped by status and remembers it", async () => {
   expect(
     (await viewOption("Statut", "Regroupement")).getAttribute("aria-checked"),
   ).toBe("true");
-
-  // A split tab whose parent exited stays live while its secondary pane works.
-  data.statuses[1].awaiting = false;
-  setStatus("s1", "exited");
-  localStorage.setItem(terminalSplitsKey, JSON.stringify({ s1: "s2" }));
-  await act(async () => root.render(null));
-  await render();
-  await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(sections()).toEqual([["En cours · 1", ["Pi notes"]]]);
-  expect(
-    container.querySelector(".agent-priority-session .app-loading-spinner"),
-  ).not.toBeNull();
 });
 
 it("lists priority sessions in the tree's section order with the group's rail project count", async () => {
@@ -321,34 +308,6 @@ it("does not mark an out-of-view agent unread while its activity is unknown", as
   expect(
     button("Codex tests").querySelector(".agent-status-dot.is-unread"),
   ).not.toBeNull();
-});
-
-it("marks only the hidden secondary pane unread in its split tab", async () => {
-  vi.useFakeTimers();
-  data.sessions.push({ ...session, id: "s3", name: "Third" });
-  data.statuses.push({ sessionId: "s3", state: "idle", exitCode: null });
-  localStorage.setItem(terminalSplitsKey, JSON.stringify({ s1: "s2" }));
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s3" }),
-  );
-  setStatus("s2", "running");
-  await render();
-  data.statuses[1].working = true;
-  await act(async () => vi.advanceTimersByTimeAsync(1000));
-  data.statuses[1].working = false;
-  await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(
-    button("Codex tests").querySelector(".agent-status-dot.is-unread"),
-  ).not.toBeNull();
-  expect(
-    button("Pi notes").querySelector(".agent-status-dot.is-unread"),
-  ).toBeNull();
-
-  await click("Pi notes");
-  expect(
-    button("Codex tests").querySelector(".agent-status-dot.is-unread"),
-  ).toBeNull();
 });
 
 it("notifies a session out of view or under the Git panel once, tells a wait apart, opens it on click or shortcut and forgets it once closed", async () => {
@@ -1063,88 +1022,6 @@ it("reports one failed launch without a retry loop and retries the same session 
   expect(api.startAgentSession).toHaveBeenNthCalledWith(2, "s2");
   expect(getNotifications()).toEqual([]);
   expect(api.saveAgentSession).not.toHaveBeenCalled();
-});
-
-it("keeps both terminal states running after launching an idle split", async () => {
-  data.statuses = [
-    { sessionId: "s1", state: "idle", exitCode: null },
-    { sessionId: "s2", state: "idle", exitCode: null },
-  ];
-  localStorage.setItem(terminalSplitsKey, JSON.stringify({ s1: "s2" }));
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
-
-  await render();
-  await click("Pi notes");
-
-  expect(api.startAgentSession).toHaveBeenNthCalledWith(1, "s1");
-  expect(api.startAgentSession).toHaveBeenNthCalledWith(2, "s2");
-  await vi.waitFor(() => {
-    expect(
-      container
-        .querySelector('[data-terminal="s1"]')
-        ?.getAttribute("data-state"),
-    ).toBe("running");
-    expect(
-      container
-        .querySelector('[data-terminal="s2"]')
-        ?.getAttribute("data-state"),
-    ).toBe("running");
-  });
-});
-
-it("starts a persisted idle split sequentially and retries only its failed child", async () => {
-  data.statuses = [
-    { sessionId: "s1", state: "idle", exitCode: null },
-    { sessionId: "s2", state: "idle", exitCode: null },
-  ];
-  localStorage.setItem(terminalSplitsKey, JSON.stringify({ s1: "s2" }));
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
-  let finishParent!: () => void;
-  vi.mocked(api.startAgentSession)
-    .mockImplementationOnce(
-      (id) =>
-        new Promise<void>((resolve) => {
-          finishParent = () => {
-            setStatus(id, "running");
-            resolve();
-          };
-        }),
-    )
-    .mockRejectedValueOnce(new Error("child launch failed"));
-
-  await render();
-  await click("Pi notes");
-  expect(api.startAgentSession).toHaveBeenCalledExactlyOnceWith("s1");
-
-  await act(async () => finishParent());
-  await vi.waitFor(() =>
-    expect(notificationMessages()).toEqual([
-      "L’opération a échoué. Réessayez.",
-    ]),
-  );
-  expect(api.startAgentSession).toHaveBeenNthCalledWith(2, "s2");
-
-  await retryFromNotification();
-  expect(api.startAgentSession).toHaveBeenNthCalledWith(3, "s2");
-});
-
-it("starts only an inactive split child when its parent is already running", async () => {
-  localStorage.setItem(terminalSplitsKey, JSON.stringify({ s1: "s2" }));
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
-
-  await render();
-  await click("Pi notes");
-
-  expect(api.startAgentSession).toHaveBeenCalledExactlyOnceWith("s2");
 });
 
 it.each([

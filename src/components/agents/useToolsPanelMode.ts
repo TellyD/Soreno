@@ -10,7 +10,7 @@ const isMacOS = import.meta.env.TAURI_ENV_PLATFORM === "darwin";
 /** What the project tools panel shows for the active agent: its issue, its Design board or Git. */
 export function useToolsPanelMode({
   issuePanelSession,
-  activePaneId,
+  selectedSessionId,
   designBoardSessions,
   hidden,
   boardSelected,
@@ -23,7 +23,7 @@ export function useToolsPanelMode({
   onIssueOpen,
 }: {
   issuePanelSession: AgentSession | undefined;
-  activePaneId: string | undefined;
+  selectedSessionId: string | undefined;
   designBoardSessions: readonly AgentSessionDesignBoard[];
   hidden: boolean;
   boardSelected: boolean;
@@ -139,8 +139,8 @@ export function useToolsPanelMode({
   );
   const designPanelButtonRef = useRef<HTMLButtonElement>(null);
   if (designPanelSession && !gitPanelVisible) setDesignPanelSession(null);
-  const activeDesignLink = activePaneId
-    ? designBoardSessions.find((link) => link.sessionId === activePaneId)
+  const activeDesignLink = selectedSessionId
+    ? designBoardSessions.find((link) => link.sessionId === selectedSessionId)
     : undefined;
   const designShown =
     !!issuePanelSession &&

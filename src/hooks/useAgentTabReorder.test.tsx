@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, useRef } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useAgentTabReorder } from "./useAgentTabReorder";
@@ -12,12 +12,9 @@ type HarnessProps = {
   onClose?: () => void;
   onCreate?: () => void;
   onReorder: (id: string, index: number) => void;
-  canSplit?: (id: string, side: "left" | "right") => boolean;
   dropIndexBounds?: (id: string) => readonly [number, number];
-  onSplit?: (id: string, side: "left" | "right") => void;
   projectId?: string;
   status?: string;
-  withSplitTarget?: boolean;
 };
 
 let host: HTMLDivElement;
@@ -33,54 +30,44 @@ function Harness({
   onClose = () => {},
   onCreate = () => {},
   onReorder,
-  canSplit,
-  onSplit,
   dropIndexBounds,
   projectId = "project-a",
   status = "idle",
-  withSplitTarget = false,
 }: HarnessProps) {
-  const splitTargetRef = useRef<HTMLDivElement>(null);
   result = useAgentTabReorder({
     axis,
     ids,
     projectId,
     disabled,
     onReorder,
-    canSplit,
-    onSplit,
     dropIndexBounds,
-    splitTargetRef: withSplitTarget ? splitTargetRef : undefined,
   });
   return (
-    <>
-      <nav ref={result.containerRef} data-status={status}>
-        {ids.map((id) => (
-          <div
-            key={id}
-            data-item={id}
-            ref={(element) => {
-              if (element) result.itemRefs.current.set(id, element);
-              else result.itemRefs.current.delete(id);
-            }}
+    <nav ref={result.containerRef} data-status={status}>
+      {ids.map((id) => (
+        <div
+          key={id}
+          data-item={id}
+          ref={(element) => {
+            if (element) result.itemRefs.current.set(id, element);
+            else result.itemRefs.current.delete(id);
+          }}
+        >
+          <button
+            data-tab={id}
+            onPointerDown={(event) => result.startDrag(id, event)}
           >
-            <button
-              data-tab={id}
-              onPointerDown={(event) => result.startDrag(id, event)}
-            >
-              {id}
-            </button>
-            <button data-close={id} onClick={onClose}>
-              close
-            </button>
-          </div>
-        ))}
-        <button data-create onClick={onCreate}>
-          create
-        </button>
-      </nav>
-      {withSplitTarget ? <div ref={splitTargetRef} data-split-target /> : null}
-    </>
+            {id}
+          </button>
+          <button data-close={id} onClick={onClose}>
+            close
+          </button>
+        </div>
+      ))}
+      <button data-create onClick={onCreate}>
+        create
+      </button>
+    </nav>
   );
 }
 
@@ -133,9 +120,6 @@ function geometry(
             );
     },
   );
-  const splitTarget = host.querySelector<HTMLElement>("[data-split-target]");
-  if (splitTarget)
-    splitTarget.getBoundingClientRect = () => rect(0, 300, 320, 620);
   return nav;
 }
 
@@ -224,38 +208,6 @@ it("reorders in both directions from stable DOM geometry", async () => {
   expect(onReorder).toHaveBeenLastCalledWith("c", 0);
 });
 
-it("drops eligible tabs into either terminal half instead of reordering", async () => {
-  const onReorder = vi.fn();
-  const onSplit = vi.fn();
-  await render({
-    canSplit: () => true,
-    onReorder,
-    onSplit,
-    withSplitTarget: true,
-  });
-
-  await send(tab("b"), "pointerdown", { x: 150, y: 20 });
-  await send(document, "pointermove", { x: 60, y: 400 });
-  expect(result).toMatchObject({
-    draggingId: "b",
-    dropBeforeId: null,
-    dropAtEnd: false,
-    splitDropSide: "left",
-    isReordering: true,
-  });
-  await send(document, "pointerup", { x: 60, y: 400 });
-  expect(onSplit).toHaveBeenLastCalledWith("b", "left");
-  expect(onReorder).not.toHaveBeenCalled();
-
-  await send(tab("c"), "pointerdown", { id: 2, x: 250, y: 20 });
-  await send(document, "pointermove", { id: 2, x: 240, y: 400 });
-  expect(result.splitDropSide).toBe("right");
-  await send(document, "pointerup", { id: 2, x: 240, y: 400 });
-  expect(onSplit).toHaveBeenLastCalledWith("c", "right");
-  expect(onSplit).toHaveBeenCalledTimes(2);
-  expect(onReorder).not.toHaveBeenCalled();
-});
-
 it("keeps the drop indicator and reorder within caller bounds", async () => {
   const onReorder = vi.fn();
   await render({
@@ -273,48 +225,6 @@ it("keeps the drop indicator and reorder within caller bounds", async () => {
   expect(result).toMatchObject({ dropBeforeId: "a", dropAtEnd: false });
   await send(document, "pointerup", { id: 2, x: 280 });
   expect(onReorder).toHaveBeenCalledTimes(1);
-});
-
-it("rejects invalid split targets and clears their indicator on cancellation", async () => {
-  const onReorder = vi.fn();
-  const onSplit = vi.fn();
-  const canSplit = vi.fn(
-    (_id: string, side: "left" | "right") => side === "right",
-  );
-  await render({ canSplit, onReorder, onSplit, withSplitTarget: true });
-
-  await send(tab("b"), "pointerdown", { x: 150, y: 20 });
-  await send(document, "pointermove", { x: 60, y: 400 });
-  expect(canSplit).toHaveBeenCalledWith("b", "left");
-  expect(result.splitDropSide).toBeNull();
-  await send(document, "pointermove", { x: 240, y: 400 });
-  expect(result.splitDropSide).toBe("right");
-  await send(document, "pointermove", { x: 60, y: 400 });
-  expect(result.splitDropSide).toBeNull();
-  await send(document, "pointerup", { x: 60, y: 400 });
-  expect(onSplit).not.toHaveBeenCalled();
-  expect(onReorder).not.toHaveBeenCalled();
-
-  await render({ canSplit: () => true });
-  await send(tab("b"), "pointerdown", { id: 2, x: 150, y: 20 });
-  await send(document, "pointermove", { id: 2, x: 240, y: 400 });
-  expect(result.splitDropSide).toBe("right");
-  await act(async () =>
-    document.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        bubbles: true,
-        cancelable: true,
-        key: "Escape",
-      }),
-    ),
-  );
-  expect(result).toMatchObject({
-    draggingId: null,
-    splitDropSide: null,
-    isReordering: false,
-  });
-  await send(document, "pointerup", { id: 2, x: 240, y: 400 });
-  expect(onSplit).not.toHaveBeenCalled();
 });
 
 it("reorders vertically from the same stable geometry", async () => {
@@ -357,31 +267,6 @@ it("keeps ordinary clicks below the horizontal threshold and suppresses a comple
   await send(document, "pointerup", { id: 2, x: 54 });
   tab("a").click();
   expect(selected).toHaveBeenCalledOnce();
-});
-
-it("keeps a jittery click on a splittable tab a click", async () => {
-  const onSplit = vi.fn();
-  await render({ canSplit: () => true, onSplit, withSplitTarget: true });
-  const selected = vi.fn();
-  tab("b").onclick = selected;
-
-  await send(tab("b"), "pointerdown", { x: 150, y: 20 });
-  await send(document, "pointerup", { x: 150, y: 30 });
-  tab("b").click();
-  await send(tab("b"), "pointerdown", { id: 2, x: 150, y: 20 });
-  await send(document, "pointermove", { id: 2, x: 152, y: 28 });
-  expect(result.isReordering).toBe(false);
-  await send(document, "pointerup", { id: 2, x: 152, y: 28 });
-  tab("b").click();
-  expect(selected).toHaveBeenCalledTimes(2);
-
-  await send(tab("b"), "pointerdown", { id: 3, x: 150, y: 20 });
-  await send(document, "pointermove", { id: 3, x: 150, y: 32 });
-  expect(result.isReordering).toBe(true);
-  await send(document, "pointerup", { id: 3, x: 150, y: 32 });
-  tab("b").click();
-  expect(selected).toHaveBeenCalledTimes(2);
-  expect(onSplit).not.toHaveBeenCalled();
 });
 
 it("accepts only the matching primary mouse gesture", async () => {

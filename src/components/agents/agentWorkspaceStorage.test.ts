@@ -16,14 +16,12 @@ import {
   readServiceViews,
   readServicesPanelHeight,
   readTabOrder,
-  readTerminalSplits,
   readTerminalTitles,
   selectionKey,
   serviceTrustKey,
   serviceViewsKey,
   servicesPanelHeightKey,
   tabOrderKey,
-  terminalSplitsKey,
   terminalTitlesKey,
 } from "./agentWorkspaceStorage";
 
@@ -31,7 +29,6 @@ const storageKeys = [
   selectionKey,
   terminalTitlesKey,
   tabOrderKey,
-  terminalSplitsKey,
   projectOrderKey,
   projectSectionOrderKey,
   projectGroupsKey,
@@ -46,7 +43,6 @@ function expectFallbacks() {
   expect(readSelection()).toEqual({ projectId: null, sessionId: null });
   expect(readTerminalTitles()).toEqual({});
   expect(readTabOrder()).toEqual({});
-  expect(readTerminalSplits()).toEqual({});
   expect(readProjectOrder()).toEqual([]);
   expect(readProjectSectionOrder()).toEqual([]);
   expect(readLegacyProjectGroups()).toEqual([]);
@@ -105,20 +101,6 @@ it("validates and deduplicates stored IDs", () => {
     "project:project",
   ]);
   expect(readTabOrder()).toEqual({ project: ["session"] });
-});
-
-it("rejects split cycles and reused split IDs", () => {
-  localStorage.setItem(
-    terminalSplitsKey,
-    JSON.stringify({
-      parent: "child",
-      child: "parent",
-      self: "self",
-      other: "child",
-    }),
-  );
-
-  expect(readTerminalSplits()).toEqual({ parent: "child" });
 });
 
 it("keeps the first legacy project group assignment", () => {

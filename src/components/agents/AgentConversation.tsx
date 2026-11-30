@@ -91,7 +91,6 @@ type AgentConversationProps = {
   visible: boolean;
   runRevision: number;
   focusRequest: number | null;
-  onFocus?: (sessionId: string) => void;
   onStart: () => void;
   /** Stops then starts the run, e.g. to pick up an updated OMP. */
   onRestart: () => void;
@@ -125,7 +124,6 @@ export function AgentConversation({
   visible,
   runRevision,
   focusRequest,
-  onFocus,
   onStart,
   onRestart,
   notice,
@@ -661,7 +659,6 @@ export function AgentConversation({
       className="agent-conversation"
       hidden={!visible}
       aria-label={s.label(name)}
-      onFocus={onFocus ? () => onFocus(sessionId) : undefined}
       {...drop.handlers}
     >
       {drop.active ? (

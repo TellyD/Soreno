@@ -12,7 +12,6 @@ import {
   RotateCw,
   Square,
   SquareKanban,
-  SquareSplitHorizontal,
   Star,
   StarOff,
   Trash2,
@@ -31,10 +30,7 @@ import {
 import type { AgentSessionAttention } from "../../domain/agentAttention";
 import { errorMessage } from "../../domain/errors";
 import { notifyError, notifyInfo } from "../../notifications";
-import type {
-  AgentTabReorder,
-  SplitDropSide,
-} from "../../hooks/useAgentTabReorder";
+import type { AgentTabReorder } from "../../hooks/useAgentTabReorder";
 import { IconButton } from "../ui/IconButton";
 import { scrollWheelHorizontally } from "../ui/horizontalWheel";
 import { MenuItem } from "../ui/Menu";
@@ -54,10 +50,6 @@ type AgentSessionTabsProps = {
   /** Visible tabs of the project, pinned first. */
   sessions: AgentSession[];
   selectedSession: AgentSession | undefined;
-  splitSession: AgentSession | undefined;
-  /** Secondary pane of each split tab, keyed by the tab's session id. */
-  splitChildren: ReadonlyMap<string, AgentSession>;
-  activePaneId: string | undefined;
   pinnedSessionIds: ReadonlySet<string>;
   startingSessionId: string | null;
   statusOf: (id: string) => AgentSessionStatus | undefined;
@@ -92,17 +84,13 @@ type AgentSessionTabsProps = {
   onCreateSession: (
     project: AgentProject,
     preset: (typeof agentPresets)[number],
-    splitParentId?: string,
   ) => Promise<void>;
-  onCloseSplit: (parentId: string) => void;
   onReorderSession: (id: string, index: number) => void;
   onToggleSessionPin: (session: AgentSession) => void;
   onToggleSessionFavorite: (session: AgentSession) => void;
   /** Favorites of the project, open or closed, listed at the start of the tabs. */
   favoriteSessions: readonly AgentSession[];
   onReopenSession: (session: AgentSession) => void;
-  canSplitSession: (id: string, side: SplitDropSide) => boolean;
-  onSplitSession: (id: string, side: SplitDropSide) => void;
   onAsk: (confirmation: Confirmation) => void;
 };
 
@@ -111,9 +99,6 @@ export function AgentSessionTabs({
   project: selectedProject,
   sessions: selectedProjectSessions,
   selectedSession,
-  splitSession,
-  splitChildren,
-  activePaneId,
   pinnedSessionIds,
   startingSessionId,
   statusOf,
@@ -143,14 +128,11 @@ export function AgentSessionTabs({
   onCloseSession,
   onRenameSession,
   onCreateSession: createSession,
-  onCloseSplit: closeTerminalSplit,
   onReorderSession: reorderSession,
   onToggleSessionPin: toggleSessionPin,
   onToggleSessionFavorite: toggleSessionFavorite,
   favoriteSessions,
   onReopenSession,
-  canSplitSession,
-  onSplitSession: moveSessionIntoSplit,
   onAsk: ask,
 }: AgentSessionTabsProps) {
   const s = useAgentStrings();
@@ -206,54 +188,8 @@ export function AgentSessionTabs({
         {pinnedSessionIds.has(session.id) ? s.unpinTab : s.pinTab}
       </ContextMenu.Item>
       {favoriteAction(session)}
-      {canSplitSession(session.id, "left") ? (
-        <ContextMenu.Item
-          nativeButton
-          render={<MenuItem leading={<ArrowLeft />} />}
-          onClick={() => moveSessionIntoSplit(session.id, "left")}
-        >
-          {s.splitTerminalLeft}
-        </ContextMenu.Item>
-      ) : null}
-      {canSplitSession(session.id, "right") ? (
-        <ContextMenu.Item
-          nativeButton
-          render={<MenuItem leading={<ArrowRight />} />}
-          onClick={() => moveSessionIntoSplit(session.id, "right")}
-        >
-          {s.splitTerminalRight}
-        </ContextMenu.Item>
-      ) : null}
       {processActions(session)}
       {removeAction(session)}
-    </>
-  );
-  const paneActions = (tab: AgentSession, pane: AgentSession) => (
-    <>
-      <ContextMenu.Item
-        nativeButton
-        render={<MenuItem leading={<Pencil />} />}
-        onClick={() => onRenameSession(pane)}
-      >
-        {s.rename}
-      </ContextMenu.Item>
-      <ContextMenu.Item
-        nativeButton
-        render={<MenuItem leading={<SquareSplitHorizontal />} />}
-        onClick={() => {
-          closeTerminalSplit(tab.id);
-          // The child's menu unmounts with the split; the selected one refocuses its terminal.
-          if (selectedSession?.id !== tab.id)
-            requestAnimationFrame(() =>
-              sessionTabRefs.current.get(pane.id)?.focus(),
-            );
-        }}
-      >
-        {s.detachSplitTerminal}
-      </ContextMenu.Item>
-      {favoriteAction(pane)}
-      {processActions(pane)}
-      {removeAction(pane, pinnedSessionIds.has(tab.id))}
     </>
   );
   const favoriteAction = (session: AgentSession) => (
@@ -305,39 +241,38 @@ export function AgentSessionTabs({
         ) : null}
       </>
     ) : null;
-  const removeAction = (
-    session: AgentSession,
-    pinned = pinnedSessionIds.has(session.id),
-  ) => (
-    <ContextMenu.Item
-      nativeButton
-      disabled={statusOf(session.id)?.state === "running" || pinned}
-      render={
-        <MenuItem
-          danger
-          leading={<Trash2 />}
-          title={
-            pinned
-              ? s.unpinFirst
-              : statusOf(session.id)?.state === "running"
-                ? s.stopFirst
-                : undefined
-          }
-        />
-      }
-      onClick={() => ask({ kind: "session", session, fromMenu: true })}
-    >
-      {s.removeSession}
-    </ContextMenu.Item>
-  );
-  const pane = (tab: AgentSession, session: AgentSession, split: boolean) => {
-    const pinned = pinnedSessionIds.has(tab.id);
+  const removeAction = (session: AgentSession) => {
+    const pinned = pinnedSessionIds.has(session.id);
+    return (
+      <ContextMenu.Item
+        nativeButton
+        disabled={statusOf(session.id)?.state === "running" || pinned}
+        render={
+          <MenuItem
+            danger
+            leading={<Trash2 />}
+            title={
+              pinned
+                ? s.unpinFirst
+                : statusOf(session.id)?.state === "running"
+                  ? s.stopFirst
+                  : undefined
+            }
+          />
+        }
+        onClick={() => ask({ kind: "session", session, fromMenu: true })}
+      >
+        {s.removeSession}
+      </ContextMenu.Item>
+    );
+  };
+  const tab = (session: AgentSession) => {
+    const pinned = pinnedSessionIds.has(session.id);
     const busy = startingSessionId === session.id || isWorking(session.id);
     const describedLabel = [
       sessionName(session),
       agentProviderLabel(session.executable),
       statusLabel(session.id),
-      split ? s.splitPane : null,
       pinned ? s.pinnedTab : null,
     ];
     const resumable =
@@ -356,11 +291,7 @@ export function AgentSessionTabs({
           }}
           type="button"
           className="agent-session-tab"
-          aria-current={
-            selectedSession?.id === tab.id && activePaneId === session.id
-              ? "page"
-              : undefined
-          }
+          aria-current={selectedSession?.id === session.id ? "page" : undefined}
           aria-busy={busy || undefined}
           aria-label={describedLabel.filter(Boolean).join(" · ")}
           title={[...describedLabel, resumable ? selectedResumeMessage : null]
@@ -368,7 +299,7 @@ export function AgentSessionTabs({
             .join(" · ")}
           aria-describedby={resumable ? resumeHintId : undefined}
           disabled={navigationDisabled}
-          onPointerDown={(event) => tabReorder.startDrag(tab.id, event)}
+          onPointerDown={(event) => tabReorder.startDrag(session.id, event)}
           onAuxClick={closeOnMiddleClick}
           onClick={() => onSelectSession(session)}
         >
@@ -439,7 +370,6 @@ export function AgentSessionTabs({
             onRemove={toggleSessionFavorite}
           />
           {selectedProjectSessions.map((session, index) => {
-            const child = splitChildren.get(session.id);
             const selected = selectedSession?.id === session.id;
             return (
               <div
@@ -449,7 +379,7 @@ export function AgentSessionTabs({
                     tabReorder.itemRefs.current.set(session.id, element);
                   else tabReorder.itemRefs.current.delete(session.id);
                 }}
-                className={`agent-session-tab-item${selected ? " is-selected" : ""}${child ? " is-split" : ""}${pinnedSessionIds.has(session.id) ? " is-pinned" : ""}${tabReorder.draggingId === session.id ? " is-dragging" : ""}`}
+                className={`agent-session-tab-item${selected ? " is-selected" : ""}${pinnedSessionIds.has(session.id) ? " is-pinned" : ""}${tabReorder.draggingId === session.id ? " is-dragging" : ""}`}
                 data-drop={
                   tabReorder.dropBeforeId === session.id
                     ? "before"
@@ -466,23 +396,13 @@ export function AgentSessionTabs({
                 }}
               >
                 <RowContextMenu
-                  className={`agent-session-pane${selected && activePaneId === session.id ? " is-active" : ""}`}
+                  className="agent-session-pane"
                   disabled={disabled}
                   returnFocusRef={returnFocusRef}
                   actions={() => sessionActions(session, index)}
                 >
-                  {pane(session, session, !!child)}
+                  {tab(session)}
                 </RowContextMenu>
-                {child ? (
-                  <RowContextMenu
-                    className={`agent-session-pane${selected && activePaneId === child.id ? " is-active" : ""}`}
-                    disabled={disabled}
-                    returnFocusRef={returnFocusRef}
-                    actions={() => paneActions(session, child)}
-                  >
-                    {pane(session, child, true)}
-                  </RowContextMenu>
-                ) : null}
               </div>
             );
           })}
@@ -494,21 +414,6 @@ export function AgentSessionTabs({
               returnFocusRef={returnFocusRef}
               triggerRef={addSessionRef}
               onPreset={(preset) => void createSession(selectedProject, preset)}
-              split={
-                selectedSession
-                  ? {
-                      onPreset: (preset) =>
-                        void createSession(
-                          selectedProject,
-                          preset,
-                          selectedSession.id,
-                        ),
-                      onDetach: splitSession
-                        ? () => closeTerminalSplit(selectedSession.id)
-                        : null,
-                    }
-                  : undefined
-              }
             />
           ) : null}
         </nav>

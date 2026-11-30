@@ -17,7 +17,6 @@ import {
   Plus,
   Server,
   SlidersHorizontal,
-  SquareSplitHorizontal,
   SquareTerminal,
   Star,
   X,
@@ -511,7 +510,6 @@ export function NewSessionMenu({
   projectName,
   disabled,
   onPreset,
-  split,
   prominent = false,
   size = "medium",
   returnFocusRef,
@@ -520,11 +518,6 @@ export function NewSessionMenu({
   projectName: string;
   disabled: boolean;
   onPreset: (preset: (typeof agentPresets)[number]) => void;
-  /** Split actions for the selected session, below the presets; `onDetach` is set while it is split. */
-  split?: {
-    onPreset: (preset: (typeof agentPresets)[number]) => void;
-    onDetach: (() => void) | null;
-  };
   prominent?: boolean;
   size?: "small" | "medium";
   returnFocusRef: RefObject<HTMLElement | null>;
@@ -533,19 +526,14 @@ export function NewSessionMenu({
   const s = useAgentStrings();
   const { settings } = useAppSettings();
   const trigger = triggerRef;
-  // Detaching focuses the remaining terminal: the closing menu must not take it back.
-  const detached = useRef(false);
   const label = `${s.newSession} · ${projectName}`;
   const presets = visibleAgentPresets(settings.hiddenAgentPresets);
   return (
     <Menu.Root
-      // Detaching only changes the local layout: it stays offered while the project is unavailable.
-      disabled={disabled && !split?.onDetach}
+      disabled={disabled}
       modal={false}
       onOpenChange={(open) => {
-        if (!open) return;
-        detached.current = false;
-        returnFocusRef.current = trigger.current;
+        if (open) returnFocusRef.current = trigger.current;
       }}
     >
       <Menu.Trigger
@@ -577,10 +565,7 @@ export function NewSessionMenu({
         >
           <Menu.Popup
             render={<MenuSurface className="agent-launcher-menu" />}
-            finalFocus={() =>
-              !detached.current &&
-              !document.querySelector('[aria-modal="true"]')
-            }
+            finalFocus={() => !document.querySelector('[aria-modal="true"]')}
           >
             {presets.map((preset) => (
               <Menu.Item
@@ -593,61 +578,6 @@ export function NewSessionMenu({
                 {preset.name}
               </Menu.Item>
             ))}
-            {split ? (
-              <>
-                <Menu.Separator className="agent-menu-separator" />
-                {split.onDetach ? (
-                  <Menu.Item
-                    nativeButton
-                    render={<MenuItem leading={<SquareSplitHorizontal />} />}
-                    onClick={() => {
-                      detached.current = true;
-                      split.onDetach?.();
-                    }}
-                  >
-                    {s.detachSplitTerminal}
-                  </Menu.Item>
-                ) : (
-                  <Menu.SubmenuRoot>
-                    <Menu.SubmenuTrigger
-                      nativeButton
-                      render={
-                        <MenuItem
-                          leading={<SquareSplitHorizontal />}
-                          trailing={<ChevronRight />}
-                        />
-                      }
-                    >
-                      {s.splitTerminal}
-                    </Menu.SubmenuTrigger>
-                    <Menu.Portal>
-                      <Menu.Positioner
-                        className="agent-menu-positioner"
-                        alignOffset={-4}
-                        collisionPadding={8}
-                      >
-                        <Menu.Popup
-                          render={
-                            <MenuSurface className="agent-launcher-menu" />
-                          }
-                        >
-                          {presets.map((preset) => (
-                            <Menu.Item
-                              nativeButton
-                              key={preset.executable}
-                              render={<MenuItem />}
-                              onClick={() => split.onPreset(preset)}
-                            >
-                              {preset.name}
-                            </Menu.Item>
-                          ))}
-                        </Menu.Popup>
-                      </Menu.Positioner>
-                    </Menu.Portal>
-                  </Menu.SubmenuRoot>
-                )}
-              </>
-            ) : null}
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>

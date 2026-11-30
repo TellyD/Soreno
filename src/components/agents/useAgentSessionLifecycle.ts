@@ -28,7 +28,6 @@ export function useAgentSessionLifecycle({
   isBusy,
   execute,
   fullWorkspace,
-  terminalSplits,
   updateStatuses,
   bumpRevision,
   setStartingSessionId,
@@ -43,7 +42,6 @@ export function useAgentSessionLifecycle({
   isBusy: () => boolean;
   execute: (work: () => Promise<void>) => Promise<boolean>;
   fullWorkspace: AgentWorkspace;
-  terminalSplits: Record<string, string>;
   updateStatuses: (statuses: AgentSessionStatus[]) => void;
   bumpRevision: (id: string) => void;
   setStartingSessionId: (id: string | null) => void;
@@ -105,36 +103,20 @@ export function useAgentSessionLifecycle({
       sessionLaunchBlocked(current.current.workspace, session.projectId)
     )
       return;
-    let failedSessionId = session.id;
     setStartingSessionId(session.id);
     try {
       if (
         await execute(async () => {
-          let statuses = await api.listAgentStatuses();
+          const statuses = await api.listAgentStatuses();
           updateStatuses(statuses);
-          for (const id of [session.id, terminalSplits[session.id]].filter(
-            (id): id is string => !!id,
-          )) {
-            const status = statuses.find((status) => status.sessionId === id);
-            if (status?.state === "running") continue;
-            try {
-              const runningStatus = await start(id, status);
-              if (!runningStatus) continue;
-              statuses = [
-                ...statuses.filter((status) => status.sessionId !== id),
-                runningStatus,
-              ];
-              updateStatuses(statuses);
-            } catch (reason) {
-              updateStatuses(statuses);
-              failedSessionId = id;
-              throw reason;
-            }
-          }
+          const status = statuses.find(
+            (status) => status.sessionId === session.id,
+          );
+          if (status?.state !== "running") await start(session.id, status);
         })
       ) {
         if (focusOnSuccess) setFocusRequest((value) => value + 1);
-      } else setLaunchFailed(failedSessionId);
+      } else setLaunchFailed(session.id);
     } finally {
       setStartingSessionId(null);
     }

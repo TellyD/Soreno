@@ -101,7 +101,7 @@ it("launches agents in repositories and overviews by name, never in a worktree o
   ).toEqual(["Overview", "repository", "zeta"]);
 });
 
-it("orders tabs per project with pins first and hides split children", () => {
+it("orders tabs per project with pins first", () => {
   const sessions = [
     session("a1", "a"),
     session("a2", "a"),
@@ -120,9 +120,8 @@ it("orders tabs per project with pins first and hides split children", () => {
       pinnedIds: new Set(["a2"]),
       hiddenIds: new Set(["hidden"]),
       closedIds: new Set(["closed"]),
-      terminalSplits: { a3: "a1" },
     }).map((value) => value.id),
-  ).toEqual(["b1", "a2", "a3"]);
+  ).toEqual(["b1", "a2", "a3", "a1"]);
 });
 
 it("ranks waits before unread turns, then working and live sessions, then the rest", () => {

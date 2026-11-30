@@ -147,11 +147,9 @@ import {
   readProjectSectionOrder,
   readSelection,
   readTabOrder,
-  readTerminalSplits,
   readTerminalTitles,
   selectionKey,
   tabOrderKey,
-  terminalSplitsKey,
   terminalTitlesKey,
   writeHideProjectsWithoutAgents,
   writeKanbanSelected,
@@ -305,7 +303,6 @@ export function AgentWorkspace({
   } | null>(null);
   const [tabOrder, setTabOrder] = useState(readTabOrder);
   const [pinnedSessionIds, setPinnedSessionIds] = useState(readPinnedTabs);
-  const [terminalSplits, setTerminalSplits] = useState(readTerminalSplits);
   const lastSessionByProject = useRef<Record<string, string>>(
     selection.projectId && selection.sessionId
       ? { [selection.projectId]: selection.sessionId }
@@ -323,7 +320,6 @@ export function AgentWorkspace({
   const addProjectRef = useRef<HTMLButtonElement>(null);
   const addSessionRef = useRef<HTMLButtonElement>(null);
   const sshControlRef = useRef<HTMLButtonElement>(null);
-  const terminalStackRef = useRef<HTMLDivElement>(null);
   const sessionTabRefs = useRef(new Map<string, HTMLButtonElement>());
   const [form, setForm] = useState<Form | null>(null);
   const [cloneRecovery, setCloneRecovery] = useState<GitCloneRecovery | null>(
@@ -416,7 +412,6 @@ export function AgentWorkspace({
       isBusy,
       execute,
       fullWorkspace,
-      terminalSplits,
       updateStatuses,
       bumpRevision,
       setStartingSessionId,
@@ -574,15 +569,6 @@ export function AgentWorkspace({
   const hiddenProjectCount = railProjects.filter(
     (project) => !filteredProjectIds.has(project.id),
   ).length;
-  const splitParentByChild = new Map(
-    Object.entries(terminalSplits).map(([parentId, childId]) => [
-      childId,
-      parentId,
-    ]),
-  );
-  const selectedSplitParentId = selection.sessionId
-    ? splitParentByChild.get(selection.sessionId)
-    : undefined;
   const visibleSessions = visibleAgentSessions({
     projects: orderedProjects,
     sessions: workspace.sessions,
@@ -590,10 +576,9 @@ export function AgentWorkspace({
     pinnedIds: pinnedSessionIds,
     hiddenIds: hiddenSessionIds,
     closedIds: closedSessionIds,
-    terminalSplits,
   });
   const selectedSession = visibleSessions.find(
-    (session) => session.id === (selectedSplitParentId ?? selection.sessionId),
+    (session) => session.id === selection.sessionId,
   );
   const selectedProject =
     orderedProjects.find(
@@ -716,25 +701,6 @@ export function AgentWorkspace({
   const pinnedTabCount = selectedProjectSessions.filter((session) =>
     pinnedSessionIds.has(session.id),
   ).length;
-  const splitSessionId = selectedSession
-    ? (terminalSplits[selectedSession.id] ?? null)
-    : null;
-  const splitChildren = new Map(
-    selectedProjectSessions.flatMap((tab) => {
-      const child = workspace.sessions.find(
-        (session) =>
-          session.id === terminalSplits[tab.id] &&
-          session.kind !== "service" &&
-          session.projectId === tab.projectId &&
-          !hiddenSessionIds.has(session.id) &&
-          !closedSessionIds.has(session.id),
-      );
-      return child ? [[tab.id, child] as const] : [];
-    }),
-  );
-  const splitSession = selectedSession
-    ? splitChildren.get(selectedSession.id)
-    : undefined;
   const failedLaunchSession = launchFailed
     ? fullWorkspace.sessions.find((session) => session.id === launchFailed)
     : undefined;
@@ -758,13 +724,10 @@ export function AgentWorkspace({
     projectId: selectedProject?.id,
     disabled: disabled || hidden || !!form || !!confirmation,
     onReorder: reorderSession,
-    canSplit: canSplitSession,
-    onSplit: moveSessionIntoSplit,
     dropIndexBounds: (id) =>
       pinnedSessionIds.has(id)
         ? [0, pinnedTabCount - 1]
         : [pinnedTabCount, selectedProjectSessions.length - 1],
-    splitTargetRef: terminalStackRef,
   });
   const statusById = useMemo(() => {
     const byId = new Map<string, AgentSessionStatus>();
@@ -828,7 +791,6 @@ export function AgentWorkspace({
   }
   const terminalSessionIds = new Set([
     selectedSession?.id,
-    splitSession?.id,
     ...workspace.sessions
       .filter(
         (session) =>
@@ -838,34 +800,22 @@ export function AgentWorkspace({
       )
       .map((session) => session.id),
   ]);
-  const mountedTerminalSessions = workspace.sessions.filter(
+  const terminalSessions = workspace.sessions.filter(
     (session) =>
       session.kind !== "service" && terminalSessionIds.has(session.id),
   );
-  const terminalSessions =
-    selectedSession && splitSession
-      ? [
-          selectedSession,
-          splitSession,
-          ...mountedTerminalSessions.filter(
-            (session) =>
-              session.id !== selectedSession.id &&
-              session.id !== splitSession.id,
-          ),
-        ]
-      : mountedTerminalSessions;
   const isWorking = (id: string) =>
     agentSessionActivity(statusOf(id)) === "working";
   // An expanded Git panel covers the terminals while leaving them mounted.
-  const displayedSessionKey = hidden
-    ? ""
+  const displayedSessionId = hidden
+    ? undefined
     : board === "design"
-      ? (designSessionId ?? "")
+      ? designSessionId
       : boardSelected || (gitPanelVisible && gitPanelExpanded)
-        ? ""
-        : [selectedSession?.id, splitSession?.id].filter(Boolean).join("\n");
+        ? undefined
+        : selectedSession?.id;
   const displayedSessionIds = new Set(
-    displayedSessionKey.split("\n").filter(Boolean),
+    displayedSessionId ? [displayedSessionId] : [],
   );
   const sessionName = (session: AgentSession) =>
     agentSessionDisplayName(
@@ -987,28 +937,16 @@ export function AgentWorkspace({
     return () =>
       document.removeEventListener("keydown", handleSessionShortcut, true);
   }, []);
-  const paneAttention = (id: string): AgentSessionAttention | null =>
+  const attentionOf = (id: string): AgentSessionAttention | null =>
     agentSessionActivity(statusOf(id)) === "awaiting"
       ? "awaiting"
       : attention.unread.includes(id) && !isWorking(id)
         ? "unread"
         : null;
-  const tabAttention = (id: string): AgentSessionAttention | null => {
-    const marks = [id, terminalSplits[id]].map((sessionId) =>
-      sessionId ? paneAttention(sessionId) : null,
-    );
-    return marks.includes("awaiting")
-      ? "awaiting"
-      : marks.includes("unread")
-        ? "unread"
-        : null;
-  };
-  const sessionStatusLabel = (
-    id: string,
-    mark: AgentSessionAttention | null,
-  ) => {
+  const statusLabel = (id: string) => {
     if (startingSessionId === id) return s.starting;
     if (isWorking(id)) return s.working;
+    const mark = attentionOf(id);
     if (mark) return s[mark];
     const status = statusOf(id);
     return status?.state === "running"
@@ -1017,23 +955,13 @@ export function AgentWorkspace({
         ? s.stopped
         : s.ready;
   };
-  const statusLabel = (id: string) => sessionStatusLabel(id, tabAttention(id));
-  const paneStatusLabel = (id: string) =>
-    sessionStatusLabel(id, paneAttention(id));
-  const activePaneId =
-    splitSession && selection.sessionId === splitSession.id
-      ? splitSession.id
-      : selectedSession?.id;
-  const activePaneSession =
-    activePaneId === splitSession?.id ? splitSession : selectedSession;
   const closeActiveTab = useRef<() => boolean>(() => false);
   closeActiveTab.current = () => {
     if (
       hidden ||
       boardSelected ||
-      !activePaneSession ||
-      // The secondary pane of a pinned tab is protected too, but only the parent id is pinned.
-      (selectedSession && pinnedSessionIds.has(selectedSession.id)) ||
+      !selectedSession ||
+      pinnedSessionIds.has(selectedSession.id) ||
       document.querySelector('[aria-modal="true"]')
     )
       return false;
@@ -1041,20 +969,20 @@ export function AgentWorkspace({
     // shortcut: untested, as it needs the real issue panel under AgentWorkspace; cover it once the panel has a light harness.
     if (gitPanelContainer?.contains(document.activeElement))
       (document.activeElement as HTMLElement).blur();
-    void performAction({ kind: "close", session: activePaneSession });
+    void performAction({ kind: "close", session: selectedSession });
     return true;
   };
   useCloseTabShortcut(closeActiveTab);
-  const activeIssueLink = activePaneId
-    ? kanbanIssueSessions.find((link) => link.sessionId === activePaneId)
+  const activeIssueLink = selectedSession
+    ? kanbanIssueSessions.find((link) => link.sessionId === selectedSession.id)
     : undefined;
   // Agent sessions can show their issue, or link one; services and plain terminals cannot.
   const issuePanelSession =
-    activePaneSession &&
+    selectedSession &&
     (activeIssueLink ||
-      (activePaneSession.kind !== "service" &&
-        agentProviderOf(activePaneSession.executable) !== null))
-      ? activePaneSession
+      (selectedSession.kind !== "service" &&
+        agentProviderOf(selectedSession.executable) !== null))
+      ? selectedSession
       : undefined;
   const {
     issueShown,
@@ -1072,7 +1000,7 @@ export function AgentWorkspace({
     focusGitPanelButton,
   } = useToolsPanelMode({
     issuePanelSession,
-    activePaneId,
+    selectedSessionId: selectedSession?.id,
     designBoardSessions: fullWorkspace.designBoardSessions ?? [],
     hidden,
     boardSelected,
@@ -1104,21 +1032,6 @@ export function AgentWorkspace({
       if (selected) setKanbanIssueRequest({ issue });
     });
   }
-  const activatePaneRef = useRef<(id: string) => void>(() => {});
-  activatePaneRef.current = (id) => {
-    if (
-      !selectedSession ||
-      id === selection.sessionId ||
-      (id !== selectedSession.id && id !== splitSession?.id)
-    )
-      return;
-    lastSessionByProject.current[selectedSession.projectId] = id;
-    setSelection({ projectId: selectedSession.projectId, sessionId: id });
-  };
-  const activatePane = useCallback(
-    (id: string) => activatePaneRef.current(id),
-    [],
-  );
   const unreachableProjectIds = new Set([
     ...(workspace.disconnectedProjectIds ?? []),
     ...(workspace.dormantProjectIds ?? []),
@@ -1166,7 +1079,7 @@ export function AgentWorkspace({
     ? null
     : (commentTargets.find(
         (target) =>
-          target.sessionId === activePaneId &&
+          target.sessionId === selectedSession?.id &&
           target.executable !== ompConversationExecutable,
       ) ?? null);
   let selectedResumeMessage: string | null = null;
@@ -1243,10 +1156,7 @@ export function AgentWorkspace({
                     else if (error && failedConnectProjectId)
                       void connectProject(failedConnectProjectId);
                     else if (error && failedLaunchSession)
-                      void launch(
-                        failedLaunchSession,
-                        failedLaunchSession.id !== splitSessionId,
-                      );
+                      void launch(failedLaunchSession);
                     else void retry();
                   },
                 },
@@ -1286,9 +1196,9 @@ export function AgentWorkspace({
       : null,
   );
   useNotification(
-    !hidden && activePaneSession && statusOf(activePaneSession.id)?.outdatedCli
+    !hidden && selectedSession && selectedStatus?.outdatedCli
       ? {
-          key: `agent-outdated-cli:${activePaneSession.id}`,
+          key: `agent-outdated-cli:${selectedSession.id}`,
           message: s.outdatedCli,
         }
       : null,
@@ -1394,8 +1304,6 @@ export function AgentWorkspace({
 
   usePersistedValue(pinnedTabsKey, pinnedSessionIds, (value) => [...value]);
 
-  usePersistedValue(terminalSplitsKey, terminalSplits);
-
   useEffect(() => {
     setCollapsed((previous) => {
       const next = new Set(previous);
@@ -1470,46 +1378,6 @@ export function AgentWorkspace({
       .finally(() => setSavingFavorite(false));
   }
 
-  function canSplitSession(id: string, side: "left" | "right") {
-    const session = selectedProjectSessions.find((item) => item.id === id);
-    return Boolean(
-      session &&
-      selectedSession &&
-      !pinnedSessionIds.has(
-        side === "left" ? selectedSession.id : session.id,
-      ) &&
-      session.id !== selectedSession.id &&
-      session.projectId === selectedSession.projectId &&
-      !terminalSplits[session.id] &&
-      !terminalSplits[selectedSession.id] &&
-      !disabled &&
-      !hidden &&
-      !form &&
-      !confirmation,
-    );
-  }
-
-  function moveSessionIntoSplit(id: string, side: "left" | "right") {
-    if (!canSplitSession(id, side) || !selectedSession) return;
-    const currentId = selectedSession.id;
-    const source = selectedProjectSessions.find((session) => session.id === id);
-    if (!source) return;
-    const parentId = side === "left" ? source.id : currentId;
-    const childId = side === "left" ? currentId : source.id;
-    setTerminalSplits((current) => ({
-      ...Object.fromEntries(
-        Object.entries(current).filter(
-          ([existingParentId, existingChildId]) =>
-            ![source.id, currentId].includes(existingParentId) &&
-            ![source.id, currentId].includes(existingChildId),
-        ),
-      ),
-      [parentId]: childId,
-    }));
-    lastSessionByProject.current[source.projectId] = source.id;
-    setSelection({ projectId: source.projectId, sessionId: source.id });
-  }
-
   useEffect(() => {
     if (tabReorder.isReordering) return;
     const target = selection.sessionId
@@ -1550,50 +1418,6 @@ export function AgentWorkspace({
   }, [workspace.sessions]);
 
   useEffect(() => {
-    if (!desktop || !hasLoaded || loading || loadError) return;
-    const sessions = new Map(
-      workspace.sessions.map((session) => [session.id, session]),
-    );
-    const isValidSplit = ([parentId, childId]: [string, string]) => {
-      const parent = sessions.get(parentId);
-      const child = sessions.get(childId);
-      return (
-        !!parent &&
-        !!child &&
-        parent.kind !== "service" &&
-        child.kind !== "service" &&
-        parent.projectId === child.projectId
-      );
-    };
-    setTerminalSplits((current) => {
-      const next = Object.fromEntries(
-        Object.entries(current).filter(isValidSplit),
-      );
-      return JSON.stringify(next) === JSON.stringify(current) ? current : next;
-    });
-    // A selected child whose pair is dropped falls back to its surviving parent tab.
-    const orphanedParent = Object.entries(terminalSplits).find(
-      (pair) => pair[1] === selection.sessionId && !isValidSplit(pair),
-    )?.[0];
-    const parent = orphanedParent ? sessions.get(orphanedParent) : undefined;
-    if (!parent) return;
-    lastSessionByProject.current[parent.projectId] = parent.id;
-    setSelection((current) =>
-      current.sessionId === selection.sessionId
-        ? { ...current, sessionId: parent.id }
-        : current,
-    );
-  }, [
-    desktop,
-    hasLoaded,
-    loading,
-    loadError,
-    workspace.sessions,
-    terminalSplits,
-    selection.sessionId,
-  ]);
-
-  useEffect(() => {
     setMountedSessions((previous) => {
       const runningIds = new Set(
         workspace.statuses
@@ -1608,7 +1432,6 @@ export function AgentWorkspace({
               !closedSessionIds.has(session.id) &&
               (previous.has(session.id) ||
                 session.id === selectedSession?.id ||
-                session.id === splitSessionId ||
                 runningIds.has(session.id)),
           )
           .map((session) => session.id),
@@ -1623,7 +1446,6 @@ export function AgentWorkspace({
     closedSessionIds,
     workspace.statuses,
     selectedSession?.id,
-    splitSessionId,
   ]);
 
   useEffect(() => {
@@ -1743,18 +1565,12 @@ export function AgentWorkspace({
     setBoard(null);
     setSelection({ projectId: session.projectId, sessionId: session.id });
     setFocusRequest((value) => value + 1);
-    const tabSession =
-      workspace.sessions.find(
-        (item) => item.id === splitParentByChild.get(session.id),
-      ) ?? session;
-    const splitChildId = terminalSplits[tabSession.id];
     if (
       launchInactive &&
       !sessionLaunchBlocked(workspace, session.projectId) &&
-      (statusOf(tabSession.id)?.state !== "running" ||
-        (!!splitChildId && statusOf(splitChildId)?.state !== "running"))
+      statusOf(session.id)?.state !== "running"
     )
-      void launch(tabSession);
+      void launch(session);
     return true;
   }
   async function selectProject(project: AgentProject) {
@@ -1774,16 +1590,10 @@ export function AgentWorkspace({
       selectedSession?.projectId === project.id
         ? selection.sessionId
         : lastSessionByProject.current[project.id];
-    const lastTab = lastId
-      ? sessions.find(
-          (session) =>
-            session.id === (splitParentByChild.get(lastId) ?? lastId),
-        )
-      : undefined;
     const session =
-      (lastTab && lastTab.id !== lastId
-        ? workspace.sessions.find((item) => item.id === lastId)
-        : lastTab) ??
+      (lastId
+        ? sessions.find((session) => session.id === lastId)
+        : undefined) ??
       sessions.find((session) => statusOf(session.id)?.state === "running") ??
       sessions[0];
     if (session) await selectSession(session, false, true);
@@ -1811,19 +1621,6 @@ export function AgentWorkspace({
     else if (next === "automations") setAutomationsOpened(true);
     else setDesignOpened(true);
     return true;
-  }
-  function closeTerminalSplit(parentId: string) {
-    const childId = terminalSplits[parentId];
-    setTerminalSplits((current) => {
-      const next = { ...current };
-      delete next[parentId];
-      return next;
-    });
-    if (selection.projectId && selection.sessionId === childId) {
-      lastSessionByProject.current[selection.projectId] = parentId;
-      setSelection({ projectId: selection.projectId, sessionId: parentId });
-    }
-    if (parentId === selectedSession?.id) setFocusRequest((value) => value + 1);
   }
   function openForm(next: Form) {
     setError(null);
@@ -2283,27 +2080,13 @@ export function AgentWorkspace({
       onGitPanelVisibleChange?.(true);
     }
   }
-  async function saveSession(
-    session: AgentSession,
-    splitParentId?: string,
-  ): Promise<boolean> {
+  async function saveSession(session: AgentSession): Promise<boolean> {
     if (closing.current) return false;
     const isNew = !workspace.sessions.some((item) => item.id === session.id);
     const saved = await execute(() => api.saveAgentSession(session));
     if (saved) {
       setForm(null);
-      if (isNew && splitParentId) {
-        setTerminalSplits((current) => ({
-          ...current,
-          [splitParentId]: session.id,
-        }));
-        setSelection((current) => {
-          if (current.sessionId !== splitParentId) return current;
-          lastSessionByProject.current[session.projectId] = session.id;
-          return { ...current, sessionId: session.id };
-        });
-        void launch(session, false);
-      } else if (isNew) selectSession(session, true);
+      if (isNew) selectSession(session, true);
     }
     return saved;
   }
@@ -2318,7 +2101,6 @@ export function AgentWorkspace({
   async function createSession(
     project: AgentProject,
     preset: (typeof agentPresets)[number],
-    splitParentId?: string,
   ) {
     if (sessionLaunchBlocked(workspace, project.id)) return;
     const name = uniqueAgentSessionName(
@@ -2326,20 +2108,17 @@ export function AgentWorkspace({
       project.id,
       preset.name,
     );
-    await saveSession(
-      {
-        id: crypto.randomUUID(),
-        projectId: project.id,
-        name,
-        executable: preset.executable,
-        args: defaultAgentArgs(settings.agentPresetArgs, preset.executable),
-        ...(preset.executable === ompConversationExecutable && {
-          kind: "conversation" as const,
-        }),
-        createdAt: new Date().toISOString(),
-      },
-      splitParentId,
-    );
+    await saveSession({
+      id: crypto.randomUUID(),
+      projectId: project.id,
+      name,
+      executable: preset.executable,
+      args: defaultAgentArgs(settings.agentPresetArgs, preset.executable),
+      ...(preset.executable === ompConversationExecutable && {
+        kind: "conversation" as const,
+      }),
+      createdAt: new Date().toISOString(),
+    });
   }
   // shortcut: a saved session whose workspace reload fails returns null, leaving an extra favorite session
   // with no automation; return its id once saved if reload failures show up.
@@ -2420,26 +2199,8 @@ export function AgentWorkspace({
       : undefined
     )?.worktrees.find((worktree) => worktree.path === path)?.projectIds ?? [];
   function prepareSessionRemoval(session: AgentSession) {
-    const detachedSessionId = terminalSplits[session.id];
-    const detachedSession = detachedSessionId
-      ? workspace.sessions.find((item) => item.id === detachedSessionId)
-      : undefined;
-    const splitParentId = splitParentByChild.get(session.id);
-    const remaining = [
-      ...(detachedSession ? [detachedSession] : []),
-      ...visibleSessions.filter((item) => item.id === splitParentId),
-      ...visibleSessions.filter(
-        (item) =>
-          item.projectId === session.projectId && item.id !== session.id,
-      ),
-    ];
-    setTerminalSplits((current) =>
-      Object.fromEntries(
-        Object.entries(current).filter(
-          ([parentId, childId]) =>
-            parentId !== session.id && childId !== session.id,
-        ),
-      ),
+    const remaining = visibleSessions.filter(
+      (item) => item.projectId === session.projectId && item.id !== session.id,
     );
     if (selection.sessionId !== session.id) {
       returnFocusRef.current = selectedSession
@@ -2536,12 +2297,6 @@ export function AgentWorkspace({
             .get(action.session.id)
             ?.closest(".agent-session-tab-item")
             ?.contains(document.activeElement) === true));
-    const closingSplitSessionId =
-      action.kind === "close" ? terminalSplits[action.session.id] : undefined;
-    const closingSplitParentId =
-      action.kind === "close"
-        ? splitParentByChild.get(action.session.id)
-        : undefined;
     let closeSucceeded = false;
     let worktreeMutationSucceeded = false;
     if (action.kind === "close") {
@@ -2714,23 +2469,6 @@ export function AgentWorkspace({
           next.delete(action.session.id);
           return next;
         });
-        if (closingSplitSessionId) {
-          if (
-            lastSessionByProject.current[action.session.projectId] ===
-            closingSplitSessionId
-          )
-            lastSessionByProject.current[action.session.projectId] =
-              action.session.id;
-          setTerminalSplits((current) => ({
-            ...current,
-            [action.session.id]: closingSplitSessionId,
-          }));
-        }
-        if (closingSplitParentId)
-          setTerminalSplits((current) => ({
-            ...current,
-            [closingSplitParentId]: action.session.id,
-          }));
       }
       setClosingSessionId(null);
     }
@@ -2825,10 +2563,9 @@ export function AgentWorkspace({
       onlyWithAgents={hideProjectsWithoutAgents}
       quickWorktreeLoadingProjectId={quickWorktree.loadingProjectId}
       startingSessionId={startingSessionId}
-      terminalSplits={terminalSplits}
       statusOf={statusOf}
       isWorking={isWorking}
-      attentionOf={tabAttention}
+      attentionOf={attentionOf}
       statusLabel={statusLabel}
       sessionName={sessionName}
       hasLoaded={hasLoaded}
@@ -2979,15 +2716,12 @@ export function AgentWorkspace({
                 project={selectedProject}
                 sessions={selectedProjectSessions}
                 selectedSession={selectedSession}
-                splitSession={splitSession}
-                splitChildren={splitChildren}
-                activePaneId={activePaneId}
                 pinnedSessionIds={pinnedSessionIds}
                 startingSessionId={startingSessionId}
                 statusOf={statusOf}
                 isWorking={isWorking}
-                attentionOf={paneAttention}
-                statusLabel={paneStatusLabel}
+                attentionOf={attentionOf}
+                statusLabel={statusLabel}
                 sessionName={sessionName}
                 resumeMessage={selectedResumeMessage}
                 tabReorder={tabReorder}
@@ -3032,14 +2766,11 @@ export function AgentWorkspace({
                   openForm({ kind: "session", session, fromMenu: true })
                 }
                 onCreateSession={createSession}
-                onCloseSplit={closeTerminalSplit}
                 onReorderSession={reorderSession}
                 onToggleSessionPin={toggleSessionPin}
                 onToggleSessionFavorite={toggleSessionFavorite}
                 favoriteSessions={favoriteSessions}
                 onReopenSession={(session) => void reopenSession(session.id)}
-                canSplitSession={canSplitSession}
-                onSplitSession={moveSessionIntoSplit}
                 onAsk={ask}
               />
               {kanbanOpened ? (
@@ -3249,20 +2980,9 @@ export function AgentWorkspace({
                 ) : null}
               </div>
               <div
-                ref={terminalStackRef}
-                className={`agent-terminal-stack${splitSession ? " is-split" : ""}`}
+                className="agent-terminal-stack"
                 hidden={boardSelected || !selectedSession}
               >
-                {tabReorder.splitDropSide ? (
-                  <div
-                    className="agent-terminal-split-drop-overlay"
-                    data-active={tabReorder.splitDropSide}
-                    aria-hidden="true"
-                  >
-                    <span data-side="left" />
-                    <span data-side="right" />
-                  </div>
-                ) : null}
                 {terminalSessions.map((session) => {
                   const environment = workspace.projects.find(
                     (project) => project.id === session.projectId,
@@ -3270,8 +2990,7 @@ export function AgentWorkspace({
                   const visible =
                     !hidden &&
                     !boardSelected &&
-                    (selectedSession?.id === session.id ||
-                      splitSession?.id === session.id);
+                    selectedSession?.id === session.id;
                   const status = statusOf(session.id);
                   const group = workspace.groups?.find(
                     (item) => item.groupProjectId === session.projectId,
@@ -3293,14 +3012,13 @@ export function AgentWorkspace({
                         )
                       }
                       name={sessionName(session)}
-                      onFocus={activatePane}
                       state={status?.state ?? "idle"}
                       resumable={status?.resume === "linked"}
                       starting={startingSessionId === session.id}
                       visible={visible}
                       runRevision={revisions[session.id] ?? 0}
                       focusRequest={
-                        activePaneId === session.id ? focusRequest : null
+                        selectedSession?.id === session.id ? focusRequest : null
                       }
                       onStart={() => void launch(session)}
                       onRestart={() =>
@@ -3315,12 +3033,11 @@ export function AgentWorkspace({
                       sessionId={session.id}
                       name={sessionName(session)}
                       onTitleChange={updateTerminalTitle}
-                      onFocus={activatePane}
                       state={status?.state ?? "idle"}
                       visible={visible}
                       runRevision={revisions[session.id] ?? 0}
                       focusRequest={
-                        activePaneId === session.id ? focusRequest : null
+                        selectedSession?.id === session.id ? focusRequest : null
                       }
                       remote={environment.kind === "ssh"}
                       imagePasteSequence={agentImagePasteSequence(
