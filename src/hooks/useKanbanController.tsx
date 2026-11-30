@@ -438,7 +438,7 @@ export function useKanbanController({
         boardIssue.id,
         async () => {
           // The board issue lacks the branch name derived for the worktree.
-          const { id, identifier, title, description, branchName } =
+          const { id, identifier, title, description, branchName, parent } =
             await loadKanbanIssue(boardIssue.source, boardIssue.id);
           await startIssueAgent({
             ...target,
@@ -448,6 +448,7 @@ export function useKanbanController({
               title,
               description,
               branchName,
+              parent,
               source: boardIssue.source,
             },
           });

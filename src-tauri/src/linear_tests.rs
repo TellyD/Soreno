@@ -719,6 +719,14 @@ const ISSUE_DETAIL_FIXTURE: &str = r##"{
       "updatedAt": "2026-08-15T10:00:00.000Z",
       "state": { "id": "s-todo" },
       "team": { "id": "t-eng" },
+      "parent": { "id": "i-0", "identifier": "ENG-40", "title": "Login revamp", "description": "Shared rules" },
+      "children": {
+        "nodes": [
+          { "id": "i-3", "identifier": "ENG-45", "title": "Unordered", "subIssueSortOrder": null, "state": { "id": "s-todo", "name": "Todo", "type": "unstarted", "color": "#ccc", "position": 1 } },
+          { "id": "i-2", "identifier": "ENG-44", "title": "Mobile", "subIssueSortOrder": 2.5, "state": { "id": "s-todo", "name": "Todo", "type": "unstarted", "color": "#ccc", "position": 1 } },
+          { "id": "i-1b", "identifier": "ENG-43", "title": "Web", "subIssueSortOrder": -1, "state": { "id": "s-done", "name": "Done", "type": "completed", "color": "#0a0", "position": 3 } }
+        ]
+      },
       "assignee": null,
       "project": null,
       "labelIds": ["l-bug"],
@@ -772,6 +780,14 @@ fn issue_detail_merges_follow_up_comment_pages_oldest_first() {
         }))
     );
     assert_eq!(detail.pull_requests[0].number, 12);
+    assert_eq!(
+        detail
+            .sub_issues
+            .iter()
+            .map(|issue| issue.identifier.as_str())
+            .collect::<Vec<_>>(),
+        ["ENG-43", "ENG-44", "ENG-45"]
+    );
     let json = serde_json::to_value(&detail).unwrap();
     assert_eq!(json["source"], "linear");
     assert_eq!(json["linearProject"], Value::Null);

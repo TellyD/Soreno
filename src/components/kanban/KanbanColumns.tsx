@@ -10,7 +10,9 @@ import {
   type KanbanBoard as KanbanBoardData,
   type KanbanIssue,
   type KanbanIssuePatch,
+  type KanbanIssueSelection,
   type KanbanSort,
+  type KanbanSubIssueProgress,
   type KanbanWorkflowState,
 } from "../../domain/kanban";
 import type { KanbanIssueAgentSession } from "../../domain/kanbanAgent";
@@ -36,11 +38,13 @@ type KanbanColumnsProps = {
   linearStates: readonly KanbanWorkflowState[];
   locale: string;
   onCreateIssue: (stateId: string, trigger: HTMLElement) => void;
-  onOpenIssue: (issue: KanbanIssue) => void;
+  onOpenIssue: (issue: KanbanIssueSelection) => void;
   onOpenProject: (projectId: string) => void;
   onOpenUrl: (url: string) => void;
   onUpdateIssue: (issue: KanbanIssue, patch: KanbanIssuePatch) => void;
   sort: KanbanSort;
+  // By parent issue id.
+  subIssueProgress: ReadonlyMap<string, KanbanSubIssueProgress>;
   tab: KanbanBoardTab;
 };
 
@@ -57,6 +61,7 @@ export function KanbanColumns({
   onOpenUrl,
   onUpdateIssue,
   sort,
+  subIssueProgress,
   tab,
 }: KanbanColumnsProps) {
   const { t } = useI18n();
@@ -138,6 +143,7 @@ export function KanbanColumns({
                       : undefined
                   }
                   state={issueState(issue) ?? state}
+                  subIssues={subIssueProgress.get(issue.id)}
                 />
               ))}
             </div>

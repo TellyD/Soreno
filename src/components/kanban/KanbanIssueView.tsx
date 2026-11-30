@@ -40,6 +40,8 @@ type KanbanIssueViewProps = {
   onBack: () => void;
   // Runs instead of `onBack` once the issue is deleted.
   onDeleted?: () => void;
+  // Opens a parent or sub-issue.
+  onOpenIssue: (issue: KanbanIssueSelection) => void;
   // The side panel's controls; `onOpenKanban` and `onUnlink` are set beside an agent session only.
   panel: {
     expanded: boolean;
@@ -55,6 +57,7 @@ export function KanbanIssueView({
   selection,
   onBack,
   onDeleted = onBack,
+  onOpenIssue,
   panel,
 }: KanbanIssueViewProps) {
   const { locale, t } = useI18n();
@@ -312,6 +315,12 @@ export function KanbanIssueView({
       ? t("kanban.panel.collapse")
       : t("kanban.panel.collapseBoard");
   const title = boardIssue?.title ?? detail?.title;
+  // The board copy of a sub-issue holds its latest state.
+  const subIssues = (detail?.subIssues ?? []).map((subIssue) => {
+    const stateId = kanban.issues.find(({ id }) => id === subIssue.id)?.stateId;
+    const state = sourceBoard?.states.find(({ id }) => id === stateId);
+    return state ? { ...subIssue, state } : subIssue;
+  });
 
   return (
     <section
@@ -409,6 +418,7 @@ export function KanbanIssueView({
             kanban.issueDescriptionSaved(boardIssue ?? detail, stored);
             return stored;
           }}
+          onOpenIssue={onOpenIssue}
           onOpenProject={kanban.onOpenProject}
           overviewProjectIds={kanban.overviewProjectIds}
           besideSession={!!onUnlink}
@@ -417,6 +427,7 @@ export function KanbanIssueView({
           onStartAgent={kanban.startDetailIssueAgent}
           onUpdateIssue={kanban.moveBoardIssue}
           states={sourceBoard?.states ?? []}
+          subIssues={subIssues}
         />
       ) : error ? (
         <EmptyState

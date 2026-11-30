@@ -1,7 +1,7 @@
 use super::LinearProjectSummary;
 use crate::kanban::{
-    KanbanComment, KanbanIssueDescriptionUpdate, KanbanLabel, KanbanLinearProjectRef, KanbanTeam,
-    KanbanUserRef, KanbanWorkflowState,
+    KanbanComment, KanbanIssueDescriptionUpdate, KanbanIssueRef, KanbanLabel,
+    KanbanLinearProjectRef, KanbanParentIssue, KanbanTeam, KanbanUserRef, KanbanWorkflowState,
 };
 use serde::{de::IgnoredAny, Deserialize};
 
@@ -118,6 +118,7 @@ pub(super) struct RawIssue {
     pub(super) created_at: String,
     pub(super) updated_at: String,
     pub(super) state: RawIdRef,
+    pub(super) parent: Option<KanbanIssueRef>,
     pub(super) assignee: Option<KanbanUserRef>,
     pub(super) project: Option<KanbanLinearProjectRef>,
     pub(super) label_ids: Vec<String>,
@@ -177,6 +178,8 @@ pub(super) struct RawIssueDetail {
     pub(super) updated_at: String,
     pub(super) state: RawIdRef,
     pub(super) team: RawIdRef,
+    pub(super) parent: Option<KanbanParentIssue>,
+    pub(super) children: Connection<RawSubIssue>,
     pub(super) creator: Option<KanbanUserRef>,
     pub(super) assignee: Option<KanbanUserRef>,
     pub(super) project: Option<KanbanLinearProjectRef>,
@@ -184,6 +187,16 @@ pub(super) struct RawIssueDetail {
     pub(super) labels: Connection<KanbanLabel>,
     pub(super) comments: Page<RawComment>,
     pub(super) attachments: Connection<RawAttachment>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RawSubIssue {
+    pub(super) id: String,
+    pub(super) identifier: String,
+    pub(super) title: String,
+    pub(super) sub_issue_sort_order: Option<f64>,
+    pub(super) state: KanbanWorkflowState,
 }
 
 #[derive(Debug, Deserialize)]

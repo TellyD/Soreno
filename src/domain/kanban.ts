@@ -29,6 +29,14 @@ export type KanbanUserRef = { id: string; name: string; avatarUrl?: string };
 
 type KanbanPullRequest = { number: number; url: string };
 
+export type KanbanIssueRef = { id: string; identifier: string; title: string };
+
+export type KanbanParentIssue = KanbanIssueRef & {
+  description?: string | null;
+};
+
+export type KanbanSubIssue = KanbanIssueRef & { state: KanbanWorkflowState };
+
 export type KanbanIssue = {
   source: KanbanSource;
   id: string;
@@ -45,6 +53,7 @@ export type KanbanIssue = {
   url?: string;
   assignee?: KanbanUserRef | null;
   linearProject?: KanbanLinearProjectRef | null;
+  parent?: KanbanIssueRef;
 };
 
 export type KanbanBoard = {
@@ -178,6 +187,9 @@ export type KanbanIssueDetail = {
   creator?: KanbanUserRef;
   assignee?: KanbanUserRef | null;
   linearProject?: KanbanLinearProjectRef | null;
+  parent?: KanbanParentIssue;
+  // In Linear's sub-issue order.
+  subIssues?: KanbanSubIssue[];
 };
 
 const KANBAN_IMAGE_URL =
@@ -397,6 +409,31 @@ export function defaultCreateSource(
 
 export function kanbanPriorityName(priority: number): KanbanPriorityName {
   return kanbanPriorities[priority] ?? "none";
+}
+
+// Done or canceled: no agent's task anymore, and a finished sub-issue.
+export function isClosedStateType(type: string): boolean {
+  return type === "completed" || type === "canceled";
+}
+
+export type KanbanSubIssueProgress = { closed: number; total: number };
+
+/** Progress of each parent issue, by id, from its sub-issues on the board. */
+// shortcut: sub-issues of another team or past the loaded Linear issues are not counted; the issue detail lists them all.
+export function subIssueProgress(
+  issues: readonly KanbanIssue[],
+  linearStates: readonly KanbanWorkflowState[],
+): Map<string, KanbanSubIssueProgress> {
+  const types = new Map(linearStates.map(({ id, type }) => [id, type]));
+  const progress = new Map<string, KanbanSubIssueProgress>();
+  for (const { parent, stateId } of issues) {
+    if (!parent) continue;
+    const entry = progress.get(parent.id) ?? { closed: 0, total: 0 };
+    entry.total += 1;
+    if (isClosedStateType(types.get(stateId) ?? "")) entry.closed += 1;
+    progress.set(parent.id, entry);
+  }
+  return progress;
 }
 
 // Most advanced first: what an agent most likely picks up.

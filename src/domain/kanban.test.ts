@@ -16,6 +16,7 @@ import {
   replacedKanbanImages,
   transferDescription,
   transferLabelIds,
+  subIssueProgress,
   visibleStates,
   type KanbanIssue,
   type KanbanIssueFields,
@@ -68,6 +69,29 @@ describe("visibleStates", () => {
   it("keeps every state in the given order on the all tab", () => {
     const reordered = [states[4], states[0], states[2]];
     expect(visibleStates(reordered, "all")).toEqual(reordered);
+  });
+});
+
+it("counts each parent's sub-issues on the board, done or canceled ones as closed", () => {
+  const child = (id: string, stateId: string, parentId?: string) => ({
+    ...issue(id, stateId, "2026-08-02T10:00:00.000Z"),
+    ...(parentId && {
+      parent: { id: parentId, identifier: parentId, title: parentId },
+    }),
+  });
+  const progress = subIssueProgress(
+    [
+      child("p", "doing"),
+      child("a", "done", "p"),
+      child("b", "duplicate", "p"),
+      child("c", "todo", "p"),
+      child("d", "unknown", "q"),
+    ],
+    states,
+  );
+  expect(Object.fromEntries(progress)).toEqual({
+    p: { closed: 2, total: 3 },
+    q: { closed: 0, total: 1 },
   });
 });
 

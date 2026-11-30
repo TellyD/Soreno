@@ -1,10 +1,12 @@
 use super::{
-    responses::{RawAttachment, RawComment, RawIssue, RawIssueDetail, RawUpdatedIssue},
+    responses::{
+        RawAttachment, RawComment, RawIssue, RawIssueDetail, RawSubIssue, RawUpdatedIssue,
+    },
     ProjectLinks,
 };
 use crate::kanban::{
     self, KanbanComment, KanbanIssue, KanbanIssueDetail, KanbanIssueUpdate, KanbanLabel,
-    KanbanLinearFields, KanbanPullRequest, KanbanSource,
+    KanbanLinearFields, KanbanPullRequest, KanbanSource, KanbanSubIssue,
 };
 
 fn attachment_pull_requests(attachments: &[RawAttachment]) -> Vec<KanbanPullRequest> {
@@ -37,6 +39,7 @@ pub(super) fn map_issue(raw: RawIssue, links: &ProjectLinks) -> KanbanIssue {
         created_at: raw.created_at,
         updated_at: raw.updated_at,
         labels: sorted_labels(raw.labels.nodes),
+        parent: raw.parent,
         linear: Some(KanbanLinearFields {
             url: raw.url,
             assignee: raw.assignee,
@@ -94,12 +97,30 @@ pub(super) fn map_issue_detail(
         labels: sorted_labels(raw.labels.nodes),
         comments,
         creator: raw.creator,
+        parent: raw.parent,
+        sub_issues: sorted_sub_issues(raw.children.nodes),
         linear: Some(KanbanLinearFields {
             url: raw.url,
             assignee: raw.assignee,
             linear_project: raw.project,
         }),
     }
+}
+
+fn sorted_sub_issues(mut raw: Vec<RawSubIssue>) -> Vec<KanbanSubIssue> {
+    // Sub-issues without an order go last.
+    raw.sort_by(|left, right| {
+        let order = |issue: &RawSubIssue| issue.sub_issue_sort_order.unwrap_or(f64::INFINITY);
+        order(left).total_cmp(&order(right))
+    });
+    raw.into_iter()
+        .map(|issue| KanbanSubIssue {
+            id: issue.id,
+            identifier: issue.identifier,
+            title: issue.title,
+            state: issue.state,
+        })
+        .collect()
 }
 
 fn normalize_priority(priority: f64) -> u8 {

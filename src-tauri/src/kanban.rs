@@ -133,6 +133,32 @@ pub struct KanbanLinearFields {
     pub linear_project: Option<KanbanLinearProjectRef>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KanbanIssueRef {
+    pub id: String,
+    pub identifier: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KanbanParentIssue {
+    pub id: String,
+    pub identifier: String,
+    pub title: String,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KanbanSubIssue {
+    pub id: String,
+    pub identifier: String,
+    pub title: String,
+    pub state: KanbanWorkflowState,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KanbanPullRequest {
@@ -154,6 +180,9 @@ pub struct KanbanIssue {
     pub project: Option<KanbanProjectRef>,
     pub labels: Vec<KanbanLabel>,
     pub pull_requests: Vec<KanbanPullRequest>,
+    /// Linear only; kept out of `KanbanLinearFields` because issue updates do not return it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<KanbanIssueRef>,
     #[serde(flatten)]
     pub linear: Option<KanbanLinearFields>,
 }
@@ -269,6 +298,12 @@ pub struct KanbanIssueDetail {
     /// Linear only; absent when Linear shows no creator.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub creator: Option<KanbanUserRef>,
+    /// Linear only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<KanbanParentIssue>,
+    /// Linear only; in Linear's sub-issue order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sub_issues: Vec<KanbanSubIssue>,
     #[serde(flatten)]
     pub linear: Option<KanbanLinearFields>,
 }

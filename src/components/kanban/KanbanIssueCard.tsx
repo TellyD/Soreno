@@ -6,8 +6,10 @@ import {
   CircleDot,
   CircleUserRound,
   CircleX,
+  CornerDownRight,
   Ellipsis,
   GitPullRequest,
+  ListTree,
   LoaderCircle,
   OctagonAlert,
   Signal,
@@ -24,7 +26,9 @@ import {
 import {
   kanbanPriorityName,
   type KanbanIssue,
+  type KanbanIssueSelection,
   type KanbanPriorityName,
+  type KanbanSubIssueProgress,
   type KanbanWorkflowState,
 } from "../../domain/kanban";
 import type { KanbanIssueAgentSession } from "../../domain/kanbanAgent";
@@ -166,7 +170,7 @@ type KanbanIssueCardProps = {
   isDragging: boolean;
   issue: KanbanIssue;
   project: AgentProject | undefined;
-  onOpenIssue: (issue: KanbanIssue) => void;
+  onOpenIssue: (issue: KanbanIssueSelection) => void;
   onOpenProject: (projectId: string) => void;
   onOpenUrl: (url: string) => void;
   pointerHandlers: Pick<
@@ -174,6 +178,7 @@ type KanbanIssueCardProps = {
     "onPointerCancel" | "onPointerDown" | "onPointerMove" | "onPointerUp"
   >;
   state: KanbanWorkflowState;
+  subIssues: KanbanSubIssueProgress | undefined;
 };
 
 export function KanbanIssueCard({
@@ -187,6 +192,7 @@ export function KanbanIssueCard({
   onOpenUrl,
   pointerHandlers,
   state,
+  subIssues,
 }: KanbanIssueCardProps) {
   const { t } = useI18n();
   const priority = kanbanPriorityName(issue.priority);
@@ -196,6 +202,10 @@ export function KanbanIssueCard({
         activity: t(kanbanAgentStateLabelKey(agentSession)),
         name: agentSession.name,
       })
+    : undefined;
+  const { parent } = issue;
+  const subIssuesLabel = subIssues
+    ? t("kanban.subIssueProgress", subIssues)
     : undefined;
 
   return (
@@ -207,6 +217,28 @@ export function KanbanIssueCard({
         <span className="kanban-card-identifier">{issue.identifier}</span>
         {issue.source === "linear" ? <KanbanLinearBadge /> : null}
       </div>
+
+      {/* shortcut: closing a parent opened from here returns focus to the parent's card (or the tab), not this one; pass the trigger card to openBoardIssue if keyboard users report it. */}
+      {parent ? (
+        <button
+          className="kanban-card-parent"
+          data-kanban-no-drag
+          onClick={() =>
+            onOpenIssue({
+              id: parent.id,
+              identifier: parent.identifier,
+              source: issue.source,
+            })
+          }
+          title={t("kanban.openParentIssue", { identifier: parent.identifier })}
+          type="button"
+        >
+          <CornerDownRight aria-hidden="true" size={12} />
+          <span className="kanban-chip-label">
+            {parent.identifier} {parent.title}
+          </span>
+        </button>
+      ) : null}
 
       <div className="kanban-card-title-row">
         <KanbanStateIcon size={14} state={state} />
@@ -237,6 +269,19 @@ export function KanbanIssueCard({
           <span className="kanban-chip" title={t("kanban.issue.assignee")}>
             <KanbanUserAvatar size={14} url={issue.assignee.avatarUrl} />
             <span className="kanban-chip-label">{issue.assignee.name}</span>
+          </span>
+        ) : null}
+        {subIssues ? (
+          <span
+            aria-label={subIssuesLabel}
+            className="kanban-chip"
+            role="img"
+            title={subIssuesLabel}
+          >
+            <ListTree aria-hidden="true" size={13} />
+            <span className="kanban-chip-label">
+              {subIssues.closed}/{subIssues.total}
+            </span>
           </span>
         ) : null}
         {agentSession ? (

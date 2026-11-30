@@ -9,7 +9,11 @@ import {
   type AgentSessionKanbanIssue,
   type AgentSessionStatus,
 } from "./agentSessions";
-import { kanbanImageName, type KanbanSource } from "./kanban";
+import {
+  kanbanImageName,
+  type KanbanParentIssue,
+  type KanbanSource,
+} from "./kanban";
 
 export type KanbanIssueAgentRequest = {
   issue: {
@@ -19,6 +23,8 @@ export type KanbanIssueAgentRequest = {
     title: string;
     description: string | null;
     branchName: string;
+    // Linear only.
+    parent?: KanbanParentIssue;
   };
   projectId: string;
   executable: string;
@@ -272,10 +278,30 @@ export function fitTitle(title: string, room: number) {
   return `${truncateToCost(title, room - launchCost(ELLIPSIS)).trimEnd()}${ELLIPSIS}`;
 }
 
+// A sub-issue often only makes sense with the context its parent shares with its siblings.
+function issueBody(
+  description: string | null,
+  parent: KanbanParentIssue | undefined,
+): string {
+  const parentDescription = parent?.description?.trim();
+  return [
+    description?.trim(),
+    ...(parent
+      ? [
+          "---",
+          `Parent issue ${parent.identifier}, for context only (not part of this issue's description): ${parent.title.trim()}`,
+          parentDescription,
+        ]
+      : []),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 export function kanbanIssueLaunch(
   issue: Pick<
     KanbanIssueAgentRequest["issue"],
-    "identifier" | "title" | "description"
+    "identifier" | "title" | "description" | "parent"
   >,
 ): KanbanIssueLaunch {
   const prefix = `Issue ${issue.identifier}: `;
@@ -286,7 +312,7 @@ export function kanbanIssueLaunch(
     names,
     urls,
     targets,
-  } = withImagePlaceholders(issue.description?.trim() ?? "");
+  } = withImagePlaceholders(issueBody(issue.description, issue.parent));
   const images = names.length + urls.length;
   const full = `${prefix}${title}${description ? `\n\n${description}` : ""}`;
   const imagesCost = images

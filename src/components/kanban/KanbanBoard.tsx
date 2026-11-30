@@ -26,6 +26,7 @@ import {
   kanbanSortFields,
   kanbanSourceFilters,
   noKanbanProjectFilter,
+  subIssueProgress,
   type KanbanBoardTab,
   type KanbanIssueSelection,
   type KanbanSort,
@@ -204,6 +205,11 @@ function KanbanBoardContent({
   const filteredIssues = useMemo(
     () => filterIssuesByProject(sourceIssues, projectFilter),
     [sourceIssues, projectFilter],
+  );
+  // From every loaded issue, so filters do not shrink a parent's progress.
+  const subIssues = useMemo(
+    () => subIssueProgress(kanban.issues, linear?.states ?? []),
+    [kanban.issues, linear?.states],
   );
 
   const { agentPrompt } = kanban;
@@ -635,6 +641,7 @@ function KanbanBoardContent({
             onOpenUrl={kanban.openExternal}
             onUpdateIssue={kanban.moveBoardIssue}
             sort={sort}
+            subIssueProgress={subIssues}
             tab={tab}
           />
         ) : (
@@ -654,6 +661,7 @@ function KanbanBoardContent({
               <KanbanIssueView
                 kanban={kanban}
                 onBack={closeIssue}
+                onOpenIssue={openBoardIssue}
                 panel={{
                   expanded: panel.expanded,
                   onExpandedChange: panel.onExpandedChange,

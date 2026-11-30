@@ -166,6 +166,31 @@ it("numbers Linear upload images after the Kanban ones and returns their URLs", 
   });
 });
 
+it("adds the parent issue as context after the description, numbering its images after the issue's", () => {
+  const linear = (id: string) => `https://uploads.linear.app/team/${id}/shot`;
+  const launch = kanbanIssueLaunch({
+    ...issue,
+    description: `![own](${linear("own")})`,
+    parent: {
+      id: "p",
+      identifier: "TEL-0",
+      title: " Consent ",
+      description: `Shared rules ![law](${linear("law")})`,
+    },
+  });
+
+  // The whole issue is in the prompt, or in issue.md when it is cut.
+  const text = launch.issueFile ?? launch.prompt;
+  const own = text.indexOf("![own](image-1)");
+  const parent = text.indexOf("TEL-0");
+  expect(own).toBeGreaterThan(0);
+  expect(parent).toBeGreaterThan(own);
+  expect(
+    text.indexOf("Consent\n\nShared rules ![law](image-2)"),
+  ).toBeGreaterThan(parent);
+  expect(launch.imageUrls).toEqual([linear("own"), linear("law")]);
+});
+
 it("keeps image links beyond the image limit as they are", () => {
   const ids = ["1", "2", "3", "4", "5"];
   const linear = "https://uploads.linear.app/team/z/shot";

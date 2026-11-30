@@ -112,6 +112,7 @@ fn query_issues(db: &Connection, filter: &str, value: &str) -> Result<Vec<Kanban
                     project,
                     labels: Vec::new(),
                     pull_requests: Vec::new(),
+                    parent: None,
                     linear: None,
                 },
                 description,
@@ -202,6 +203,8 @@ pub(crate) fn load_issue(db: &Connection, issue_id: &str) -> Result<KanbanIssueD
         pull_requests: issue.pull_requests,
         team_id: None,
         creator: None,
+        parent: None,
+        sub_issues: Vec::new(),
         linear: None,
     })
 }

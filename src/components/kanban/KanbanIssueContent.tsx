@@ -8,13 +8,16 @@ import {
   type AgentSessionKanbanIssue,
 } from "../../domain/agentSessions";
 import {
+  isClosedStateType,
   kanbanImageName,
   kanbanPriorityName,
   type KanbanComment,
   type KanbanIssue,
   type KanbanIssueDetail,
   type KanbanIssuePatch,
+  type KanbanIssueSelection,
   type KanbanLabel,
+  type KanbanSubIssue,
   type KanbanUserRef,
   type KanbanWorkflowState,
 } from "../../domain/kanban";
@@ -92,7 +95,10 @@ type KanbanIssueContentProps = KanbanIssueDetailProps & {
   detail: KanbanIssueDetail;
   onAddComment: (body: string) => Promise<void>;
   onDeleteComment: (comment: KanbanComment) => void;
+  onOpenIssue: (issue: KanbanIssueSelection) => void;
   onSaveDescription: (description: string) => Promise<string | null>;
+  // The detail's sub-issues, with the board's latest states.
+  subIssues: readonly KanbanSubIssue[];
 };
 
 export function KanbanIssueContent({
@@ -116,6 +122,7 @@ export function KanbanIssueContent({
   onAddComment,
   onDeleteComment,
   onCreateLabel,
+  onOpenIssue,
   onOpenProject,
   overviewProjectIds,
   onOpenSession,
@@ -124,6 +131,7 @@ export function KanbanIssueContent({
   onStartAgent,
   onUpdateIssue,
   states,
+  subIssues,
 }: KanbanIssueContentProps) {
   const { t } = useI18n();
   const formatDate = useMemo(() => kanbanDateFormatter(locale), [locale]);
@@ -157,6 +165,21 @@ export function KanbanIssueContent({
     }),
     [formatError],
   );
+  const { parent } = detail;
+  const openRelated = ({
+    id,
+    identifier,
+  }: {
+    id: string;
+    identifier: string;
+  }) => onOpenIssue({ id, identifier, source: detail.source });
+  const closedSubIssues = subIssues.filter(({ state }) =>
+    isClosedStateType(state.type),
+  ).length;
+  const subIssuesLabel = t("kanban.subIssueProgress", {
+    closed: closedSubIssues,
+    total: subIssues.length,
+  });
 
   return (
     <div className="kanban-issue-body">
@@ -175,6 +198,45 @@ export function KanbanIssueContent({
           issueId={detail.id}
           onSave={onSaveDescription}
         />
+
+        {subIssues.length > 0 ? (
+          <section className="kanban-issue-section">
+            <h2 className="kanban-issue-heading">
+              {t("kanban.issue.subIssues")}
+              <span
+                aria-label={subIssuesLabel}
+                className="kanban-issue-attach-group-count"
+                role="img"
+                title={subIssuesLabel}
+              >
+                {closedSubIssues}/{subIssues.length}
+              </span>
+            </h2>
+            <ul className="kanban-issue-children">
+              {subIssues.map((subIssue) => (
+                <li key={subIssue.id}>
+                  <button
+                    className="kanban-issue-child"
+                    onClick={() => openRelated(subIssue)}
+                    title={t("kanban.openIssue", {
+                      identifier: subIssue.identifier,
+                    })}
+                    type="button"
+                  >
+                    <KanbanStateIcon size={14} state={subIssue.state} />
+                    <span className="kanban-card-identifier">
+                      {subIssue.identifier}
+                    </span>
+                    <span className="kanban-issue-child-title">
+                      {subIssue.title}
+                    </span>
+                    <span className="sr-only">, {subIssue.state.name}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
 
         {detail.pullRequests.length > 0 ? (
           <section className="kanban-issue-section">
@@ -339,6 +401,25 @@ export function KanbanIssueContent({
           )}
         </section>
 
+        {parent ? (
+          <section className="kanban-issue-sidebar-section">
+            <h2 className="kanban-issue-sidebar-label">
+              {t("kanban.issue.parent")}
+            </h2>
+            <button
+              className="kanban-issue-property kanban-issue-property-button"
+              onClick={() => openRelated(parent)}
+              title={t("kanban.openIssue", { identifier: parent.identifier })}
+              type="button"
+            >
+              <span className="kanban-card-identifier">
+                {parent.identifier}
+              </span>
+              <span className="kanban-chip-label">{parent.title}</span>
+            </button>
+          </section>
+        ) : null}
+
         {detail.creator ? (
           <section className="kanban-issue-sidebar-section">
             <h2 className="kanban-issue-sidebar-label">
@@ -468,6 +549,7 @@ export function KanbanIssueContent({
                 title: issue.title,
                 description: detail.description,
                 branchName: detail.branchName,
+                parent: detail.parent,
                 source: detail.source,
               },
             })

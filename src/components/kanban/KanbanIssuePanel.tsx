@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   defaultCreateSource,
   groupIssuesByProject,
+  isClosedStateType,
   type KanbanIssue,
   type KanbanIssueSelection,
 } from "../../domain/kanban";
@@ -36,12 +37,6 @@ type KanbanIssuePanelProps = {
   onDeleted: () => void;
   // The panel only shows the session's own issue: other issues open in the board.
   onOpenInKanban: (issue: KanbanIssueSelection) => void;
-};
-
-// Done or canceled issues are no agent's task anymore.
-const closedStateTypes: Record<string, true> = {
-  canceled: true,
-  completed: true,
 };
 
 /** An agent session's linked issue beside its terminal; renders under an enabled `KanbanControllerProvider`. */
@@ -105,6 +100,7 @@ export function KanbanIssuePanel({
           kanban={kanban}
           onBack={onClose}
           onDeleted={onDeleted}
+          onOpenIssue={onOpenInKanban}
           panel={{
             expanded,
             onExpandedChange,
@@ -203,7 +199,7 @@ function KanbanIssueAttach({
         const state = states.get(issue.stateId);
         return (
           !issueAgents.live.has(issue.id) &&
-          !(state && closedStateTypes[state.type])
+          !(state && isClosedStateType(state.type))
         );
       }),
     [issueAgents, issues, states],

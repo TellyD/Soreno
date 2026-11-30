@@ -19,6 +19,7 @@ macro_rules! board_issue_fragment {
         r#"
 fragment LinearBoardIssue on Issue {
   id identifier title url priority createdAt updatedAt
+  parent { id identifier title }
   state { id }
   assignee { id name avatarUrl }
   project { id name color }
@@ -180,10 +181,15 @@ query LinearLabelsById($ids: [ID!]!, $first: Int!) {
   }
 }
 "#;
+// shortcut: only an issue's first 50 sub-issues are listed, without paging; page them if larger parents appear.
 pub(super) const ISSUE_DETAIL_QUERY: &str = r#"
 query LinearIssueDetail($id: String!) {
   issue(id: $id) {
     id identifier title url description branchName priority createdAt updatedAt
+    parent { id identifier title description }
+    children(first: 50) {
+      nodes { id identifier title subIssueSortOrder state { id name type color position } }
+    }
     state { id }
     team { id }
     creator { id name avatarUrl }
