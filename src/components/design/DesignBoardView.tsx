@@ -151,6 +151,8 @@ export function DesignBoardView({
   const [reading, setReading] = useState(0);
   const [logsOpen, setLogsOpen] = useState(false);
   const [mode, setMode] = useState<DesignFrameMode>("canvas");
+  const [presenting, setPresenting] = useState(false);
+  if (presenting && !visible) setPresenting(false);
   const logsButtonRef = useRef<HTMLButtonElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pickerRef = useRef<HTMLInputElement>(null);
@@ -192,7 +194,7 @@ export function DesignBoardView({
   const historyRef = useRef(history);
   historyRef.current = history;
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || presenting) return;
     function handleKey(event: KeyboardEvent) {
       const key = event.key.toLowerCase();
       const mod = isMacOS ? event.metaKey : event.ctrlKey;
@@ -218,7 +220,7 @@ export function DesignBoardView({
     }
     document.addEventListener("keydown", handleKey);
     return () => document.removeEventListener("keydown", handleKey);
-  }, [visible]);
+  }, [visible, presenting]);
   const undoLabel = `${t("design.undo")} (${isMacOS ? "⌘Z" : "Ctrl+Z"})`;
   const redoLabel = `${t("design.redo")} (${isMacOS ? "⇧⌘Z" : "Ctrl+Y"})`;
 
@@ -434,6 +436,8 @@ export function DesignBoardView({
         mode={mode}
         onModeChange={setMode}
         shortcuts={visible}
+        presenting={presenting}
+        onPresentingChange={setPresenting}
         onFrameChange={onFrameChange}
         onDuplicate={onDuplicate}
         onDelete={onDelete}
@@ -446,7 +450,7 @@ export function DesignBoardView({
           />
         }
       />
-      <div className="design-toolbar">
+      <div className="design-toolbar" inert={presenting}>
         {switcher}
         <span className="design-agent" role="status">
           {starting || activity === "working" ? (
@@ -512,6 +516,7 @@ export function DesignBoardView({
       </div>
       <div
         className="design-prompt agent-conversation-composer"
+        inert={presenting}
         {...drop.handlers}
       >
         {drop.active ? (
@@ -720,6 +725,7 @@ export function DesignBoardView({
           id={`design-logs-${board.id}`}
           className="design-logs"
           aria-label={t("design.logs")}
+          inert={presenting}
         >
           <header className="design-logs-header">
             <h2>{t("design.logs")}</h2>

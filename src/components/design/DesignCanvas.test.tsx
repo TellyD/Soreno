@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { DesignFrame } from "../../domain/design";
+import type { DesignFrame, DesignTarget } from "../../domain/design";
 import { DesignCanvas } from "./DesignCanvas";
 
 vi.mock("../../i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }));
@@ -314,6 +314,74 @@ it("zooms, fits and toggles target/interact modes from board-wide keys, not whil
   press({ key: "i", code: "KeyI" });
   expect(onModeChange).toHaveBeenLastCalledWith("interact");
   prompt.remove();
+});
+
+it("presents frames in reading order: arrows step through them without moving any, F and Escape end it", () => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
+  const frame = (id: string, x: number, y: number): DesignFrame => ({
+    boardId: "b",
+    id,
+    title: id,
+    html: "",
+    x,
+    y,
+    width: 400,
+    height: 300,
+    z: 1,
+    updatedAt: "",
+  });
+  const frames = [frame("second", 500, 0), { ...frame("first", 0, 10), z: 2 }];
+  const onTargetChange = vi.fn();
+  const onFrameChange = vi.fn();
+  const onPresentingChange = vi.fn();
+  const render = (target: DesignTarget, presenting = true) =>
+    act(() =>
+      root.render(
+        <DesignCanvas
+          frames={frames}
+          viewKey="present"
+          target={target}
+          onTargetChange={onTargetChange}
+          mode="canvas"
+          onModeChange={vi.fn()}
+          onFrameChange={onFrameChange}
+          onDuplicate={vi.fn()}
+          onDelete={vi.fn()}
+          shortcuts
+          presenting={presenting}
+          onPresentingChange={onPresentingChange}
+        />,
+      ),
+    );
+  // A click without a move on the topmost frame leaves a live copy that once looped the slide fit.
+  render({ kind: "frame", frameId: "first" }, false);
+  const label = container.querySelector(
+    '[aria-label="first"] .design-canvas-frame-label',
+  )!;
+  pointer("pointerdown", label, 100, 100);
+  pointer("pointerup", label, 100, 100);
+  render({ kind: "frame", frameId: "first" });
+  render({ kind: "board" });
+  expect(onTargetChange).toHaveBeenLastCalledWith({
+    kind: "frame",
+    frameId: "first",
+  });
+  render({ kind: "frame", frameId: "first" });
+  const shown = container.querySelector('[aria-label="first"]')!;
+  const press = (type: string, key: string) =>
+    act(() => {
+      shown.dispatchEvent(new KeyboardEvent(type, { bubbles: true, key }));
+    });
+  press("keydown", "ArrowRight");
+  press("keyup", "ArrowRight");
+  expect(onTargetChange).toHaveBeenLastCalledWith({
+    kind: "frame",
+    frameId: "second",
+  });
+  press("keydown", "f");
+  press("keydown", "Escape");
+  expect(onPresentingChange.mock.calls).toEqual([[false], [false]]);
+  expect(onFrameChange).not.toHaveBeenCalled();
 });
 
 it("switches between interact and target without reloading srcDoc, ignoring picks in interact mode", () => {

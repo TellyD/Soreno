@@ -195,6 +195,37 @@
   background: var(--border-muted);
 }
 
+.design-canvas-toolbar-position {
+  padding: 0 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Over the whole window: the presented frame alone, without board chrome. */
+.design-canvas.is-presenting {
+  position: fixed;
+  inset: 0;
+  /* Above the app layout, below Settings (40) and dialogs (60). */
+  /* shortcut: a tooltip still open on a focused ActivityBar button (z-index 100) stays over the slide until focus moves; dismiss it on entry if users notice. */
+  z-index: 35;
+}
+
+.design-canvas.is-presenting .design-canvas-viewport {
+  background-image: none;
+}
+
+/* Not visibility: a loaded iframe sets its own back to visible. */
+.design-canvas.is-presenting .design-canvas-frame:not(.is-selected),
+.design-canvas.is-presenting .design-canvas-frame-label {
+  display: none;
+}
+
+.design-canvas.is-presenting .design-canvas-frame:not(:focus-visible) {
+  outline: none;
+}
+
 .design-canvas-menu-positioner {
   z-index: 100;
 }

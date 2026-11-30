@@ -11,6 +11,11 @@ export const en = {
   "design.canvas.zoomReset": "Zoom to 100%",
   "design.canvas.zoomLevel": "{percent}%",
   "design.canvas.fit": "Zoom to fit",
+  "design.canvas.present": "Present (F)",
+  "design.canvas.stopPresenting": "Exit presentation (Esc)",
+  "design.canvas.previousFrame": "Previous frame (←)",
+  "design.canvas.nextFrame": "Next frame (→)",
+  "design.canvas.framePosition": "{current} / {total}",
   "design.canvas.target": "Target an element in a frame",
   "design.canvas.interact": "Interact with a frame",
   "design.canvas.frameHint":
@@ -651,6 +656,7 @@ export const en = {
   "settings.shortcuts.design.zoomSelection": "Zoom to the selected frame",
   "settings.shortcuts.design.target": "Turn element targeting on or off",
   "settings.shortcuts.design.interact": "Turn interactive mode on or off",
+  "settings.shortcuts.design.present": "Start or end the presentation",
   "settings.shortcuts.design.prompt": "Go to the prompt bar",
   "settings.shortcuts.toggleSidebar": "Show or hide the sidebar",
   "settings.shortcuts.toggleGitPanel":

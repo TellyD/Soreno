@@ -212,3 +212,16 @@ export function designBringToFront(
   );
   return frame.z > top ? frame : { ...frame, z: top + 1 };
 }
+
+/** `frames` row by row, top to bottom then left to right; a frame starting above a row's first frame's middle joins that row. */
+export function designReadingOrder<T extends DesignRect>(
+  frames: readonly T[],
+): T[] {
+  const rows: T[][] = [];
+  for (const frame of [...frames].sort((a, b) => a.y - b.y)) {
+    const row = rows[rows.length - 1];
+    if (row && frame.y < row[0].y + row[0].height / 2) row.push(frame);
+    else rows.push([frame]);
+  }
+  return rows.flatMap((row) => row.sort((a, b) => a.x - b.x));
+}

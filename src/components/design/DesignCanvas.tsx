@@ -1,9 +1,13 @@
 import { ContextMenu } from "@base-ui/react/context-menu";
 import {
+  ChevronLeft,
+  ChevronRight,
   Copy,
   LoaderCircle,
   Maximize,
+  Presentation,
   Trash2,
+  X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -29,6 +33,7 @@ import {
   designBringToFront,
   designEscapeTarget,
   designFitView,
+  designReadingOrder,
   designResize,
   designSnap,
   designWheelScale,
@@ -61,6 +66,14 @@ const NUDGES: Record<string, [number, number]> = {
   ArrowUp: [0, -1],
   ArrowDown: [0, 1],
 };
+const SLIDE_STEPS: Record<string, number> = {
+  ArrowRight: 1,
+  ArrowDown: 1,
+  PageDown: 1,
+  ArrowLeft: -1,
+  ArrowUp: -1,
+  PageUp: -1,
+};
 
 type Gesture = { pointerX: number; pointerY: number; moved: boolean } & (
   | { kind: "pan"; view: DesignView; background: boolean }
@@ -88,6 +101,9 @@ type DesignCanvasEditing = {
   shortcuts?: boolean;
   /** Frames the agent is reworking after a targeted prompt. */
   busyFrameIds?: ReadonlySet<string>;
+  /** One frame at a time over the whole window, stepped through in reading order. */
+  presenting?: boolean;
+  onPresentingChange?: (presenting: boolean) => void;
 };
 
 const boardTarget: DesignTarget = { kind: "board" };
@@ -139,6 +155,10 @@ export function DesignCanvas(
       : frame,
   );
   const selected = shown.find((frame) => frame.id === selectedId);
+  const presenting = !!editor?.presenting;
+  const onPresentingChange = editor?.onPresentingChange ?? ignore;
+  const slides = presenting ? designReadingOrder(shown) : [];
+  const slide = slides.findIndex((frame) => frame.id === selectedId);
 
   useEffect(() => setLive(null), [frames]);
   useLayoutEffect(() => {
@@ -165,6 +185,38 @@ export function DesignCanvas(
     fitted.current = true;
     setView(designFitView(frames, size.width, size.height));
   }, [frames, size, viewKey]);
+
+  // The presented frame is the selection: the first one by default, and none left ends it.
+  useEffect(() => {
+    if (!presenting || selected) return;
+    if (slides.length) onTargetChange({ kind: "frame", frameId: slides[0].id });
+    else onPresentingChange(false);
+  });
+  // Leaving brings back the board view the presentation started from.
+  useLayoutEffect(() => {
+    if (!presenting) return;
+    const board = view;
+    const key = viewKey;
+    return () => {
+      setView(board);
+      // Also on unmount while presenting, so the saved view is not the slide.
+      if (fitted.current) savedViews.set(key, board);
+    };
+  }, [presenting]);
+  // Primitives, not `selected`: a live drag copy is a new object every render.
+  const presented = presenting ? selected : undefined;
+  useLayoutEffect(() => {
+    if (presented && size.width)
+      setView(designFitView([presented], size.width, size.height));
+  }, [
+    presented?.id,
+    presented?.x,
+    presented?.y,
+    presented?.width,
+    presented?.height,
+    size.width,
+    size.height,
+  ]);
 
   // Non-passive: the WebView would scroll or zoom the whole page otherwise.
   useEffect(() => {
@@ -267,7 +319,7 @@ export function DesignCanvas(
       if (pick?.type === "escape") {
         if (!editor || mode === "canvas") return;
         frameElements.current.get(frameId)?.focus({ preventScroll: true });
-        if (mode === "interact") setMode("canvas");
+        if (mode === "interact" || presenting) setMode("canvas");
         else {
           if (target.kind !== "element") setMode("canvas");
           onTargetChange(designEscapeTarget(target));
@@ -309,6 +361,11 @@ export function DesignCanvas(
       onTargetChange({ kind: "frame", frameId: frame.id });
   }
 
+  function showSlide(index: number) {
+    const frame = slides[index];
+    if (frame) onTargetChange({ kind: "frame", frameId: frame.id });
+  }
+
   function zoomTo(scale: number) {
     setView((current) =>
       designZoomAt(current, scale, size.width / 2, size.height / 2),
@@ -330,7 +387,12 @@ export function DesignCanvas(
       return;
     const command = event.ctrlKey || event.metaKey;
     let action: (() => void) | null = null;
-    if (command) {
+    const step = presenting && !command ? SLIDE_STEPS[event.key] : undefined;
+    if (step) action = () => showSlide(slide + step);
+    else if (presenting && event.key === "Escape")
+      action = () =>
+        mode === "canvas" ? onPresentingChange(false) : setMode("canvas");
+    else if (command) {
       // Shift is allowed: "+" needs it on most layouts.
       if (
         event.key === "=" ||
@@ -358,10 +420,12 @@ export function DesignCanvas(
       frames.length
     ) {
       const key = event.key.toLowerCase();
-      if (key === "t")
+      if (key === "t" && !presenting)
         action = () => setMode(mode === "target" ? "canvas" : "target");
       else if (key === "i")
         action = () => setMode(mode === "interact" ? "canvas" : "interact");
+      else if (key === "f" && editor.onPresentingChange)
+        action = () => onPresentingChange(!presenting);
     }
     if (!action) return;
     event.preventDefault();
@@ -396,7 +460,7 @@ export function DesignCanvas(
     // Events of the context menu's portal bubble here through React.
     if (!event.currentTarget.contains(event.target as Node)) return;
     event.stopPropagation();
-    if (event.button === 1 || spaceHeld || !editor)
+    if (event.button === 1 || spaceHeld || !editor || presenting)
       return startPan(event, false);
     select(frame);
     if (event.button !== 0) return;
@@ -467,6 +531,7 @@ export function DesignCanvas(
 
   function keyDown(event: KeyboardEvent) {
     if (
+      presenting ||
       !editor ||
       !event.currentTarget.contains(event.target as Node) ||
       isTextFieldTarget(event.target) ||
@@ -520,7 +585,7 @@ export function DesignCanvas(
   const panning = gesture.current?.kind === "pan" && gesture.current.moved;
   return (
     <div
-      className="design-canvas"
+      className={`design-canvas${presenting ? " is-presenting" : ""}`}
       // Space/arrows after a click would turn on Chromium's :focus-visible; only Tab shows the ring.
       onPointerDownCapture={(event) => {
         event.currentTarget.dataset.pointer = "";
@@ -559,7 +624,7 @@ export function DesignCanvas(
             !event.currentTarget.contains(event.target as Node)
           )
             return;
-          startPan(event, event.button === 0 && !spaceHeld);
+          startPan(event, event.button === 0 && !spaceHeld && !presenting);
         }}
         onPointerMove={pointerMove}
         onPointerUp={pointerUp}
@@ -581,7 +646,7 @@ export function DesignCanvas(
             return (
               <ContextMenu.Root
                 key={frame.id}
-                disabled={!editor}
+                disabled={!editor || presenting}
                 onOpenChange={(open) => {
                   if (open) select(frame);
                 }}
@@ -605,7 +670,7 @@ export function DesignCanvas(
                   aria-describedby={hintId}
                   aria-busy={busy || undefined}
                   onPointerDown={(event) => frameDown(event, frame, null)}
-                  onDoubleClick={() => setMode("target")}
+                  onDoubleClick={() => presenting || setMode("target")}
                   onFocus={() => select(frame)}
                   onKeyDown={(event) => {
                     if (isContextMenuKey(event))
@@ -653,7 +718,7 @@ export function DesignCanvas(
                         frameInteractive && !spaceHeld ? undefined : "none",
                     }}
                   />
-                  {isSelected
+                  {isSelected && !presenting
                     ? HANDLES.map((handle) => (
                         <span
                           key={handle}
@@ -730,42 +795,103 @@ export function DesignCanvas(
         role="toolbar"
         aria-label={t("design.canvas.controls")}
       >
-        <IconButton
-          size="small"
-          aria-label={t("design.canvas.zoomOut")}
-          title={t("design.canvas.zoomOut")}
-          onClick={() => zoomTo(view.scale / DESIGN_ZOOM_STEP)}
-        >
-          <ZoomOut />
-        </IconButton>
-        <Button
-          size="small"
-          aria-label={t("design.canvas.zoomReset")}
-          title={t("design.canvas.zoomReset")}
-          onClick={() => zoomTo(1)}
-        >
-          {t("design.canvas.zoomLevel", {
-            percent: Math.round(view.scale * 100),
-          })}
-        </Button>
-        <IconButton
-          size="small"
-          aria-label={t("design.canvas.zoomIn")}
-          title={t("design.canvas.zoomIn")}
-          onClick={() => zoomTo(view.scale * DESIGN_ZOOM_STEP)}
-        >
-          <ZoomIn />
-        </IconButton>
-        <span className="design-canvas-toolbar-separator" aria-hidden="true" />
-        <IconButton
-          size="small"
-          aria-label={t("design.canvas.fit")}
-          title={t("design.canvas.fit")}
-          disabled={!frames.length}
-          onClick={() => fit(shown)}
-        >
-          <Maximize />
-        </IconButton>
+        {presenting ? (
+          <>
+            <IconButton
+              size="small"
+              aria-label={t("design.canvas.previousFrame")}
+              title={t("design.canvas.previousFrame")}
+              disabled={slide <= 0}
+              onClick={() => showSlide(slide - 1)}
+            >
+              <ChevronLeft />
+            </IconButton>
+            <span
+              className="design-canvas-toolbar-position"
+              role="status"
+              title={selected?.title}
+            >
+              {t("design.canvas.framePosition", {
+                current: slide + 1,
+                total: slides.length,
+              })}
+            </span>
+            <IconButton
+              size="small"
+              aria-label={t("design.canvas.nextFrame")}
+              title={t("design.canvas.nextFrame")}
+              disabled={slide >= slides.length - 1}
+              onClick={() => showSlide(slide + 1)}
+            >
+              <ChevronRight />
+            </IconButton>
+            <span
+              className="design-canvas-toolbar-separator"
+              aria-hidden="true"
+            />
+            <IconButton
+              size="small"
+              aria-label={t("design.canvas.stopPresenting")}
+              title={t("design.canvas.stopPresenting")}
+              onClick={() => onPresentingChange(false)}
+            >
+              <X />
+            </IconButton>
+          </>
+        ) : (
+          <>
+            <IconButton
+              size="small"
+              aria-label={t("design.canvas.zoomOut")}
+              title={t("design.canvas.zoomOut")}
+              onClick={() => zoomTo(view.scale / DESIGN_ZOOM_STEP)}
+            >
+              <ZoomOut />
+            </IconButton>
+            <Button
+              size="small"
+              aria-label={t("design.canvas.zoomReset")}
+              title={t("design.canvas.zoomReset")}
+              onClick={() => zoomTo(1)}
+            >
+              {t("design.canvas.zoomLevel", {
+                percent: Math.round(view.scale * 100),
+              })}
+            </Button>
+            <IconButton
+              size="small"
+              aria-label={t("design.canvas.zoomIn")}
+              title={t("design.canvas.zoomIn")}
+              onClick={() => zoomTo(view.scale * DESIGN_ZOOM_STEP)}
+            >
+              <ZoomIn />
+            </IconButton>
+            <span
+              className="design-canvas-toolbar-separator"
+              aria-hidden="true"
+            />
+            <IconButton
+              size="small"
+              aria-label={t("design.canvas.fit")}
+              title={t("design.canvas.fit")}
+              disabled={!frames.length}
+              onClick={() => fit(shown)}
+            >
+              <Maximize />
+            </IconButton>
+            {editor?.onPresentingChange ? (
+              <IconButton
+                size="small"
+                aria-label={t("design.canvas.present")}
+                title={t("design.canvas.present")}
+                disabled={!frames.length}
+                onClick={() => onPresentingChange(true)}
+              >
+                <Presentation />
+              </IconButton>
+            ) : null}
+          </>
+        )}
       </div>
     </div>
   );

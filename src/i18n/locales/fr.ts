@@ -7,6 +7,11 @@ export const fr = {
   "design.canvas.zoomReset": "Zoom à 100 %",
   "design.canvas.zoomLevel": "{percent} %",
   "design.canvas.fit": "Tout afficher",
+  "design.canvas.present": "Présenter (F)",
+  "design.canvas.stopPresenting": "Quitter la présentation (Échap)",
+  "design.canvas.previousFrame": "Cadre précédent (←)",
+  "design.canvas.nextFrame": "Cadre suivant (→)",
+  "design.canvas.framePosition": "{current} / {total}",
   "design.canvas.target": "Cibler un élément d’un cadre",
   "design.canvas.interact": "Interagir avec un cadre",
   "design.canvas.frameHint":
@@ -664,6 +669,7 @@ export const fr = {
   "settings.shortcuts.design.target": "Activer ou désactiver le ciblage",
   "settings.shortcuts.design.interact":
     "Activer ou désactiver le mode interactif",
+  "settings.shortcuts.design.present": "Lancer ou quitter la présentation",
   "settings.shortcuts.design.prompt": "Aller à la barre de prompt",
   "settings.shortcuts.toggleSidebar": "Afficher ou masquer la barre latérale",
   "settings.shortcuts.toggleGitPanel":

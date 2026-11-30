@@ -5,6 +5,7 @@ import {
   designBringToFront,
   designEscapeTarget,
   designFitView,
+  designReadingOrder,
   designResize,
   designSnap,
   designZoomAt,
@@ -185,5 +186,20 @@ describe("design canvas", () => {
     expect(designBringToFront(frames, frames[0]).z).toBe(5);
     expect(designBringToFront(frames, frames[1])).toBe(frames[1]);
     expect(designBringToFront([frames[0]], frames[0])).toBe(frames[0]);
+  });
+
+  it("orders frames row by row, tolerating rows that are not aligned", () => {
+    const frames = [
+      frame("below", 0, 900, 400, 400),
+      frame("right", 500, 40, 400, 800),
+      frame("left", 0, 0, 400, 800),
+      frame("below-right", 500, 880, 400, 400),
+    ];
+    expect(designReadingOrder(frames).map(({ id }) => id)).toEqual([
+      "left",
+      "right",
+      "below",
+      "below-right",
+    ]);
   });
 });
