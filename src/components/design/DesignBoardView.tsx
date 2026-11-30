@@ -90,6 +90,7 @@ type DesignBoardViewProps = {
   /** The board is being deleted: its agent, stopped for it, must not restart. */
   deleting: boolean;
   visible: boolean;
+  onClose: () => void;
   onStart: (session: AgentSession) => void;
   onFrameChange: (frame: DesignFrame) => void;
   onDuplicate: (frameId: string) => void;
@@ -128,6 +129,7 @@ export function DesignBoardView({
   unavailable,
   deleting,
   visible,
+  onClose,
   onStart,
   onFrameChange,
   onDuplicate,
@@ -513,6 +515,13 @@ export function DesignBoardView({
         >
           {t("design.logs")}
         </Button>
+        <IconButton
+          aria-label={t("design.close")}
+          title={t("design.close")}
+          onClick={onClose}
+        >
+          <X />
+        </IconButton>
       </div>
       <div
         className="design-prompt agent-conversation-composer"

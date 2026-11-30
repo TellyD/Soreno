@@ -411,6 +411,7 @@ export function DesignWorkspace({
             !!session && unavailableProjectIds.has(session.projectId)
           }
           visible={visible}
+          onClose={() => design.selectBoard(null)}
           onStart={onStart}
           onFrameChange={(frame) => void design.updateFrame(frame)}
           onDuplicate={(frameId) => void design.duplicateFrame(frameId)}
