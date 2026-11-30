@@ -919,7 +919,8 @@ it("answers an ask round, an ask form field and a whole form in the dock", async
       html: `<form><fieldset><legend>Couleur</legend>
         <label><input type="radio" name="color" value="red" checked> Rouge</label>
         <label><input type="radio" name="color" value="blue"> Bleu</label>
-        </fieldset><label>Note <input name="note" required pattern="[0-9]+"></label></form>`,
+        </fieldset><label>Note <input name="note" required pattern="[0-9]+"></label>
+        <booldeck><card name="c1"><p>Supprimer ?</p></card><card name="c2"><p>Garder ?</p></card></booldeck></form>`,
     }),
   );
   const form = container.querySelector(".agent-conversation-dock")!;
@@ -928,7 +929,19 @@ it("answers an ask round, an ask form field and a whole form in the dock", async
       (candidate) => candidate.textContent === text,
     )!;
   const note = form.querySelector<HTMLInputElement>('input[type="text"]')!;
+  // A second click keeps an ordinary radio but skips an answered deck card.
   await act(async () => button("Bleu").click());
+  await act(async () => button("Bleu").click());
+  expect(button("Bleu").getAttribute("aria-pressed")).toBe("true");
+  const card = (question: string, text: string) =>
+    [
+      ...form.querySelectorAll(
+        `[role="group"][aria-label="${question}"] button`,
+      ),
+    ].find((candidate) => candidate.textContent === text) as HTMLButtonElement;
+  await act(async () => card("Supprimer ?", s.dialogConfirm).click());
+  await act(async () => card("Supprimer ?", s.dialogConfirm).click());
+  await act(async () => card("Garder ?", s.dialogDecline).click());
   await act(async () => setInputValue(note, "salut"));
   expect(note.getAttribute("aria-invalid")).toBe("true");
   expect(form.textContent).toContain(s.formError({ kind: "pattern" }));
@@ -936,7 +949,7 @@ it("answers an ask round, an ask form field and a whole form in the dock", async
   expect(sent().pop()).toEqual({
     type: "extension_ui_response",
     id: "ui-form",
-    data: { color: "blue", note: "salut" },
+    data: { color: "blue", note: "salut", c2: false },
   });
 });
 

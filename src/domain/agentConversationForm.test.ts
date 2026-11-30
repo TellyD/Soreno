@@ -138,4 +138,67 @@ describe("agentConversationForm", () => {
     const svg = form.blocks[3];
     expect(svg.kind === "image" && svg.src).toMatch(/^data:image\/svg\+xml,/);
   });
+
+  it("answers OMP 19.4.0 deck cards with booleans, skipped ones left out", () => {
+    // The `form` request OMP 19.4.0 sent.
+    const form = parseAgentConversationForm(
+      '<form><p>Contexte <mark>important</mark> ici.</p><pre class="mermaid">flowchart LR\n  a --> b</pre><booldeck yes="Fix" no="Ignore"><card name="c1"><p>Corriger A ?</p></card><card name="c2" no="Later"><p>Corriger B ?</p></card><card name="c3"><p>Corriger C ?</p></card></booldeck></form>',
+    );
+    expect(form.blocks.slice(0, 2)).toEqual([
+      {
+        kind: "text",
+        text: "Contexte important ici.",
+        heading: false,
+        runs: [
+          { text: "Contexte ", styles: [] },
+          { text: "important", styles: ["mark"] },
+          { text: " ici.", styles: [] },
+        ],
+      },
+      { kind: "mermaid", source: "flowchart LR\n  a --> b" },
+    ]);
+    expect(
+      form.fields.map(
+        (field) =>
+          field.kind === "choice" && {
+            name: field.name,
+            question: field.question,
+            other: field.other,
+            labels: field.options.map(({ label }) => label),
+          },
+      ),
+    ).toEqual([
+      {
+        name: "c1",
+        question: "Corriger A ?",
+        other: false,
+        labels: ["Fix", "Ignore"],
+      },
+      {
+        name: "c2",
+        question: "Corriger B ?",
+        other: false,
+        labels: ["Fix", "Later"],
+      },
+      {
+        name: "c3",
+        question: "Corriger C ?",
+        other: false,
+        labels: ["Fix", "Ignore"],
+      },
+    ]);
+    const answered: AgentConversationFormInput[] = [
+      { checked: [0], other: "" },
+      { checked: [1], other: "" },
+      { checked: [], other: "" },
+    ];
+    expect({ ...agentConversationFormData(form, answered) }).toEqual({
+      c1: true,
+      c2: false,
+    });
+    const card = parseAgentConversationForm(
+      '<form><booldeck><card name="c1"><p>Q</p><pre>x</pre></card></booldeck></form>',
+    ).fields[0];
+    expect(card.kind === "choice" && card.question).toBe("Q");
+  });
 });

@@ -123,7 +123,8 @@
   line-height: 1.4;
 }
 
-.agent-conversation-dialog-option code {
+.agent-conversation-dialog-option code,
+.agent-conversation-form code {
   color: color-mix(in srgb, var(--primary) 50%, var(--text));
   font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
 }
@@ -243,4 +244,10 @@
 .agent-conversation-form-error {
   color: var(--danger-text);
   font-size: calc(12px * var(--agent-text-scale));
+}
+
+.agent-conversation-form mark {
+  border-radius: 2px;
+  color: var(--text-heading);
+  background: color-mix(in srgb, var(--primary) 26%, transparent);
 }

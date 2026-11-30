@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useId,
   useRef,
@@ -22,6 +23,7 @@ import {
 } from "../../domain/agentConversationForm";
 import { isImeComposing } from "../../domain/keyboard";
 import { MarkdownInline } from "../MarkdownContent";
+import { MermaidDiagram } from "../MermaidDiagram";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { Input } from "../ui/Input";
@@ -702,14 +704,27 @@ function FormDialog({
       >
         {form.blocks.map((block, key) => {
           switch (block.kind) {
-            case "text":
+            case "text": {
+              const text = block.runs
+                ? block.runs.map((run, index) => (
+                    <Fragment key={index}>
+                      {run.styles.reduceRight<ReactNode>(
+                        (node, Tag) => (
+                          <Tag>{node}</Tag>
+                        ),
+                        run.text,
+                      )}
+                    </Fragment>
+                  ))
+                : block.text;
               return block.heading ? (
-                <h4 key={key}>{block.text}</h4>
+                <h4 key={key}>{text}</h4>
               ) : (
                 <p key={key} className="agent-conversation-dialog-message">
-                  {block.text}
+                  {text}
                 </p>
               );
+            }
             case "list": {
               const List = block.ordered ? "ol" : "ul";
               return (
@@ -726,6 +741,8 @@ function FormDialog({
                   {block.text}
                 </pre>
               );
+            case "mermaid":
+              return <MermaidDiagram key={key} code={block.source} />;
             case "table":
               return (
                 <div key={key} className="markdown-table">
@@ -906,13 +923,29 @@ function FormField({
               className="agent-conversation-dialog-option is-check"
               aria-pressed={choice.checked.includes(position)}
               disabled={option.disabled}
-              onClick={() => onChange({ checked: [position], other: "" })}
+              onClick={() =>
+                onChange({
+                  // A second click on a deck card's answer skips the card again.
+                  checked:
+                    field.deck && choice.checked.includes(position)
+                      ? []
+                      : [position],
+                  other: "",
+                })
+              }
             >
               <span
                 className="agent-conversation-dialog-radio"
                 aria-hidden="true"
               />
-              <span>{option.label}</span>
+              <span>
+                {option.label ||
+                  (field.deck
+                    ? option.value === "true"
+                      ? s.dialogConfirm
+                      : s.dialogDecline
+                    : "")}
+              </span>
             </button>
           ),
         )}

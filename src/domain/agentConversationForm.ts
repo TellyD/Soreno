@@ -20,6 +20,8 @@ export type AgentConversationFormChoice = {
     disabled: boolean;
   }[];
   required: boolean;
+  /** OMP 19.4.0: a `<booldeck>` card, answered yes or no as a boolean. */
+  deck?: true;
 };
 
 type AgentConversationFormText = {
@@ -43,12 +45,25 @@ type AgentConversationFormText = {
 export type AgentConversationFormField =
   AgentConversationFormChoice | AgentConversationFormText;
 
+/** OMP 19.4.0 styles inline text: each run nests the tags it lists. */
+export type AgentConversationFormRun = {
+  text: string;
+  styles: ("strong" | "em" | "code" | "mark")[];
+};
+
 export type AgentConversationFormBlock =
-  | { kind: "text"; text: string; heading: boolean }
+  | {
+      kind: "text";
+      text: string;
+      heading: boolean;
+      /** Only when some of the text is styled. */
+      runs?: AgentConversationFormRun[];
+    }
   | { kind: "list"; items: string[]; ordered: boolean }
   | { kind: "pre"; text: string }
   | { kind: "table"; rows: string[][]; headerRows: number }
   | { kind: "image"; src: string; alt: string }
+  | { kind: "mermaid"; source: string }
   | { kind: "field"; field: AgentConversationFormField };
 
 export type AgentConversationForm = {
@@ -60,7 +75,7 @@ export type AgentConversationForm = {
 export type AgentConversationFormInput =
   { checked: number[]; other: string } | string;
 
-export type AgentConversationFormValue = string | number | string[];
+export type AgentConversationFormValue = string | number | boolean | string[];
 
 export type AgentConversationFormError =
   | { kind: "required" | "selectOne" | "number" | "email" | "url" | "pattern" }
@@ -101,6 +116,32 @@ const BLOCK = new Set([
 const HEADING = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "summary"]);
 const IGNORED_INPUTS = new Set(["button", "file", "image", "reset", "submit"]);
 const CONTROLS = "input, select, textarea";
+// Private-use marks around styled inline text until a block ends: open per style, then one close.
+const STYLE_OPEN: Record<string, string> = {
+  b: "\uE000",
+  strong: "\uE000",
+  em: "\uE001",
+  i: "\uE001",
+  code: "\uE002",
+  kbd: "\uE002",
+  samp: "\uE002",
+  tt: "\uE002",
+  mark: "\uE003",
+};
+const STYLE_CLOSE = "\uE004";
+const STYLES = ["strong", "em", "code", "mark"] as const;
+
+function styledRuns(marked: string) {
+  const runs: AgentConversationFormRun[] = [];
+  const open: AgentConversationFormRun["styles"] = [];
+  for (const part of marked.split(/([\uE000-\uE004])/)) {
+    if (part === STYLE_CLOSE) open.pop();
+    else if (/^[\uE000-\uE003]$/.test(part))
+      open.push(STYLES[part.charCodeAt(0) - 0xe000]);
+    else if (part) runs.push({ text: part, styles: [...new Set(open)] });
+  }
+  return runs;
+}
 
 /** Runs of whitespace become one space, spaces next to a `<br>` vanish. */
 function normalize(text: string) {
@@ -167,9 +208,20 @@ export function parseAgentConversationForm(
   }
 
   const flush = (heading = false) => {
-    const text = normalize(inline);
+    // Spaces move out of the marks so they collapse as in plain text.
+    const marked = normalize(
+      inline
+        .replace(/([\uE000-\uE003]+)(\s+)/g, "$2$1")
+        .replace(/(\s+)(\uE004+)/g, "$2$1"),
+    );
     inline = "";
-    if (text) blocks.push({ kind: "text", text, heading });
+    const text = marked.replace(/[\uE000-\uE004]/g, "");
+    if (!text) return;
+    blocks.push(
+      text === marked
+        ? { kind: "text", text, heading }
+        : { kind: "text", text, heading, runs: styledRuns(marked) },
+    );
   };
 
   const addField = (field: AgentConversationFormField) => {
@@ -410,13 +462,55 @@ export function parseAgentConversationForm(
           blocks.push({ kind: "list", items, ordered: tag === "ol" });
         return;
       }
-      case "pre":
+      case "pre": {
         flush();
-        blocks.push({
-          kind: "pre",
-          text: (node.textContent ?? "").replace(/^\n/, "").trimEnd(),
-        });
+        const only = node.children.length === 1 ? node.children[0] : null;
+        const classes = `${node.getAttribute("class") ?? ""} ${only?.localName === "code" ? (only.getAttribute("class") ?? "") : ""}`;
+        const source = node.textContent ?? "";
+        // OMP 19.4.0 draws a `mermaid` or `language-mermaid` block as a diagram.
+        blocks.push(
+          /(?:^|\s)(?:language-)?mermaid(?:\s|$)/i.test(classes)
+            ? { kind: "mermaid", source: source.trim() }
+            : { kind: "pre", text: source.replace(/^\n/, "").trimEnd() },
+        );
         return;
+      }
+      // OMP 19.4.0: each card shows its content, then takes a yes or no; an unanswered card is skipped.
+      case "booldeck": {
+        flush();
+        const yes = normalize(node.getAttribute("yes") ?? "");
+        const no = normalize(node.getAttribute("no") ?? "");
+        for (const card of node.querySelectorAll("card")) {
+          const start = blocks.length;
+          card.childNodes.forEach(walk);
+          flush();
+          const first = blocks.find(
+            (block, index) => index >= start && block.kind === "text",
+          );
+          const option = (value: string, label: string) => ({
+            value,
+            label,
+            checked: false,
+            disabled: false,
+          });
+          addField({
+            kind: "choice",
+            name: card.getAttribute("name") ?? "",
+            question: first?.kind === "text" ? first.text : "",
+            label: "",
+            multi: false,
+            select: false,
+            other: false,
+            options: [
+              option("true", normalize(card.getAttribute("yes") ?? "") || yes),
+              option("false", normalize(card.getAttribute("no") ?? "") || no),
+            ],
+            required: false,
+            deck: true,
+          });
+        }
+        return;
+      }
       case "table":
         table(node);
         return;
@@ -453,14 +547,18 @@ export function parseAgentConversationForm(
       flush(heading);
       return;
     }
+    // shortcut: styles show in paragraphs and headings only, not in labels, lists or tables; extend if agents style those.
+    const style = STYLE_OPEN[tag];
+    if (style) inline += style;
     node.childNodes.forEach(walk);
+    if (style) inline += STYLE_CLOSE;
   };
 
   root.childNodes.forEach(walk);
   flush();
   for (const field of fields) {
     if (field.kind !== "choice") continue;
-    if (!field.select && field.options.length > 1)
+    if (!field.select && !field.deck && field.options.length > 1)
       field.other = !field.options.some(({ label }) =>
         /^\s*other\b/i.test(label),
       );
@@ -511,6 +609,7 @@ export function agentConversationFormValue(
   );
   if (agentConversationFormArray(field))
     return [...new Set(typed ? [...values, typed] : values)];
+  if (field.deck) return values.length ? values[0] === "true" : undefined;
   return typed || values[0];
 }
 
