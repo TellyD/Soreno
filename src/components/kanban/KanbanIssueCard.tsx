@@ -31,6 +31,7 @@ import type { KanbanIssueAgentSession } from "../../domain/kanbanAgent";
 import type { BoardDragPreview } from "../../hooks/useBoardDragAndDrop";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { AgentProjectIcon } from "../agents/AgentProjectIcon";
+import { KanbanLabelDot } from "./KanbanIssueFieldControls";
 
 const stateIcons: Record<string, LucideIcon> = {
   backlog: CircleDashed,
@@ -252,7 +253,17 @@ export function KanbanIssueCard({
             )}
           </span>
         ) : null}
-        {issue.project && project ? (
+        {issue.linearProject ? (
+          <span
+            className="kanban-chip kanban-chip-project"
+            title={t("kanban.issue.linearProject")}
+          >
+            <KanbanLabelDot label={issue.linearProject} />
+            <span className="kanban-chip-label">
+              {issue.linearProject.name}
+            </span>
+          </span>
+        ) : issue.project && project ? (
           <button
             aria-label={t("kanban.openProject", { name: project.name })}
             className="kanban-chip kanban-chip-project kanban-chip-button"
