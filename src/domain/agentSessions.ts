@@ -96,6 +96,36 @@ export function sameAgentMachine(
   return true;
 }
 
+/** A `soreno://open` link, validated by the backend: prefills a new SSH project. */
+export type SshProjectLink = {
+  ssh: SshConnection;
+  path: string;
+  name: string | null;
+};
+
+/** The project a link already points at, else the environment of a new one, reusing a known
+ * machine's key and pinned host key. */
+export function sshProjectLinkTarget(
+  link: SshProjectLink,
+  projects: AgentProject[],
+): { project: AgentProject } | { environment: AgentEnvironment } {
+  const environment: AgentEnvironment = {
+    kind: "ssh",
+    distribution: null,
+    ssh: link.ssh,
+  };
+  const machineProjects = projects.filter((project) =>
+    sameAgentMachine(project.environment, environment),
+  );
+  const path = link.path.replace(/\/+$/, "");
+  const project = machineProjects.find(
+    (project) => project.path.replace(/\/+$/, "") === path,
+  );
+  return project
+    ? { project }
+    : { environment: machineProjects[0]?.environment ?? environment };
+}
+
 export type AgentProjectDirectory = {
   path: string;
   suggestedName: string | null;

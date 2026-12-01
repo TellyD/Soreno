@@ -29,6 +29,7 @@ import { AppTitleBar } from "./components/AppTitleBar";
 import type {
   AgentBoard,
   AgentBoardRequest,
+  AgentProjectLinkRequest,
   AgentSessionRequest,
   AgentTransitionGuard,
 } from "./components/agents/AgentWorkspace";
@@ -52,6 +53,10 @@ import {
   takeAgentNotificationActivation,
 } from "./data/agentAttentionApi";
 import { listenOpenSettings } from "./data/appMenuApi";
+import {
+  listenProjectLinkOpened,
+  takeProjectLink,
+} from "./data/projectLinkApi";
 import { readPreference, writePreference } from "./data/localStoragePreference";
 import type { KanbanIssueSelection } from "./domain/kanban";
 import type { Note } from "./domain/notes";
@@ -92,6 +97,36 @@ const parseActivityTabOrder = (stored: string | null): ActivityTab[] => [
     ...activityTabs,
   ]),
 ];
+
+// Rust keeps the value until taken: taking it once listening loses nothing sent before.
+function takeOnSignal<T>(
+  listenSignal: (onSignal: () => void) => Promise<() => void>,
+  take: () => Promise<T | null>,
+  onValue: (value: T) => void,
+) {
+  let disposed = false;
+  let unlisten: (() => void) | undefined;
+  const takeValue = () =>
+    void take()
+      .then((value) => {
+        if (value && !disposed) onValue(value);
+      })
+      .catch(() => undefined);
+  listenSignal(() => {
+    if (!disposed) takeValue();
+  }).then(
+    (stop) => {
+      if (disposed) return stop();
+      unlisten = stop;
+      takeValue();
+    },
+    () => undefined,
+  );
+  return () => {
+    disposed = true;
+    unlisten?.();
+  };
+}
 
 function App() {
   useSynchronizedSpinners();
@@ -172,6 +207,8 @@ function App() {
     useState<AgentBoardRequest>();
   const [agentSessionRequest, setAgentSessionRequest] =
     useState<AgentSessionRequest>();
+  const [agentProjectLinkRequest, setAgentProjectLinkRequest] =
+    useState<AgentProjectLinkRequest>();
   useEffect(() => {
     writePreference("soreno:git-panel-open", String(isAgentGitPanelOpen));
   }, [isAgentGitPanelOpen]);
@@ -506,30 +543,29 @@ function App() {
       id: (request?.id ?? 0) + 1,
     }));
   };
+  const showAgentsViewRef = useRef(showAgentsView);
+  showAgentsViewRef.current = showAgentsView;
   useEffect(() => {
     if (!isTauri()) return;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    // Rust keeps the clicked session until taken: taking it once listening loses no click.
-    const takeActivation = () =>
-      void takeAgentNotificationActivation()
-        .then((sessionId) => {
-          if (sessionId && !disposed) showAgentSession.current(sessionId);
-        })
-        .catch(() => undefined);
-    listenAgentNotificationActivated(() => {
-      if (!disposed) takeActivation();
-    }).then(
-      (stop) => {
-        if (disposed) return stop();
-        unlisten = stop;
-        takeActivation();
+    const stopNotifications = takeOnSignal(
+      listenAgentNotificationActivated,
+      takeAgentNotificationActivation,
+      (sessionId) => showAgentSession.current(sessionId),
+    );
+    const stopLinks = takeOnSignal(
+      listenProjectLinkOpened,
+      takeProjectLink,
+      (link) => {
+        showAgentsViewRef.current();
+        setAgentProjectLinkRequest((request) => ({
+          link,
+          id: (request?.id ?? 0) + 1,
+        }));
       },
-      () => undefined,
     );
     return () => {
-      disposed = true;
-      unlisten?.();
+      stopNotifications();
+      stopLinks();
     };
   }, []);
 
@@ -830,6 +866,7 @@ function App() {
                     }
                     onShowWorkspace={handleShowAgentWorkspace}
                     sessionRequest={agentSessionRequest}
+                    projectLinkRequest={agentProjectLinkRequest}
                     sidebarContainer={agentSidebarContainer}
                     registerTransitionGuard={registerAgentTransitionGuard}
                   />

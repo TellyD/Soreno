@@ -345,6 +345,7 @@ export function AgentSessionForm({
 export function AgentProjectForm({
   project,
   environment = { kind: "local", distribution: null },
+  prefill,
   projects = [],
   groups = [],
   hasSessions = false,
@@ -358,6 +359,8 @@ export function AgentProjectForm({
   project?: AgentProject;
   /** Preselected for a new project. */
   environment?: AgentEnvironment;
+  /** Prefilled for a new project. */
+  prefill?: { name: string; path: string };
   projects?: AgentProject[];
   /** Offered to a new project on the same machine. */
   groups?: AgentProjectGroupRecord[];
@@ -383,8 +386,8 @@ export function AgentProjectForm({
     () =>
       project ?? {
         id: crypto.randomUUID(),
-        name: "",
-        path: "",
+        name: prefill?.name ?? "",
+        path: prefill?.path ?? "",
         environment:
           environment.kind === "ssh"
             ? selectedAgentEnvironment("ssh", environment, projects)

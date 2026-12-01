@@ -11,6 +11,7 @@ pub(crate) mod linear;
 pub(crate) mod note_encryption;
 pub(crate) mod project_files;
 pub(crate) mod project_git;
+pub(crate) mod project_link;
 pub(crate) mod release_notes;
 pub(crate) mod settings;
 pub(crate) mod skills;

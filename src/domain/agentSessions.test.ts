@@ -16,6 +16,7 @@ import {
   reconcileProjectSectionOrder,
   sameAgentMachine,
   sorenoNotices,
+  sshProjectLinkTarget,
   type AgentEnvironment,
   visibleAgentPresets,
   type AgentSession,
@@ -528,6 +529,28 @@ it.each<[string, AgentEnvironment, AgentEnvironment, boolean]>([
     expect(sameAgentMachine(left, right)).toBe(same);
   },
 );
+
+it("opens a linked SSH project, else prefills one with the machine's known keys", () => {
+  const project = {
+    id: "app",
+    name: "App",
+    path: "/srv/app/",
+    environment: sshEnvironment,
+  };
+  const link = {
+    ssh: { ...sshEnvironment.ssh!, identityFile: null, hostKey: null },
+    path: "/srv/app",
+    name: null,
+  };
+  expect(sshProjectLinkTarget(link, [project])).toEqual({ project });
+  expect(
+    sshProjectLinkTarget({ ...link, path: "/srv/other" }, [project]),
+  ).toEqual({ environment: sshEnvironment });
+  const otherPort = { ...link.ssh, port: 2222 };
+  expect(sshProjectLinkTarget({ ...link, ssh: otherPort }, [project])).toEqual({
+    environment: { kind: "ssh", distribution: null, ssh: otherPort },
+  });
+});
 
 it("splits a delivered batch into Soreno notices, keeping a description's own rules", () => {
   const linked =

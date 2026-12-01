@@ -31,11 +31,13 @@ import {
   reconcileProjectSectionOrder,
   sameAgentMachine,
   sessionLaunchBlocked,
+  sshProjectLinkTarget,
   type AgentEnvironment,
   type AgentProject,
   type AgentProjectWorktree,
   type AgentSession,
   type AgentSessionStatus,
+  type SshProjectLink,
 } from "../../domain/agentSessions";
 import { groupMentionRoots } from "../../domain/agentConversationMentions";
 import {
@@ -179,6 +181,8 @@ export type AgentBoardRequest = {
 };
 /** Session of a clicked notification, selected once the workspace has loaded. */
 export type AgentSessionRequest = { sessionId: string; id: number };
+/** A `soreno://open` link, handled once the workspace has loaded. */
+export type AgentProjectLinkRequest = { link: SshProjectLink; id: number };
 type AgentWorkspaceProps = {
   gitPanelContainer?: HTMLElement | null;
   gitPanelExpanded?: boolean;
@@ -199,11 +203,17 @@ type AgentWorkspaceProps = {
   sidebarContainer?: HTMLElement | null;
   statusBarContainer?: HTMLElement | null;
   sessionRequest?: AgentSessionRequest;
+  projectLinkRequest?: AgentProjectLinkRequest;
   /** Register only for application close, not for vault changes. */
   registerTransitionGuard?: (guard: AgentTransitionGuard) => () => void;
 };
 type Form = (
-  | { kind: "project"; project?: AgentProject; environment?: AgentEnvironment }
+  | {
+      kind: "project";
+      project?: AgentProject;
+      environment?: AgentEnvironment;
+      prefill?: { name: string; path: string; linkId: number };
+    }
   | { kind: "clone" }
   | { kind: "group"; group?: AgentProjectGroup }
   | { kind: "session"; session: AgentSession }
@@ -224,6 +234,7 @@ export function AgentWorkspace({
   onProjectToolsAvailableChange,
   onShowWorkspace,
   sessionRequest,
+  projectLinkRequest,
   sidebarContainer,
   statusBarContainer,
   registerTransitionGuard,
@@ -914,6 +925,26 @@ export function AgentWorkspace({
     handledSessionRequest.current = sessionRequest.id;
     showAttentionSession(sessionRequest.sessionId);
   }, [sessionRequest, hasLoaded]);
+  // shortcut: a link opened during a save or SSH transition is dropped (selection refused, or the form closed by that save); queue it until idle if users hit it.
+  const handledProjectLinkRequest = useRef<number | null>(null);
+  useEffect(() => {
+    if (!projectLinkRequest || !hasLoaded) return;
+    if (handledProjectLinkRequest.current === projectLinkRequest.id) return;
+    handledProjectLinkRequest.current = projectLinkRequest.id;
+    const { link } = projectLinkRequest;
+    const target = sshProjectLinkTarget(link, workspace.projects);
+    if ("project" in target) void selectProject(target.project);
+    else
+      openForm({
+        kind: "project",
+        environment: target.environment,
+        prefill: {
+          name: link.name ?? "",
+          path: link.path,
+          linkId: projectLinkRequest.id,
+        },
+      });
+  }, [projectLinkRequest, hasLoaded]);
   useEffect(() => {
     function handleSessionShortcut(event: KeyboardEvent) {
       if (
@@ -3401,9 +3432,12 @@ export function AgentWorkspace({
         ? createPortal(
             form.kind === "project" ? (
               <AgentProjectForm
+                // A link opened over an open form replaces its draft.
+                key={form.prefill?.linkId}
                 returnFocusRef={form.fromMenu ? returnFocusRef : undefined}
                 project={form.project}
                 environment={form.environment}
+                prefill={form.prefill}
                 projects={workspace.projects}
                 groups={projectGroups}
                 hasSessions={fullWorkspace.sessions.some(

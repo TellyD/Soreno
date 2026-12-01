@@ -4,7 +4,8 @@ use std::sync::{Mutex, PoisonError};
 
 use serde::Deserialize;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::Emitter;
+use tauri::{AppHandle, Manager};
 use tauri::{UserAttentionType, WebviewWindow};
 
 #[cfg(target_os = "linux")]
@@ -31,6 +32,14 @@ pub(crate) const MAIN_WINDOW: &str = "main";
 /// Session of the last clicked notification: a click can precede the frontend's listener.
 static PENDING_ACTIVATION: Mutex<Option<String>> = Mutex::new(None);
 
+pub(crate) fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 pub(crate) fn take_activation() -> Option<String> {
     PENDING_ACTIVATION
         .lock()
@@ -46,11 +55,7 @@ type ClickHandler = Arc<dyn Fn(String) + Send + Sync>;
 fn click_handler(app: &AppHandle) -> ClickHandler {
     let app = app.clone();
     Arc::new(move |session_id| {
-        if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-            let _ = window.unminimize();
-            let _ = window.show();
-            let _ = window.set_focus();
-        }
+        show_main_window(&app);
         *PENDING_ACTIVATION
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(session_id.clone());

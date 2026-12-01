@@ -15,6 +15,7 @@ mod notes;
 mod process_owner;
 mod project_files;
 mod project_git;
+mod project_link;
 mod release_notes;
 mod serde_patch;
 mod settings;
@@ -27,6 +28,7 @@ mod vaults;
 
 use app_state::{init_app_state, sync_attachment_asset_scope};
 use tauri::Manager;
+use tauri_plugin_deep_link::DeepLinkExt;
 
 // Stops Design prototypes (inline JS in iframes) from exfiltrating through WebRTC, which CSP does not cover.
 // shortcut: an about:blank frame created synchronously before the init script may slip through depending on the WebView engine; switch to a native WebView setting if ever needed.
@@ -42,8 +44,33 @@ const DISABLE_WEBRTC_SCRIPT: &str = r#"(() => {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Hands a second launch's deep link to the running app. Debug builds skip it so `tauri dev`
+    // can run beside an installed Soreno sharing the identifier.
+    #[cfg(not(debug_assertions))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        desktop_attention::show_main_window(app)
+    }));
+    let app = builder
+        .plugin(tauri_plugin_deep_link::init())
         .setup(|app| {
+            // Packages register the scheme at install; an AppImage has no install step.
+            #[cfg(target_os = "linux")]
+            if app.env().appimage.is_some() {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    if let Err(error) = handle.deep_link().register_all() {
+                        eprintln!("Enregistrement du schéma soreno:// : {error}");
+                    }
+                });
+            }
+            let handle = app.handle().clone();
+            app.deep_link()
+                .on_open_url(move |event| project_link::open(&handle, &event.urls()));
+            // Windows and Linux pass a launch link as argument, read before this listener.
+            if let Ok(Some(urls)) = app.deep_link().get_current() {
+                project_link::open(app.handle(), &urls);
+            }
             #[cfg(target_os = "macos")]
             {
                 desktop_attention::init(app.handle());
@@ -367,7 +394,8 @@ pub fn run() {
             commands::skills::skills_list,
             commands::attention::show_agent_notification,
             commands::attention::set_agent_attention_badge,
-            commands::attention::take_agent_notification_activation
+            commands::attention::take_agent_notification_activation,
+            commands::project_link::take_project_link
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
