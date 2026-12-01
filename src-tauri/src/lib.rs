@@ -54,15 +54,22 @@ pub fn run() {
     let app = builder
         .plugin(tauri_plugin_deep_link::init())
         .setup(|app| {
-            // Packages register the scheme at install; an AppImage has no install step.
-            #[cfg(target_os = "linux")]
-            if app.env().appimage.is_some() {
-                let handle = app.handle().clone();
-                std::thread::spawn(move || {
-                    if let Err(error) = handle.deep_link().register_all() {
-                        eprintln!("Enregistrement du schéma soreno:// : {error}");
-                    }
-                });
+            // Installers register the scheme, a portable exe or an AppImage does at launch; the last
+            // copy launched takes the links. Debug builds leave them to the installed Soreno.
+            #[cfg(all(not(debug_assertions), any(windows, target_os = "linux")))]
+            {
+                #[cfg(windows)]
+                let unregistered = !app.deep_link().is_registered("soreno").unwrap_or(false);
+                #[cfg(target_os = "linux")]
+                let unregistered = app.env().appimage.is_some();
+                if unregistered {
+                    let handle = app.handle().clone();
+                    std::thread::spawn(move || {
+                        if let Err(error) = handle.deep_link().register_all() {
+                            eprintln!("Enregistrement du schéma soreno:// : {error}");
+                        }
+                    });
+                }
             }
             let handle = app.handle().clone();
             app.deep_link()
