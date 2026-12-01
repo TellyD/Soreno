@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, type ReactNode } from "react";
+import { act, type ReactElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as agentApi from "../../data/agentSessionsApi";
@@ -28,6 +28,40 @@ vi.mock("../../i18n", () => ({ useI18n: () => ({ locale: "fr-FR" }) }));
 vi.mock("../../settings", () => ({
   useAppSettings: () => ({ settings: { materialFileIconsEnabled: false } }),
 }));
+vi.mock("@base-ui/react/menu", async () => {
+  const { cloneElement } = await import("react");
+  const Pass = ({ children }: { children: ReactNode }) => children;
+  const Rendered = ({
+    render,
+    children,
+    disabled,
+    onClick,
+  }: {
+    render: ReactElement;
+    children?: ReactNode;
+    disabled?: boolean;
+    onClick?: () => void;
+  }) => cloneElement(render, { disabled, onClick } as never, children);
+  return {
+    Menu: {
+      Root: Pass,
+      Portal: Pass,
+      Positioner: Pass,
+      RadioGroup: Pass,
+      Separator: () => null,
+      Trigger: ({
+        render,
+        disabled,
+      }: {
+        render: ReactElement;
+        disabled?: boolean;
+      }) => cloneElement(render, { disabled } as never),
+      Popup: Rendered,
+      Item: Rendered,
+      RadioItem: Rendered,
+    },
+  };
+});
 vi.mock("../../data/projectGitApi", () => ({
   readGitRepository: vi.fn(),
   readGitComparison: vi.fn(),
@@ -155,6 +189,7 @@ beforeEach(() => {
   localStorage.removeItem("soreno:git-file-tree");
   localStorage.removeItem("soreno:git-files-ratio");
   localStorage.removeItem("soreno:git-files-visible");
+  localStorage.removeItem("soreno:group-branch-sections-collapsed");
   for (const key of Object.keys(localStorage))
     if (key.startsWith("soreno:forge-kind:")) localStorage.removeItem(key);
   host = document.createElement("div");
@@ -395,7 +430,9 @@ it("creates and switches branches across members, skipping those without them", 
     docs: [branch("main", true), branch("origin/feature")],
     www: [branch("main", true), branch("hotfix")],
   };
-  vi.mocked(api.readGitRepository).mockResolvedValue(repository({}));
+  vi.mocked(api.readGitRepository).mockImplementation(async (projectId) =>
+    repository({ branch: projectId === "api" ? "feature" : "main" }),
+  );
   vi.mocked(api.readGitBranches).mockImplementation(
     async (projectId) => branches[projectId],
   );
@@ -412,9 +449,16 @@ it("creates and switches branches across members, skipping those without them", 
   const row = (name: string) => getButton(`Basculer · ${name}`);
   await vi.waitFor(() => expect(row("feature")).not.toBeNull());
   const rows = () =>
-    [...host.querySelectorAll(".git-branch-main strong")].map(
+    [...host.querySelectorAll('[aria-label^="Basculer · "] strong')].map(
       (item) => item.textContent,
     );
+  expect(
+    [
+      ...host.querySelectorAll(
+        ".git-branch-groups section:first-child li > .git-branch-main",
+      ),
+    ].map((item) => item.textContent),
+  ).toEqual(["APIfeature", "Docsmain", "Sitemain"]);
   // A branch of a single repository stays folded under it.
   expect(rows()).toEqual(["main", "feature"]);
   expect(row("feature").querySelector("small")?.textContent).toBe(
@@ -486,6 +530,66 @@ it("creates and switches branches across members, skipping those without them", 
     "origin/feature",
     true,
     "v1",
+  );
+
+  // A branch shared by several members can be switched in one of them only.
+  vi.mocked(api.switchGitBranch).mockClear();
+  const menuItem = (name: string) =>
+    [
+      ...getButton("Changer de branche · API")
+        .closest("li")!
+        .querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    ].find((item) => item.textContent === name)!;
+  expect(menuItem("feature").disabled).toBe(true);
+  await act(async () => menuItem("main").click());
+  const single = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
+  expect(single.textContent).not.toContain("Absente de");
+  await act(async () =>
+    [...single.querySelectorAll("button")]
+      .find((item) => item.textContent === "Basculer")!
+      .click(),
+  );
+  expect(api.switchGitBranch).toHaveBeenCalledExactlyOnceWith(
+    "api",
+    "main",
+    false,
+    "v1",
+  );
+
+  // Collapsing the shared branches survives a remount.
+  const sharedToggle = () =>
+    [...host.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find(
+      (item) => item.textContent === "Communes",
+    )!;
+  await act(async () => sharedToggle().click());
+  expect(rows()).toEqual(["hotfix"]);
+  act(() => root.unmount());
+  root = createRoot(host);
+  await render(undefined, [], []);
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>(".git-panel-view-tab")]
+      .find((item) => item.textContent === "Branches")!
+      .click(),
+  );
+  await vi.waitFor(() => expect(host.textContent).toContain("Sitemain"));
+  expect(sharedToggle().getAttribute("aria-expanded")).toBe("false");
+  expect(rows()).toEqual([]);
+});
+
+it("shows the branch of a repository without commits", async () => {
+  vi.mocked(api.readGitRepository).mockResolvedValue(repository({}));
+  vi.mocked(api.readGitBranches).mockResolvedValue([]);
+  await render(undefined, [], []);
+
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>(".git-panel-view-tab")]
+      .find((item) => item.textContent === "Branches")!
+      .click(),
+  );
+  await vi.waitFor(() =>
+    expect(host.querySelector(".git-branch-groups")?.textContent).toContain(
+      "APImain",
+    ),
   );
 });
 

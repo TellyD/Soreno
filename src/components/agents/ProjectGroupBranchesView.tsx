@@ -1,4 +1,6 @@
+import { Menu } from "@base-ui/react/menu";
 import {
+  Check,
   ChevronRight,
   FolderGit2,
   FolderOpen,
@@ -22,6 +24,7 @@ import {
   type GitGroupBranch,
   type GitMutationResult,
 } from "../../domain/projectGit";
+import { useStoredPreference } from "../../hooks/useStoredPreference";
 import { useNotification } from "../../notifications";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
@@ -30,6 +33,7 @@ import { EmptyState } from "../ui/EmptyState";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { LoadingState } from "../ui/LoadingState";
+import { MenuItem, MenuSurface } from "../ui/Menu";
 import { useAgentStrings } from "./agentStrings";
 import { useGitStrings } from "./gitStrings";
 import "./GitArchiveViews.css";
@@ -46,10 +50,13 @@ type SwitchRequest = {
   missing: string[];
 };
 
+const parseCollapsedSections = (stored: string | null) => stored ?? "";
+
 export function ProjectGroupBranchesView({
   active,
   members,
   versions,
+  currentBranches,
   readCache,
   busy,
   blocked,
@@ -60,6 +67,8 @@ export function ProjectGroupBranchesView({
   /** Connected members whose repository is ready. */
   members: AgentProject[];
   versions: Record<string, string>;
+  /** Checked-out branch per member, null when HEAD is detached. */
+  currentBranches: Record<string, string | null>;
   readCache: GitReadCache;
   busy: boolean;
   blocked: (projectId: string) => boolean;
@@ -93,9 +102,18 @@ export function ProjectGroupBranchesView({
   const [name, setName] = useState("");
   const [creating, setCreating] = useState(false);
   const [pending, setPending] = useState<SwitchRequest | null>(null);
+  const menuTriggers = useRef<Record<string, HTMLElement | null>>({});
+  // Menu items unmount on close: a confirmation opened from one returns focus to its trigger.
+  const switchReturnFocus = useRef<HTMLElement | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [collapsed, setCollapsed] = useStoredPreference(
+    "soreno:group-branch-sections-collapsed",
+    "soreno:group-branch-sections-collapsed-change",
+    parseCollapsedSections,
+  );
+  const closed = new Set(collapsed.split(","));
   const [createRequest, setCreateRequest] = useState<{
     name: string;
     selected: ReadonlySet<string>;
@@ -268,7 +286,8 @@ export function ProjectGroupBranchesView({
                 ? s.actionUnavailable
                 : undefined
           }
-          onClick={() =>
+          onClick={() => {
+            switchReturnFocus.current = null;
             setPending({
               name: row.name,
               refs,
@@ -277,8 +296,8 @@ export function ProjectGroupBranchesView({
                     .filter((member) => !row.refs[member.id])
                     .map((member) => member.name)
                 : [],
-            })
-          }
+            });
+          }}
         >
           <span className="git-branch-icon">
             <GitBranch size={14} aria-hidden="true" />
@@ -322,6 +341,97 @@ export function ProjectGroupBranchesView({
         }
       : null,
   );
+
+  function switchMenu(member: AgentProject) {
+    const version = versions[member.id];
+    const label = `${s.changeBranch} · ${member.name}`;
+    return (
+      // shortcut: items of a menu left open across a repository change keep the old list and fail in Git, disable them too if that shows up.
+      <Menu.Root modal={false}>
+        <Menu.Trigger
+          ref={(element: HTMLElement | null) => {
+            menuTriggers.current[member.id] = element;
+          }}
+          disabled={busy || blocked(member.id) || readAt[member.id] !== version}
+          render={
+            <IconButton size="small" aria-label={label} title={label}>
+              <GitBranch aria-hidden="true" />
+            </IconButton>
+          }
+        />
+        <Menu.Portal>
+          <Menu.Positioner
+            className="agent-menu-positioner"
+            sideOffset={4}
+            align="end"
+            collisionPadding={8}
+          >
+            <Menu.Popup
+              render={<MenuSurface className="git-switch-branch-menu" />}
+            >
+              {rows.flatMap((row) => {
+                const ref = row.refs[member.id];
+                if (!ref) return [];
+                return (
+                  <Menu.Item
+                    key={row.name}
+                    nativeButton
+                    disabled={ref.current}
+                    render={
+                      <MenuItem
+                        selected={ref.current}
+                        trailing={
+                          ref.current ? <Check aria-hidden="true" /> : null
+                        }
+                      />
+                    }
+                    onClick={() => {
+                      switchReturnFocus.current =
+                        menuTriggers.current[member.id] ?? null;
+                      setPending({
+                        name: row.name,
+                        refs: [
+                          {
+                            projectId: member.id,
+                            name: ref.name,
+                            remote: ref.remote,
+                            version,
+                          },
+                        ],
+                        missing: [],
+                      });
+                    }}
+                  >
+                    {row.name}
+                  </Menu.Item>
+                );
+              })}
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
+    );
+  }
+
+  function sectionToggle(id: string, label: string) {
+    return (
+      <h3>
+        <button
+          className="git-change-group-toggle"
+          type="button"
+          aria-expanded={!closed.has(id)}
+          onClick={() => {
+            const next = new Set(closed);
+            if (!next.delete(id)) next.add(id);
+            setCollapsed([...next].filter(Boolean).join(","));
+          }}
+        >
+          <ChevronRight size={12} aria-hidden="true" />
+          <span>{label}</span>
+        </button>
+      </h3>
+    );
+  }
 
   return (
     <div className="git-branches-view">
@@ -379,13 +489,48 @@ export function ProjectGroupBranchesView({
         <div className="git-branch-groups">
           <section className="git-branch-section git-worktree-section">
             <header className="git-branch-section-heading">
-              <span className="git-branch-section-title">
-                <GitBranch size={13} aria-hidden="true" />
-                <h3>{s.groupSharedBranches}</h3>
-              </span>
+              {sectionToggle("active", s.groupActiveBranches)}
+              <span className="git-branch-count">{loaded.length}</span>
+            </header>
+            {closed.has("active") ? null : (
+              <ul>
+                {loaded.map((member) => (
+                  <li className="git-branch-row" key={member.id}>
+                    <button
+                      type="button"
+                      className="git-branch-main"
+                      title={a.openGroupMember(member.name)}
+                      onClick={() => onSelectProject(member.id)}
+                    >
+                      <span className="git-branch-icon">
+                        <FolderGit2 size={14} aria-hidden="true" />
+                      </span>
+                      <span className="git-branch-copy">
+                        <strong>{member.name}</strong>
+                        {/* shortcut: an orphan branch in a repository with other branches shows as detached, read HEAD with the branch list if that matters. */}
+                        <small>
+                          {branches[member.id].length
+                            ? (branches[member.id].find(
+                                (branch) => branch.current,
+                              )?.name ?? s.detachedHead)
+                            : (currentBranches[member.id] ?? s.detachedHead)}
+                        </small>
+                      </span>
+                    </button>
+                    <span className="git-branch-actions">
+                      {switchMenu(member)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          <section className="git-branch-section git-worktree-section">
+            <header className="git-branch-section-heading">
+              {sectionToggle("shared", s.groupSharedBranches)}
               <span className="git-branch-count">{shared.length}</span>
             </header>
-            {shared.length ? (
+            {closed.has("shared") ? null : shared.length ? (
               <ul>{shared.map((row) => branchRow(row, true))}</ul>
             ) : (
               <EmptyState
@@ -396,65 +541,68 @@ export function ProjectGroupBranchesView({
             )}
           </section>
           {own.length ? (
-            <div className="git-branch-columns">
-              <header className="git-branch-family-heading">
-                <span className="git-branch-section-title">
-                  <FolderGit2 size={13} aria-hidden="true" />
-                  <strong>{s.groupBranchesByRepository}</strong>
-                </span>
+            <section className="git-branch-section git-worktree-section">
+              <header className="git-branch-section-heading">
+                {sectionToggle("repositories", s.groupBranchesByRepository)}
+                <span className="git-branch-count">{own.length}</span>
               </header>
-              {own.map(({ member, rows: memberRows }) => {
-                const open = expanded.has(member.id);
-                return (
-                  <section
-                    className="git-branch-section git-branch-subsection"
-                    key={member.id}
-                  >
-                    <header className="git-branch-section-heading">
-                      <h3>
-                        <button
-                          className="git-change-group-toggle"
-                          type="button"
-                          aria-expanded={open}
-                          onClick={() =>
-                            setExpanded((current) => {
-                              const next = new Set(current);
-                              if (!next.delete(member.id)) next.add(member.id);
-                              return next;
-                            })
-                          }
-                        >
-                          <ChevronRight size={12} aria-hidden="true" />
-                          <span>{member.name}</span>
-                        </button>
-                      </h3>
-                      <span className="git-branch-section-actions">
-                        <span className="git-branch-count">
-                          {memberRows.length}
+              {!closed.has("repositories") &&
+                own.map(({ member, rows: memberRows }) => {
+                  const open = expanded.has(member.id);
+                  return (
+                    <section
+                      className="git-branch-section git-branch-subsection"
+                      key={member.id}
+                    >
+                      <header className="git-branch-section-heading">
+                        <h3>
+                          <button
+                            className="git-change-group-toggle"
+                            type="button"
+                            aria-expanded={open}
+                            onClick={() =>
+                              setExpanded((current) => {
+                                const next = new Set(current);
+                                if (!next.delete(member.id))
+                                  next.add(member.id);
+                                return next;
+                              })
+                            }
+                          >
+                            <ChevronRight size={12} aria-hidden="true" />
+                            <span>{member.name}</span>
+                          </button>
+                        </h3>
+                        <span className="git-branch-section-actions">
+                          <span className="git-branch-count">
+                            {memberRows.length}
+                          </span>
+                          <IconButton
+                            size="small"
+                            aria-label={a.openGroupMember(member.name)}
+                            title={a.openGroupMember(member.name)}
+                            onClick={() => onSelectProject(member.id)}
+                          >
+                            <FolderOpen />
+                          </IconButton>
                         </span>
-                        <IconButton
-                          size="small"
-                          aria-label={a.openGroupMember(member.name)}
-                          title={a.openGroupMember(member.name)}
-                          onClick={() => onSelectProject(member.id)}
-                        >
-                          <FolderOpen />
-                        </IconButton>
-                      </span>
-                    </header>
-                    {open ? (
-                      <ul>{memberRows.map((row) => branchRow(row, false))}</ul>
-                    ) : null}
-                  </section>
-                );
-              })}
-            </div>
+                      </header>
+                      {open ? (
+                        <ul>
+                          {memberRows.map((row) => branchRow(row, false))}
+                        </ul>
+                      ) : null}
+                    </section>
+                  );
+                })}
+            </section>
           ) : null}
         </div>
       )}
       {pending && active
         ? createPortal(
             <ConfirmationDialog
+              returnFocusRef={switchReturnFocus}
               title={s.switchTitle}
               confirmVariant="primary"
               description={

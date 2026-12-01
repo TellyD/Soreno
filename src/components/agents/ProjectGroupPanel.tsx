@@ -1082,6 +1082,12 @@ export function ProjectGroupPanel({
                     reads[member.id]?.repo?.version ?? "",
                   ]),
                 )}
+                currentBranches={Object.fromEntries(
+                  connected.map((member) => [
+                    member.id,
+                    reads[member.id]?.repo?.branch ?? null,
+                  ]),
+                )}
                 readCache={groupReadCache}
                 busy={mutationBusy}
                 blocked={(projectId) =>
