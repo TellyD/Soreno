@@ -101,6 +101,8 @@ pub struct LinearKanbanBoard {
     pub linked_project_ids: Vec<String>,
     /// Active members of the board's team, by name: who its issues can be assigned to.
     pub members: Vec<KanbanUserRef>,
+    /// The Linear projects of the board's team, by name: where its issues can be filed.
+    pub linear_projects: Vec<KanbanLinearProjectRef>,
 }
 
 /// Soreno projects linked to Linear projects, keyed by Linear project id.
@@ -254,7 +256,11 @@ pub async fn load_board(
             .await?
             .team;
         if first_page.is_none() {
-            first_page = Some((board.states.nodes, board.members.nodes));
+            first_page = Some((
+                board.states.nodes,
+                board.members.nodes,
+                board.projects.nodes,
+            ));
         }
         raw_issues.extend(board.issues.nodes);
 
@@ -271,9 +277,10 @@ pub async fn load_board(
         }
     }
 
-    let (mut states, mut members) = first_page.unwrap_or_default();
+    let (mut states, mut members, mut linear_projects) = first_page.unwrap_or_default();
     kanban::sort_states(&mut states);
     members.sort_by_key(|member| member.name.to_lowercase());
+    linear_projects.sort_by_key(|project| project.name.to_lowercase());
     let labels = team_labels(&client, &api_key, &team.id).await?;
     complete_labels(
         &client,
@@ -324,6 +331,7 @@ pub async fn load_board(
         truncated,
         linked_project_ids,
         members,
+        linear_projects,
     })
 }
 

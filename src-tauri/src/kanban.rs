@@ -56,8 +56,8 @@ pub(crate) const EMPTY_UPDATE_MESSAGE: &str =
     "[Kanban/emptyUpdate] La modification de l’issue est vide.";
 pub(crate) const LABEL_CONFLICT_MESSAGE: &str =
     "[Kanban/labelConflict] Un label ne peut pas être à la fois ajouté et retiré.";
-const ASSIGNEE_MESSAGE: &str =
-    "[Kanban/assigneeUnsupported] Une issue locale ne peut pas être assignée.";
+const LINEAR_FIELD_MESSAGE: &str =
+    "[Kanban/linearFieldUnsupported] Une issue locale n’a ni assigné ni projet Linear.";
 
 /// The error without its `[Kanban/<code>]` tag, for readers that do not localize it.
 pub(crate) fn untagged_error(error: &str) -> &str {
@@ -249,6 +249,9 @@ pub struct KanbanIssueInput {
     /// Linear only.
     #[serde(default, deserialize_with = "crate::serde_patch::present")]
     pub assignee_id: Option<Option<String>>,
+    /// Linear only: sets the Linear project directly, linked to a Soreno project or not.
+    #[serde(default, deserialize_with = "crate::serde_patch::present")]
+    pub linear_project_id: Option<Option<String>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -570,7 +573,7 @@ fn default_state(db: &Connection, team_id: &str) -> Result<String> {
 
 pub(crate) fn create_issue(db: &Connection, input: KanbanIssueCreateInput) -> Result<KanbanIssue> {
     if input.assignee_id.is_some() {
-        return Err(ASSIGNEE_MESSAGE.into());
+        return Err(LINEAR_FIELD_MESSAGE.into());
     }
     let title = required_title(&input.title)?;
     require_team(db, &input.team_id)?;
@@ -628,8 +631,8 @@ pub(crate) fn update_issue(
     issue_id: &str,
     patch: KanbanIssueInput,
 ) -> Result<KanbanIssueUpdate> {
-    if patch.assignee_id.is_some() {
-        return Err(ASSIGNEE_MESSAGE.into());
+    if patch.assignee_id.is_some() || patch.linear_project_id.is_some() {
+        return Err(LINEAR_FIELD_MESSAGE.into());
     }
     if patch.state_id.is_none()
         && patch.priority.is_none()

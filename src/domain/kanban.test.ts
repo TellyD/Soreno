@@ -405,10 +405,13 @@ describe("kanbanIssueInput", () => {
     assignee: { id: "u-ada", name: "Ada" },
   };
 
-  it("clears the project and the assignee with null", () => {
+  it("clears the project, the Linear project and the assignee with null", () => {
     expect(
-      kanbanIssueInput({ project: null, assignee: null }, confirmed),
-    ).toEqual({ projectId: null, assigneeId: null });
+      kanbanIssueInput(
+        { project: null, linearProject: null, assignee: null },
+        { ...confirmed, linearProject: { id: "lp", name: "Lp", color: "" } },
+      ),
+    ).toEqual({ projectId: null, linearProjectId: null, assigneeId: null });
   });
 
   it("omits fields equal to the confirmed ones", () => {

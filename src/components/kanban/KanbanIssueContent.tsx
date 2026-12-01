@@ -17,6 +17,7 @@ import {
   type KanbanIssuePatch,
   type KanbanIssueSelection,
   type KanbanLabel,
+  type KanbanLinearProjectRef,
   type KanbanSubIssue,
   type KanbanUserRef,
   type KanbanWorkflowState,
@@ -49,6 +50,7 @@ import {
   KanbanLabelDot,
   KanbanLabelsMenu,
   KanbanPrioritySelect,
+  KanbanLinearProjectSelect,
   KanbanProjectSelect,
   KanbanStateSelect,
 } from "./KanbanIssueFieldControls";
@@ -82,6 +84,8 @@ type KanbanIssueDetailProps = {
   locale: string;
   // Linear team members the issue can be assigned to.
   members: readonly KanbanUserRef[];
+  // Linear projects of the team the issue can be filed in.
+  linearProjects: readonly KanbanLinearProjectRef[];
   onCreateLabel: (name: string) => Promise<KanbanLabel | null>;
   onOpenProject: (projectId: string) => void;
   onOpenSession: (sessionId: string) => void;
@@ -117,6 +121,7 @@ export function KanbanIssueContent({
   kanbanProjects,
   knownProjects,
   labels,
+  linearProjects,
   locale,
   members,
   onAddComment,
@@ -512,7 +517,20 @@ export function KanbanIssueContent({
           )}
         </section>
 
-        {issue.linearProject ? (
+        {detail.source === "linear" && boardIssue ? (
+          <section className="kanban-issue-sidebar-section">
+            <h2 className="kanban-issue-sidebar-label">
+              {t("kanban.issue.linearProject")}
+            </h2>
+            <KanbanLinearProjectSelect
+              onChange={(linearProject) =>
+                onUpdateIssue(boardIssue, { linearProject })
+              }
+              projects={linearProjects}
+              value={boardIssue.linearProject ?? null}
+            />
+          </section>
+        ) : issue.linearProject ? (
           <section className="kanban-issue-sidebar-section">
             <h2 className="kanban-issue-sidebar-label">
               {t("kanban.issue.linearProject")}

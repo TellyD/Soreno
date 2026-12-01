@@ -19,7 +19,7 @@ export type KanbanLabel = { id: string; name: string; color: string };
 /** A Soreno project (`agent_projects`); for a Linear issue, the one linked to its Linear project. */
 export type KanbanProjectRef = { id: string; name: string };
 
-type KanbanLinearProjectRef = {
+export type KanbanLinearProjectRef = {
   id: string;
   name: string;
   color: string;
@@ -80,6 +80,8 @@ export type LinearKanbanBoard = KanbanBoard & {
   linkedProjectIds: string[];
   // Who the team's issues can be assigned to.
   members: KanbanUserRef[];
+  // Linear projects the team's issues can be filed in.
+  linearProjects: KanbanLinearProjectRef[];
 };
 
 /** A Linear project a Soreno project can be linked to. */
@@ -98,13 +100,12 @@ export type KanbanIssueFields = {
   labels: KanbanLabel[];
   // Linear only.
   assignee?: KanbanUserRef | null;
+  linearProject?: KanbanLinearProjectRef | null;
 };
 
 export type KanbanIssueUpdate = KanbanIssueFields & {
   id: string;
   updatedAt: string;
-  // Linear only.
-  linearProject?: KanbanLinearProjectRef | null;
 };
 
 export type KanbanIssuePatch = Partial<KanbanIssueFields>;
@@ -123,6 +124,7 @@ export type KanbanIssueInput = {
   addedLabelIds?: string[];
   removedLabelIds?: string[];
   assigneeId?: string | null;
+  linearProjectId?: string | null;
 };
 
 export type KanbanIssueCreateInput = {
@@ -527,6 +529,12 @@ export function kanbanIssueInput(
     patch.assignee?.id !== confirmed.assignee?.id
   ) {
     input.assigneeId = patch.assignee?.id ?? null;
+  }
+  if (
+    patch.linearProject !== undefined &&
+    patch.linearProject?.id !== confirmed.linearProject?.id
+  ) {
+    input.linearProjectId = patch.linearProject?.id ?? null;
   }
   if (patch.labels !== undefined) {
     const current = new Set(confirmed.labels.map(({ id }) => id));

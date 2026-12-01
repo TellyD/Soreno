@@ -401,6 +401,7 @@ export function KanbanIssueView({
           labels={sourceBoard?.labels ?? []}
           locale={locale}
           members={kanban.linear?.members ?? []}
+          linearProjects={kanban.linear?.linearProjects ?? []}
           onAddComment={async (body) => {
             await addComment(body);
             contentSaved(selection);

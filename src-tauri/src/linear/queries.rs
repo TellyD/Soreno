@@ -30,13 +30,14 @@ fragment LinearBoardIssue on Issue {
 "#
     };
 }
-// shortcut: only a team's first 250 members can be assignees, without paging; page them if larger teams appear.
+// shortcut: only a team's first 250 members and projects are listed, without paging; page them if larger teams appear.
 pub(super) const TEAM_BOARD_QUERY: &str = concat!(
     r#"
 query LinearTeamBoard($id: String!, $after: String) {
   team(id: $id) {
     states(first: 250) { nodes { id name type color position } }
     members(first: 250) { nodes { id name avatarUrl } }
+    projects(first: 250) { nodes { id name color } }
     issues(first: 100, after: $after, orderBy: updatedAt) {
       nodes { ...LinearBoardIssue }
       pageInfo { hasNextPage endCursor }

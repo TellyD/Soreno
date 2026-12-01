@@ -1755,6 +1755,7 @@ async function sendToLinear() {
     issues: [],
     truncated: false,
     linkedProjectIds: [],
+    linearProjects: [],
     members: [],
   });
   vi.mocked(api.loadKanbanIssue).mockImplementation(async (source) =>
@@ -3528,6 +3529,7 @@ it("shows Linear issues next to local ones and moves them through Linear", async
     ],
     truncated: false,
     linkedProjectIds: [],
+    linearProjects: [],
     members: [],
   };
   vi.mocked(api.listLinearWorkspaces).mockResolvedValue([acme]);
@@ -3619,6 +3621,7 @@ it("shows and remembers the Linear team of an issue opened from another team, an
     issues: [],
     truncated: false,
     linkedProjectIds: [],
+    linearProjects: [],
     members: [],
   }));
   storedIssue = {
@@ -3676,6 +3679,7 @@ it("follows the team of an issue opened during a Linear creation once the creati
     issues: [],
     truncated: false,
     linkedProjectIds: [],
+    linearProjects: [],
     members: [],
   }));
   const creation = deferred<KanbanIssue>();
@@ -3738,6 +3742,7 @@ it("does not reload the Linear board after a Linear issue's content is saved", a
     issues: [],
     truncated: false,
     linkedProjectIds: [],
+    linearProjects: [],
     members: [],
   });
   vi.mocked(api.createKanbanComment).mockImplementation(async (_, __, body) =>
@@ -3794,6 +3799,7 @@ it("assigns a Linear issue to a team member from its detail", async () => {
     issues: [linearIssue],
     truncated: false,
     linkedProjectIds: [],
+    linearProjects: [],
     members: [ada],
   });
   const assigned = deferred<KanbanIssueUpdate>();
@@ -3863,6 +3869,7 @@ it("reloads an open Linear issue once the board shows it changed in Linear", asy
     issues: [issue],
     truncated: false,
     linkedProjectIds: [],
+    linearProjects: [],
     members: [],
   });
   vi.mocked(api.listLinearWorkspaces).mockResolvedValue([acme]);
@@ -3944,6 +3951,7 @@ it("converts the draft to Linear when the destination changes", async () => {
     issues: [],
     truncated: false,
     linkedProjectIds: ["sp1"],
+    linearProjects: [],
     members: [{ id: "u-ada", name: "Ada Lovelace" }],
   });
   vi.mocked(api.createKanbanIssue).mockResolvedValue(createdIssue);
@@ -3993,6 +4001,7 @@ it("reloads Linear when a project link changes, not when the same links are pass
     issues: [],
     truncated: false,
     linkedProjectIds: ["sp1"],
+    linearProjects: [],
     members: [],
   });
   const link = { projectId: "sp1", linearProjectId: "lp1" };
@@ -4025,6 +4034,7 @@ it("disconnects only the workspace chosen in the Linear menu", async () => {
     issues: [],
     truncated: false,
     linkedProjectIds: [],
+    linearProjects: [],
     members: [],
   });
   vi.mocked(api.clearLinearApiKey).mockResolvedValue();

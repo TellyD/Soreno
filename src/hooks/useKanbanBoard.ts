@@ -309,6 +309,11 @@ function useSourceBoard<B extends KanbanBoard>(
             ),
           }),
         };
+        // Both set the Linear project, so the latest request wins.
+        // shortcut: a Linear project change keeps the old Soreno project until Linear answers, so an agent started meanwhile opens there, and "No project" picked meanwhile is dropped when the new Linear project is unlinked; derive the Soreno project from the links if users hit it.
+        if (patch.linearProject !== undefined) delete update.target.project;
+        else if (patch.project !== undefined)
+          delete update.target.linearProject;
         if (patch.stateId !== undefined) {
           update.movedAt = new Date().toISOString();
         }

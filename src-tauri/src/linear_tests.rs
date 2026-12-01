@@ -177,6 +177,15 @@ fn issue_update_input_maps_every_editable_field_and_the_linked_project() {
         update_input(json!({ "projectId": null, "assigneeId": null })),
         Ok(json!({ "projectId": null, "assigneeId": null }))
     );
+    // A Linear project linked to no Soreno project is set as is.
+    assert_eq!(
+        update_input(json!({ "linearProjectId": "p-desktop" })),
+        Ok(json!({ "projectId": "p-desktop" }))
+    );
+    assert_eq!(
+        update_input(json!({ "linearProjectId": null })),
+        Ok(json!({ "projectId": null }))
+    );
 }
 
 #[test]
@@ -563,6 +572,7 @@ const TEAM_BOARD_FIXTURE: &str = r##"{
         ]
       },
       "members": { "nodes": [{ "id": "u-ada", "name": "Ada Lovelace", "avatarUrl": null }] },
+      "projects": { "nodes": [{ "id": "p-auth", "name": "Auth revamp", "color": "#f2994a" }] },
       "issues": {
         "nodes": [
           {

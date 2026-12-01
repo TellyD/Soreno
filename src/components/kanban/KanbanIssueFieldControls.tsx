@@ -10,6 +10,7 @@ import {
   kanbanPriorities,
   kanbanPriorityName,
   type KanbanLabel,
+  type KanbanLinearProjectRef,
   type KanbanProjectRef,
   type KanbanUserRef,
   type KanbanWorkflowState,
@@ -279,6 +280,39 @@ export function KanbanLabelDot({ label }: { label: KanbanLabel }) {
       aria-hidden="true"
       className="kanban-issue-label-dot"
       style={{ background: label.color }}
+    />
+  );
+}
+
+export function KanbanLinearProjectSelect({
+  onChange,
+  projects,
+  value,
+}: FieldControlProps<KanbanLinearProjectRef | null> & {
+  projects: readonly KanbanLinearProjectRef[];
+}) {
+  const { t } = useI18n();
+  const options = withCurrent(projects, value ? [value] : []);
+  return (
+    <Select
+      {...selectClasses(false)}
+      aria-label={t("kanban.issue.linearProject")}
+      onValueChange={(option) => {
+        if (option === (value?.id ?? noneValue)) return;
+        onChange(options.find(({ id }) => id === option) ?? null);
+      }}
+      options={[
+        { label: t("kanban.project.none"), value: noneValue },
+        ...options.map((project) => ({
+          icon: <KanbanLabelDot label={project} />,
+          label: project.name,
+          value: project.id,
+        })),
+      ]}
+      size="small"
+      startIcon={value ? <KanbanLabelDot label={value} /> : undefined}
+      title={t("kanban.issue.linearProject")}
+      value={value?.id ?? noneValue}
     />
   );
 }

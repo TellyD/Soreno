@@ -104,6 +104,7 @@ pub(super) struct TeamBoardData {
 pub(super) struct RawTeamBoard {
     pub(super) states: Connection<KanbanWorkflowState>,
     pub(super) members: Connection<KanbanUserRef>,
+    pub(super) projects: Connection<KanbanLinearProjectRef>,
     pub(super) issues: Page<RawIssue>,
 }
 
