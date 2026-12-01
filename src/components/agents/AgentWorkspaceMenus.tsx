@@ -68,7 +68,7 @@ export function RowContextMenu({
   const row = useRef<HTMLDivElement>(null);
   const target = () =>
     row.current?.querySelector<HTMLElement>(
-      ".nav-item, .agent-session-tab, .agent-project-group-toggle",
+      ".nav-item, .agent-session-tab, .agent-activity-session, .agent-priority-session, .agent-project-group-toggle",
     ) ?? null;
   return (
     <ContextMenu.Root

@@ -377,6 +377,34 @@ it("keeps pinned tabs first, compact and protected until they are unpinned", asy
   expect(api.deleteAgentSession).toHaveBeenCalledExactlyOnceWith("s3");
 });
 
+it("offers the session menu on sidebar rows of another project", async () => {
+  data.projects.push({ ...project, id: "p2", name: "Other" });
+  data.sessions.push(
+    { ...session, id: "s3", projectId: "p2", name: "Other one" },
+    { ...session, id: "s4", projectId: "p2", name: "Other two" },
+  );
+  await render();
+  const row = [...document.querySelectorAll(".agent-activity-session")].find(
+    (item) =>
+      item.querySelector(".agent-activity-name")?.textContent === "Other two",
+  )!;
+  await act(async () =>
+    row.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    ),
+  );
+  const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+  expect(button("Déplacer à droite", menu).getAttribute("aria-disabled")).toBe(
+    "true",
+  );
+  await click("Épingler l’onglet", menu);
+  expect(JSON.parse(localStorage.getItem(pinnedTabsKey)!)).toEqual(["s4"]);
+  expect(JSON.parse(localStorage.getItem(tabOrderKey)!)).toEqual({
+    p2: ["s4", "s3"],
+  });
+  expect(tabNames()).toEqual(["Pi notes", "Codex tests"]);
+});
+
 it("lists favorites at the start of the tabs to reopen, rename or remove them", async () => {
   const favorites = async () => {
     await click("Favoris · Soreno");

@@ -158,6 +158,7 @@ type AgentProjectRailProps = {
     groupId: string,
     change: AgentProjectAppearance,
   ) => Promise<boolean>;
+  sessionActions: (session: AgentSession) => ReactNode;
 };
 
 export function AgentProjectRail({
@@ -219,6 +220,7 @@ export function AgentProjectRail({
   onDeleteGroup,
   onSaveProjectAppearance,
   onSaveGroupAppearance,
+  sessionActions,
 }: AgentProjectRailProps) {
   const s = useAgentStrings();
   const gitStrings = useGitStrings();
@@ -446,49 +448,58 @@ export function AgentProjectRail({
             className="agent-activity-item"
             data-session-id={session.id}
           >
-            <button
-              type="button"
-              className="agent-activity-session"
-              title={agentProviderLabel(session.executable)}
-              aria-current={activeSessionId === session.id ? "page" : undefined}
-              disabled={navigationDisabled}
-              onClick={() => selectSession(session)}
+            <RowContextMenu
+              className="agent-session-pane"
+              disabled={disabled}
+              returnFocusRef={returnFocusRef}
+              actions={() => sessionActions(session)}
             >
-              {startingSessionId === session.id || isWorking(session.id) ? (
-                <LoaderCircle
-                  size={12}
-                  className="app-loading-spinner"
-                  role="status"
-                  aria-label={statusLabel(session.id)}
-                />
-              ) : (
-                <span
-                  className={`agent-status-dot is-${attentionOf(session.id) ?? statusOf(session.id)?.state ?? "idle"}`}
-                  aria-hidden="true"
-                />
-              )}
-              <AgentProviderIcon executable={session.executable} />
-              <span className="agent-activity-name">
-                {sessionName(session)}
-              </span>
-              <span className="sr-only">
-                {startingSessionId === session.id
-                  ? s.startingShort
-                  : statusLabel(session.id)}
-              </span>
-            </button>
-            {pinnedSessionIds.has(session.id) ? null : (
-              <IconButton
-                size="small"
-                className="agent-activity-close"
-                aria-label={`${s.closeSession} · ${sessionName(session)}`}
-                title={s.closeSession}
-                disabled={disabled}
-                onClick={() => closeSession(session)}
+              <button
+                type="button"
+                className="agent-activity-session"
+                title={agentProviderLabel(session.executable)}
+                aria-current={
+                  activeSessionId === session.id ? "page" : undefined
+                }
+                disabled={navigationDisabled}
+                onClick={() => selectSession(session)}
               >
-                <X aria-hidden="true" />
-              </IconButton>
-            )}
+                {startingSessionId === session.id || isWorking(session.id) ? (
+                  <LoaderCircle
+                    size={12}
+                    className="app-loading-spinner"
+                    role="status"
+                    aria-label={statusLabel(session.id)}
+                  />
+                ) : (
+                  <span
+                    className={`agent-status-dot is-${attentionOf(session.id) ?? statusOf(session.id)?.state ?? "idle"}`}
+                    aria-hidden="true"
+                  />
+                )}
+                <AgentProviderIcon executable={session.executable} />
+                <span className="agent-activity-name">
+                  {sessionName(session)}
+                </span>
+                <span className="sr-only">
+                  {startingSessionId === session.id
+                    ? s.startingShort
+                    : statusLabel(session.id)}
+                </span>
+              </button>
+              {pinnedSessionIds.has(session.id) ? null : (
+                <IconButton
+                  size="small"
+                  className="agent-activity-close"
+                  aria-label={`${s.closeSession} · ${sessionName(session)}`}
+                  title={s.closeSession}
+                  disabled={disabled}
+                  onClick={() => closeSession(session)}
+                >
+                  <X aria-hidden="true" />
+                </IconButton>
+              )}
+            </RowContextMenu>
           </li>
         ))}
       </ul>
@@ -1057,56 +1068,62 @@ export function AgentProjectRail({
       .join(" ");
     return (
       <li key={session.id}>
-        <button
-          type="button"
-          className="agent-priority-session"
-          title={agentProviderLabel(session.executable)}
-          aria-current={activeSessionId === session.id ? "page" : undefined}
-          disabled={navigationDisabled}
-          onClick={() => selectSession(session)}
+        <RowContextMenu
+          disabled={disabled}
+          returnFocusRef={returnFocusRef}
+          actions={() => sessionActions(session)}
         >
-          {mark ? (
-            <span
-              className={`agent-status-dot is-${mark}`}
-              aria-hidden="true"
-            />
-          ) : busy(session.id) ? (
-            <LoaderCircle
-              size={12}
-              className="app-loading-spinner"
-              aria-hidden="true"
-            />
-          ) : (
-            <span
-              className={`agent-status-dot is-${isLive(session.id) ? "running" : (statusOf(session.id)?.state ?? "idle")}`}
-              aria-hidden="true"
-            />
-          )}
-          <AgentProviderIcon executable={session.executable} />
-          <span className="agent-priority-name">{sessionName(session)}</span>
-          {mark ? (
-            <span className="agent-priority-reason" data-attention={mark}>
-              {mark === "awaiting"
-                ? s.notificationAwaiting
-                : s.notificationFinished}
-            </span>
-          ) : null}
-          <span className="sr-only">
-            {startingSessionId === session.id
-              ? s.startingShort
-              : statusLabel(session.id)}
-          </span>
-          <span className="agent-priority-context">
-            {showProject ? <span>{project?.name}</span> : null}
-            {context ? <span>{context}</span> : null}
-            {branch ? (
-              <>
-                <GitBranch size={10} aria-hidden="true" />
-                <span>{branch}</span>
-              </>
+          <button
+            type="button"
+            className="agent-priority-session"
+            title={agentProviderLabel(session.executable)}
+            aria-current={activeSessionId === session.id ? "page" : undefined}
+            disabled={navigationDisabled}
+            onClick={() => selectSession(session)}
+          >
+            {mark ? (
+              <span
+                className={`agent-status-dot is-${mark}`}
+                aria-hidden="true"
+              />
+            ) : busy(session.id) ? (
+              <LoaderCircle
+                size={12}
+                className="app-loading-spinner"
+                aria-hidden="true"
+              />
+            ) : (
+              <span
+                className={`agent-status-dot is-${isLive(session.id) ? "running" : (statusOf(session.id)?.state ?? "idle")}`}
+                aria-hidden="true"
+              />
+            )}
+            <AgentProviderIcon executable={session.executable} />
+            <span className="agent-priority-name">{sessionName(session)}</span>
+            {mark ? (
+              <span className="agent-priority-reason" data-attention={mark}>
+                {mark === "awaiting"
+                  ? s.notificationAwaiting
+                  : s.notificationFinished}
+              </span>
             ) : null}
-          </span>
-        </button>
+            <span className="sr-only">
+              {startingSessionId === session.id
+                ? s.startingShort
+                : statusLabel(session.id)}
+            </span>
+            <span className="agent-priority-context">
+              {showProject ? <span>{project?.name}</span> : null}
+              {context ? <span>{context}</span> : null}
+              {branch ? (
+                <>
+                  <GitBranch size={10} aria-hidden="true" />
+                  <span>{branch}</span>
+                </>
+              ) : null}
+            </span>
+          </button>
+        </RowContextMenu>
       </li>
     );
   };

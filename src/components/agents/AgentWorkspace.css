@@ -623,6 +623,9 @@
   align-items: center;
   min-width: 0;
 }
+.agent-activity-item > .agent-session-pane {
+  flex: 1;
+}
 .agent-activity-close {
   --app-icon-button-size: 18px;
   flex-shrink: 0;

@@ -90,6 +90,7 @@ import {
 } from "./AgentForms";
 import { GitCloneForm, type GitCloneRecovery } from "./GitCloneForm";
 import { AgentProjectRail } from "./AgentProjectRail";
+import { AgentSessionActions } from "./AgentSessionActions";
 import { AgentSessionTabs } from "./AgentSessionTabs";
 import { AgentServiceTrustDialog } from "./AgentServiceTrustDialog";
 import { AgentConversation } from "./AgentConversation";
@@ -1327,35 +1328,37 @@ export function AgentWorkspace({
 
   function reorderSession(id: string, index: number) {
     if (disabled || hidden || form || confirmation) return;
+    const projectId = visibleSessions.find(
+      (session) => session.id === id,
+    )?.projectId;
+    const tabs = visibleSessions.filter(
+      (session) => session.projectId === projectId,
+    );
     const next = pinnedAgentItemsFirst(
-      moveAgentItem(selectedProjectSessions, id, index),
+      moveAgentItem(tabs, id, index),
       pinnedSessionIds,
     );
-    if (
-      !selectedProject ||
-      next.every((session, i) => session === selectedProjectSessions[i])
-    )
-      return;
+    if (!projectId || next.every((session, i) => session === tabs[i])) return;
     setTabOrder((previous) => ({
       ...previous,
-      [selectedProject.id]: next.map((session) => session.id),
+      [projectId]: next.map((session) => session.id),
     }));
   }
 
   function toggleSessionPin(session: AgentSession) {
-    if (disabled || hidden || form || confirmation || !selectedProject) return;
+    if (disabled || hidden || form || confirmation) return;
     const next = new Set(pinnedSessionIds);
     if (!next.delete(session.id)) next.add(session.id);
     setPinnedSessionIds(next);
     setTabOrder((previous) => ({
       ...previous,
-      [selectedProject.id]: pinnedAgentItemsFirst(
+      [session.projectId]: pinnedAgentItemsFirst(
         orderAgentItems(
           workspace.sessions.filter(
             (item) =>
-              item.projectId === selectedProject.id && item.kind !== "service",
+              item.projectId === session.projectId && item.kind !== "service",
           ),
-          previous[selectedProject.id] ?? [],
+          previous[session.projectId] ?? [],
         ),
         next,
       ).map(({ id }) => id),
@@ -2537,6 +2540,27 @@ export function AgentWorkspace({
     setError(null);
     setConfirmation(null);
   }
+  const sessionActions = (session: AgentSession) => (
+    <AgentSessionActions
+      session={session}
+      tabs={visibleSessions.filter(
+        (item) => item.projectId === session.projectId,
+      )}
+      pinnedSessionIds={pinnedSessionIds}
+      running={statusOf(session.id)?.state === "running"}
+      ssh={
+        orderedProjects.find((project) => project.id === session.projectId)
+          ?.environment.kind === "ssh"
+      }
+      onRename={(item) =>
+        openForm({ kind: "session", session: item, fromMenu: true })
+      }
+      onReorder={reorderSession}
+      onTogglePin={toggleSessionPin}
+      onToggleFavorite={toggleSessionFavorite}
+      onAsk={ask}
+    />
+  );
   const navigation = (
     <AgentProjectRail
       hidden={hidden}
@@ -2614,6 +2638,7 @@ export function AgentWorkspace({
           ? Promise.resolve(false)
           : saveGroupAppearance(groupId, change)
       }
+      sessionActions={sessionActions}
     />
   );
   // A Design board's project, or one to host a new board: worktrees too, never missing or disconnected.
@@ -2766,12 +2791,10 @@ export function AgentWorkspace({
                   openForm({ kind: "session", session, fromMenu: true })
                 }
                 onCreateSession={createSession}
-                onReorderSession={reorderSession}
-                onToggleSessionPin={toggleSessionPin}
                 onToggleSessionFavorite={toggleSessionFavorite}
                 favoriteSessions={favoriteSessions}
                 onReopenSession={(session) => void reopenSession(session.id)}
-                onAsk={ask}
+                sessionActions={sessionActions}
               />
               {kanbanOpened ? (
                 <div className="agent-kanban" hidden={!kanbanSelected}>

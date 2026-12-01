@@ -1,25 +1,17 @@
-import { ContextMenu } from "@base-ui/react/context-menu";
 import {
-  ArrowLeft,
-  ArrowRight,
   GitCompareArrows,
   LoaderCircle,
-  MonitorSmartphone,
   Palette,
-  Pencil,
-  Pin,
-  PinOff,
-  RotateCw,
-  Square,
   SquareKanban,
-  Star,
-  StarOff,
-  Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useId, type MouseEvent, type RefObject } from "react";
-import { agentAttachCommand } from "../../data/agentSessionsApi";
-import { writeClipboardText } from "../../data/clipboard";
+import {
+  useEffect,
+  useId,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import {
   agentProviderLabel,
   type agentPresets,
@@ -28,21 +20,16 @@ import {
   type AgentSessionStatus,
 } from "../../domain/agentSessions";
 import type { AgentSessionAttention } from "../../domain/agentAttention";
-import { errorMessage } from "../../domain/errors";
-import { notifyError, notifyInfo } from "../../notifications";
 import type { AgentTabReorder } from "../../hooks/useAgentTabReorder";
 import { IconButton } from "../ui/IconButton";
 import { scrollWheelHorizontally } from "../ui/horizontalWheel";
-import { MenuItem } from "../ui/Menu";
 import { AgentProviderIcon } from "./AgentProviderIcon";
 import {
   FavoriteSessionsMenu,
   NewSessionMenu,
   RowContextMenu,
 } from "./AgentWorkspaceMenus";
-import type { Confirmation } from "./agentConfirmation";
 import { useAgentStrings } from "./agentStrings";
-import { formatOperationError } from "./operationError";
 
 type AgentSessionTabsProps = {
   hidden: boolean;
@@ -85,13 +72,11 @@ type AgentSessionTabsProps = {
     project: AgentProject,
     preset: (typeof agentPresets)[number],
   ) => Promise<void>;
-  onReorderSession: (id: string, index: number) => void;
-  onToggleSessionPin: (session: AgentSession) => void;
   onToggleSessionFavorite: (session: AgentSession) => void;
   /** Favorites of the project, open or closed, listed at the start of the tabs. */
   favoriteSessions: readonly AgentSession[];
   onReopenSession: (session: AgentSession) => void;
-  onAsk: (confirmation: Confirmation) => void;
+  sessionActions: (session: AgentSession) => ReactNode;
 };
 
 export function AgentSessionTabs({
@@ -128,144 +113,18 @@ export function AgentSessionTabs({
   onCloseSession,
   onRenameSession,
   onCreateSession: createSession,
-  onReorderSession: reorderSession,
-  onToggleSessionPin: toggleSessionPin,
   onToggleSessionFavorite: toggleSessionFavorite,
   favoriteSessions,
   onReopenSession,
-  onAsk: ask,
+  sessionActions,
 }: AgentSessionTabsProps) {
   const s = useAgentStrings();
   const resumeHintId = useId();
-  const pinnedTabCount = selectedProjectSessions.filter((session) =>
-    pinnedSessionIds.has(session.id),
-  ).length;
   const dropAfterId = tabReorder.dropAtEnd
     ? selectedProjectSessions
         .filter((session) => session.id !== tabReorder.draggingId)
         .slice(-1)[0]?.id
     : null;
-  const sessionActions = (session: AgentSession, index: number) => (
-    <>
-      <ContextMenu.Item
-        nativeButton
-        render={<MenuItem leading={<Pencil />} />}
-        onClick={() => onRenameSession(session)}
-      >
-        {s.rename}
-      </ContextMenu.Item>
-      <ContextMenu.Item
-        nativeButton
-        disabled={
-          index === 0 ||
-          (!pinnedSessionIds.has(session.id) && index === pinnedTabCount)
-        }
-        render={<MenuItem leading={<ArrowLeft />} />}
-        onClick={() => reorderSession(session.id, index - 1)}
-      >
-        {s.moveTabLeft}
-      </ContextMenu.Item>
-      <ContextMenu.Item
-        nativeButton
-        disabled={
-          index === selectedProjectSessions.length - 1 ||
-          (pinnedSessionIds.has(session.id) && index === pinnedTabCount - 1)
-        }
-        render={<MenuItem leading={<ArrowRight />} />}
-        onClick={() => reorderSession(session.id, index + 1)}
-      >
-        {s.moveTabRight}
-      </ContextMenu.Item>
-      <ContextMenu.Item
-        nativeButton
-        render={
-          <MenuItem
-            leading={pinnedSessionIds.has(session.id) ? <PinOff /> : <Pin />}
-          />
-        }
-        onClick={() => toggleSessionPin(session)}
-      >
-        {pinnedSessionIds.has(session.id) ? s.unpinTab : s.pinTab}
-      </ContextMenu.Item>
-      {favoriteAction(session)}
-      {processActions(session)}
-      {removeAction(session)}
-    </>
-  );
-  const favoriteAction = (session: AgentSession) => (
-    <ContextMenu.Item
-      nativeButton
-      render={<MenuItem leading={session.favorite ? <StarOff /> : <Star />} />}
-      onClick={() => toggleSessionFavorite(session)}
-    >
-      {session.favorite ? s.removeSessionFavorite : s.addSessionFavorite}
-    </ContextMenu.Item>
-  );
-  const copyAttachCommand = async (session: AgentSession) => {
-    const key = "agent-session:attach-command";
-    try {
-      await writeClipboardText(await agentAttachCommand(session.id));
-      notifyInfo(s.attachCommandCopied, { key });
-    } catch (reason) {
-      notifyError(formatOperationError(s, { message: errorMessage(reason) }), {
-        key,
-      });
-    }
-  };
-  const processActions = (session: AgentSession) =>
-    statusOf(session.id)?.state === "running" ? (
-      <>
-        <ContextMenu.Item
-          nativeButton
-          render={<MenuItem leading={<Square />} />}
-          onClick={() => ask({ kind: "stop", session, fromMenu: true })}
-        >
-          {s.stop}
-        </ContextMenu.Item>
-        <ContextMenu.Item
-          nativeButton
-          render={<MenuItem leading={<RotateCw />} />}
-          onClick={() => ask({ kind: "restart", session, fromMenu: true })}
-        >
-          {s.restart}
-        </ContextMenu.Item>
-        {selectedProject?.environment.kind === "ssh" &&
-        session.kind !== "conversation" ? (
-          <ContextMenu.Item
-            nativeButton
-            render={<MenuItem leading={<MonitorSmartphone />} />}
-            onClick={() => void copyAttachCommand(session)}
-          >
-            {s.copyAttachCommand}
-          </ContextMenu.Item>
-        ) : null}
-      </>
-    ) : null;
-  const removeAction = (session: AgentSession) => {
-    const pinned = pinnedSessionIds.has(session.id);
-    return (
-      <ContextMenu.Item
-        nativeButton
-        disabled={statusOf(session.id)?.state === "running" || pinned}
-        render={
-          <MenuItem
-            danger
-            leading={<Trash2 />}
-            title={
-              pinned
-                ? s.unpinFirst
-                : statusOf(session.id)?.state === "running"
-                  ? s.stopFirst
-                  : undefined
-            }
-          />
-        }
-        onClick={() => ask({ kind: "session", session, fromMenu: true })}
-      >
-        {s.removeSession}
-      </ContextMenu.Item>
-    );
-  };
   const tab = (session: AgentSession) => {
     const pinned = pinnedSessionIds.has(session.id);
     const busy = startingSessionId === session.id || isWorking(session.id);
@@ -369,7 +228,7 @@ export function AgentSessionTabs({
             onRename={onRenameSession}
             onRemove={toggleSessionFavorite}
           />
-          {selectedProjectSessions.map((session, index) => {
+          {selectedProjectSessions.map((session) => {
             const selected = selectedSession?.id === session.id;
             return (
               <div
@@ -399,7 +258,7 @@ export function AgentSessionTabs({
                   className="agent-session-pane"
                   disabled={disabled}
                   returnFocusRef={returnFocusRef}
-                  actions={() => sessionActions(session, index)}
+                  actions={() => sessionActions(session)}
                 >
                   {tab(session)}
                 </RowContextMenu>
