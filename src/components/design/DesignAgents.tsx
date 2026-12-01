@@ -28,7 +28,7 @@ import { FormDialog } from "../agents/AgentForms";
 import { AgentProjectIcon } from "../agents/AgentProjectIcon";
 import { AgentProviderIcon } from "../agents/AgentProviderIcon";
 import { useAgentStrings } from "../agents/agentStrings";
-import { kanbanProjectOption } from "../kanban/KanbanIssueFieldControls";
+import { kanbanProjectOptions } from "../kanban/KanbanIssueFieldControls";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { MenuItem, MenuSurface } from "../ui/Menu";
@@ -200,12 +200,11 @@ export function DesignImplement({
                   <Select
                     id={`${id}-project`}
                     value={form.projectId}
-                    options={projects.map((item) =>
-                      kanbanProjectOption(
-                        item,
-                        item,
-                        t("kanban.project.local"),
-                      ),
+                    options={kanbanProjectOptions(
+                      projects,
+                      projects,
+                      overviewProjectIds,
+                      t("kanban.project.local"),
                     )}
                     onValueChange={(projectId) =>
                       setForm({ ...form, projectId })

@@ -11,12 +11,19 @@ pub(crate) async fn design_boards(app: AppHandle) -> Result<Vec<DesignBoard>, St
 pub(crate) async fn design_create_board(
     app: AppHandle,
     name: String,
+    auto_named: bool,
     project_id: Option<String>,
     executable: String,
     effort: Option<String>,
 ) -> Result<DesignBoard, String> {
     blocking(app, move |state| {
-        state.create_design_board(&name, project_id.as_deref(), &executable, effort.as_deref())
+        state.create_design_board(
+            &name,
+            auto_named,
+            project_id.as_deref(),
+            &executable,
+            effort.as_deref(),
+        )
     })
     .await
 }
@@ -29,6 +36,18 @@ pub(crate) async fn design_rename_board(
 ) -> Result<DesignBoard, String> {
     blocking(app, move |state| {
         state.rename_design_board(&board_id, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn design_set_board_effort(
+    app: AppHandle,
+    board_id: String,
+    effort: Option<String>,
+) -> Result<DesignBoard, String> {
+    blocking(app, move |state| {
+        state.set_design_board_effort(&board_id, effort.as_deref())
     })
     .await
 }

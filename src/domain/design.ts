@@ -9,6 +9,10 @@ export type DesignBoard = {
   sessionId: string;
   createdAt: string;
   updatedAt: string;
+  /** The hidden agent's reasoning level; null keeps the CLI's own. */
+  effort: string | null;
+  /** Named by Soreno: the first prompt renames the board. */
+  autoNamed: boolean;
 };
 
 export const designBoardSortFields = ["updated", "created", "name"] as const;
@@ -177,6 +181,22 @@ export function designAgentSessionName(
     name += char;
   }
   return `${name.trimEnd()}${suffix}`;
+}
+
+const BOARD_TITLE_MAX = 60;
+
+/** A board name from its first prompt: one line without image markers, cut on a word. */
+export function designBoardTitle(prompt: string): string {
+  const chars = Array.from(
+    prompt
+      .replace(/\[Image #\d+\]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim(),
+  );
+  if (chars.length <= BOARD_TITLE_MAX) return chars.join("");
+  const cut = chars.slice(0, BOARD_TITLE_MAX - 1).join("");
+  const space = cut.lastIndexOf(" ");
+  return `${(space >= cut.length / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
 // Mirrors the backend's cap on instructions.md, in UTF-8 bytes.

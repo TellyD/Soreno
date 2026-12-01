@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   designAgentSessionName,
+  designBoardTitle,
   designInstructionsAccepted,
   designDraftText,
   designLaunchPrompt,
@@ -180,6 +181,18 @@ it("bounds the agent session name in UTF-8 bytes without cutting a character", (
   expect(designAgentSessionName("Accueil", "Codex")).toBe("Accueil · Codex");
 });
 
+it("names a board from its first prompt on one line, cut on a word", () => {
+  expect(designBoardTitle("  Écran de\nconnexion [Image #1] sombre ")).toBe(
+    "Écran de connexion sombre",
+  );
+  expect(designBoardTitle("[Image #1]")).toBe("");
+  const long = designBoardTitle(`${"Tableau de bord ".repeat(5)}final`);
+  expect(long).toBe(`${"Tableau de bord ".repeat(3)}Tableau de…`);
+  const wide = designBoardTitle("😀".repeat(80));
+  expect(Array.from(wide)).toHaveLength(60);
+  expect(wide).not.toContain("\uFFFD");
+});
+
 it("accepts launch instructions only within the backend's 16 KiB, without NUL", () => {
   expect(designInstructionsAccepted(`  ${"a".repeat(16 * 1024)}  `)).toBe(true);
   // 6,000 three-byte characters stay under the field's length but exceed 16 KiB.
@@ -196,6 +209,8 @@ it("sorts boards newest first or by natural name, reversed on demand", () => {
       sessionId: name,
       createdAt,
       updatedAt,
+      effort: null,
+      autoNamed: false,
     }) satisfies DesignBoard;
   const boards = [
     board("Board 10", "2026-01-03T00:00:00Z", "2026-01-04T00:00:00Z"),

@@ -25,6 +25,8 @@ const board: DesignBoard = {
   sessionId: "s",
   createdAt: "",
   updatedAt: "",
+  effort: null,
+  autoNamed: false,
 };
 const frame = (id: string, extra: Partial<DesignFrame> = {}): DesignFrame => ({
   boardId: "b",

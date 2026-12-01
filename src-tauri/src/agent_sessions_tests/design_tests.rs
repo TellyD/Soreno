@@ -10,7 +10,7 @@ fn board_state() -> (AgentSessions, PathBuf) {
 
 fn create_board(state: &AgentSessions, project_id: Option<&str>, directory: &Path) -> DesignBoard {
     state
-        .create_design_board_with(" Maquettes ", project_id, "claude", None, || {
+        .create_design_board_with(" Maquettes ", false, project_id, "claude", None, || {
             Ok(directory.to_str().unwrap().into())
         })
         .unwrap()
@@ -67,9 +67,11 @@ fn a_design_session_is_never_a_service_and_keeps_its_design_flag() {
 #[test]
 fn a_board_owns_its_hidden_session_and_frames_until_deleted() {
     let (state, directory) = board_state();
-    assert!(state
-        .create_design_board_with("Shell", None, "bash", None, || unreachable!())
-        .is_err());
+    for executable in ["bash", "omp", "pi"] {
+        assert!(state
+            .create_design_board_with("Shell", false, None, executable, None, || unreachable!())
+            .is_err());
+    }
     let loose = create_board(&state, None, &directory);
     assert_eq!(
         (loose.name.as_str(), loose.project_id.as_deref()),
@@ -84,14 +86,35 @@ fn a_board_owns_its_hidden_session_and_frames_until_deleted() {
     assert!(state.delete_project(design::PROJECT_ID).is_err());
     let cjk = "設".repeat(100);
     let wide = state
-        .create_design_board_with(&cjk, None, "codex", Some("max"), || {
+        .create_design_board_with(&cjk, true, None, "codex", Some("max"), || {
             Ok(directory.to_str().unwrap().into())
         })
         .unwrap();
     assert_eq!(wide.name, cjk);
+    assert_eq!(
+        (wide.effort.as_deref(), wide.auto_named),
+        (Some("max"), true)
+    );
     let session = require_session(&lock(&state.store).unwrap(), &wide.session_id).unwrap();
     assert_eq!(session.name, "設".repeat(85));
     assert_eq!(session.args, ["-c", "model_reasoning_effort='max'"]);
+    let lowered = state
+        .set_design_board_effort(&wide.id, Some("low"))
+        .unwrap();
+    assert_eq!(lowered.effort.as_deref(), Some("low"));
+    assert!(state
+        .set_design_board_effort(&wide.id, Some("ultra"))
+        .is_err());
+    let reset = state.set_design_board_effort(&wide.id, None).unwrap();
+    assert_eq!(reset.effort, None);
+    let session = require_session(&lock(&state.store).unwrap(), &wide.session_id).unwrap();
+    assert!(session.args.is_empty());
+    assert!(
+        !state
+            .rename_design_board(&wide.id, "Large")
+            .unwrap()
+            .auto_named
+    );
     state.delete_design_board(&wide.id).unwrap();
 
     let attached = create_board(&state, Some("project"), &directory);
@@ -380,6 +403,7 @@ fn a_design_agent_gets_the_design_instruction_and_its_frames_are_ingested() {
     let board = state
         .create_design_board_with(
             "Maquettes",
+            false,
             Some("project"),
             executable.to_str().unwrap(),
             None,
@@ -387,6 +411,9 @@ fn a_design_agent_gets_the_design_instruction_and_its_frames_are_ingested() {
         )
         .unwrap();
     state.start(&board.session_id, 80, 24, None).unwrap();
+    assert!(state
+        .set_design_board_effort(&board.id, Some("high"))
+        .is_err());
     wait_for(|| directory.join("claude.ready").exists());
     let runtime = state.runtime(&board.session_id).unwrap().unwrap();
     let private = lock(&runtime.local_attachment_directory)
@@ -750,6 +777,7 @@ fn the_running_design_agent_sees_every_frame_in_its_mirror() {
     let board = state
         .create_design_board_with(
             "Maquettes",
+            false,
             Some("project"),
             executable.to_str().unwrap(),
             None,

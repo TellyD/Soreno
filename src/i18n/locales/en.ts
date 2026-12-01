@@ -866,8 +866,12 @@ export const en = {
   "design.newBoard": "New board",
   "design.newBoardDescription":
     "The chosen agent draws in the background; its terminal stays available under Logs.",
-  "design.rename": "Rename",
-  "design.renameTitle": "Rename board",
+  "design.edit": "Edit",
+  "design.editTitle": "Edit board",
+  "design.untitled": "Untitled board",
+  "design.namePlaceholder": "Named after your first request",
+  "design.effortRestart":
+    "A running agent restarts on its conversation to apply a new reasoning level.",
   "design.delete": "Delete board",
   "design.boardActions": "Actions for “{name}”",
   "design.sort.label": "Sort boards by",
@@ -879,6 +883,7 @@ export const en = {
   "design.deleteDescription":
     "Its frames and agent session are deleted. The agent is stopped if it runs.",
   "design.field.name": "Name",
+  "design.field.nameOptional": "Name (optional)",
   "design.field.project": "Project",
   "design.field.agent": "Agent",
   "design.effortDefault": "Agent default",

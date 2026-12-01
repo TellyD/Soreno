@@ -99,7 +99,7 @@ export function DesignBoardGallery({
   projectName,
   onOpen,
   onCreate,
-  onRename,
+  onEdit,
   onDelete,
   createRef,
 }: {
@@ -107,7 +107,7 @@ export function DesignBoardGallery({
   projectName: (projectId: string | null) => string;
   onOpen: (boardId: string) => void;
   onCreate: () => void;
-  onRename: (board: DesignBoard, trigger: HTMLElement | undefined) => void;
+  onEdit: (board: DesignBoard, trigger: HTMLElement | undefined) => void;
   onDelete: (board: DesignBoard, trigger: HTMLElement | undefined) => void;
   createRef: Ref<HTMLButtonElement>;
 }) {
@@ -205,10 +205,10 @@ export function DesignBoardGallery({
                         nativeButton
                         render={<MenuItem leading={<Pencil />} />}
                         onClick={() =>
-                          onRename(board, menuTriggers.current.get(board.id))
+                          onEdit(board, menuTriggers.current.get(board.id))
                         }
                       >
-                        {t("design.rename")}
+                        {t("design.edit")}
                       </Menu.Item>
                       <Menu.Item
                         nativeButton

@@ -164,6 +164,7 @@ export function DesignSessionPanel({
     run(async () => {
       const created = await designApi.createDesignBoard(
         values.name,
+        values.autoNamed,
         values.projectId,
         values.executable,
         values.effort,

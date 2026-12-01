@@ -2893,7 +2893,7 @@ export function AgentWorkspace({
                       await api.stopAgentSession(sessionId);
                       await waitForExit(sessionId);
                     }}
-                    onSessionsChange={() => void retry()}
+                    onSessionsChange={retry}
                     sessionRequest={designSessionRequest}
                     onDisplayedSessionChange={setDesignSessionId}
                     boardSessions={fullWorkspace.designBoardSessions ?? []}

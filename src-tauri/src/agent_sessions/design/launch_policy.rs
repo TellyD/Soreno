@@ -23,6 +23,15 @@ pub(in crate::agent_sessions) fn effort_args(
     })
 }
 
+/// The level `effort_args` gave these arguments, if any.
+pub(in crate::agent_sessions) fn effort_of(executable: &str, args: &[String]) -> Option<String> {
+    let provider = super::super::conversations::provider(executable)?;
+    EFFORTS
+        .into_iter()
+        .find(|effort| effort_args(provider, Some(*effort)).is_ok_and(|expected| expected == args))
+        .map(Into::into)
+}
+
 const RESTRICTION_FAILED: &str = "Impossible de restreindre l’agent Design à son dossier privé : le chemin de ce dossier contient un caractère non pris en charge.";
 
 /// Confines a design agent: it reads anything, writes only in its private `directory`, runs no

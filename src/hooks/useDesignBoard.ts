@@ -200,12 +200,14 @@ export function useDesignBoard(
   const createBoard = useCallback(
     async (
       name: string,
+      autoNamed: boolean,
       projectId: string | null,
       executable: string,
       effort: string | null,
     ) => {
       const created = await api.createDesignBoard(
         name,
+        autoNamed,
         projectId,
         executable,
         effort,
@@ -220,6 +222,13 @@ export function useDesignBoard(
     const renamed = await api.renameDesignBoard(id, name);
     setBoards((list) => list.map((item) => (item.id === id ? renamed : item)));
   }, []);
+  const setBoardEffort = useCallback(
+    async (id: string, effort: string | null) => {
+      const saved = await api.setDesignBoardEffort(id, effort);
+      setBoards((list) => list.map((item) => (item.id === id ? saved : item)));
+    },
+    [],
+  );
   const deleteBoard = useCallback(async (id: string) => {
     await api.deleteDesignBoard(id);
     histories.delete(id);
@@ -403,6 +412,7 @@ export function useDesignBoard(
     selectBoard: setSelectedId,
     createBoard,
     renameBoard,
+    setBoardEffort,
     deleteBoard,
     updateFrame,
     tidyFrames,

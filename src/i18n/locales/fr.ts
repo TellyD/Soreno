@@ -881,8 +881,12 @@ export const fr = {
   "design.newBoard": "Nouveau tableau",
   "design.newBoardDescription":
     "L’agent choisi dessine en arrière-plan ; son terminal reste accessible par Logs.",
-  "design.rename": "Renommer",
-  "design.renameTitle": "Renommer le tableau",
+  "design.edit": "Modifier",
+  "design.editTitle": "Modifier le tableau",
+  "design.untitled": "Tableau sans titre",
+  "design.namePlaceholder": "Nommé d’après votre première demande",
+  "design.effortRestart":
+    "Un agent en cours redémarre sur sa conversation pour appliquer un nouveau niveau de raisonnement.",
   "design.delete": "Supprimer le tableau",
   "design.boardActions": "Actions pour « {name} »",
   "design.sort.label": "Trier les tableaux par",
@@ -894,6 +898,7 @@ export const fr = {
   "design.deleteDescription":
     "Ses cadres et sa session d’agent sont supprimés. L’agent est arrêté s’il tourne.",
   "design.field.name": "Nom",
+  "design.field.nameOptional": "Nom (facultatif)",
   "design.field.project": "Projet",
   "design.field.agent": "Agent",
   "design.effortDefault": "Par défaut de l’agent",

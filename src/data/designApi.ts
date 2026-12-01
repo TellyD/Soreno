@@ -10,18 +10,23 @@ import type {
 export const loadDesignBoards = () => invoke<DesignBoard[]>("design_boards");
 export const createDesignBoard = (
   name: string,
+  autoNamed: boolean,
   projectId: string | null,
   executable: string,
   effort: string | null,
 ) =>
   invoke<DesignBoard>("design_create_board", {
     name,
+    autoNamed,
     projectId,
     executable,
     effort,
   });
 export const renameDesignBoard = (boardId: string, name: string) =>
   invoke<DesignBoard>("design_rename_board", { boardId, name });
+/** Refused while the board's agent runs. */
+export const setDesignBoardEffort = (boardId: string, effort: string | null) =>
+  invoke<DesignBoard>("design_set_board_effort", { boardId, effort });
 export const deleteDesignBoard = (boardId: string) =>
   invoke<void>("design_delete_board", { boardId });
 export const loadDesignFrames = (boardId: string) =>

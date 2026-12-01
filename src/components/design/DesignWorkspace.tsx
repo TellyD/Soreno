@@ -24,7 +24,11 @@ import {
   type AgentSessionDesignBoard,
   type AgentSessionStatus,
 } from "../../domain/agentSessions";
-import { type DesignAgentRequest, type DesignBoard } from "../../domain/design";
+import {
+  designBoardTitle,
+  type DesignAgentRequest,
+  type DesignBoard,
+} from "../../domain/design";
 import { errorMessage } from "../../domain/errors";
 import { useAgentSessionMessage } from "../../hooks/useAgentSessionMessage";
 import { useDesignBoard } from "../../hooks/useDesignBoard";
@@ -46,7 +50,7 @@ import "../agents/AgentConversation.css";
 import "../agents/AgentConversationComposer.css";
 import "./DesignWorkspace.css";
 
-type BoardForm = { kind: "create" } | { kind: "rename"; board: DesignBoard };
+type BoardForm = { kind: "create" } | { kind: "edit"; board: DesignBoard };
 
 type DesignWorkspaceProps = {
   visible: boolean;
@@ -60,7 +64,7 @@ type DesignWorkspaceProps = {
   /** Stops a running session and waits for its exit. */
   onStop: (sessionId: string) => Promise<void>;
   /** The board sessions list changed: the agents workspace reloads its sessions. */
-  onSessionsChange: () => void;
+  onSessionsChange: () => Promise<unknown>;
   renderTerminal: (session: AgentSession, visible: boolean) => ReactNode;
   /** A clicked notification of a board's session opens that board. */
   sessionRequest?: AgentSessionRequest;
@@ -355,12 +359,30 @@ export function DesignWorkspace({
       if (form.kind === "create") {
         await design.createBoard(
           values.name,
+          values.autoNamed,
           values.projectId,
           values.executable,
           values.effort,
         );
-        onSessionsChange();
-      } else await design.renameBoard(form.board.id, values.name);
+        void onSessionsChange();
+      } else {
+        const edited = form.board;
+        if (values.name !== edited.name)
+          await design.renameBoard(edited.id, values.name);
+        if (values.effort !== edited.effort) {
+          // The effort is a launch argument: a running agent restarts and resumes its conversation.
+          const running = statusOf(edited.sessionId)?.state === "running";
+          if (running) await onStop(edited.sessionId);
+          await design.setBoardEffort(edited.id, values.effort);
+          // The reload holds the launch lock: restarting before it settles is dropped.
+          // shortcut: a reload already in flight makes this one return at once, so the agent stays stopped until Start; wait on the queued reload if users hit it.
+          await onSessionsChange();
+          const restarted = sessions.find(
+            (item) => item.id === edited.sessionId,
+          );
+          if (running && restarted) onStart(restarted);
+        }
+      }
       setForm(null);
     } catch (reason) {
       notifyError(errorMessage(reason));
@@ -378,7 +400,7 @@ export function DesignWorkspace({
       await design.deleteBoard(deleting.id);
       const deletedId = deleting.id;
       forgetBoards((id) => id !== deletedId);
-      onSessionsChange();
+      void onSessionsChange();
       setDeleting(null);
     } catch (reason) {
       notifyError(errorMessage(reason));
@@ -433,6 +455,12 @@ export function DesignWorkspace({
             const boardId = board.id;
             // A late answer: the board may be gone, or its draft retyped meanwhile.
             if (!liveBoardIds.current.has(boardId)) return;
+            // shortcut: a manual rename made while this prompt's attachments upload is overwritten by the prompt title; read the latest board's flag if users hit it.
+            const title = board.autoNamed ? designBoardTitle(draft.text) : "";
+            if (title)
+              design
+                .renameBoard(boardId, title)
+                .catch((reason) => notifyError(errorMessage(reason)));
             setSentPrompts((list) => [
               ...list,
               { boardId, draft, sent, delivery: sent },
@@ -544,9 +572,9 @@ export function DesignWorkspace({
                     <Menu.Item
                       nativeButton
                       render={<MenuItem leading={<Pencil />} />}
-                      onClick={() => openForm({ kind: "rename", board })}
+                      onClick={() => openForm({ kind: "edit", board })}
                     >
-                      {t("design.rename")}
+                      {t("design.edit")}
                     </Menu.Item>
                     <Menu.Item
                       nativeButton
@@ -567,8 +595,8 @@ export function DesignWorkspace({
           projectName={projectName}
           onOpen={design.selectBoard}
           onCreate={openCreate}
-          onRename={(item, trigger) =>
-            openForm({ kind: "rename", board: item }, trigger)
+          onEdit={(item, trigger) =>
+            openForm({ kind: "edit", board: item }, trigger)
           }
           onDelete={openDelete}
           createRef={returnFocusRef}
@@ -589,8 +617,9 @@ export function DesignWorkspace({
       {/* Portalled: the drawer and prompt bar stack above anything left inside the board. */}
       {form ? (
         <DesignBoardForm
-          board={form.kind === "rename" ? form.board : undefined}
+          board={form.kind === "edit" ? form.board : undefined}
           projects={launchProjects}
+          overviewProjectIds={overviewProjectIds}
           pending={pending}
           returnFocusRef={dialogReturnRef}
           onCancel={() => setForm(null)}

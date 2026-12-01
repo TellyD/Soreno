@@ -179,6 +179,31 @@ export function kanbanProjectOption(
   };
 }
 
+/** Group overviews first, ruled off from the projects; groups without their own icon get the rail's group icon. */
+export function kanbanProjectOptions(
+  refs: readonly KanbanProjectRef[],
+  projects: readonly AgentProject[],
+  overviewProjectIds: ReadonlySet<string>,
+  localLabel: string,
+) {
+  const overviews = refs.filter(({ id }) => overviewProjectIds.has(id));
+  const others = refs.filter(({ id }) => !overviewProjectIds.has(id));
+  return [...overviews, ...others].map((ref, index) => {
+    const project = projects.find((item) => item.id === ref.id);
+    return {
+      ...kanbanProjectOption(ref, project, localLabel),
+      icon: (
+        <AgentProjectIcon
+          project={project}
+          size={14}
+          fallback={overviewProjectIds.has(ref.id) ? Folders : undefined}
+        />
+      ),
+      separated: index === overviews.length && index > 0,
+    };
+  });
+}
+
 export function KanbanProjectSelect({
   chip,
   disabled,
@@ -194,16 +219,11 @@ export function KanbanProjectSelect({
 }) {
   const { t } = useI18n();
   const options = withCurrent<KanbanProjectRef>(projects, value ? [value] : []);
-  // Group overviews first, ruled off from the projects.
-  const overviews = options.filter(({ id }) => overviewProjectIds.has(id));
-  const others = options.filter(({ id }) => !overviewProjectIds.has(id));
-  // Groups without their own icon get the rail's group icon.
-  const icon = (id: string) => (
-    <AgentProjectIcon
-      project={projects.find((project) => project.id === id)}
-      size={14}
-      fallback={overviewProjectIds.has(id) ? Folders : undefined}
-    />
+  const projectOptions = kanbanProjectOptions(
+    options,
+    projects,
+    overviewProjectIds,
+    t("kanban.project.local"),
   );
   return (
     <Select
@@ -217,18 +237,16 @@ export function KanbanProjectSelect({
       }}
       options={[
         { label: t("kanban.project.none"), value: noneValue },
-        ...[...overviews, ...others].map((option, index) => ({
-          ...kanbanProjectOption(
-            option,
-            projects.find((project) => project.id === option.id),
-            t("kanban.project.local"),
-          ),
-          icon: icon(option.id),
-          separated: index === overviews.length && index > 0,
-        })),
+        ...projectOptions,
       ]}
       size="small"
-      startIcon={value ? icon(value.id) : chip ? <Box size={14} /> : undefined}
+      startIcon={
+        value ? (
+          projectOptions.find((option) => option.value === value.id)?.icon
+        ) : chip ? (
+          <Box size={14} />
+        ) : undefined
+      }
       title={t("kanban.project.label")}
       value={value?.id ?? noneValue}
       valueLabel={

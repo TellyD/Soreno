@@ -1,51 +1,75 @@
 import { useId, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
+  readPreference,
+  writePreference,
+} from "../../data/localStoragePreference";
+import {
   agentLaunchPresets,
   type AgentProject,
 } from "../../domain/agentSessions";
 import type { DesignBoard } from "../../domain/design";
-import { useLastAgentPreset } from "../../hooks/useKanbanController";
 import { useI18n } from "../../i18n";
 import { useAppSettings } from "../../settings";
 import { FormDialog } from "../agents/AgentForms";
 import { AgentProjectIcon } from "../agents/AgentProjectIcon";
 import { AgentProviderIcon } from "../agents/AgentProviderIcon";
 import { useAgentStrings } from "../agents/agentStrings";
-import { kanbanProjectOption } from "../kanban/KanbanIssueFieldControls";
+import { kanbanProjectOptions } from "../kanban/KanbanIssueFieldControls";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/Select";
 
-// Terminal CLIs only: the Chat OMP is a conversation view.
+// The CLIs that resume their conversation with a changed reasoning level.
 const designPresets = agentLaunchPresets.filter(({ executable }) =>
-  ["claude", "codex", "omp", "pi"].includes(executable),
+  ["claude", "codex"].includes(executable),
 );
 
-// Reasoning levels all four CLIs accept; the backend maps each to its CLI's option.
+// Reasoning levels both CLIs accept; the backend maps each to its CLI's option.
 const designEfforts = ["low", "medium", "high", "xhigh", "max"];
+
+// The last new board's project, agent and reasoning, preselected for the next one.
+const DEFAULTS_KEY = "soreno.design.boardDefaults.v1";
+type DesignBoardDefaults = {
+  projectId?: unknown;
+  executable?: unknown;
+  effort?: unknown;
+};
+
+function readDefaults(): DesignBoardDefaults {
+  try {
+    return JSON.parse(readPreference(DEFAULTS_KEY) ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
 
 export type DesignBoardFormValues = {
   name: string;
+  /** No name typed: the first prompt names the board. */
+  autoNamed: boolean;
   projectId: string | null;
   executable: string;
   /** Null keeps the agent's configured reasoning level. */
   effort: string | null;
 };
 
-/** New board or rename, portalled above the board's stacked toolbar, drawer and prompt bar. */
+/** New board or edit, portalled above the board's stacked toolbar, drawer and prompt bar. */
 export function DesignBoardForm({
   board,
   projects,
   fixedProject,
+  overviewProjectIds = new Set<string>(),
   pending,
   returnFocusRef,
   onCancel,
   onSubmit,
 }: {
-  /** Renames this board; creates one when absent. */
+  /** Edits this board; creates one when absent. */
   board?: DesignBoard;
   /** Projects a new board can pick, besides none. */
   projects: readonly AgentProject[];
+  /** Group overviews among `projects`, listed first. */
+  overviewProjectIds?: ReadonlySet<string>;
   /** A new board's project, shown instead of the picker. */
   fixedProject?: AgentProject;
   pending: boolean;
@@ -61,30 +85,48 @@ export function DesignBoardForm({
     ({ executable }) => !settings.hiddenAgentPresets.includes(executable),
   );
   const presets = shown.length ? shown : designPresets;
+  const [defaults] = useState(readDefaults);
   const [name, setName] = useState(board?.name ?? "");
   // The picker's choice only: a fixed project is read at submit, as it may change while open.
-  const [projectId, setProjectId] = useState("");
-  const [lastPreset, setLastPreset] = useLastAgentPreset();
+  const [projectId, setProjectId] = useState(() =>
+    projects.some((project) => project.id === defaults.projectId)
+      ? (defaults.projectId as string)
+      : "",
+  );
   const [executable, setExecutable] = useState<string>(
     () =>
-      presets.find((preset) => preset.executable === lastPreset)?.executable ??
-      presets[0].executable,
+      presets.find((preset) => preset.executable === defaults.executable)
+        ?.executable ?? presets[0].executable,
   );
-  const [effort, setEffort] = useState("");
+  const [effort, setEffort] = useState(() =>
+    board
+      ? (board.effort ?? "")
+      : (designEfforts.find((level) => level === defaults.effort) ?? ""),
+  );
 
   return createPortal(
     <FormDialog
-      title={board ? t("design.renameTitle") : t("design.newBoard")}
+      title={board ? t("design.editTitle") : t("design.newBoard")}
       submitLabel={board ? t("design.save") : t("design.create")}
       busy={pending}
       pending={pending}
-      submitDisabled={!name.trim()}
+      submitDisabled={!!board && !name.trim()}
       returnFocusRef={returnFocusRef}
       onCancel={onCancel}
       onSubmit={() => {
-        if (!board) setLastPreset(executable);
+        const typed = name.trim();
+        if (!board)
+          writePreference(
+            DEFAULTS_KEY,
+            JSON.stringify({
+              projectId: fixedProject?.id ?? projectId,
+              executable,
+              effort,
+            }),
+          );
         onSubmit({
-          name: name.trim(),
+          name: typed || t("design.untitled"),
+          autoNamed: !board && !typed,
           projectId: fixedProject?.id ?? (projectId || null),
           executable,
           effort: effort || null,
@@ -94,11 +136,14 @@ export function DesignBoardForm({
       {board ? null : (
         <p className="agent-form-hint">{t("design.newBoardDescription")}</p>
       )}
-      <label htmlFor={`${id}-name`}>{t("design.field.name")}</label>
+      <label htmlFor={`${id}-name`}>
+        {board ? t("design.field.name") : t("design.field.nameOptional")}
+      </label>
       <Input
         id={`${id}-name`}
         maxLength={100}
         value={name}
+        placeholder={board ? undefined : t("design.namePlaceholder")}
         onChange={(event) => setName(event.currentTarget.value)}
       />
       {board ? null : (
@@ -123,12 +168,11 @@ export function DesignBoardForm({
                 value={projectId}
                 options={[
                   { value: "", label: t("design.noProject") },
-                  ...projects.map((project) =>
-                    kanbanProjectOption(
-                      project,
-                      project,
-                      t("kanban.project.local"),
-                    ),
+                  ...kanbanProjectOptions(
+                    projects,
+                    projects,
+                    overviewProjectIds,
+                    t("kanban.project.local"),
                   ),
                 ]}
                 onValueChange={setProjectId}
@@ -148,21 +192,24 @@ export function DesignBoardForm({
             }))}
             onValueChange={setExecutable}
           />
-          <label htmlFor={`${id}-effort`}>{thinking}</label>
-          <Select
-            id={`${id}-effort`}
-            value={effort}
-            options={[
-              { value: "", label: t("design.effortDefault") },
-              ...designEfforts.map((level) => ({
-                value: level,
-                label: thinkingLevels[level],
-              })),
-            ]}
-            onValueChange={setEffort}
-          />
         </>
       )}
+      <label htmlFor={`${id}-effort`}>{thinking}</label>
+      <Select
+        id={`${id}-effort`}
+        value={effort}
+        options={[
+          { value: "", label: t("design.effortDefault") },
+          ...designEfforts.map((level) => ({
+            value: level,
+            label: thinkingLevels[level],
+          })),
+        ]}
+        onValueChange={setEffort}
+      />
+      {board ? (
+        <p className="agent-form-hint">{t("design.effortRestart")}</p>
+      ) : null}
     </FormDialog>,
     document.body,
   );

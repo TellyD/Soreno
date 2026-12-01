@@ -4,11 +4,12 @@ pub(super) mod frame_mirror;
 pub(super) mod launch_policy;
 
 use super::{
-    agent_local_path, attachments::MIRROR_SUFFIX, conversations, get, id, issue_requests::Run,
-    lock, require_project, require_session, runtime_status, text, validate_project,
-    AgentEnvironment, AgentProject, AgentSession, AgentSessionMessage, AgentSessions,
-    PromptAttachment, RemoteClipboard, Result,
+    agent_local_path, attachments::MIRROR_SUFFIX, conversations, conversations::Provider, get, id,
+    issue_requests::Run, lock, require_project, require_session, runtime_status, text,
+    validate_project, AgentEnvironment, AgentProject, AgentSession, AgentSessionMessage,
+    AgentSessions, PromptAttachment, RemoteClipboard, Result,
 };
+use crate::sqlite::table_column_exists;
 use frame_file::{meta_after, meta_size, parse_frame};
 use frame_mirror::{clear_mirror, mirror_name, windows_reserved, write_private};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -51,6 +52,10 @@ pub struct DesignBoard {
     pub session_id: String,
     pub created_at: String,
     pub updated_at: String,
+    /// The CLI's reasoning level the hidden session launches with; none keeps the CLI's own.
+    pub effort: Option<String>,
+    /// Named by Soreno: the first prompt renames the board.
+    pub auto_named: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -106,7 +111,15 @@ pub(super) fn initialize(db: &Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS design_frames (board_id TEXT NOT NULL REFERENCES design_boards(id) ON DELETE CASCADE, id TEXT NOT NULL, title TEXT NOT NULL, html TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL, width REAL NOT NULL, height REAL NOT NULL, z INTEGER NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (board_id, id));
         CREATE TABLE IF NOT EXISTS design_board_sessions (board_id TEXT NOT NULL REFERENCES design_boards(id) ON DELETE CASCADE, session_id TEXT NOT NULL UNIQUE REFERENCES agent_sessions(id) ON DELETE CASCADE, linked_at TEXT NOT NULL, PRIMARY KEY (board_id, session_id));",
     )
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    if !table_column_exists(db, "design_boards", "auto_named").map_err(|error| error.to_string())? {
+        db.execute(
+            "ALTER TABLE design_boards ADD COLUMN auto_named INTEGER NOT NULL DEFAULT 0",
+            [],
+        )
+        .map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 /// A coding agent working from a board; a session follows at most one board.
@@ -433,13 +446,16 @@ fn validate_geometry(x: f64, y: f64, width: f64, height: f64) -> Result<()> {
 fn query_boards(db: &Connection, board_id: Option<&str>) -> Result<Vec<DesignBoard>> {
     let mut statement = db
         .prepare(
-            "SELECT b.id, b.name, NULLIF(s.project_id, ?2), b.session_id, b.created_at, b.updated_at
+            "SELECT b.id, b.name, NULLIF(s.project_id, ?2), b.session_id, b.created_at, b.updated_at,
+                b.auto_named, json_extract(s.data, '$.executable'), json_extract(s.data, '$.args')
             FROM design_boards b JOIN agent_sessions s ON s.id=b.session_id
             WHERE ?1 IS NULL OR b.id=?1 ORDER BY b.updated_at DESC, b.rowid DESC",
         )
         .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map(params![board_id, PROJECT_ID], |row| {
+            let executable: String = row.get(7)?;
+            let args: String = row.get(8)?;
             Ok(DesignBoard {
                 id: row.get(0)?,
                 name: row.get(1)?,
@@ -447,6 +463,10 @@ fn query_boards(db: &Connection, board_id: Option<&str>) -> Result<Vec<DesignBoa
                 session_id: row.get(3)?,
                 created_at: row.get(4)?,
                 updated_at: row.get(5)?,
+                auto_named: row.get(6)?,
+                effort: serde_json::from_str::<Vec<String>>(&args)
+                    .ok()
+                    .and_then(|args| launch_policy::effort_of(&executable, &args)),
             })
         })
         .map_err(|error| error.to_string())?;
@@ -518,25 +538,37 @@ impl AgentSessions {
     pub fn create_design_board(
         &self,
         name: &str,
+        auto_named: bool,
         project_id: Option<&str>,
         executable: &str,
         effort: Option<&str>,
     ) -> Result<DesignBoard> {
-        self.create_design_board_with(name, project_id, executable, effort, design_directory)
+        self.create_design_board_with(
+            name,
+            auto_named,
+            project_id,
+            executable,
+            effort,
+            design_directory,
+        )
     }
 
     /// Saves the board's hidden session through the regular path, without starting it.
     pub(super) fn create_design_board_with(
         &self,
         name: &str,
+        auto_named: bool,
         project_id: Option<&str>,
         executable: &str,
         effort: Option<&str>,
         directory: impl FnOnce() -> Result<String>,
     ) -> Result<DesignBoard> {
         let name = board_name(name)?;
-        let Some(provider) = conversations::provider(executable) else {
-            return Err("Choisissez Claude Code, Codex, OMP ou Pi.".into());
+        // Existing OMP and Pi boards still launch; new ones take the CLIs that resume with a new effort.
+        let Some(provider @ (Provider::Claude | Provider::Codex)) =
+            conversations::provider(executable)
+        else {
+            return Err("Choisissez Claude Code ou Codex.".into());
         };
         let args = launch_policy::effort_args(provider, effort)?;
         let project_id = match project_id {
@@ -594,20 +626,25 @@ impl AgentSessions {
             favorite: false,
             design: true,
         })?;
-        self.insert_design_board(&name, &session_id)
+        self.insert_design_board(&name, auto_named, &session_id)
             .inspect_err(|_| {
                 let _ = self.delete_session(&session_id);
             })
     }
 
-    fn insert_design_board(&self, name: &str, session_id: &str) -> Result<DesignBoard> {
+    fn insert_design_board(
+        &self,
+        name: &str,
+        auto_named: bool,
+        session_id: &str,
+    ) -> Result<DesignBoard> {
         let store = lock(&self.store)?;
         let board_id = crate::sqlite::random_id(&store.db).map_err(|error| error.to_string())?;
         store
             .db
             .execute(
-                "INSERT INTO design_boards(id,name,session_id,created_at,updated_at) VALUES (?1,?2,?3,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
-                params![board_id, name, session_id],
+                "INSERT INTO design_boards(id,name,session_id,created_at,updated_at,auto_named) VALUES (?1,?2,?3,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'),?4)",
+                params![board_id, name, session_id, auto_named],
             )
             .map_err(|error| error.to_string())?;
         board(&store.db, &board_id)
@@ -621,11 +658,29 @@ impl AgentSessions {
         store
             .db
             .execute(
-                "UPDATE design_boards SET name=?2 WHERE id=?1",
+                "UPDATE design_boards SET name=?2, auto_named=0 WHERE id=?1",
                 params![board_id, name],
             )
             .map_err(|error| error.to_string())?;
         board(&store.db, board_id)
+    }
+
+    /// Rewrites the hidden session's launch arguments: refused while it runs, like any launch change.
+    pub fn set_design_board_effort(
+        &self,
+        board_id: &str,
+        effort: Option<&str>,
+    ) -> Result<DesignBoard> {
+        id(board_id)?;
+        let session = {
+            let store = lock(&self.store)?;
+            require_session(&store, &board(&store.db, board_id)?.session_id)?
+        };
+        let provider = conversations::provider(&session.executable)
+            .ok_or("Agent du tableau non pris en charge.")?;
+        let args = launch_policy::effort_args(provider, effort)?;
+        self.save_session(AgentSession { args, ..session })?;
+        board(&lock(&self.store)?.db, board_id)
     }
 
     /// Deleting the session cascades to the board and its frames; like any session, it is
