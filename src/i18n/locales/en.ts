@@ -167,6 +167,8 @@ export const en = {
     "{identifier} moves to {state}. {agent} will start in {project}.",
   "kanban.agentPrompt.title": "Start an agent on {identifier}?",
   "kanban.ariaLabel": "Kanban issues",
+  "kanban.assignee.all": "All assignees",
+  "kanban.assignee.label": "Filter by assignee",
   "kanban.attach.close": "Close panel",
   "kanban.attach.create": "Create an issue",
   "kanban.attach.empty": "Open issues without an agent show up here.",

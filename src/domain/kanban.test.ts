@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+  allKanbanAssigneesFilter,
   allKanbanProjectsFilter,
   applyIssueUpdate,
   defaultCreateSource,
   droppedIssueStateId,
+  filterIssuesByAssignee,
   filterIssuesByProject,
   filterIssuesBySource,
   groupIssuesByProject,
   groupIssuesByState,
   kanbanColumn,
   kanbanIssueInput,
+  kanbanIssueAssignees,
   kanbanIssueProjects,
   kanbanPriorityName,
   linearProjectFilter,
@@ -18,6 +21,7 @@ import {
   transferDescription,
   transferLabelIds,
   subIssueProgress,
+  unassignedKanbanFilter,
   visibleStates,
   type KanbanIssue,
   type KanbanIssueFields,
@@ -509,6 +513,35 @@ describe("project filter", () => {
     expect(ids(filterIssuesByProject(linear, noKanbanProjectFilter))).toEqual([
       "g",
     ]);
+  });
+});
+
+describe("assignee filter", () => {
+  const ada = { id: "u-ada", name: "ada" };
+  const bob = { id: "u-bob", name: "Bob" };
+  const issues = [
+    { ...issue("a", "todo", "2026-08-01T10:00:00.000Z"), assignee: bob },
+    { ...issue("b", "todo", "2026-08-01T10:00:00.000Z"), assignee: null },
+    { ...issue("c", "todo", "2026-08-01T10:00:00.000Z"), assignee: ada },
+    { ...issue("d", "done", "2026-08-01T10:00:00.000Z"), assignee: bob },
+    // A local issue has no assignee field.
+    issue("e", "todo", "2026-08-01T10:00:00.000Z"),
+  ];
+  const ids = (filtered: readonly KanbanIssue[]) =>
+    filtered.map(({ id }) => id);
+
+  it("lists each assignee once and keeps one assignee's or unassigned issues", () => {
+    expect(kanbanIssueAssignees(issues)).toEqual({
+      assignees: [ada, bob],
+      hasUnassignedIssue: true,
+    });
+    expect(
+      ids(filterIssuesByAssignee(issues, allKanbanAssigneesFilter)),
+    ).toEqual(["a", "b", "c", "d", "e"]);
+    expect(ids(filterIssuesByAssignee(issues, bob.id))).toEqual(["a", "d"]);
+    expect(ids(filterIssuesByAssignee(issues, unassignedKanbanFilter))).toEqual(
+      ["b", "e"],
+    );
   });
 });
 

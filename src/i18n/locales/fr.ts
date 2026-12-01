@@ -167,6 +167,8 @@ export const fr = {
     "{identifier} passe dans {state}. {agent} démarrera dans {project}.",
   "kanban.agentPrompt.title": "Démarrer un agent sur {identifier} ?",
   "kanban.ariaLabel": "Issues Kanban",
+  "kanban.assignee.all": "Tous les responsables",
+  "kanban.assignee.label": "Filtrer par responsable",
   "kanban.attach.close": "Fermer le panneau",
   "kanban.attach.create": "Créer une issue",
   "kanban.attach.empty": "Les issues ouvertes sans agent s’affichent ici.",

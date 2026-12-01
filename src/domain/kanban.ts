@@ -621,3 +621,31 @@ export function filterIssuesByProject(
   if (filter === allKanbanProjectsFilter) return issues;
   return issues.filter((issue) => issueProjectFilter(issue) === filter);
 }
+
+// Linear user ids are UUIDs, so these filter values cannot collide with a user id.
+export const allKanbanAssigneesFilter = "all";
+export const unassignedKanbanFilter = "none";
+
+// Local issues have no assignee and count as unassigned.
+export function kanbanIssueAssignees(issues: readonly KanbanIssue[]) {
+  const assignees = new Map<string, KanbanUserRef>();
+  let hasUnassignedIssue = false;
+  for (const { assignee } of issues) {
+    if (assignee) assignees.set(assignee.id, assignee);
+    else hasUnassignedIssue = true;
+  }
+  return {
+    assignees: [...assignees.values()].sort(compareByName),
+    hasUnassignedIssue,
+  };
+}
+
+export function filterIssuesByAssignee(
+  issues: readonly KanbanIssue[],
+  filter: string,
+): readonly KanbanIssue[] {
+  if (filter === allKanbanAssigneesFilter) return issues;
+  return issues.filter(
+    ({ assignee }) => (assignee?.id ?? unassignedKanbanFilter) === filter,
+  );
+}

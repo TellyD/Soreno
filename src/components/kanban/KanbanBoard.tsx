@@ -16,18 +16,22 @@ import {
   writePreference,
 } from "../../data/localStoragePreference";
 import {
+  allKanbanAssigneesFilter,
   allKanbanProjectsFilter,
   defaultCreateSource,
+  filterIssuesByAssignee,
   filterIssuesByProject,
   filterIssuesBySource,
   kanbanBoardTabs,
   kanbanColumn,
+  kanbanIssueAssignees,
   kanbanIssueProjects,
   kanbanSortFields,
   kanbanSourceFilters,
   linearProjectFilter,
   noKanbanProjectFilter,
   subIssueProgress,
+  unassignedKanbanFilter,
   type KanbanBoardTab,
   type KanbanIssueSelection,
   type KanbanSort,
@@ -55,6 +59,7 @@ import {
   KanbanIssueCreateDialog,
   type KanbanIssueCreateDefaults,
 } from "./KanbanIssueCreateDialog";
+import { KanbanUserAvatar } from "./KanbanIssueCard";
 import {
   KanbanLabelDot,
   kanbanProjectOption,
@@ -82,6 +87,7 @@ const sortLabelKeys: Record<KanbanSortField, TranslationKey> = {
 };
 
 const projectFilterKey = "soreno.kanban.projectFilter.v1";
+const assigneeFilterKey = "soreno.kanban.assigneeFilter.v1";
 const sourceFilterKey = "soreno.kanban.sourceFilter.v1";
 const sortFieldKey = "soreno.kanban.sortField.v1";
 const sortAscendingKey = "soreno.kanban.sortAscending.v1";
@@ -147,6 +153,9 @@ function KanbanBoardContent({
   const [savedProjectFilter, setSavedProjectFilter] = useState(
     () => readPreference(projectFilterKey) ?? allKanbanProjectsFilter,
   );
+  const [savedAssigneeFilter, setSavedAssigneeFilter] = useState(
+    () => readPreference(assigneeFilterKey) ?? allKanbanAssigneesFilter,
+  );
   const [sort, setSort] = useState(readSort);
   const [selectedIssue, setSelectedIssue] =
     useState<KanbanIssueSelection | null>(null);
@@ -202,6 +211,25 @@ function KanbanBoardContent({
       value === allKanbanProjectsFilter ? null : value,
     );
   };
+  const issueAssignees = useMemo(
+    () => kanbanIssueAssignees(sourceIssues),
+    [sourceIssues],
+  );
+  // Falls back like the project filter.
+  const assigneeFilter =
+    issueAssignees.assignees.length > 0 &&
+    (savedAssigneeFilter === unassignedKanbanFilter
+      ? issueAssignees.hasUnassignedIssue
+      : issueAssignees.assignees.some(({ id }) => id === savedAssigneeFilter))
+      ? savedAssigneeFilter
+      : allKanbanAssigneesFilter;
+  const selectAssigneeFilter = (value: string) => {
+    setSavedAssigneeFilter(value);
+    writePreference(
+      assigneeFilterKey,
+      value === allKanbanAssigneesFilter ? null : value,
+    );
+  };
   const selectSourceFilter = (value: KanbanSourceFilter) => {
     setSavedSourceFilter(value);
     writePreference(sourceFilterKey, value === "all" ? null : value);
@@ -212,8 +240,12 @@ function KanbanBoardContent({
     writePreference(sortAscendingKey, next.ascending ? "true" : null);
   };
   const filteredIssues = useMemo(
-    () => filterIssuesByProject(sourceIssues, projectFilter),
-    [sourceIssues, projectFilter],
+    () =>
+      filterIssuesByAssignee(
+        filterIssuesByProject(sourceIssues, projectFilter),
+        assigneeFilter,
+      ),
+    [sourceIssues, projectFilter, assigneeFilter],
   );
   // From every loaded issue, so filters do not shrink a parent's progress.
   const subIssues = useMemo(
@@ -494,6 +526,36 @@ function KanbanBoardContent({
               ]}
               size="small"
               value={projectFilter}
+            />
+          ) : null}
+
+          {issueAssignees.assignees.length > 0 ? (
+            <Select
+              aria-label={t("kanban.assignee.label")}
+              className="kanban-project-select"
+              onValueChange={selectAssigneeFilter}
+              options={[
+                {
+                  label: t("kanban.assignee.all"),
+                  value: allKanbanAssigneesFilter,
+                },
+                ...issueAssignees.assignees.map((user) => ({
+                  icon: <KanbanUserAvatar size={14} url={user.avatarUrl} />,
+                  label: user.name,
+                  value: user.id,
+                })),
+                ...(issueAssignees.hasUnassignedIssue
+                  ? [
+                      {
+                        icon: <KanbanUserAvatar size={14} url={undefined} />,
+                        label: t("kanban.issue.unassigned"),
+                        value: unassignedKanbanFilter,
+                      },
+                    ]
+                  : []),
+              ]}
+              size="small"
+              value={assigneeFilter}
             />
           ) : null}
 
