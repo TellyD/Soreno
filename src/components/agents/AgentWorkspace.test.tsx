@@ -2113,6 +2113,24 @@ it("shows the model a Design board's agent runs, and restarts it on the chosen o
   expect(launch.invocationCallOrder[0]).toBeLessThan(
     start.invocationCallOrder[0],
   );
+  // The restarted run has not reported yet: the label keeps what the CLI said, not the choice.
+  expect(
+    container.querySelector('[aria-label="Modèle"]')!.textContent,
+  ).toContain("claude-fable-5-2");
+});
+
+it("keeps a Design board's model and reasoning locked while its SSH project is disconnected", async () => {
+  designBoardSetup();
+  data.disconnectedProjectIds = [project.id];
+  await render();
+  await requestDesign();
+  await click("Accueil");
+
+  for (const label of ["Modèle", "Raisonnement"])
+    expect(
+      container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
+        .disabled,
+    ).toBe(true);
 });
 
 it("hands a Design board to a coding agent: saved, linked, started with the frames attached", async () => {

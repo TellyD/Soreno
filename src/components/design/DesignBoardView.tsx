@@ -394,8 +394,10 @@ export function DesignBoardView({
     board.model,
   );
   // A change restarts a running agent: never mid-turn (awaiting a permission or answer is mid-turn).
+  // Nor while the project is unreachable: an SSH run left on the server would be reattached with its old options.
   const launchLocked =
     changingLaunch ||
+    unavailable ||
     deleting ||
     starting ||
     sending ||
@@ -730,17 +732,17 @@ export function DesignBoardView({
                 title={t("design.launchRestart")}
                 disabled={launchLocked}
                 value={board.model ?? ""}
+                // What the running CLI reported wins: a run reattached on SSH may still use an older choice.
                 valueLabel={
-                  board.model
-                    ? modelOptions.find(({ value }) => value === board.model)
-                        ?.label
-                    : (status?.model ?? t("design.modelDefault"))
+                  status?.model ??
+                  modelOptions.find(
+                    ({ value }) => value === (board.model ?? ""),
+                  )?.label
                 }
-                // The model the CLI's default resolved to, once a run said.
                 options={modelOptions.map((option) =>
-                  option.value || board.model || !status?.model
-                    ? option
-                    : { ...option, hint: status.model },
+                  option.value === (board.model ?? "") && status?.model
+                    ? { ...option, hint: status.model }
+                    : option,
                 )}
                 onValueChange={(model) =>
                   changeLaunch({ effort: board.effort, model: model || null })
