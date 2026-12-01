@@ -25,6 +25,7 @@ import {
   kanbanIssueProjects,
   kanbanSortFields,
   kanbanSourceFilters,
+  linearProjectFilter,
   noKanbanProjectFilter,
   subIssueProgress,
   type KanbanBoardTab,
@@ -54,7 +55,10 @@ import {
   KanbanIssueCreateDialog,
   type KanbanIssueCreateDefaults,
 } from "./KanbanIssueCreateDialog";
-import { kanbanProjectOption } from "./KanbanIssueFieldControls";
+import {
+  KanbanLabelDot,
+  kanbanProjectOption,
+} from "./KanbanIssueFieldControls";
 import { KanbanIssueView } from "./KanbanIssueView";
 import { KanbanLinearConnectDialog } from "./KanbanLinearConnectDialog";
 import "./KanbanBoard.css";
@@ -179,11 +183,16 @@ function KanbanBoardContent({
     [sourceIssues, knownProjects],
   );
   // Falls back without forgetting the choice while its project has no issue on the board.
+  const hasProjects =
+    issueProjects.projects.length + issueProjects.linearProjects.length > 0;
   const projectFilter =
-    issueProjects.projects.length > 0 &&
+    hasProjects &&
     (savedProjectFilter === noKanbanProjectFilter
       ? issueProjects.hasIssueWithoutProject
-      : issueProjects.projects.some(({ id }) => id === savedProjectFilter))
+      : issueProjects.projects.some(({ id }) => id === savedProjectFilter) ||
+        issueProjects.linearProjects.some(
+          ({ id }) => linearProjectFilter(id) === savedProjectFilter,
+        ))
       ? savedProjectFilter
       : allKanbanProjectsFilter;
   const selectProjectFilter = (value: string) => {
@@ -451,7 +460,7 @@ function KanbanBoardContent({
             />
           ) : null}
 
-          {issueProjects.projects.length > 0 ? (
+          {hasProjects ? (
             <Select
               aria-label={t("kanban.project.label")}
               className="kanban-project-select"
@@ -468,6 +477,12 @@ function KanbanBoardContent({
                     t("kanban.project.local"),
                   ),
                 ),
+                ...issueProjects.linearProjects.map((project) => ({
+                  hint: t("kanban.source.linear"),
+                  icon: <KanbanLabelDot label={project} />,
+                  label: project.name,
+                  value: linearProjectFilter(project.id),
+                })),
                 ...(issueProjects.hasIssueWithoutProject
                   ? [
                       {

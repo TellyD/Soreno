@@ -577,8 +577,20 @@ export function transferDescription(
 export const allKanbanProjectsFilter = "all";
 export const noKanbanProjectFilter = "none";
 
+// A Linear project linked to no Soreno project is filtered on its own.
+export const linearProjectFilter = (id: string) => `linear:${id}`;
+
+function issueProjectFilter({ project, linearProject }: KanbanIssue): string {
+  if (project) return project.id;
+  return linearProject
+    ? linearProjectFilter(linearProject.id)
+    : noKanbanProjectFilter;
+}
+
 type KanbanIssueProjects = {
   projects: KanbanProjectRef[];
+  // Only those linked to no Soreno project.
+  linearProjects: KanbanLinearProjectRef[];
   hasIssueWithoutProject: boolean;
 };
 
@@ -588,13 +600,16 @@ export function kanbanIssueProjects(
   known: ReadonlyMap<string, KanbanProjectRef>,
 ): KanbanIssueProjects {
   const projects = new Map<string, KanbanProjectRef>();
+  const linearProjects = new Map<string, KanbanLinearProjectRef>();
   let hasIssueWithoutProject = false;
-  for (const { project } of issues) {
+  for (const { project, linearProject } of issues) {
     if (project) projects.set(project.id, known.get(project.id) ?? project);
+    else if (linearProject) linearProjects.set(linearProject.id, linearProject);
     else hasIssueWithoutProject = true;
   }
   return {
     hasIssueWithoutProject,
+    linearProjects: [...linearProjects.values()].sort(compareByName),
     projects: [...projects.values()].sort(compareByName),
   };
 }
@@ -604,7 +619,5 @@ export function filterIssuesByProject(
   filter: string,
 ): readonly KanbanIssue[] {
   if (filter === allKanbanProjectsFilter) return issues;
-  return issues.filter(({ project }) =>
-    filter === noKanbanProjectFilter ? !project : project?.id === filter,
-  );
+  return issues.filter((issue) => issueProjectFilter(issue) === filter);
 }

@@ -12,6 +12,7 @@ import {
   kanbanIssueInput,
   kanbanIssueProjects,
   kanbanPriorityName,
+  linearProjectFilter,
   noKanbanProjectFilter,
   replacedKanbanImages,
   transferDescription,
@@ -452,6 +453,7 @@ describe("project filter", () => {
   it("lists each project once sorted by name ignoring case", () => {
     expect(kanbanIssueProjects(issues, new Map())).toEqual({
       hasIssueWithoutProject: true,
+      linearProjects: [],
       projects: [alpha, beta],
     });
     expect(
@@ -478,6 +480,35 @@ describe("project filter", () => {
       "b",
     ]);
     expect(filterIssuesByProject(issues, "p-missing")).toEqual([]);
+  });
+
+  it("filters on a Linear project linked to no Soreno project", () => {
+    const auth = { id: "lp-auth", name: "Auth", color: "#f2994a" };
+    const linked = { id: "lp-beta", name: "Beta app", color: "#888" };
+    const linear = [
+      {
+        ...issue("e", "todo", "2026-08-01T10:00:00.000Z"),
+        linearProject: auth,
+      },
+      {
+        ...issue("f", "todo", "2026-08-01T10:00:00.000Z"),
+        project: beta,
+        linearProject: linked,
+      },
+      issue("g", "todo", "2026-08-01T10:00:00.000Z"),
+    ];
+    expect(kanbanIssueProjects(linear, new Map())).toEqual({
+      hasIssueWithoutProject: true,
+      linearProjects: [auth],
+      projects: [beta],
+    });
+    expect(
+      ids(filterIssuesByProject(linear, linearProjectFilter(auth.id))),
+    ).toEqual(["e"]);
+    expect(ids(filterIssuesByProject(linear, beta.id))).toEqual(["f"]);
+    expect(ids(filterIssuesByProject(linear, noKanbanProjectFilter))).toEqual([
+      "g",
+    ]);
   });
 });
 
