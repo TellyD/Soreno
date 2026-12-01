@@ -221,12 +221,10 @@ export function TaskBoard({
       aria-label={t("tasks.ariaLabel")}
       ref={boardRef}
     >
-      <header className="browser-toolbar">
-        <div className="browser-toolbar-main">
-          <div className="browser-title">
-            <ListTodo size={15} aria-hidden="true" />
-            <h1>{t("views.tasks")}</h1>
-          </div>
+      <header className="board-header">
+        <div className="board-header-title">
+          <ListTodo size={15} aria-hidden="true" />
+          <h1>{t("views.tasks")}</h1>
         </div>
       </header>
 

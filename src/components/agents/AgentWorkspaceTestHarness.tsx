@@ -670,6 +670,21 @@ beforeEach(() => {
   );
   stubModalSelector();
   vi.stubGlobal("PointerEvent", MouseEvent);
+  // jsdom lays nothing out: every observed Design preview counts as on screen.
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        private readonly report: (
+          entries: { isIntersecting: boolean }[],
+        ) => void,
+      ) {}
+      observe() {
+        this.report([{ isIntersecting: true }]);
+      }
+      disconnect() {}
+    },
+  );
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   container = document.createElement("div");
   document.body.append(container);

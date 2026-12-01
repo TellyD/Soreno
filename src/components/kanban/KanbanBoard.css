@@ -31,33 +31,6 @@
   justify-content: center;
 }
 
-.kanban-board-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 14px;
-  /* Same height as the side panel's header beside it. */
-  min-height: 44px;
-  border-bottom: 1px solid var(--border-muted);
-  padding: 6px 14px 6px 16px;
-}
-
-.kanban-board-title {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-}
-
-.kanban-board-title h1 {
-  flex: none;
-  margin: 0;
-  color: var(--text-heading);
-  font-size: 14px;
-  font-weight: 760;
-  white-space: nowrap;
-}
-
 .kanban-board-team {
   overflow: hidden;
   color: var(--text-soft);

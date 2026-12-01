@@ -472,6 +472,35 @@ button:disabled:not(.app-button) {
   gap: 10px;
 }
 
+/* Kanban, Automations, Tasks and Design: as tall as the agents side panel's header. */
+.board-header {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--border-muted);
+  padding: 6px 14px 6px 16px;
+  background: var(--surface);
+}
+
+.board-header-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.board-header-title h1 {
+  flex: none;
+  margin: 0;
+  color: var(--text-heading);
+  font-size: 14px;
+  font-weight: 760;
+  white-space: nowrap;
+}
+
 .browser-title,
 .browser-actions,
 .editor-title,

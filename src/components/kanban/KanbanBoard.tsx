@@ -415,8 +415,8 @@ function KanbanBoardContent({
             closeIssue();
         }}
       >
-        <header className="kanban-board-header">
-          <div className="kanban-board-title">
+        <header className="board-header">
+          <div className="board-header-title">
             <SquareKanban size={15} aria-hidden="true" />
             <span className="kanban-board-team">{t("kanban.title")}</span>
             <span className="kanban-board-separator" aria-hidden="true">

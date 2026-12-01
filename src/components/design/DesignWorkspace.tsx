@@ -3,7 +3,6 @@ import {
   Check,
   ChevronDown,
   LayoutGrid,
-  Palette,
   Pencil,
   Plus,
   Trash2,
@@ -40,7 +39,6 @@ import type {
 } from "../agents/AgentWorkspace";
 import { Button } from "../ui/Button";
 import { ConfirmationDialog } from "../ui/ConfirmationDialog";
-import { EmptyState } from "../ui/EmptyState";
 import { MenuItem, MenuSurface } from "../ui/Menu";
 import { DesignBoardGallery } from "./DesignBoardGallery";
 import { DesignBoardView, type DesignDraft } from "./DesignBoardView";
@@ -589,7 +587,7 @@ export function DesignWorkspace({
             </Menu.Root>
           }
         />
-      ) : design.loaded && boards.length ? (
+      ) : design.loaded ? (
         <DesignBoardGallery
           boards={boards}
           projectName={projectName}
@@ -600,18 +598,6 @@ export function DesignWorkspace({
           }
           onDelete={openDelete}
           createRef={returnFocusRef}
-        />
-      ) : design.loaded ? (
-        <EmptyState
-          fill
-          icon={<Palette />}
-          title={t("design.emptyTitle")}
-          description={t("design.emptyBody")}
-          actions={
-            <Button variant="primary" startIcon={<Plus />} onClick={openCreate}>
-              {t("design.newBoard")}
-            </Button>
-          }
         />
       ) : null}
       {/* Portalled: the drawer and prompt bar stack above anything left inside the board. */}

@@ -155,8 +155,8 @@ export function AutomationsBoard({
 
   return (
     <section aria-label={t("automations.title")} className="automations-board">
-      <header className="automations-header">
-        <div className="automations-title">
+      <header className="board-header">
+        <div className="board-header-title">
           <CalendarClock size={15} aria-hidden="true" />
           <h1>{t("automations.title")}</h1>
           {rows.length > 0 ? <CountBadge count={rows.length} /> : null}
