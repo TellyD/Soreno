@@ -167,7 +167,7 @@ export function DesignSessionPanel({
         values.autoNamed,
         values.projectId,
         values.executable,
-        values.effort,
+        { effort: values.effort, model: values.model },
       );
       // The board exists: a failed link is reported, the board stays listed to link again.
       setBoards((list) => [created, ...(list ?? [])]);

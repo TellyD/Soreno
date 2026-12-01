@@ -1,14 +1,20 @@
-import { useId, useState, type RefObject } from "react";
+import { useEffect, useId, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
   readPreference,
   writePreference,
 } from "../../data/localStoragePreference";
+import { listCodexModels, type CodexModel } from "../../data/codexApi";
 import {
   agentLaunchPresets,
+  agentProviderOf,
   type AgentProject,
 } from "../../domain/agentSessions";
-import type { DesignBoard } from "../../domain/design";
+import {
+  designEfforts,
+  designModelOptions,
+  type DesignBoard,
+} from "../../domain/design";
 import { useI18n } from "../../i18n";
 import { useAppSettings } from "../../settings";
 import { FormDialog } from "../agents/AgentForms";
@@ -19,19 +25,17 @@ import { kanbanProjectOptions } from "../kanban/KanbanIssueFieldControls";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/Select";
 
-// The CLIs that resume their conversation with a changed reasoning level.
+// The CLIs that resume their conversation with a changed reasoning level or model.
 const designPresets = agentLaunchPresets.filter(({ executable }) =>
   ["claude", "codex"].includes(executable),
 );
 
-// Reasoning levels both CLIs accept; the backend maps each to its CLI's option.
-const designEfforts = ["low", "medium", "high", "xhigh", "max"];
-
-// The last new board's project, agent and reasoning, preselected for the next one.
+// The last new board's project, agent, model and reasoning, preselected for the next one.
 const DEFAULTS_KEY = "soreno.design.boardDefaults.v1";
 type DesignBoardDefaults = {
   projectId?: unknown;
   executable?: unknown;
+  model?: unknown;
   effort?: unknown;
 };
 
@@ -51,7 +55,38 @@ export type DesignBoardFormValues = {
   executable: string;
   /** Null keeps the agent's configured reasoning level. */
   effort: string | null;
+  /** Null keeps the agent's configured model. */
+  model: string | null;
 };
+
+/** A design agent's reasoning and model choices, `""` keeping the CLI's own; no models for other agents. */
+export function useDesignLaunchOptions(
+  executable: string,
+  model: string | null,
+) {
+  const { t } = useI18n();
+  const { thinkingLevels } = useAgentStrings().conversation;
+  const codex = agentProviderOf(executable) === "codex";
+  const [codexModels, setCodexModels] = useState<CodexModel[]>([]);
+  // shortcut: the local Codex cache only, so a Codex board on an SSH or WSL project without one offers only the default model; list models in the board's environment if users hit it.
+  useEffect(() => {
+    if (codex) void listCodexModels().then(setCodexModels);
+  }, [codex]);
+  const models = designModelOptions(executable, codexModels, model);
+  return {
+    effortOptions: [
+      { value: "", label: t("design.effortDefault") },
+      ...designEfforts.map((level) => ({
+        value: level,
+        label: thinkingLevels[level],
+      })),
+    ],
+    modelOptions: models && [
+      { value: "", label: t("design.modelDefault") },
+      ...models,
+    ],
+  };
+}
 
 /** New board or edit, portalled above the board's stacked toolbar, drawer and prompt bar. */
 export function DesignBoardForm({
@@ -78,7 +113,7 @@ export function DesignBoardForm({
   onSubmit: (values: DesignBoardFormValues) => void;
 }) {
   const { t } = useI18n();
-  const { thinking, thinkingLevels } = useAgentStrings().conversation;
+  const { thinking, model: modelLabel } = useAgentStrings().conversation;
   const { settings } = useAppSettings();
   const id = useId();
   const shown = designPresets.filter(
@@ -98,10 +133,17 @@ export function DesignBoardForm({
       presets.find((preset) => preset.executable === defaults.executable)
         ?.executable ?? presets[0].executable,
   );
-  const [effort, setEffort] = useState(() =>
-    board
-      ? (board.effort ?? "")
-      : (designEfforts.find((level) => level === defaults.effort) ?? ""),
+  const [model, setModel] = useState(() =>
+    defaults.executable === executable && typeof defaults.model === "string"
+      ? defaults.model
+      : "",
+  );
+  const [effort, setEffort] = useState(
+    () => designEfforts.find((level) => level === defaults.effort) ?? "",
+  );
+  const { effortOptions, modelOptions } = useDesignLaunchOptions(
+    executable,
+    model || null,
   );
 
   return createPortal(
@@ -121,6 +163,7 @@ export function DesignBoardForm({
             JSON.stringify({
               projectId: fixedProject?.id ?? projectId,
               executable,
+              model,
               effort,
             }),
           );
@@ -130,6 +173,7 @@ export function DesignBoardForm({
           projectId: fixedProject?.id ?? (projectId || null),
           executable,
           effort: effort || null,
+          model: model || null,
         });
       }}
     >
@@ -190,26 +234,31 @@ export function DesignBoardForm({
                 <AgentProviderIcon executable={preset.executable} size={14} />
               ),
             }))}
-            onValueChange={setExecutable}
+            onValueChange={(value) => {
+              setExecutable(value);
+              setModel("");
+            }}
+          />
+          {modelOptions ? (
+            <>
+              <label htmlFor={`${id}-model`}>{modelLabel}</label>
+              <Select
+                id={`${id}-model`}
+                value={model}
+                options={modelOptions}
+                onValueChange={setModel}
+              />
+            </>
+          ) : null}
+          <label htmlFor={`${id}-effort`}>{thinking}</label>
+          <Select
+            id={`${id}-effort`}
+            value={effort}
+            options={effortOptions}
+            onValueChange={setEffort}
           />
         </>
       )}
-      <label htmlFor={`${id}-effort`}>{thinking}</label>
-      <Select
-        id={`${id}-effort`}
-        value={effort}
-        options={[
-          { value: "", label: t("design.effortDefault") },
-          ...designEfforts.map((level) => ({
-            value: level,
-            label: thinkingLevels[level],
-          })),
-        ]}
-        onValueChange={setEffort}
-      />
-      {board ? (
-        <p className="agent-form-hint">{t("design.effortRestart")}</p>
-      ) : null}
     </FormDialog>,
     document.body,
   );

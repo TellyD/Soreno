@@ -1,3 +1,4 @@
+import { agentProviderOf } from "./agentSessions";
 import { compareDate } from "./dateTime";
 import { designReadingOrder } from "./designCanvas";
 import { fitTitle } from "./kanbanAgent";
@@ -11,9 +12,47 @@ export type DesignBoard = {
   updatedAt: string;
   /** The hidden agent's reasoning level; null keeps the CLI's own. */
   effort: string | null;
+  /** The hidden agent's model; null keeps the CLI's own. */
+  model: string | null;
   /** Named by Soreno: the first prompt renames the board. */
   autoNamed: boolean;
 };
+
+/** What a board's hidden agent launches with; null keeps the CLI's own. */
+export type DesignLaunch = Pick<DesignBoard, "effort" | "model">;
+
+// Reasoning levels both design CLIs accept; the backend maps each to its CLI's option.
+export const designEfforts = ["low", "medium", "high", "xhigh", "max"];
+
+// Claude Code aliases, each following its family's newest version.
+const CLAUDE_MODELS = [
+  { value: "fable", label: "Fable" },
+  { value: "opus", label: "Opus" },
+  { value: "sonnet", label: "Sonnet" },
+  { value: "haiku", label: "Haiku" },
+];
+
+/** Models a design agent launches with, the current one kept when the CLI no longer lists it; null for other agents. */
+export function designModelOptions(
+  executable: string,
+  codexModels: readonly { id: string; displayName: string }[],
+  current: string | null,
+) {
+  const provider = agentProviderOf(executable);
+  const models =
+    provider === "claude"
+      ? CLAUDE_MODELS
+      : provider === "codex"
+        ? codexModels.map(({ id, displayName }) => ({
+            value: id,
+            label: displayName,
+          }))
+        : null;
+  if (!models) return null;
+  return current && !models.some(({ value }) => value === current)
+    ? [...models, { value: current, label: current }]
+    : models;
+}
 
 export const designBoardSortFields = ["updated", "created", "name"] as const;
 export type DesignBoardSortField = (typeof designBoardSortFields)[number];

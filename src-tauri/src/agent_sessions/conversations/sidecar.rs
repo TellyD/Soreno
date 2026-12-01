@@ -26,6 +26,9 @@ pub(super) struct Sidecar {
     pub turn: Option<AgentTurn>,
     #[serde(default)]
     pub awaiting: bool,
+    /// The model a Claude Code or Codex run started on, from its SessionStart.
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -73,6 +76,8 @@ struct HookPayload {
     cwd: String,
     #[serde(default)]
     source: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -134,6 +139,7 @@ pub(super) fn parse_sidecar(data: &[u8]) -> std::result::Result<Sidecar, serde_j
                 }
             },
             cwd: Some(hook.payload.cwd),
+            model: hook.payload.model,
             materialized: true,
             _deleted: serde::de::IgnoredAny,
             turn: turn

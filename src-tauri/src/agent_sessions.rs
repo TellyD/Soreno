@@ -12,7 +12,9 @@ mod conpty;
 mod conversation;
 mod conversations;
 mod design;
-pub use design::{DesignBoard, DesignBoardSession, DesignFrame, DesignFrameSelection};
+pub use design::{
+    DesignBoard, DesignBoardSession, DesignFrame, DesignFrameSelection, DesignLaunch,
+};
 mod dtach_history;
 mod environment;
 pub(crate) mod grid;
@@ -313,6 +315,9 @@ pub struct AgentSessionStatus {
     /// What made the last turn fail, from its program status.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_message: Option<String>,
+    /// The model a running Claude Code or Codex started on, when it said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -2588,6 +2593,7 @@ fn session_status(
     // turn; keep the turn end of exited sessions if programs that exit on error show up.
     if status.state == "running" {
         status.last_message = last_message;
+        status.model = activity.model.take();
         if let Some(runtime) = store.runtimes.get(&session.id) {
             if let Ok(output) = lock(&runtime.output) {
                 let provider = conversations::provider(&session.executable);
@@ -2632,6 +2638,7 @@ fn idle(session_id: &str) -> AgentSessionStatus {
         awaiting_kind: None,
         turn_end: None,
         failure_message: None,
+        model: None,
     }
 }
 fn process_may_be_active(

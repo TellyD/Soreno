@@ -664,21 +664,46 @@ fn provider_and_arguments_are_classified_per_cli() {
 }
 
 #[test]
-fn design_effort_arguments_pass_launch_validation_on_resume() {
-    use crate::agent_sessions::design::launch_policy::effort_args;
+fn design_launch_arguments_pass_launch_validation_on_resume() {
+    use crate::agent_sessions::design::{launch_policy::launch_args, DesignLaunch};
     for provider in [
         Provider::Claude,
         Provider::Codex,
         Provider::Omp,
         Provider::Pi,
     ] {
-        assert!(effort_args(provider, None).unwrap().is_empty());
+        assert!(launch_args(provider, DesignLaunch::default())
+            .unwrap()
+            .is_empty());
         for effort in ["low", "medium", "high", "xhigh", "max"] {
-            let args = effort_args(provider, Some(effort)).unwrap();
-            assert_eq!(validate_args(&args, provider, true), Ok(None), "{args:?}");
+            for model in [None, Some("claude-fable-5-2"), Some("opus[1m]")] {
+                let args = launch_args(
+                    provider,
+                    DesignLaunch {
+                        effort: Some(effort),
+                        model,
+                    },
+                )
+                .unwrap();
+                assert_eq!(validate_args(&args, provider, true), Ok(None), "{args:?}");
+            }
         }
-        assert!(effort_args(provider, Some("ultra")).is_err());
-        assert!(effort_args(provider, Some("high --dangerously-skip-permissions")).is_err());
+        for launch in [
+            DesignLaunch {
+                effort: Some("ultra"),
+                model: None,
+            },
+            DesignLaunch {
+                effort: Some("high --dangerously-skip-permissions"),
+                model: None,
+            },
+            DesignLaunch {
+                effort: None,
+                model: Some("opus --dangerously-skip-permissions"),
+            },
+        ] {
+            assert!(launch_args(provider, launch).is_err());
+        }
     }
 }
 
@@ -802,7 +827,8 @@ fn hook_payloads_are_normalized_without_changing_pi_sidecars() {
                 "session_id": id,
                 "transcript_path": "/tmp/claude.jsonl",
                 "source": "resume",
-                "cwd": cwd
+                "cwd": cwd,
+                "model": "claude-fable-5-2"
             }
         })
         .to_string()
@@ -812,6 +838,7 @@ fn hook_payloads_are_normalized_without_changing_pi_sidecars() {
     assert_eq!(start.session_id.as_deref(), Some(id));
     assert_eq!(start.session_file.as_deref(), Some("/tmp/claude.jsonl"));
     assert_eq!(start.source.as_deref(), Some("resume"));
+    assert_eq!(start.model.as_deref(), Some("claude-fable-5-2"));
 
     let end = parse_sidecar(
         serde_json::json!({

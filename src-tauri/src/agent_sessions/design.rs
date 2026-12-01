@@ -54,8 +54,17 @@ pub struct DesignBoard {
     pub updated_at: String,
     /// The CLI's reasoning level the hidden session launches with; none keeps the CLI's own.
     pub effort: Option<String>,
+    /// The CLI's model the hidden session launches with; none keeps the CLI's own.
+    pub model: Option<String>,
     /// Named by Soreno: the first prompt renames the board.
     pub auto_named: bool,
+}
+
+/// The CLI options a board's hidden session launches with; none keeps the CLI's own.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DesignLaunch<'a> {
+    pub effort: Option<&'a str>,
+    pub model: Option<&'a str>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -456,6 +465,9 @@ fn query_boards(db: &Connection, board_id: Option<&str>) -> Result<Vec<DesignBoa
         .query_map(params![board_id, PROJECT_ID], |row| {
             let executable: String = row.get(7)?;
             let args: String = row.get(8)?;
+            let (effort, model) = serde_json::from_str::<Vec<String>>(&args)
+                .map(|args| launch_policy::launch_options_of(&executable, &args))
+                .unwrap_or_default();
             Ok(DesignBoard {
                 id: row.get(0)?,
                 name: row.get(1)?,
@@ -464,9 +476,8 @@ fn query_boards(db: &Connection, board_id: Option<&str>) -> Result<Vec<DesignBoa
                 created_at: row.get(4)?,
                 updated_at: row.get(5)?,
                 auto_named: row.get(6)?,
-                effort: serde_json::from_str::<Vec<String>>(&args)
-                    .ok()
-                    .and_then(|args| launch_policy::effort_of(&executable, &args)),
+                effort,
+                model,
             })
         })
         .map_err(|error| error.to_string())?;
@@ -541,14 +552,14 @@ impl AgentSessions {
         auto_named: bool,
         project_id: Option<&str>,
         executable: &str,
-        effort: Option<&str>,
+        launch: DesignLaunch,
     ) -> Result<DesignBoard> {
         self.create_design_board_with(
             name,
             auto_named,
             project_id,
             executable,
-            effort,
+            launch,
             design_directory,
         )
     }
@@ -560,17 +571,17 @@ impl AgentSessions {
         auto_named: bool,
         project_id: Option<&str>,
         executable: &str,
-        effort: Option<&str>,
+        launch: DesignLaunch,
         directory: impl FnOnce() -> Result<String>,
     ) -> Result<DesignBoard> {
         let name = board_name(name)?;
-        // Existing OMP and Pi boards still launch; new ones take the CLIs that resume with a new effort.
+        // Existing OMP and Pi boards still launch; new ones take the CLIs that resume with a new effort or model.
         let Some(provider @ (Provider::Claude | Provider::Codex)) =
             conversations::provider(executable)
         else {
             return Err("Choisissez Claude Code ou Codex.".into());
         };
-        let args = launch_policy::effort_args(provider, effort)?;
+        let args = launch_policy::launch_args(provider, launch)?;
         let project_id = match project_id {
             Some(PROJECT_ID) => return Err("Projet introuvable.".into()),
             Some(project_id) => {
@@ -619,7 +630,7 @@ impl AgentSessions {
             service_id: None,
             working_directory: None,
             executable: executable.into(),
-            // Only the chosen effort, not the user's default agent arguments: they could undo
+            // Only the chosen effort and model, not the user's default agent arguments: they could undo
             // `restrict_launch` (e.g. bypass permissions).
             args,
             created_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
@@ -666,10 +677,10 @@ impl AgentSessions {
     }
 
     /// Rewrites the hidden session's launch arguments: refused while it runs, like any launch change.
-    pub fn set_design_board_effort(
+    pub fn set_design_board_launch(
         &self,
         board_id: &str,
-        effort: Option<&str>,
+        launch: DesignLaunch,
     ) -> Result<DesignBoard> {
         id(board_id)?;
         let session = {
@@ -678,7 +689,7 @@ impl AgentSessions {
         };
         let provider = conversations::provider(&session.executable)
             .ok_or("Agent du tableau non pris en charge.")?;
-        let args = launch_policy::effort_args(provider, effort)?;
+        let args = launch_policy::launch_args(provider, launch)?;
         self.save_session(AgentSession { args, ..session })?;
         board(&lock(&self.store)?.db, board_id)
     }

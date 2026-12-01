@@ -362,7 +362,7 @@ pub fn run() {
             commands::design::design_boards,
             commands::design::design_create_board,
             commands::design::design_rename_board,
-            commands::design::design_set_board_effort,
+            commands::design::design_set_board_launch,
             commands::design::design_delete_board,
             commands::design::design_frames,
             commands::design::design_update_frame,

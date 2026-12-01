@@ -1788,6 +1788,7 @@ it("opens a Design board whose hidden session stays out of the agents space and 
       createdAt: "2026-01-01T00:00:00Z",
       updatedAt: "2026-01-01T00:00:00Z",
       effort: null,
+      model: null,
       autoNamed: true,
     },
   ]);
@@ -1860,6 +1861,7 @@ function designBoardSetup() {
       createdAt: "2026-01-01T00:00:00Z",
       updatedAt: "2026-01-01T00:00:00Z",
       effort: null,
+      model: null,
       autoNamed: false,
     },
   ]);
@@ -2073,40 +2075,42 @@ it("keeps a frame marked through the earlier turn's end, until the agent works o
   expect(busy()).toBe("");
 });
 
-it("restarts a running Design board's agent after its effort changes", async () => {
+it("shows the model a Design board's agent runs, and restarts it on the chosen one", async () => {
   designBoardSetup();
-  vi.mocked(designApi.setDesignBoardEffort).mockImplementation(
-    async (id, effort) => ({
+  data.statuses = data.statuses.map((item) =>
+    item.sessionId === "design-1"
+      ? { ...item, model: "claude-fable-5-2" }
+      : item,
+  );
+  vi.mocked(designApi.setDesignBoardLaunch).mockImplementation(
+    async (id, launch) => ({
       ...(await designApi.loadDesignBoards())[0],
       id,
-      effort,
+      ...launch,
     }),
   );
   await render();
   await requestDesign();
   await click("Accueil");
 
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>(".design-switcher")!.click(),
-  );
-  await click("design.edit");
-  await act(async () =>
-    dialog().querySelector<HTMLButtonElement>('[id$="-effort"]')!.click(),
-  );
-  await chooseOption("Élevé");
-  await click("design.save", dialog());
+  const model = container.querySelector<HTMLButtonElement>(
+    '[aria-label="Modèle"]',
+  )!;
+  expect(model.textContent).toContain("claude-fable-5-2");
+  await act(async () => model.click());
+  await chooseOption("Opus");
 
   await vi.waitFor(() => expect(api.startAgentSession).toHaveBeenCalled());
   const stop = vi.mocked(api.stopAgentSession).mock;
-  const effort = vi.mocked(designApi.setDesignBoardEffort).mock;
+  const launch = vi.mocked(designApi.setDesignBoardLaunch).mock;
   const start = vi.mocked(api.startAgentSession).mock;
   expect(stop.calls).toEqual([["design-1"]]);
-  expect(effort.calls).toEqual([["board-1", "high"]]);
+  expect(launch.calls).toEqual([["board-1", { effort: null, model: "opus" }]]);
   expect(start.calls.map(([id]) => id)).toEqual(["design-1"]);
   expect(stop.invocationCallOrder[0]).toBeLessThan(
-    effort.invocationCallOrder[0],
+    launch.invocationCallOrder[0],
   );
-  expect(effort.invocationCallOrder[0]).toBeLessThan(
+  expect(launch.invocationCallOrder[0]).toBeLessThan(
     start.invocationCallOrder[0],
   );
 });
@@ -2209,6 +2213,7 @@ it("creates a Design board in the session's project from its side panel, links t
     createdAt: "",
     updatedAt: "",
     effort: null,
+    model: null,
     autoNamed: false,
   });
   vi.mocked(designApi.linkDesignSession).mockResolvedValue();
@@ -2238,7 +2243,7 @@ it("creates a Design board in the session's project from its side panel, links t
     false,
     project.id,
     expect.any(String),
-    null,
+    { effort: null, model: null },
   );
   expect(designApi.linkDesignSession).toHaveBeenCalledExactlyOnceWith(
     "s1",

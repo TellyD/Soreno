@@ -1,5 +1,5 @@
 use super::agents::{blocking, notify_reply};
-use crate::agent_sessions::{AgentSessionMessage, DesignBoard, DesignFrame};
+use crate::agent_sessions::{AgentSessionMessage, DesignBoard, DesignFrame, DesignLaunch};
 use tauri::AppHandle;
 
 #[tauri::command]
@@ -15,6 +15,7 @@ pub(crate) async fn design_create_board(
     project_id: Option<String>,
     executable: String,
     effort: Option<String>,
+    model: Option<String>,
 ) -> Result<DesignBoard, String> {
     blocking(app, move |state| {
         state.create_design_board(
@@ -22,7 +23,10 @@ pub(crate) async fn design_create_board(
             auto_named,
             project_id.as_deref(),
             &executable,
-            effort.as_deref(),
+            DesignLaunch {
+                effort: effort.as_deref(),
+                model: model.as_deref(),
+            },
         )
     })
     .await
@@ -41,13 +45,20 @@ pub(crate) async fn design_rename_board(
 }
 
 #[tauri::command]
-pub(crate) async fn design_set_board_effort(
+pub(crate) async fn design_set_board_launch(
     app: AppHandle,
     board_id: String,
     effort: Option<String>,
+    model: Option<String>,
 ) -> Result<DesignBoard, String> {
     blocking(app, move |state| {
-        state.set_design_board_effort(&board_id, effort.as_deref())
+        state.set_design_board_launch(
+            &board_id,
+            DesignLaunch {
+                effort: effort.as_deref(),
+                model: model.as_deref(),
+            },
+        )
     })
     .await
 }

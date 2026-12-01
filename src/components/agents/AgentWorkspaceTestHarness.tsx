@@ -109,7 +109,7 @@ vi.mock("../../data/designApi", () => ({
   loadDesignBoards: vi.fn(),
   createDesignBoard: vi.fn(),
   renameDesignBoard: vi.fn(),
-  setDesignBoardEffort: vi.fn(),
+  setDesignBoardLaunch: vi.fn(),
   deleteDesignBoard: vi.fn(),
   loadDesignFrames: vi.fn(),
   updateDesignFrame: vi.fn(),

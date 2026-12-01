@@ -10,9 +10,14 @@ fn board_state() -> (AgentSessions, PathBuf) {
 
 fn create_board(state: &AgentSessions, project_id: Option<&str>, directory: &Path) -> DesignBoard {
     state
-        .create_design_board_with(" Maquettes ", false, project_id, "claude", None, || {
-            Ok(directory.to_str().unwrap().into())
-        })
+        .create_design_board_with(
+            " Maquettes ",
+            false,
+            project_id,
+            "claude",
+            DesignLaunch::default(),
+            || Ok(directory.to_str().unwrap().into()),
+        )
         .unwrap()
 }
 
@@ -69,7 +74,14 @@ fn a_board_owns_its_hidden_session_and_frames_until_deleted() {
     let (state, directory) = board_state();
     for executable in ["bash", "omp", "pi"] {
         assert!(state
-            .create_design_board_with("Shell", false, None, executable, None, || unreachable!())
+            .create_design_board_with(
+                "Shell",
+                false,
+                None,
+                executable,
+                DesignLaunch::default(),
+                || unreachable!()
+            )
             .is_err());
     }
     let loose = create_board(&state, None, &directory);
@@ -86,27 +98,84 @@ fn a_board_owns_its_hidden_session_and_frames_until_deleted() {
     assert!(state.delete_project(design::PROJECT_ID).is_err());
     let cjk = "設".repeat(100);
     let wide = state
-        .create_design_board_with(&cjk, true, None, "codex", Some("max"), || {
-            Ok(directory.to_str().unwrap().into())
-        })
+        .create_design_board_with(
+            &cjk,
+            true,
+            None,
+            "codex",
+            DesignLaunch {
+                effort: Some("max"),
+                model: Some("gpt-5.5"),
+            },
+            || Ok(directory.to_str().unwrap().into()),
+        )
         .unwrap();
     assert_eq!(wide.name, cjk);
     assert_eq!(
-        (wide.effort.as_deref(), wide.auto_named),
-        (Some("max"), true)
+        (
+            wide.effort.as_deref(),
+            wide.model.as_deref(),
+            wide.auto_named
+        ),
+        (Some("max"), Some("gpt-5.5"), true)
     );
     let session = require_session(&lock(&state.store).unwrap(), &wide.session_id).unwrap();
     assert_eq!(session.name, "設".repeat(85));
-    assert_eq!(session.args, ["-c", "model_reasoning_effort='max'"]);
+    assert_eq!(
+        session.args,
+        [
+            "-c",
+            "model_reasoning_effort='max'",
+            "-c",
+            "model='gpt-5.5'"
+        ]
+    );
     let lowered = state
-        .set_design_board_effort(&wide.id, Some("low"))
+        .set_design_board_launch(
+            &wide.id,
+            DesignLaunch {
+                effort: Some("low"),
+                model: Some("gpt-5.5"),
+            },
+        )
         .unwrap();
-    assert_eq!(lowered.effort.as_deref(), Some("low"));
-    assert!(state
-        .set_design_board_effort(&wide.id, Some("ultra"))
-        .is_err());
-    let reset = state.set_design_board_effort(&wide.id, None).unwrap();
-    assert_eq!(reset.effort, None);
+    assert_eq!(
+        (lowered.effort.as_deref(), lowered.model.as_deref()),
+        (Some("low"), Some("gpt-5.5"))
+    );
+    let model_only = state
+        .set_design_board_launch(
+            &wide.id,
+            DesignLaunch {
+                effort: None,
+                model: Some("o4-mini"),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        (model_only.effort, model_only.model.as_deref()),
+        (None, Some("o4-mini"))
+    );
+    for launch in [
+        DesignLaunch {
+            effort: Some("ultra"),
+            model: None,
+        },
+        DesignLaunch {
+            effort: None,
+            model: Some("gpt' -c x='y"),
+        },
+        DesignLaunch {
+            effort: None,
+            model: Some("--dangerously-bypass-approvals-and-sandbox"),
+        },
+    ] {
+        assert!(state.set_design_board_launch(&wide.id, launch).is_err());
+    }
+    let reset = state
+        .set_design_board_launch(&wide.id, DesignLaunch::default())
+        .unwrap();
+    assert_eq!((reset.effort, reset.model), (None, None));
     let session = require_session(&lock(&state.store).unwrap(), &wide.session_id).unwrap();
     assert!(session.args.is_empty());
     assert!(
@@ -406,13 +475,16 @@ fn a_design_agent_gets_the_design_instruction_and_its_frames_are_ingested() {
             false,
             Some("project"),
             executable.to_str().unwrap(),
-            None,
+            DesignLaunch {
+                effort: None,
+                model: Some("fable"),
+            },
             || unreachable!(),
         )
         .unwrap();
     state.start(&board.session_id, 80, 24, None).unwrap();
     assert!(state
-        .set_design_board_effort(&board.id, Some("high"))
+        .set_design_board_launch(&board.id, DesignLaunch::default())
         .is_err());
     wait_for(|| directory.join("claude.ready").exists());
     let runtime = state.runtime(&board.session_id).unwrap().unwrap();
@@ -428,6 +500,7 @@ fn a_design_agent_gets_the_design_instruction_and_its_frames_are_ingested() {
         .map(|pair| pair[1])
         .unwrap();
     assert_eq!(prompt, design::instruction(private.to_str().unwrap(), true));
+    assert!(argv.contains(&"--model=fable"));
     assert!(argv
         .windows(2)
         .any(|pair| pair == ["--permission-mode", "dontAsk"]));
@@ -780,7 +853,7 @@ fn the_running_design_agent_sees_every_frame_in_its_mirror() {
             false,
             Some("project"),
             executable.to_str().unwrap(),
-            None,
+            DesignLaunch::default(),
             || unreachable!(),
         )
         .unwrap();

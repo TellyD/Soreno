@@ -177,6 +177,8 @@ pub(super) struct Activity {
     pub working: Option<bool>,
     pub awaiting: bool,
     pub turn: Option<AgentTurn>,
+    /// The model the running Claude Code or Codex started on, when it said.
+    pub model: Option<String>,
 }
 
 pub(super) fn initialize(db: &Connection) -> Result<()> {
@@ -513,6 +515,10 @@ fn reconcile_with_remote_history(
         working: process_active.then_some(sidecar.working).flatten(),
         awaiting: process_active && sidecar.awaiting,
         turn: sidecar.turn.filter(|turn| valid_turn_id(&turn.id)),
+        // shortcut: a `/model` switch inside the CLI keeps the model it started on; follow PostModelSwitch if users switch there.
+        model: sidecar.model.filter(|model| {
+            process_active && model.len() <= 256 && !model.chars().any(char::is_control)
+        }),
     };
     let conversation = AgentConversation {
         provider: sidecar.provider,

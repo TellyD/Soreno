@@ -226,6 +226,8 @@ export type AgentSessionStatus = {
   failureMessage?: string;
   /** Start of the final message of the last finished turn. */
   lastMessage?: string;
+  /** The model a running Claude Code or Codex started on, when it said. */
+  model?: string;
   conversation?: {
     provider: AgentProvider;
     sessionId: string;

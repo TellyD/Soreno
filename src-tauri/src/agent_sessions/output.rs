@@ -175,6 +175,7 @@ impl Output {
             awaiting_kind: None,
             turn_end: None,
             failure_message: None,
+            model: None,
         }
     }
     pub(super) fn publish(&self) {

@@ -885,8 +885,8 @@ export const fr = {
   "design.editTitle": "Modifier le tableau",
   "design.untitled": "Tableau sans titre",
   "design.namePlaceholder": "Nommé d’après votre première demande",
-  "design.effortRestart":
-    "Un agent en cours redémarre sur sa conversation pour appliquer un nouveau niveau de raisonnement.",
+  "design.launchRestart":
+    "Un agent en cours redémarre sur sa conversation pour appliquer ce changement.",
   "design.delete": "Supprimer le tableau",
   "design.boardActions": "Actions pour « {name} »",
   "design.sort.label": "Trier les tableaux par",
@@ -902,6 +902,7 @@ export const fr = {
   "design.field.project": "Projet",
   "design.field.agent": "Agent",
   "design.effortDefault": "Par défaut de l’agent",
+  "design.modelDefault": "Modèle par défaut",
   "design.create": "Créer",
   "design.save": "Enregistrer",
   "design.cancel": "Annuler",

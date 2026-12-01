@@ -4,6 +4,7 @@ import type {
   DesignBoard,
   DesignFrame,
   DesignFrameGeometry,
+  DesignLaunch,
 } from "../domain/design";
 import { designTidy } from "../domain/designCanvas";
 import {
@@ -203,14 +204,14 @@ export function useDesignBoard(
       autoNamed: boolean,
       projectId: string | null,
       executable: string,
-      effort: string | null,
+      launch: DesignLaunch,
     ) => {
       const created = await api.createDesignBoard(
         name,
         autoNamed,
         projectId,
         executable,
-        effort,
+        launch,
       );
       setBoards((list) => [created, ...list]);
       setSelectedId(created.id);
@@ -222,9 +223,9 @@ export function useDesignBoard(
     const renamed = await api.renameDesignBoard(id, name);
     setBoards((list) => list.map((item) => (item.id === id ? renamed : item)));
   }, []);
-  const setBoardEffort = useCallback(
-    async (id: string, effort: string | null) => {
-      const saved = await api.setDesignBoardEffort(id, effort);
+  const setBoardLaunch = useCallback(
+    async (id: string, launch: DesignLaunch) => {
+      const saved = await api.setDesignBoardLaunch(id, launch);
       setBoards((list) => list.map((item) => (item.id === id ? saved : item)));
     },
     [],
@@ -412,7 +413,7 @@ export function useDesignBoard(
     selectBoard: setSelectedId,
     createBoard,
     renameBoard,
-    setBoardEffort,
+    setBoardLaunch,
     deleteBoard,
     updateFrame,
     tidyFrames,

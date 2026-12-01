@@ -27,6 +27,7 @@ import {
   designBoardTitle,
   type DesignAgentRequest,
   type DesignBoard,
+  type DesignLaunch,
 } from "../../domain/design";
 import { errorMessage } from "../../domain/errors";
 import { useAgentSessionMessage } from "../../hooks/useAgentSessionMessage";
@@ -360,28 +361,32 @@ export function DesignWorkspace({
           values.autoNamed,
           values.projectId,
           values.executable,
-          values.effort,
+          { effort: values.effort, model: values.model },
         );
         void onSessionsChange();
-      } else {
-        const edited = form.board;
-        if (values.name !== edited.name)
-          await design.renameBoard(edited.id, values.name);
-        if (values.effort !== edited.effort) {
-          // The effort is a launch argument: a running agent restarts and resumes its conversation.
-          const running = statusOf(edited.sessionId)?.state === "running";
-          if (running) await onStop(edited.sessionId);
-          await design.setBoardEffort(edited.id, values.effort);
-          // The reload holds the launch lock: restarting before it settles is dropped.
-          // shortcut: a reload already in flight makes this one return at once, so the agent stays stopped until Start; wait on the queued reload if users hit it.
-          await onSessionsChange();
-          const restarted = sessions.find(
-            (item) => item.id === edited.sessionId,
-          );
-          if (running && restarted) onStart(restarted);
-        }
-      }
+      } else if (values.name !== form.board.name)
+        await design.renameBoard(form.board.id, values.name);
       setForm(null);
+    } catch (reason) {
+      notifyError(errorMessage(reason));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function changeLaunch(edited: DesignBoard, launch: DesignLaunch) {
+    if (pending) return;
+    setPending(true);
+    try {
+      // Launch arguments: a running agent restarts and resumes its conversation.
+      const running = statusOf(edited.sessionId)?.state === "running";
+      if (running) await onStop(edited.sessionId);
+      await design.setBoardLaunch(edited.id, launch);
+      // The reload holds the launch lock: restarting before it settles is dropped.
+      // shortcut: a reload already in flight makes this one return at once, so the agent stays stopped until Start; wait on the queued reload if users hit it.
+      await onSessionsChange();
+      const restarted = sessions.find((item) => item.id === edited.sessionId);
+      if (running && restarted) onStart(restarted);
     } catch (reason) {
       notifyError(errorMessage(reason));
     } finally {
@@ -449,6 +454,7 @@ export function DesignWorkspace({
           }
           queued={queuedPrompt ?? null}
           busyFrameIds={busyFrameIds}
+          onLaunchChange={(launch) => changeLaunch(board, launch)}
           onSent={(sent, draft, frameId) => {
             const boardId = board.id;
             // A late answer: the board may be gone, or its draft retyped meanwhile.

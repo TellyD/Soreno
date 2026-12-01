@@ -4,6 +4,7 @@ import {
   designBoardTitle,
   designInstructionsAccepted,
   designDraftText,
+  designModelOptions,
   designLaunchPrompt,
   designPrompt,
   DesignPromptTooLargeError,
@@ -38,6 +39,19 @@ const frame = (id: string, html = `<p>${id}</p>`): DesignFrame => ({
   updatedAt: "",
 });
 const frames = [frame("home"), frame("login")];
+
+it("offers each design CLI's models, keeping a saved one the CLI no longer lists", () => {
+  const codex = [{ id: "gpt-5.5", displayName: "GPT-5.5" }];
+  const claude = designModelOptions("/usr/bin/claude", codex, "opus");
+  expect(claude?.filter(({ value }) => value === "opus")).toHaveLength(1);
+  expect(claude?.some(({ value }) => value === "gpt-5.5")).toBe(false);
+  expect(designModelOptions("codex", codex, "o3")).toEqual([
+    { value: "gpt-5.5", label: "GPT-5.5" },
+    { value: "o3", label: "o3" },
+  ]);
+  expect(designModelOptions("codex", codex, "gpt-5.5")).toHaveLength(1);
+  expect(designModelOptions("omp", codex, null)).toBeNull();
+});
 
 it("lists every frame in board reading order and targets the whole board without frame HTML", () => {
   const body = designPrompt(
@@ -210,6 +224,7 @@ it("sorts boards newest first or by natural name, reversed on demand", () => {
       createdAt,
       updatedAt,
       effort: null,
+      model: null,
       autoNamed: false,
     }) satisfies DesignBoard;
   const boards = [

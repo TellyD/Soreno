@@ -50,6 +50,7 @@ import {
   DesignPromptTooLargeError,
   type DesignBoard,
   type DesignFrame,
+  type DesignLaunch,
   type DesignTarget,
 } from "../../domain/design";
 import { designTidy } from "../../domain/designCanvas";
@@ -66,8 +67,10 @@ import { AgentProviderIcon } from "../agents/AgentProviderIcon";
 import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
 import { IconButton } from "../ui/IconButton";
+import { Select } from "../ui/Select";
 import { DesignCanvas } from "./DesignCanvas";
 import { DesignImplement, type DesignImplementOptions } from "./DesignAgents";
+import { useDesignLaunchOptions } from "./DesignBoardForm";
 
 const boardTarget: DesignTarget = { kind: "board" };
 const isMacOS = import.meta.env.TAURI_ENV_PLATFORM === "darwin";
@@ -111,6 +114,8 @@ type DesignBoardViewProps = {
   queued: AgentSessionMessage | null;
   /** Frames a targeted prompt is reworking. */
   busyFrameIds: ReadonlySet<string>;
+  /** Saves the board's reasoning level and model, restarting a running agent. */
+  onLaunchChange: (launch: DesignLaunch) => Promise<void>;
   /** `frameId`: the frame the prompt targeted, null for the whole board. */
   onSent: (
     sent: AgentSessionMessage,
@@ -144,6 +149,7 @@ export function DesignBoardView({
   onDraftChange,
   queued,
   busyFrameIds,
+  onLaunchChange,
   onSent,
   renderTerminal,
   switcher,
@@ -159,6 +165,7 @@ export function DesignBoardView({
   const [logsOpen, setLogsOpen] = useState(false);
   const [mode, setMode] = useState<DesignFrameMode>("canvas");
   const [presenting, setPresenting] = useState(false);
+  const [changingLaunch, setChangingLaunch] = useState(false);
   if (presenting && !visible) setPresenting(false);
   const logsButtonRef = useRef<HTMLButtonElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -381,6 +388,24 @@ export function DesignBoardView({
         : running
           ? s.running
           : s.stopped;
+
+  const { effortOptions, modelOptions } = useDesignLaunchOptions(
+    session?.executable ?? "",
+    board.model,
+  );
+  // A change restarts a running agent: never mid-turn (awaiting a permission or answer is mid-turn).
+  const launchLocked =
+    changingLaunch ||
+    deleting ||
+    starting ||
+    sending ||
+    !!queued ||
+    activity === "working" ||
+    activity === "awaiting";
+  function changeLaunch(launch: DesignLaunch) {
+    setChangingLaunch(true);
+    void onLaunchChange(launch).finally(() => setChangingLaunch(false));
+  }
 
   async function send() {
     if (!session || disabledReason || sending || reading) return;
@@ -696,6 +721,48 @@ export function DesignBoardView({
                 attachFiles(Array.from(event.target.files ?? []));
                 event.target.value = "";
               }}
+            />
+            {modelOptions ? (
+              <Select
+                size="small"
+                popupClassName="agent-conversation-select-popup"
+                aria-label={s.conversation.model}
+                title={t("design.launchRestart")}
+                disabled={launchLocked}
+                value={board.model ?? ""}
+                valueLabel={
+                  board.model
+                    ? modelOptions.find(({ value }) => value === board.model)
+                        ?.label
+                    : (status?.model ?? t("design.modelDefault"))
+                }
+                // The model the CLI's default resolved to, once a run said.
+                options={modelOptions.map((option) =>
+                  option.value || board.model || !status?.model
+                    ? option
+                    : { ...option, hint: status.model },
+                )}
+                onValueChange={(model) =>
+                  changeLaunch({ effort: board.effort, model: model || null })
+                }
+              />
+            ) : null}
+            <Select
+              size="small"
+              popupClassName="agent-conversation-select-popup"
+              aria-label={s.conversation.thinking}
+              title={t("design.launchRestart")}
+              disabled={launchLocked}
+              value={board.effort ?? ""}
+              valueLabel={`${s.conversation.thinking} : ${
+                effortOptions.find(
+                  ({ value }) => value === (board.effort ?? ""),
+                )?.label
+              }`}
+              options={effortOptions}
+              onValueChange={(effort) =>
+                changeLaunch({ effort: effort || null, model: board.model })
+              }
             />
             <div className="agent-conversation-controls-end">
               {/* Always mounted: a live region announces changes only once it exists. */}

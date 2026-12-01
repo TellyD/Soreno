@@ -870,8 +870,8 @@ export const en = {
   "design.editTitle": "Edit board",
   "design.untitled": "Untitled board",
   "design.namePlaceholder": "Named after your first request",
-  "design.effortRestart":
-    "A running agent restarts on its conversation to apply a new reasoning level.",
+  "design.launchRestart":
+    "A running agent restarts on its conversation to apply this change.",
   "design.delete": "Delete board",
   "design.boardActions": "Actions for “{name}”",
   "design.sort.label": "Sort boards by",
@@ -887,6 +887,7 @@ export const en = {
   "design.field.project": "Project",
   "design.field.agent": "Agent",
   "design.effortDefault": "Agent default",
+  "design.modelDefault": "Default model",
   "design.create": "Create",
   "design.save": "Save",
   "design.cancel": "Cancel",

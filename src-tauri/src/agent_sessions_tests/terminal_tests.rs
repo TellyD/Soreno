@@ -77,6 +77,7 @@ fn program_status_comes_before_hooks_and_flags_clis_too_old_to_report_it() {
         working,
         awaiting,
         turn: None,
+        model: None,
     };
     for (provider, state, seen, reported, expected) in [
         (
@@ -222,6 +223,7 @@ fn program_status_names_the_wait_and_how_the_turn_ended() {
             working: None,
             awaiting: false,
             turn: None,
+            model: None,
         };
         output.report_activity(provider, &reported, &mut status);
         assert_eq!(
