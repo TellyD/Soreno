@@ -133,6 +133,8 @@ export type KanbanIssueCreateInput = {
   priority?: number;
   projectId?: string;
   labelIds?: string[];
+  // Linear only.
+  assigneeId?: string;
 };
 
 export type KanbanComment = {

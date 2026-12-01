@@ -14,6 +14,7 @@ import {
   type KanbanProjectRef,
   type KanbanSource,
   type KanbanTeam,
+  type KanbanUserRef,
   type KanbanWorkflowState,
 } from "../../domain/kanban";
 import type { KanbanIssueAgentTarget } from "../../domain/kanbanAgent";
@@ -34,6 +35,7 @@ import {
 } from "../markdown-editor/MarkdownEditor";
 import {
   KanbanAgentPresetSelect,
+  KanbanAssigneeSelect,
   KanbanLabelsMenu,
   KanbanPrioritySelect,
   KanbanProjectSelect,
@@ -53,6 +55,8 @@ type KanbanCreateDestination = {
   states: readonly KanbanWorkflowState[];
   labels: readonly KanbanLabel[];
   projects: readonly AgentProject[];
+  // Linear only.
+  members?: readonly KanbanUserRef[];
 };
 
 function createFields(
@@ -74,6 +78,7 @@ function createFields(
         ? project
         : null,
     labels: [],
+    assignee: null,
   };
 }
 
@@ -82,6 +87,7 @@ type KanbanIssueCreateFields = {
   priority: number;
   project: KanbanProjectRef | null;
   labels: KanbanLabel[];
+  assignee: KanbanUserRef | null;
 };
 
 type KanbanIssueCreateAgent = {
@@ -143,7 +149,13 @@ export function KanbanIssueCreateDialog({
   const destinationSource: KanbanSource =
     source === "linear" && linear ? "linear" : "local";
   const destination = destinationSource === "linear" && linear ? linear : local;
-  const { labels, projects: kanbanProjects, states, team } = destination;
+  const {
+    labels,
+    members,
+    projects: kanbanProjects,
+    states,
+    team,
+  } = destination;
   const [fields, setFields] = useState<KanbanIssueCreateFields>(() =>
     createFields(
       destination,
@@ -240,6 +252,8 @@ export function KanbanIssueCreateDialog({
     if (fields.labels.length > 0) {
       input.labelIds = fields.labels.map(({ id }) => id);
     }
+    // A destination without members (local, or Linear disconnected meanwhile) cannot assign.
+    if (members && fields.assignee) input.assigneeId = fields.assignee.id;
     setCreating(true);
     try {
       await onCreate(
@@ -424,6 +438,15 @@ export function KanbanIssueCreateDialog({
               options={labels}
               value={fields.labels}
             />
+            {members ? (
+              <KanbanAssigneeSelect
+                chip
+                disabled={creating}
+                members={members}
+                onChange={(assignee) => changeFields({ assignee })}
+                value={fields.assignee}
+              />
+            ) : null}
           </div>
 
           {agent.enabled ? (

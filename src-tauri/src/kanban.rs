@@ -262,6 +262,8 @@ pub struct KanbanIssueCreateInput {
     pub project_id: Option<String>,
     #[serde(default)]
     pub label_ids: Vec<String>,
+    /// Linear only.
+    pub assignee_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -567,6 +569,9 @@ fn default_state(db: &Connection, team_id: &str) -> Result<String> {
 }
 
 pub(crate) fn create_issue(db: &Connection, input: KanbanIssueCreateInput) -> Result<KanbanIssue> {
+    if input.assignee_id.is_some() {
+        return Err(ASSIGNEE_MESSAGE.into());
+    }
     let title = required_title(&input.title)?;
     require_team(db, &input.team_id)?;
     let state_id = match input.state_id {

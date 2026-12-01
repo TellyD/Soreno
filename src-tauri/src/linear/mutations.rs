@@ -82,6 +82,9 @@ pub(super) fn issue_create_input(
     if !input.label_ids.is_empty() {
         fields.insert("labelIds".into(), json!(input.label_ids));
     }
+    if let Some(assignee_id) = input.assignee_id {
+        fields.insert("assigneeId".into(), json!(assignee_id));
+    }
     Ok(Value::Object(fields))
 }
 

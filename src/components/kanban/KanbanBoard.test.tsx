@@ -3944,7 +3944,7 @@ it("converts the draft to Linear when the destination changes", async () => {
     issues: [],
     truncated: false,
     linkedProjectIds: ["sp1"],
-    members: [],
+    members: [{ id: "u-ada", name: "Ada Lovelace" }],
   });
   vi.mocked(api.createKanbanIssue).mockResolvedValue(createdIssue);
   await remountBoard({
@@ -3969,6 +3969,7 @@ it("converts the draft to Linear when the destination changes", async () => {
     )!,
     "Engineering",
   );
+  await chooseOption(dialogField("Assignee"), "Ada Lovelace");
   await act(async () => setInputValue(dialogTitle(), "Write the docs"));
   await act(async () => submitButton().click());
 
@@ -3977,6 +3978,7 @@ it("converts the draft to Linear when the destination changes", async () => {
     title: "Write the docs",
     stateId: "lt-doing",
     projectId: "sp1",
+    assigneeId: "u-ada",
   });
 });
 

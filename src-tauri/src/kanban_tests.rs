@@ -289,6 +289,13 @@ fn creation_applies_defaults_and_rejects_references_outside_the_team() {
         PRIORITY_MESSAGE
     );
     assert_eq!(
+        invalid(KanbanIssueCreateInput {
+            assignee_id: Some("u-ada".into()),
+            ..KanbanIssueCreateInput::default()
+        }),
+        ASSIGNEE_MESSAGE
+    );
+    assert_eq!(
         create_issue(
             &db,
             KanbanIssueCreateInput {

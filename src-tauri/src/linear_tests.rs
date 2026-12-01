@@ -236,6 +236,7 @@ fn issue_create_input_sends_only_the_given_fields() {
             "priority": 0,
             "projectId": "soreno-web",
             "labelIds": ["l-bug", "l-ux"],
+            "assigneeId": "u-ada",
         })),
         Ok(json!({
             "teamId": "t-eng",
@@ -245,6 +246,7 @@ fn issue_create_input_sends_only_the_given_fields() {
             "priority": 0,
             "projectId": "p-auth",
             "labelIds": ["l-bug", "l-ux"],
+            "assigneeId": "u-ada",
         }))
     );
     for (input, expected) in [

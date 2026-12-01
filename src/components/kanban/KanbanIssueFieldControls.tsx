@@ -123,6 +123,8 @@ export function KanbanPrioritySelect({
 }
 
 export function KanbanAssigneeSelect({
+  chip,
+  disabled,
   members,
   onChange,
   value,
@@ -133,8 +135,9 @@ export function KanbanAssigneeSelect({
   const options = withCurrent(members, value ? [value] : []);
   return (
     <Select
-      className="kanban-issue-property-select"
+      {...selectClasses(chip)}
       aria-label={t("kanban.issue.assignee")}
+      disabled={disabled}
       onValueChange={(option) => {
         if (option === (value?.id ?? noneValue)) return;
         onChange(options.find(({ id }) => id === option) ?? null);
@@ -155,6 +158,7 @@ export function KanbanAssigneeSelect({
       startIcon={<KanbanUserAvatar size={14} url={value?.avatarUrl} />}
       title={t("kanban.issue.assignee")}
       value={value?.id ?? noneValue}
+      valueLabel={chip && !value ? t("kanban.issue.assignee") : undefined}
     />
   );
 }
