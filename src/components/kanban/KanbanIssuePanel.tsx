@@ -126,7 +126,7 @@ export function KanbanIssuePanel({
             setCreateSessionId(sessionId);
             setCreateDefaults({
               source: defaultCreateSource(
-                "all",
+                null,
                 kanban.rememberedCreateSource,
                 kanban.linearAvailable,
               ),

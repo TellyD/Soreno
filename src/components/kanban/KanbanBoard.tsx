@@ -28,7 +28,7 @@ import {
   kanbanIssueProjects,
   kanbanSortFields,
   kanbanSourceFilters,
-  linearProjectFilter,
+  issueProjectFilter,
   noKanbanProjectFilter,
   subIssueProgress,
   unassignedKanbanFilter,
@@ -36,7 +36,7 @@ import {
   type KanbanIssueSelection,
   type KanbanSort,
   type KanbanSortField,
-  type KanbanSourceFilter,
+  type KanbanSource,
   linearWorkspaceName,
   type LinearWorkspace,
 } from "../../domain/kanban";
@@ -74,8 +74,7 @@ const tabLabelKeys: Record<KanbanBoardTab, TranslationKey> = {
   backlog: "kanban.tabs.backlog",
 };
 
-const sourceLabelKeys: Record<KanbanSourceFilter, TranslationKey> = {
-  all: "kanban.source.all",
+const sourceLabelKeys: Record<KanbanSource, TranslationKey> = {
   linear: "kanban.source.linear",
   local: "kanban.source.local",
 };
@@ -92,9 +91,9 @@ const sourceFilterKey = "soreno.kanban.sourceFilter.v1";
 const sortFieldKey = "soreno.kanban.sortField.v1";
 const sortAscendingKey = "soreno.kanban.sortAscending.v1";
 
-function readSourceFilter(): KanbanSourceFilter {
+function readSourceFilter(): KanbanSource {
   const saved = readPreference(sourceFilterKey);
-  return kanbanSourceFilters.find((filter) => filter === saved) ?? "all";
+  return kanbanSourceFilters.find((filter) => filter === saved) ?? "local";
 }
 
 function readSort(): KanbanSort {
@@ -149,7 +148,7 @@ function KanbanBoardContent({
   const [tab, setTab] = useState<KanbanBoardTab>("all");
   const [savedSourceFilter, setSavedSourceFilter] = useState(readSourceFilter);
   // Without Linear the board is the local Kanban alone, whatever filter was remembered.
-  const sourceFilter = linearConnected ? savedSourceFilter : "all";
+  const sourceFilter = linearConnected ? savedSourceFilter : "local";
   const [savedProjectFilter, setSavedProjectFilter] = useState(
     () => readPreference(projectFilterKey) ?? allKanbanProjectsFilter,
   );
@@ -194,14 +193,12 @@ function KanbanBoardContent({
   // Falls back without forgetting the choice while its project has no issue on the board.
   const hasProjects =
     issueProjects.projects.length + issueProjects.linearProjects.length > 0;
+  // shortcut: a "linear:<id>" filter saved by 1.5.0 falls back to all projects once, migrate it if users complain.
   const projectFilter =
     hasProjects &&
-    (savedProjectFilter === noKanbanProjectFilter
-      ? issueProjects.hasIssueWithoutProject
-      : issueProjects.projects.some(({ id }) => id === savedProjectFilter) ||
-        issueProjects.linearProjects.some(
-          ({ id }) => linearProjectFilter(id) === savedProjectFilter,
-        ))
+    sourceIssues.some(
+      (issue) => issueProjectFilter(issue) === savedProjectFilter,
+    )
       ? savedProjectFilter
       : allKanbanProjectsFilter;
   const selectProjectFilter = (value: string) => {
@@ -230,9 +227,9 @@ function KanbanBoardContent({
       value === allKanbanAssigneesFilter ? null : value,
     );
   };
-  const selectSourceFilter = (value: KanbanSourceFilter) => {
+  const selectSourceFilter = (value: KanbanSource) => {
     setSavedSourceFilter(value);
-    writePreference(sourceFilterKey, value === "all" ? null : value);
+    writePreference(sourceFilterKey, value === "local" ? null : value);
   };
   const selectSort = (next: KanbanSort) => {
     setSort(next);
@@ -306,8 +303,9 @@ function KanbanBoardContent({
       ),
       column: state ? kanbanColumn(state) : null,
       project:
-        sourceIssues.find(({ project }) => project?.id === projectFilter)
-          ?.project ?? null,
+        sourceIssues.find(
+          (issue) => issueProjectFilter(issue) === projectFilter,
+        )?.project ?? null,
     });
   };
   // A creation resolving after a newer dialog opened must close only its own dialog.
@@ -510,10 +508,9 @@ function KanbanBoardContent({
                   ),
                 ),
                 ...issueProjects.linearProjects.map((project) => ({
-                  hint: t("kanban.source.linear"),
                   icon: <KanbanLabelDot label={project} />,
                   label: project.name,
-                  value: linearProjectFilter(project.id),
+                  value: project.id,
                 })),
                 ...(issueProjects.hasIssueWithoutProject
                   ? [

@@ -15,7 +15,6 @@ import {
   kanbanIssueAssignees,
   kanbanIssueProjects,
   kanbanPriorityName,
-  linearProjectFilter,
   noKanbanProjectFilter,
   replacedKanbanImages,
   transferDescription,
@@ -318,24 +317,20 @@ describe("Linear issues on the local columns", () => {
 
   it("keeps issues of the selected source", () => {
     const issues = [linearIssue("a", "doing"), issue("b", "l-todo", "")];
-    const ids = (filter: "all" | "local" | "linear") =>
+    const ids = (filter: "local" | "linear") =>
       filterIssuesBySource(issues, filter).map(({ id }) => id);
-    expect([ids("all"), ids("local"), ids("linear")]).toEqual([
-      ["a", "b"],
-      ["b"],
-      ["a"],
-    ]);
+    expect([ids("local"), ids("linear")]).toEqual([["b"], ["a"]]);
   });
 
   it.each([
     ["local", "linear", true, "local"],
     ["linear", null, true, "linear"],
     ["linear", null, false, "local"],
-    ["all", "linear", true, "linear"],
-    ["all", null, true, "local"],
-    ["all", "linear", false, "local"],
+    [null, "linear", true, "linear"],
+    [null, null, true, "local"],
+    [null, "linear", false, "local"],
   ] as const)(
-    "creates in %s view, remembered %s, Linear available %s, in %s",
+    "creates from view %s, remembered %s, Linear available %s, in %s",
     (filter, remembered, available, expected) => {
       expect(defaultCreateSource(filter, remembered, available)).toBe(expected);
     },
@@ -489,7 +484,7 @@ describe("project filter", () => {
     expect(filterIssuesByProject(issues, "p-missing")).toEqual([]);
   });
 
-  it("filters on a Linear project linked to no Soreno project", () => {
+  it("filters Linear issues by their Linear project, linked or not", () => {
     const auth = { id: "lp-auth", name: "Auth", color: "#f2994a" };
     const linked = { id: "lp-beta", name: "Beta app", color: "#888" };
     const linear = [
@@ -506,13 +501,12 @@ describe("project filter", () => {
     ];
     expect(kanbanIssueProjects(linear, new Map())).toEqual({
       hasIssueWithoutProject: true,
-      linearProjects: [auth],
-      projects: [beta],
+      linearProjects: [auth, linked],
+      projects: [],
     });
-    expect(
-      ids(filterIssuesByProject(linear, linearProjectFilter(auth.id))),
-    ).toEqual(["e"]);
-    expect(ids(filterIssuesByProject(linear, beta.id))).toEqual(["f"]);
+    expect(ids(filterIssuesByProject(linear, auth.id))).toEqual(["e"]);
+    expect(ids(filterIssuesByProject(linear, linked.id))).toEqual(["f"]);
+    expect(ids(filterIssuesByProject(linear, beta.id))).toEqual([]);
     expect(ids(filterIssuesByProject(linear, noKanbanProjectFilter))).toEqual([
       "g",
     ]);

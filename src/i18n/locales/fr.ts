@@ -385,7 +385,6 @@ export const fr = {
   "kanban.refresh": "Actualiser",
   "kanban.retry": "Réessayer",
   "kanban.subIssueProgress": "{closed} sous-issues fermées sur {total}",
-  "kanban.source.all": "Tout",
   "kanban.source.label": "Source des issues",
   "kanban.source.linear": "Linear",
   "kanban.source.local": "Local",

@@ -380,7 +380,6 @@ export const en = {
   "kanban.refresh": "Refresh",
   "kanban.retry": "Retry",
   "kanban.subIssueProgress": "{closed} of {total} sub-issues closed",
-  "kanban.source.all": "All",
   "kanban.source.label": "Issue source",
   "kanban.source.linear": "Linear",
   "kanban.source.local": "Local",

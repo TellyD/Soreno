@@ -3473,7 +3473,15 @@ it("restores the chosen project filter after a remount", async () => {
   expect(projectSelect().textContent).toBe("Soreno app");
 });
 
-it("shows Linear issues next to local ones and moves them through Linear", async () => {
+async function chooseSource(label: string) {
+  const sources = container.querySelector('[aria-label="Issue source"]')!;
+  const button = [...sources.querySelectorAll("button")].find(
+    (candidate) => candidate.textContent === label,
+  )!;
+  await act(async () => button.click());
+}
+
+it("shows Linear issues in their own view and moves them through Linear", async () => {
   const linearBoard: LinearKanbanBoard = {
     source: "linear",
     team: { id: "lt1", key: "ENG", name: "Engineering" },
@@ -3541,11 +3549,15 @@ it("shows Linear issues next to local ones and moves them through Linear", async
   const linearCard = () =>
     container.querySelector<HTMLElement>('[data-kanban-issue="li1"]');
 
+  expect(linearCard()).toBeNull();
   expect(
     container
       .querySelector('[data-kanban-state="todo"]')
       ?.contains(cardButton()),
   ).toBe(true);
+
+  await chooseSource("Linear");
+  expect(cardButton()).toBeNull();
   expect(
     container
       .querySelector('[data-kanban-state="doing"]')
@@ -3588,11 +3600,7 @@ it("shows Linear issues next to local ones and moves them through Linear", async
       ?.contains(linearCard()),
   ).toBe(true);
 
-  const sources = container.querySelector('[aria-label="Issue source"]')!;
-  const local = [...sources.querySelectorAll("button")].find(
-    (button) => button.textContent === "Local",
-  )!;
-  await act(async () => local.click());
+  await chooseSource("Local");
 
   expect(linearCard()).toBeNull();
   expect(cardButton()).not.toBeNull();
@@ -3646,6 +3654,7 @@ it("shows and remembers the Linear team of an issue opened from another team, an
   // Another team's board has no states or labels for this issue.
   await renderBoard({ issueRequest: { ...issueRequest } });
   await vi.waitFor(() => expect(detailView()).not.toBeNull());
+  await chooseSource("Linear");
   await chooseOption(
     container.querySelector<HTMLElement>('[aria-label="Linear team"]')!,
     engineering.name,

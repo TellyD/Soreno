@@ -277,13 +277,7 @@ export function visibleStates(
 export type KanbanColumn =
   "backlog" | "todo" | "inProgress" | "inReview" | "done" | "canceled";
 
-export type KanbanSourceFilter = "all" | "local" | "linear";
-
-export const kanbanSourceFilters: readonly KanbanSourceFilter[] = [
-  "all",
-  "local",
-  "linear",
-];
+export const kanbanSourceFilters: readonly KanbanSource[] = ["local", "linear"];
 
 /** Column of a local or Linear state, by type; a started state named "review"/"revue" is In Review. */
 export function kanbanColumn(
@@ -394,21 +388,19 @@ export function groupIssuesByState(
 
 export function filterIssuesBySource(
   issues: readonly KanbanIssue[],
-  filter: KanbanSourceFilter,
+  filter: KanbanSource,
 ): readonly KanbanIssue[] {
-  return filter === "all"
-    ? issues
-    : issues.filter(({ source }) => source === filter);
+  return issues.filter(({ source }) => source === filter);
 }
 
+// `view` is null outside the board, where the last chosen source wins.
 export function defaultCreateSource(
-  filter: KanbanSourceFilter,
+  view: KanbanSource | null,
   remembered: KanbanSource | null,
   linearAvailable: boolean,
 ): KanbanSource {
-  if (!linearAvailable || filter === "local") return "local";
-  if (filter === "linear") return "linear";
-  return remembered ?? "local";
+  if (!linearAvailable) return "local";
+  return view ?? remembered ?? "local";
 }
 
 export function kanbanPriorityName(priority: number): KanbanPriorityName {
@@ -587,19 +579,16 @@ export function transferDescription(
 export const allKanbanProjectsFilter = "all";
 export const noKanbanProjectFilter = "none";
 
-// A Linear project linked to no Soreno project is filtered on its own.
-export const linearProjectFilter = (id: string) => `linear:${id}`;
-
-function issueProjectFilter({ project, linearProject }: KanbanIssue): string {
-  if (project) return project.id;
-  return linearProject
-    ? linearProjectFilter(linearProject.id)
-    : noKanbanProjectFilter;
+// A Linear issue is filtered by its Linear project, linked to a Soreno project or not.
+export function issueProjectFilter({
+  project,
+  linearProject,
+}: KanbanIssue): string {
+  return (linearProject ?? project)?.id ?? noKanbanProjectFilter;
 }
 
 type KanbanIssueProjects = {
   projects: KanbanProjectRef[];
-  // Only those linked to no Soreno project.
   linearProjects: KanbanLinearProjectRef[];
   hasIssueWithoutProject: boolean;
 };
@@ -613,8 +602,9 @@ export function kanbanIssueProjects(
   const linearProjects = new Map<string, KanbanLinearProjectRef>();
   let hasIssueWithoutProject = false;
   for (const { project, linearProject } of issues) {
-    if (project) projects.set(project.id, known.get(project.id) ?? project);
-    else if (linearProject) linearProjects.set(linearProject.id, linearProject);
+    if (linearProject) linearProjects.set(linearProject.id, linearProject);
+    else if (project)
+      projects.set(project.id, known.get(project.id) ?? project);
     else hasIssueWithoutProject = true;
   }
   return {
