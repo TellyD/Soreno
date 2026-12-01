@@ -366,29 +366,31 @@ fn group_folder_links_members_and_deletion_never_follows_them() {
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect::<Vec<_>>();
     entries.sort();
-    assert_eq!(entries, [".agents", "api", "notes.md", "web"]);
+    assert_eq!(entries, [".agents", ".claude", "api", "notes.md", "web"]);
     // The first member's skill wins a name, whatever its case; a folder without SKILL.md is no skill.
-    let mut skills = std::fs::read_dir(folder.join(".agents/skills"))
-        .unwrap()
-        .map(|entry| {
-            let entry = entry.unwrap();
-            (
-                entry.file_name().into_string().unwrap(),
-                std::fs::read_link(entry.path()).unwrap(),
-            )
-        })
-        .collect::<Vec<_>>();
-    skills.sort();
-    assert_eq!(
-        skills,
-        [
-            ("deploy".to_owned(), root.join("web/.omp/skills/deploy")),
-            (
-                "review".to_owned(),
-                root.join("repos/api/.agents/skills/review")
-            ),
-        ]
-    );
+    for parent in [".agents", ".claude"] {
+        let mut skills = std::fs::read_dir(folder.join(parent).join("skills"))
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                (
+                    entry.file_name().into_string().unwrap(),
+                    std::fs::read_link(entry.path()).unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        skills.sort();
+        assert_eq!(
+            skills,
+            [
+                ("deploy".to_owned(), root.join("web/.omp/skills/deploy")),
+                (
+                    "review".to_owned(),
+                    root.join("repos/api/.agents/skills/review")
+                ),
+            ]
+        );
+    }
     assert_eq!(
         std::fs::read_link(folder.join("web")).unwrap(),
         root.join("web")

@@ -16,11 +16,12 @@ const GROUP_NAME_LIMIT: usize = 100;
 const GROUP_MEMBER_LIMIT: usize = 1024;
 const GROUP_DIRECTORY_SCRIPT: &str = "mkdir -p -- \"$dir\" && cd -- \"$dir\" && pwd -P";
 // Arguments: the group folder, then name/target pairs. Keeps wanted links, drops other links,
-// then links the members' skills under `.agents/skills` from `skills::PROJECT_DIRECTORIES`, first name wins.
+// then links the members' skills under `.agents/skills` and `.claude/skills` from `skills::PROJECT_DIRECTORIES`, first name wins.
 // shortcut: names compare case-sensitively here, so `review` and `Review` both link on Linux; dedupe if agents report duplicates.
 // shortcut: skills come from linked members only, so a member sharing another's folder name brings none; scan every member if groups mix forks.
-// shortcut: skills link before members, so a member folder named `.agents` loses its link on a first remote run; link members first if such groups appear.
-const GROUP_LINKS_SCRIPT: &str = r#"cd -- "$1" || exit 1; shift; wanted() { name=$1; target=$2; shift 2; while [ $# -gt 1 ]; do [ "$1" = "$name" ] && [ "$2" = "$target" ] && return 0; shift 2; done; return 1; }; for link in * .[!.]* ..?*; do [ -L "$link" ] && ! wanted "$link" "$(readlink -- "$link")" "$@" && rm -f -- "$link"; done; s=.agents/skills; if ! [ -L .agents ] && ! [ -L "$s" ]; then for link in "$s"/* "$s"/.[!.]* "$s"/..?*; do [ -L "$link" ] && rm -f -- "$link"; done; skills() { while [ $# -gt 1 ]; do for skill in "$2"/.agents/skills/*/ "$2"/.claude/skills/*/ "$2"/.pi/skills/*/ "$2"/.omp/skills/*/; do skill=${skill%/}; name=${skill##*/}; [ -f "$skill/SKILL.md" ] && ! [ -e "$s/$name" ] && ! [ -L "$s/$name" ] && mkdir -p "$s" && ln -s -- "$skill" "$s/$name"; done; shift 2; done; }; skills "$@"; rmdir "$s" .agents 2>/dev/null; fi; while [ $# -gt 1 ]; do [ -e "$1" ] || [ -L "$1" ] || ln -s -- "$2" "$1"; shift 2; done; exit 0"#;
+// shortcut: skills link before members, so a member folder named `.agents` or `.claude` loses its link on a first remote run; link members first if such groups appear.
+// shortcut: every symlink under the group's `.agents/skills` and `.claude/skills` counts as Soreno's, so a skill link the user adds there by hand is dropped; track generated links if users customize group folders.
+const GROUP_LINKS_SCRIPT: &str = r#"cd -- "$1" || exit 1; shift; wanted() { name=$1; target=$2; shift 2; while [ $# -gt 1 ]; do [ "$1" = "$name" ] && [ "$2" = "$target" ] && return 0; shift 2; done; return 1; }; for link in * .[!.]* ..?*; do [ -L "$link" ] && ! wanted "$link" "$(readlink -- "$link")" "$@" && rm -f -- "$link"; done; skills() { while [ $# -gt 1 ]; do for skill in "$2"/.agents/skills/*/ "$2"/.claude/skills/*/ "$2"/.pi/skills/*/ "$2"/.omp/skills/*/; do skill=${skill%/}; name=${skill##*/}; [ -f "$skill/SKILL.md" ] && ! [ -e "$s/$name" ] && ! [ -L "$s/$name" ] && mkdir -p "$s" && ln -s -- "$skill" "$s/$name"; done; shift 2; done; }; for d in .agents .claude; do s=$d/skills; if ! [ -L "$d" ] && ! [ -L "$s" ]; then for link in "$s"/* "$s"/.[!.]* "$s"/..?*; do [ -L "$link" ] && rm -f -- "$link"; done; skills "$@"; rmdir "$s" "$d" 2>/dev/null; fi; done; while [ $# -gt 1 ]; do [ -e "$1" ] || [ -L "$1" ] || ln -s -- "$2" "$1"; shift 2; done; exit 0"#;
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -236,7 +237,8 @@ pub(super) fn add_launch_args(
             args.splice(0..0, prompt_args.into_iter().chain(directories));
         }
         // Claude gets the directories through `permissions.additionalDirectories`: `--add-dir` asks to trust each one.
-        // shortcut: unlike `--add-dir`, that setting loads no member `.claude/` skills, commands or subagents; pass `--add-dir` again if overview users need them and accept the trust prompt.
+        // Their skills come from the group's `.claude/skills` links instead.
+        // shortcut: unlike `--add-dir`, that setting loads no member `.claude/` commands or subagents; pass `--add-dir` again if overview users need them and accept the trust prompt.
         Provider::Claude | Provider::Pi => {
             args.splice(0..0, ["--append-system-prompt".to_owned(), prompt]);
         }
@@ -326,7 +328,7 @@ pub(super) fn create_group_directory(environment: &AgentEnvironment, path: &str)
     }
 }
 /// Links each member under its folder name in the group folder: agents complete `@` from their working folder only.
-/// Also links the members' skills under its `.agents/skills`: OMP and Codex discover project skills there, not in added folders.
+/// Also links the members' skills under its `.agents/skills` (OMP, Codex) and `.claude/skills` (Claude Code): agents discover project skills there, not in added folders.
 // Best effort: a missing link costs the completion, never the launch.
 pub(super) fn link_members(
     environment: &AgentEnvironment,
@@ -406,14 +408,6 @@ fn link_local(directory: &Path, links: &[(&str, &str)]) -> std::io::Result<()> {
     Ok(())
 }
 fn link_local_skills(directory: &Path, members: &[(&str, &str)]) -> std::io::Result<()> {
-    let skills = directory.join(crate::skills::AGENTS_DIRECTORY);
-    // A linked `.agents` or skills folder points outside the group: never list, clean or fill it.
-    if [&directory.join(".agents"), &skills].iter().any(|path| {
-        path.symlink_metadata()
-            .is_ok_and(|metadata| metadata.file_type().is_symlink())
-    }) {
-        return Ok(());
-    }
     let mut seen = HashSet::new();
     let mut links = Vec::new();
     for &(_, member) in members {
@@ -435,19 +429,29 @@ fn link_local_skills(directory: &Path, members: &[(&str, &str)]) -> std::io::Res
             }
         }
     }
-    if !links.is_empty() {
-        std::fs::create_dir_all(&skills)?;
+    let links = links
+        .iter()
+        .map(|(name, target)| (name.as_str(), target.as_str()))
+        .collect::<Vec<_>>();
+    for parent in [".agents", ".claude"] {
+        let parent = directory.join(parent);
+        let skills = parent.join("skills");
+        // A linked parent or skills folder points outside the group: never list, clean or fill it.
+        if [&parent, &skills].iter().any(|path| {
+            path.symlink_metadata()
+                .is_ok_and(|metadata| metadata.file_type().is_symlink())
+        }) {
+            continue;
+        }
+        if !links.is_empty() {
+            std::fs::create_dir_all(&skills)?;
+        }
+        if skills.is_dir() {
+            link_local(&skills, &links)?;
+        }
+        // Fails while not empty: a folder the user filled stays.
+        let _ = std::fs::remove_dir(&skills).and_then(|()| std::fs::remove_dir(&parent));
     }
-    if skills.is_dir() {
-        let links = links
-            .iter()
-            .map(|(name, target)| (name.as_str(), target.as_str()))
-            .collect::<Vec<_>>();
-        link_local(&skills, &links)?;
-    }
-    // Fails while not empty: a folder the user filled stays.
-    let _ =
-        std::fs::remove_dir(&skills).and_then(|()| std::fs::remove_dir(directory.join(".agents")));
     Ok(())
 }
 /// A junction, unlike a directory symlink, needs neither administrator rights nor Developer Mode.
