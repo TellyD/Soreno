@@ -58,6 +58,30 @@ fn bare_local_urls_stop_at_markdown_delimiters() {
 }
 
 #[test]
+fn image_widths_are_dropped_inline_or_in_their_own_paragraph() {
+    let fenced = "~~~md\n![a](u)<!-- soreno:image-width=400 -->\n~~~";
+    let backtick_fenced = "```md\n![a](u)<!-- soreno:image-width=400 -->\n```";
+    let code_span = "Use `<!-- soreno:image-width=379 -->`";
+    for (text, sent) in [
+        ("![a](u)<!-- soreno:image-width=400 -->\r\nnext", "![a](u)\r\nnext"),
+        (
+            "![b](v)\n\n<!-- telaoi:image-width=350 -->\n\n- next",
+            "![b](v)\n\n\n- next",
+        ),
+        (
+            "![a](u)\n\n<!-- soreno:image-width=400 -->\n    npm test",
+            "![a](u)\n\n    npm test",
+        ),
+        (fenced, fenced),
+        (backtick_fenced, backtick_fenced),
+        (code_span, code_span),
+        ("![a](u) without width", "![a](u) without width"),
+    ] {
+        assert_eq!(without_image_widths(text), sent, "{text:?}");
+    }
+}
+
+#[test]
 fn text_without_local_images_is_kept_without_any_request() {
     let text =
         "![shot](https://uploads.linear.app/a/b) and [doc](asset://localhost/%2Fnotes%2Fa.png)";

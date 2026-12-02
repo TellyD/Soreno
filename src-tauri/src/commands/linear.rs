@@ -12,7 +12,7 @@ pub(super) async fn project_links(app: &AppHandle) -> Result<ProjectLinks, Strin
 }
 
 /// Linear cannot read local files, so local Kanban images are uploaded first, to the workspace
-/// holding `owner_id`.
+/// holding `owner_id`; image widths are dropped since Linear has no Markdown for them.
 pub(super) async fn with_linear_images(
     app: &AppHandle,
     owner_id: &str,
@@ -22,7 +22,8 @@ pub(super) async fn with_linear_images(
         .state::<AgentSessions>()
         .kanban_images_directory()
         .to_owned();
-    linear::images::upload_local_images(&directory, owner_id, text).await
+    let text = linear::images::without_image_widths(text);
+    linear::images::upload_local_images(&directory, owner_id, &text).await
 }
 
 // Keyring reads may wait on an OS unlock prompt; keep them off the main thread.

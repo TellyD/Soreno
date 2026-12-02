@@ -26,6 +26,51 @@ static LOCAL_IMAGE_URL: LazyLock<Regex> = LazyLock::new(|| {
 static LOCAL_IMAGE_PATH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?:^|/)kanban-images/([0-9a-f]{32}\.(?:png|jpg|gif|webp))$").unwrap()
 });
+// Mirrors `parseImageWidth`: Linear renders this Soreno-only comment as text.
+static IMAGE_WIDTH_COMMENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[ \t]*<!-- (?:soreno|telaoi):image-width=\d{1,4} -->[ \t]*$").unwrap()
+});
+// Mirrors `createFencedCodeTracker`.
+static CODE_FENCE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[ \t]*(`{3,}|~{3,})(.*)$").unwrap());
+
+/// Drops width markers ending a line or alone on theirs, never inside fenced code.
+// shortcut: line-based, so indented code, fences opened after a list marker, multiline code spans and a marker line with no blank line before `---` are not handled; parse Markdown if a marker there is ever reported.
+pub fn without_image_widths(text: &str) -> std::borrow::Cow<'_, str> {
+    let mut kept = String::new();
+    let mut copied = 0;
+    let mut start = 0;
+    let mut fence: Option<&str> = None;
+    for line in text.split_inclusive('\n') {
+        let line_start = start;
+        start += line.len();
+        let content = line.trim_end_matches(['\n', '\r']);
+        let fence_line = CODE_FENCE.captures(content);
+        if let Some(open) = fence {
+            if fence_line.is_some_and(|c| {
+                c[1].starts_with(&open[..1]) && c[1].len() >= open.len() && c[2].trim().is_empty()
+            }) {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some(c) = fence_line.filter(|c| !(c[1].starts_with('`') && c[2].contains('`'))) {
+            fence = Some(c.get(1).unwrap().as_str());
+            continue;
+        }
+        let Some(marker) = IMAGE_WIDTH_COMMENT.find(content) else {
+            continue;
+        };
+        kept.push_str(&text[copied..line_start + marker.start()]);
+        // A marker alone on its line goes with its line ending, keeping the blank lines around it.
+        copied = if marker.start() == 0 { start } else { line_start + content.len() };
+    }
+    if copied == 0 {
+        return text.into();
+    }
+    kept.push_str(&text[copied..]);
+    kept.into()
+}
 
 /// Replaces every local Kanban image of `text` by its Linear upload: Linear cannot read local files.
 /// The images go to the workspace holding `owner_id`, the issue or team the text is written to.
