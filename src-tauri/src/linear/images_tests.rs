@@ -63,7 +63,10 @@ fn image_widths_are_dropped_inline_or_in_their_own_paragraph() {
     let backtick_fenced = "```md\n![a](u)<!-- soreno:image-width=400 -->\n```";
     let code_span = "Use `<!-- soreno:image-width=379 -->`";
     for (text, sent) in [
-        ("![a](u)<!-- soreno:image-width=400 -->\r\nnext", "![a](u)\r\nnext"),
+        (
+            "![a](u)<!-- soreno:image-width=400 -->\r\nnext",
+            "![a](u)\r\nnext",
+        ),
         (
             "![b](v)\n\n<!-- telaoi:image-width=350 -->\n\n- next",
             "![b](v)\n\n\n- next",
@@ -134,4 +137,40 @@ fn redirects_keep_the_key_only_on_the_linear_upload_host() {
 #[test]
 fn prompt_images_without_urls_need_no_key() {
     assert!(tauri::async_runtime::block_on(download_prompt_images(&[])).is_empty());
+}
+
+#[test]
+fn linked_images_keep_the_first_distinct_kanban_images_only() {
+    let directory =
+        std::env::temp_dir().join(format!("soreno-linked-images-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let names: Vec<String> = (0..8).map(|index| format!("{index:032x}.png")).collect();
+    for name in &names[1..] {
+        std::fs::write(directory.join(name), name).unwrap();
+    }
+    let url = |name: &str| format!("asset://localhost/%2Fdata%2Fkanban-images%2F{name}");
+    let text = format!(
+        "![note](asset://localhost/%2Fnotes%2F{NAME}) ![a]({}) ![b](<{}>) {} {}",
+        url(&names[0]),
+        url(&names[1]),
+        url(&names[0]),
+        names[2..]
+            .iter()
+            .map(|name| url(name))
+            .collect::<Vec<_>>()
+            .join(" "),
+    );
+    let images = tauri::async_runtime::block_on(linked_images(&directory, &text));
+    std::fs::remove_dir_all(&directory).unwrap();
+
+    let urls: Vec<_> = images.iter().map(|(url, _)| url.clone()).collect();
+    assert_eq!(
+        urls,
+        names[..6].iter().map(|name| url(name)).collect::<Vec<_>>()
+    );
+    assert!(images[0].1.is_err(), "a missing image fails on its own");
+    assert_eq!(
+        images[1].1.as_ref().unwrap(),
+        &("png".to_owned(), names[1].clone().into_bytes())
+    );
 }

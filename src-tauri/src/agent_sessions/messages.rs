@@ -4,10 +4,12 @@ use super::{
     validate_project, AgentEnvironment, AgentSessions, Result, Runtime, Store,
     AGENT_ATTACHMENT_LIMIT,
 };
+use crate::linear::images::LinkedImage;
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::{
     io::Write,
+    ops::ControlFlow,
     sync::Arc,
     thread,
     time::{Duration, Instant},
@@ -26,6 +28,8 @@ const DRAFT_PENDING: &str = "saisie en cours dans le terminal de l’agent";
 /// Marks messages sent to a stopped session, kept for its next start.
 const START_PENDING: &str = "prochain démarrage de la session";
 const MESSAGE_SEPARATOR: &str = "\n\n---\n\n";
+const IMAGE_COPIES_NOTE: &str =
+    "Readable copies of the images linked above (keep their URLs in any text you write back):";
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -119,6 +123,41 @@ fn message_file(messages: &[AgentSessionMessage]) -> String {
         .map(|message| message.body.trim())
         .collect::<Vec<_>>()
         .join(MESSAGE_SEPARATOR)
+}
+
+struct Batch {
+    queued: Vec<AgentSessionMessage>,
+    target: Result<(Arc<Runtime>, AgentEnvironment)>,
+    omp: Option<Result<(Arc<conversation::ConversationProcess>, AgentEnvironment)>>,
+}
+
+/// Neither Kanban asset URLs nor Linear uploads resolve for the agent: it gets a copy of each image.
+fn with_image_copies(
+    queued: &[AgentSessionMessage],
+    images: Vec<LinkedImage>,
+    attach: impl Fn(&str, &[u8]) -> Result<String>,
+) -> String {
+    let text = message_file(queued);
+    let copies: Vec<String> = images
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, (url, image))| {
+            let copy = image.and_then(|(extension, bytes)| {
+                attach(&format!("message-image-{}.{extension}", index + 1), &bytes)
+            });
+            match copy {
+                Ok(path) => Some(format!("- {url}: {path}")),
+                Err(error) => {
+                    eprintln!("Image {} du message ignorée : {error}", index + 1);
+                    None
+                }
+            }
+        })
+        .collect();
+    if copies.is_empty() {
+        return text;
+    }
+    format!("{text}\n\n{IMAGE_COPIES_NOTE}\n{}", copies.join("\n"))
 }
 
 /// Length of the oldest queued prefix whose `message_file` fits `limit`; never zero.
@@ -284,72 +323,117 @@ impl AgentSessions {
     /// Messages also stay queued until Claude Code or Codex reports its first state, and while
     /// the user's text is in the prompt: the line and its Enter would send it along.
     pub fn deliver_messages(&self, session_id: &str) -> Result<MessageDelivery> {
-        let (queued, target, omp) = {
+        let batch = match self.ready_batch(session_id)? {
+            ControlFlow::Continue(batch) => batch,
+            ControlFlow::Break(delivery) => return Ok(delivery),
+        };
+        let images = tauri::async_runtime::block_on(crate::linear::images::linked_images(
+            self.kanban_images_directory(),
+            &message_file(&batch.queued),
+        ));
+        let has_images = !images.is_empty();
+        let text = match (&batch.omp, &batch.target) {
+            (Some(Ok((omp, environment))), _) => {
+                with_image_copies(&batch.queued, images, |name, bytes| {
+                    omp.attach_file(environment, name, bytes)
+                })
+            }
+            (None, Ok((runtime, environment))) => {
+                with_image_copies(&batch.queued, images, |name, bytes| {
+                    attach_file_to(runtime, environment, name, bytes)
+                })
+            }
+            _ => message_file(&batch.queued),
+        };
+        // Downloads and SSH uploads take time: the agent may have started a turn or a prompt meanwhile.
+        // shortcut: images are fetched and copied again after each such wait, earlier copies staying until the next launch; keep them if agents busy for long make it costly.
+        if has_images {
+            match self.ready_batch(session_id)? {
+                ControlFlow::Continue(ready)
+                    if ready
+                        .queued
+                        .iter()
+                        .map(|message| &message.id)
+                        .eq(batch.queued.iter().map(|message| &message.id)) => {}
+                ControlFlow::Continue(_) => return Ok(MessageDelivery::Waiting),
+                ControlFlow::Break(delivery) => return Ok(delivery),
+            }
+        }
+        if let Some(omp) = batch.omp {
+            let delivered = omp.and_then(|(omp, _)| omp.deliver(&text));
             let mut store = lock(&self.store)?;
-            let mut queued = list(&store.db, session_id, true)?;
-            if queued.is_empty() {
-                let changed = end_worker(&mut store, session_id);
-                return Ok(MessageDelivery::Finished { changed });
+            return record_batch(&mut store, session_id, &batch.queued, &delivered);
+        }
+        self.deliver_batch(session_id, &batch.queued, batch.target, &text)
+    }
+
+    /// The batch `deliver_messages` would send now, or why it sends none.
+    fn ready_batch(&self, session_id: &str) -> Result<ControlFlow<MessageDelivery, Batch>> {
+        let mut store = lock(&self.store)?;
+        let mut queued = list(&store.db, session_id, true)?;
+        if queued.is_empty() {
+            let changed = end_worker(&mut store, session_id);
+            return Ok(ControlFlow::Break(MessageDelivery::Finished { changed }));
+        }
+        let session = require_session(&store, session_id)?;
+        let disconnected = project_disconnected(&store.db, &session.project_id)?;
+        let status = session_status(&store, &session, disconnected)?;
+        if status.state != "running" {
+            fail_queued(&store.db, session_id, STOPPED_BEFORE_DELIVERY)?;
+            end_worker(&mut store, session_id);
+            return Ok(ControlFlow::Break(MessageDelivery::Finished {
+                changed: true,
+            }));
+        }
+        let (drafting, starting) = match store.runtimes.get(session_id) {
+            Some(runtime) => {
+                let output = lock(&runtime.output)?;
+                // Claude Code and Codex report no state while their trust or hooks screen,
+                // which typed keys and Enter would answer, is shown; an outdated one never does.
+                let starting = !output.reports_program_status
+                    && conversations::provider(&session.executable)
+                        .is_some_and(conversations::Provider::uses_hooks);
+                (output.draft, starting)
             }
-            let session = require_session(&store, session_id)?;
-            let disconnected = project_disconnected(&store.db, &session.project_id)?;
-            let status = session_status(&store, &session, disconnected)?;
-            if status.state != "running" {
-                fail_queued(&store.db, session_id, STOPPED_BEFORE_DELIVERY)?;
-                end_worker(&mut store, session_id);
-                return Ok(MessageDelivery::Finished { changed: true });
-            }
-            let (drafting, starting) = match store.runtimes.get(session_id) {
-                Some(runtime) => {
-                    let output = lock(&runtime.output)?;
-                    // Claude Code and Codex report no state while their trust or hooks screen,
-                    // which typed keys and Enter would answer, is shown; an outdated one never does.
-                    let starting = !output.reports_program_status
-                        && conversations::provider(&session.executable)
-                            .is_some_and(conversations::Provider::uses_hooks);
-                    (output.draft, starting)
-                }
-                None => (false, false),
-            };
-            if hold_queued(&store.db, session_id, drafting.then_some(DRAFT_PENDING))? {
-                return Ok(MessageDelivery::Changed);
-            }
-            let settling = store
-                .message_deliveries
-                .get(session_id)
-                .is_some_and(|delivered| delivered.elapsed() < DELIVERY_SETTLE);
-            if status.working == Some(true) || status.awaiting || starting || settling || drafting {
-                return Ok(MessageDelivery::Waiting);
-            }
-            let ready = require_project_connected(&store, &session.project_id)
-                .and_then(|project| validate_project(&project).map(|()| project.environment));
-            let omp = store
-                .omp_conversations
+            None => (false, false),
+        };
+        if hold_queued(&store.db, session_id, drafting.then_some(DRAFT_PENDING))? {
+            return Ok(ControlFlow::Break(MessageDelivery::Changed));
+        }
+        let settling = store
+            .message_deliveries
+            .get(session_id)
+            .is_some_and(|delivered| delivered.elapsed() < DELIVERY_SETTLE);
+        if status.working == Some(true) || status.awaiting || starting || settling || drafting {
+            return Ok(ControlFlow::Break(MessageDelivery::Waiting));
+        }
+        let ready = require_project_connected(&store, &session.project_id)
+            .and_then(|project| validate_project(&project).map(|()| project.environment));
+        let omp = store
+            .omp_conversations
+            .get(session_id)
+            .cloned()
+            .map(|omp| ready.clone().map(|environment| (omp, environment)));
+        let limit = if omp.is_some() {
+            conversation::DELIVERY_LIMIT
+        } else {
+            AGENT_ATTACHMENT_LIMIT
+        };
+        // shortcut: the image-copy note is not budgeted, so a batch filling the limit plus a note fails whole; budget the note if batches near 32 MiB appear.
+        queued.truncate(batch_len(&queued, limit));
+        let target = ready.and_then(|environment| {
+            store
+                .runtimes
                 .get(session_id)
                 .cloned()
-                .map(|omp| ready.as_ref().map(|_| omp).map_err(Clone::clone));
-            let limit = if omp.is_some() {
-                conversation::DELIVERY_LIMIT
-            } else {
-                AGENT_ATTACHMENT_LIMIT
-            };
-            queued.truncate(batch_len(&queued, limit));
-            let target = ready.and_then(|environment| {
-                store
-                    .runtimes
-                    .get(session_id)
-                    .cloned()
-                    .map(|runtime| (runtime, environment))
-                    .ok_or_else(|| STOPPED_BEFORE_DELIVERY.to_string())
-            });
-            (queued, target, omp)
-        };
-        if let Some(omp) = omp {
-            let delivered = omp.and_then(|omp| omp.deliver(&message_file(&queued)));
-            let mut store = lock(&self.store)?;
-            return record_batch(&mut store, session_id, &queued, &delivered);
-        }
-        self.deliver_batch(session_id, &queued, target)
+                .map(|runtime| (runtime, environment))
+                .ok_or_else(|| STOPPED_BEFORE_DELIVERY.to_string())
+        });
+        Ok(ControlFlow::Continue(Batch {
+            queued,
+            target,
+            omp,
+        }))
     }
 
     /// Writes the file and nudge to `target`'s run only; they fail if another run replaced it.
@@ -358,17 +442,13 @@ impl AgentSessions {
         session_id: &str,
         queued: &[AgentSessionMessage],
         target: Result<(Arc<Runtime>, AgentEnvironment)>,
+        text: &str,
     ) -> Result<MessageDelivery> {
         let delivered = target
             .as_ref()
             .map_err(Clone::clone)
             .and_then(|(runtime, environment)| {
-                let path = attach_file_to(
-                    runtime,
-                    environment,
-                    MESSAGE_FILENAME,
-                    message_file(queued).as_bytes(),
-                )?;
+                let path = attach_file_to(runtime, environment, MESSAGE_FILENAME, text.as_bytes())?;
                 submit_line(runtime, &nudge(&path))
             });
         let mut store = lock(&self.store)?;

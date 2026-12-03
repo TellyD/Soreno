@@ -95,6 +95,44 @@ fn queued_message_is_written_to_a_private_file_and_submitted_as_one_terminal_lin
 
 #[cfg(unix)]
 #[test]
+fn linked_kanban_images_reach_the_agent_as_readable_copies() {
+    let state = running_state();
+    let nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap();
+    let name = format!("{:032x}.png", nanos as u128);
+    let directory = state.kanban_images_directory().to_owned();
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join(&name), b"shot").unwrap();
+    let url = format!("asset://localhost/%2Fdata%2Fkanban-images%2F{name}");
+    let body = format!("Regarde ![shot]({url}), encore {url}.");
+    state.send_message("session", "m1", &body).unwrap();
+
+    assert_eq!(
+        state.deliver_messages("session").unwrap(),
+        MessageDelivery::Changed
+    );
+    std::fs::remove_file(directory.join(&name)).unwrap();
+    wait_for(|| output(&state).contains("act on it."));
+    let output = output(&state);
+    let path = output
+        .split_once("new message for you in '")
+        .and_then(|(_, rest)| rest.split_once("' — read it"))
+        .unwrap()
+        .0;
+    let text = std::fs::read_to_string(path).unwrap();
+    let (sent, copies) = text.split_once("\n\nReadable copies").unwrap();
+    assert_eq!(sent, body);
+    let copies: Vec<_> = copies.lines().skip(1).collect();
+    assert_eq!(copies.len(), 1, "one copy per image: {text}");
+    let copy = copies[0]
+        .strip_prefix(&format!("- {url}: '"))
+        .and_then(|rest| rest.strip_suffix('\''))
+        .unwrap();
+    assert_eq!(std::fs::read(copy).unwrap(), b"shot");
+    state.shutdown();
+}
+
+#[cfg(unix)]
+#[test]
 fn a_message_to_a_stopped_session_waits_for_its_next_start() {
     let state = stopped_state();
     assert!(state.send_message("session", "m0", " \n").is_err());
@@ -165,7 +203,7 @@ fn a_batch_bound_to_a_stopped_run_never_reaches_the_restarted_process() {
     let queued = state.session_messages("session").unwrap();
     assert_eq!(
         state
-            .deliver_batch("session", &queued, Ok((stale, project().environment)))
+            .deliver_batch("session", &queued, Ok((stale, project().environment)), BODY)
             .unwrap(),
         MessageDelivery::Changed
     );

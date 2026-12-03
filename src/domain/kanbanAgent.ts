@@ -374,7 +374,6 @@ export function kanbanIssueAssignment(issue: {
   title: string;
   description: string | null;
 }): string {
-  // shortcut: description images stay as local URLs the agent cannot read; attach them like the launch does if agents need them.
   // shortcut: a description near the 64 KiB message limit makes the send fail (reported, link kept); attach it as a file if such issues get linked.
   const description = issue.description?.trim();
   return [
@@ -392,7 +391,7 @@ export function kanbanIssueDescriptionUpdate(issue: {
   title: string;
   description: string | null;
 }): string {
-  // shortcut: same image and 64 KiB limits as kanbanIssueAssignment.
+  // shortcut: same 64 KiB limit as kanbanIssueAssignment.
   const description = issue.description?.trim();
   return [
     `Soreno: the user updated the description of issue ${issue.identifier}: ${issue.title}`,

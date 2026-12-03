@@ -26,6 +26,13 @@ static LOCAL_IMAGE_URL: LazyLock<Regex> = LazyLock::new(|| {
 static LOCAL_IMAGE_PATH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?:^|/)kanban-images/([0-9a-f]{32}\.(?:png|jpg|gif|webp))$").unwrap()
 });
+// `LOCAL_IMAGE_URL` with Linear uploads too.
+static LINKED_IMAGE_URL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"<((?:asset://localhost|https?://asset\.localhost|https://uploads\.linear\.app)/[^\s<>]+)>|(?:asset://localhost|https?://asset\.localhost|https://uploads\.linear\.app)/[^\s()<>"'\[\]]+"#,
+    )
+    .unwrap()
+});
 // Mirrors `parseImageWidth`: Linear renders this Soreno-only comment as text.
 static IMAGE_WIDTH_COMMENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[ \t]*<!-- (?:soreno|telaoi):image-width=\d{1,4} -->[ \t]*$").unwrap()
@@ -63,7 +70,11 @@ pub fn without_image_widths(text: &str) -> std::borrow::Cow<'_, str> {
         };
         kept.push_str(&text[copied..line_start + marker.start()]);
         // A marker alone on its line goes with its line ending, keeping the blank lines around it.
-        copied = if marker.start() == 0 { start } else { line_start + content.len() };
+        copied = if marker.start() == 0 {
+            start
+        } else {
+            line_start + content.len()
+        };
     }
     if copied == 0 {
         return text.into();
@@ -211,13 +222,54 @@ pub async fn download_prompt_images(urls: &[String]) -> Vec<Result<(&'static str
     let client = download_client();
     let mut downloads = Vec::with_capacity(urls.len());
     for url in urls {
-        downloads.push(match (&client, linear_upload_url(url)) {
-            (Ok(client), Ok(url)) => download_with_any_key(client, url).await,
-            (Err(error), _) => Err(error.clone()),
-            (_, Err(error)) => Err(error),
-        });
+        downloads.push(download_prompt_image(&client, url).await);
     }
     downloads
+}
+
+/// A Kanban image or Linear upload URL of a text, with the image's extension and bytes.
+pub type LinkedImage = (String, Result<(String, Vec<u8>)>);
+
+/// The Kanban images and Linear uploads `text` links to, at most `MAX_PROMPT_IMAGES` first
+/// ones; each read or download fails on its own.
+pub async fn linked_images(directory: &Path, text: &str) -> Vec<LinkedImage> {
+    let mut linked: Vec<(&str, Option<String>)> = Vec::new();
+    for found in LINKED_IMAGE_URL
+        .captures_iter(text)
+        .filter_map(|captures| captures.get(1).or_else(|| captures.get(0)))
+    {
+        if linked.len() == images::MAX_PROMPT_IMAGES {
+            break;
+        }
+        let url = found.as_str();
+        // shortcut: a crafted Linear URL holding `localhost/kanban-images/<name>` reads that local Kanban image instead; check the asset origin if such links appear.
+        let local = local_image_name(url);
+        if (local.is_some() || linear_upload_url(url).is_ok())
+            && !linked.iter().any(|(seen, _)| *seen == url)
+        {
+            linked.push((url, local));
+        }
+    }
+    let mut client = None;
+    let mut resolved = Vec::with_capacity(linked.len());
+    for (url, local) in linked {
+        let image = match local {
+            Some(name) => images::read_prompt_image(directory, &name),
+            None => download_prompt_image(client.get_or_insert_with(download_client), url)
+                .await
+                .map(|(extension, bytes)| (extension.to_owned(), bytes)),
+        };
+        resolved.push((url.to_owned(), image));
+    }
+    resolved
+}
+
+async fn download_prompt_image(
+    client: &Result<reqwest::Client>,
+    url: &str,
+) -> Result<(&'static str, Vec<u8>)> {
+    let client = client.as_ref().map_err(Clone::clone)?;
+    download_with_any_key(client, linear_upload_url(url)?).await
 }
 
 /// An upload is served to members of its workspace only: each key is tried, the one that served
