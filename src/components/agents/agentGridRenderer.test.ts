@@ -444,6 +444,34 @@ describe("plain URLs", () => {
     );
     expect(openLink).toHaveBeenCalledTimes(2);
   });
+
+  it("opens the link under the press when a redraw moves it before the click", () => {
+    const links = frame({
+      lines: [
+        [0, [text("https://a.io/x")]],
+        [1, [text("site", { l: "https://osc.io/" })]],
+      ],
+    });
+    const moved = frame({
+      lines: [
+        [0, [text("plain text")]],
+        [1, [text("more text")]],
+      ],
+    });
+    for (const [row, col, target] of [
+      [0, 2, () => renderer.element],
+      [1, 1, () => host.querySelector("[data-link]")!],
+    ] as const) {
+      renderer.apply(links);
+      target().dispatchEvent(new MouseEvent("mousedown", at(row, col)));
+      renderer.apply(moved);
+      click(row, col);
+    }
+    expect(openLink.mock.calls).toEqual([
+      ["https://a.io/x"],
+      ["https://osc.io/"],
+    ]);
+  });
 });
 
 it("applies scheduled frames on the next animation frame, resolving each with the whole batch's apply time", async () => {

@@ -158,7 +158,7 @@ export class AgentGridRenderer {
   private selection: AgentGridSelection | null = null;
   private paintedSelection = "";
   private pointer: GridCell | null = null;
-  private pressed: GridCell | null = null;
+  private pressed: { cell: GridCell; url: string | null } | null = null;
   private link: GridLink | null = null;
   private cursorState: Cursor = { row: 0, col: 0, shape: "hidden" };
   private blinkSince = "";
@@ -392,8 +392,12 @@ export class AgentGridRenderer {
     this.screen.remove();
   }
 
+  // The app may redraw between press and release (Codex prints its own link errors), so the press picks the link.
   private readonly handleMouseDown = (event: MouseEvent) => {
-    this.pressed = event.button === 0 ? this.cellAt(event) : null;
+    this.pressed =
+      event.button === 0
+        ? { cell: this.cellAt(event), url: this.urlAt(event) }
+        : null;
   };
 
   private readonly handleMouseMove = (event: MouseEvent) => {
@@ -414,15 +418,25 @@ export class AgentGridRenderer {
     if (event.button !== 0 || !(event.target instanceof Element)) return;
     const at = this.cellAt(event);
     // shortcut: a drag that stays inside one cell selects half of it yet still counts as a click.
-    if (pressed && (pressed.row !== at.row || pressed.col !== at.col)) return;
+    if (pressed && (pressed.cell.row !== at.row || pressed.cell.col !== at.col))
+      return;
     // Shift-click extends the shown selection instead.
     // shortcut: a Shift-click that collapses the selection opens the link if its frame lands before
     // the click; remember the Shift press at mousedown if that matters.
     if (event.shiftKey && this.selection) return;
-    const osc8 = event.target.closest<HTMLElement>("[data-link]")?.dataset.link;
-    const url = osc8 ? httpUrl(osc8) : this.linkAt(at)?.url;
+    const url = pressed ? pressed.url : this.urlAt(event);
     if (url) this.options.openLink(url);
   };
+
+  private urlAt(event: MouseEvent) {
+    const osc8 =
+      event.target instanceof Element
+        ? event.target.closest<HTMLElement>("[data-link]")?.dataset.link
+        : undefined;
+    return osc8
+      ? httpUrl(osc8)
+      : (this.linkAt(this.cellAt(event))?.url ?? null);
+  }
 
   private cellAt(event: MouseEvent): GridCell {
     const bounds = this.screen.getBoundingClientRect();
