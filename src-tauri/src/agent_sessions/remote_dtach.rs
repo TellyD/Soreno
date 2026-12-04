@@ -24,8 +24,8 @@ struct Binary {
     hash: &'static str,
 }
 
-const LINUX_X86_64: &str = "a6b972cd858daf760401d76abb16c8cd11a65b32e15f2b3bb30533a8943943ab";
-const LINUX_AARCH64: &str = "4da19a3b2b3b13459e833b21377e5abd3f2c4ea1c7ee3118a0ba831364345465";
+const LINUX_X86_64: &str = "9c2ceec021ee36a9ddf284b02a4dfa0fab7f097570cb6722cd0f10c48740d788";
+const LINUX_AARCH64: &str = "7f4d8ae469cdae33399fe47b6ec3f198ef10538e353b4eed52da7699f307d0cf";
 
 fn binary(platform: &[u8]) -> Result<Binary> {
     let binary = match platform {
@@ -39,11 +39,11 @@ fn binary(platform: &[u8]) -> Result<Binary> {
         },
         b"Darwin\0x86_64\0" => Binary {
             bytes: include_bytes!("../../dtach/bin/macos-x86_64/dtach"),
-            hash: "f6e73b5196cb0177090a97223dd719221a9e7f96024fc3091da9e96d06ef71ba",
+            hash: "1866bcee600e488cd12fd822d021cd7eafe104bff4d4c98874cb6fbb7a22d85f",
         },
         b"Darwin\0arm64\0" => Binary {
             bytes: include_bytes!("../../dtach/bin/macos-arm64/dtach"),
-            hash: "6e83f66653dc9e47d2d9137bc17ee49a47db9ba5f44b8a4c629c509d8ce6ef74",
+            hash: "a0e399d5735cf7d91511bbc3e296157f690299512320381f42320b111dadbe2d",
         },
         _ => {
             let label = String::from_utf8_lossy(platform).replace('\0', " / ");

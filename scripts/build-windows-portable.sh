@@ -38,7 +38,7 @@ do
     exit 1
   fi
 done
-for relative_path in LICENSE SOURCE.md source/dtach-0.9.tar.gz build.sh soreno-history.patch
+for relative_path in LICENSE SOURCE.md source/dtach-0.9.tar.gz build.sh soreno-history.patch soreno-input.patch
 do
   if [ ! -f "$source_dtach/$relative_path" ]; then
     printf 'Error: missing dtach resource: %s\n' "$source_dtach/$relative_path" >&2

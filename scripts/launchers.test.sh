@@ -110,7 +110,7 @@ const conptyFiles = [
   'x86/conpty.dll', 'x86/OpenConsole.exe',
   'LICENSE', 'SOURCE.md',
 ];
-const dtachResourceFiles = ['LICENSE', 'SOURCE.md', 'source/dtach-0.9.tar.gz', 'build.sh', 'soreno-history.patch'];
+const dtachResourceFiles = ['LICENSE', 'SOURCE.md', 'source/dtach-0.9.tar.gz', 'build.sh', 'soreno-history.patch', 'soreno-input.patch'];
 const dtachFiles = [
   'bin/linux-x86_64/dtach', 'bin/linux-aarch64/dtach',
   'bin/macos-x86_64/dtach', 'bin/macos-arm64/dtach',

@@ -25,6 +25,7 @@ trap 'rm -rf "$work"' EXIT
 tar -xzf "$source_archive" -C "$work"
 src="$work/dtach-0.9"
 patch -s -d "$src" -p1 < "$dtach_dir/soreno-history.patch"
+patch -s -d "$src" -p1 < "$dtach_dir/soreno-input.patch"
 cat > "$src/config.h" <<'EOF'
 #define HAVE_FORKPTY 1
 #define HAVE_OPENPTY 1

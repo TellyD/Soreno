@@ -38,6 +38,7 @@
       "dtach/SOURCE.md": "dtach/SOURCE.md",
       "dtach/build.sh": "dtach/build.sh",
       "dtach/soreno-history.patch": "dtach/soreno-history.patch",
+      "dtach/soreno-input.patch": "dtach/soreno-input.patch",
       "dtach/source/dtach-0.9.tar.gz": "dtach/source/dtach-0.9.tar.gz"
     },
     "publisher": "Soreno",
