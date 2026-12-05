@@ -1501,7 +1501,11 @@ export function AgentProjectRail({
               <span className="agent-priority-slim">
                 {shownProject ? (
                   <span className="agent-priority-slim-icon" aria-hidden="true">
-                    <AgentProjectIcon project={shownProject} size={14} />
+                    <AgentProjectIcon
+                      project={overviewGroup ?? shownProject}
+                      size={14}
+                      fallback={overviewGroup ? Folders : undefined}
+                    />
                   </span>
                 ) : null}
                 <span className="agent-priority-name" aria-hidden="true">
@@ -1514,7 +1518,11 @@ export function AgentProjectRail({
                 {shownProject ? (
                   <span className="agent-priority-top">
                     <span className="agent-priority-project" aria-hidden="true">
-                      <AgentProjectIcon project={shownProject} size={13} />
+                      <AgentProjectIcon
+                        project={overviewGroup ?? shownProject}
+                        size={13}
+                        fallback={overviewGroup ? Folders : undefined}
+                      />
                       <span>{shownProject.name}</span>
                     </span>
                     {corner}
