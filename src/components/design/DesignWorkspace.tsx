@@ -440,9 +440,7 @@ export function DesignWorkspace({
           session={session}
           status={session && statusOf(session.id)}
           starting={!!session && startingSessionId === session.id}
-          deleting={
-            pending && !!deleting?.some((item) => item.id === board.id)
-          }
+          deleting={pending && !!deleting?.some((item) => item.id === board.id)}
           unavailable={
             !!session && unavailableProjectIds.has(session.projectId)
           }
