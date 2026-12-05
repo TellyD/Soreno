@@ -1,9 +1,10 @@
 import { ContextMenu } from "@base-ui/react/context-menu";
+import { Menu } from "@base-ui/react/menu";
 import {
   AlarmClock,
   AlarmClockOff,
+  Check,
   ChevronRight,
-  CircleCheck,
   Folder,
   FolderPlus,
   Folders,
@@ -61,9 +62,9 @@ import {
 import { agentPrioritySections } from "../../domain/agentWorkspaceView";
 import { NavItem } from "../SidebarNav";
 import { IconButton } from "../ui/IconButton";
-import { MenuItem } from "../ui/Menu";
+import { MenuItem, MenuSurface } from "../ui/Menu";
 import { AgentSnoozeForm, type AgentProjectGroup } from "./AgentForms";
-import { AgentInboxActions } from "./AgentSessionActions";
+import { AgentInboxActions, AgentSnoozeItems } from "./AgentSessionActions";
 import {
   agentRailLayout,
   AgentProjectList,
@@ -1218,12 +1219,59 @@ export function AgentProjectRail({
       const slim = section === "snoozed" || section === "settled";
       const corner = (
         <>
-          <IconButton
-            size="small"
-            className="agent-priority-action"
+          {slim ? null : (
+            // Like T3 Code, a hovered row offers Snooze next to Settle.
+            <Menu.Root
+              modal={false}
+              onOpenChange={(open, { trigger }) => {
+                // The hover trigger hides once unhovered; dialogs return focus to the row.
+                if (open)
+                  returnFocusRef.current =
+                    trigger
+                      ?.closest("li")
+                      ?.querySelector<HTMLElement>(".agent-priority-session") ??
+                    null;
+              }}
+            >
+              <Menu.Trigger
+                render={
+                  <IconButton
+                    size="small"
+                    className="agent-priority-action"
+                    aria-label={`${s.snooze} · ${sessionName(session)}`}
+                    title={s.snooze}
+                    disabled={disabled}
+                  >
+                    <AlarmClock aria-hidden="true" />
+                  </IconButton>
+                }
+              />
+              <Menu.Portal>
+                <Menu.Positioner
+                  className="agent-menu-positioner"
+                  sideOffset={4}
+                  align="end"
+                  collisionPadding={8}
+                >
+                  <Menu.Popup
+                    render={<MenuSurface className="agent-launcher-menu" />}
+                  >
+                    <AgentSnoozeItems
+                      onSnooze={(until) =>
+                        inbox.snooze(session.id, until, s.sessionSnoozed)
+                      }
+                      onCustomSnooze={() => setSnoozeTarget(session)}
+                    />
+                  </Menu.Popup>
+                </Menu.Positioner>
+              </Menu.Portal>
+            </Menu.Root>
+          )}
+          <button
+            type="button"
+            className="agent-priority-action agent-priority-settle"
             aria-label={`${action} · ${sessionName(session)}`}
             aria-description={s.settleRangeHint}
-            title={action}
             disabled={disabled}
             onPointerDown={(event) => {
               if (event.button !== 0) return;
@@ -1295,13 +1343,14 @@ export function AgentProjectRail({
             }}
           >
             {section === "settled" ? (
-              <RotateCcw aria-hidden="true" />
+              <RotateCcw size={12} aria-hidden="true" />
             ) : section === "snoozed" ? (
-              <AlarmClockOff aria-hidden="true" />
+              <AlarmClockOff size={12} aria-hidden="true" />
             ) : (
-              <CircleCheck aria-hidden="true" />
+              <Check size={12} aria-hidden="true" />
             )}
-          </IconButton>
+            {action}
+          </button>
           {pill === "woke" ? (
             // Like T3 Code, the woken mark lasts until the session is seen, or dismissed here.
             <button
@@ -1339,7 +1388,10 @@ export function AgentProjectRail({
               ) : null}
             </span>
           ) : (
-            <span className="agent-priority-reason" aria-hidden="true">
+            <span
+              className="agent-priority-reason agent-priority-age"
+              aria-hidden="true"
+            >
               {snoozeLeft !== undefined ? (
                 <>
                   <AlarmClock size={11} aria-hidden="true" />

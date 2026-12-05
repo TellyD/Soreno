@@ -209,6 +209,7 @@ export function observeAgentInbox(
     }
     const ongoing = ongoingTurn(previous);
     // Answering a wait resumes the same turn; a wait seen before any work starts one.
+    // shortcut: reattaching a live SSH session mid-turn reads stopped → working as a new turn (duration restarts, snooze or settlement cleared); tell attachment from a turn start once remote statuses report it.
     if (!ongoing && ongoingTurn(activity))
       update(id, ({ settledAt, ...record }) => ({
         ...awake(record, at, now),

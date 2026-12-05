@@ -238,32 +238,10 @@ export function AgentInboxActions({
         </ContextMenu.Item>
       ) : (
         <InboxSubmenu label={s.snooze} icon={<AlarmClock />}>
-          {agentSnoozePresets(new Date()).map(({ id, until }) => (
-            <ContextMenu.Item
-              key={id}
-              nativeButton
-              render={
-                <MenuItem
-                  title={
-                    id === "indefinitely"
-                      ? undefined
-                      : new Date(until).toLocaleString()
-                  }
-                />
-              }
-              onClick={() => onSnooze(until)}
-            >
-              {s.snoozePresets[id]}
-            </ContextMenu.Item>
-          ))}
-          <ContextMenu.Separator className="agent-menu-separator" />
-          <ContextMenu.Item
-            nativeButton
-            render={<MenuItem />}
-            onClick={onCustomSnooze}
-          >
-            {s.snoozeCustom}
-          </ContextMenu.Item>
+          <AgentSnoozeItems
+            onSnooze={onSnooze}
+            onCustomSnooze={onCustomSnooze}
+          />
         </InboxSubmenu>
       )}
       <InboxSubmenu label={s.autoSettle} icon={<Timer />}>
@@ -285,6 +263,47 @@ export function AgentInboxActions({
         </ContextMenu.RadioGroup>
       </InboxSubmenu>
       <ContextMenu.Separator className="agent-menu-separator" />
+    </>
+  );
+}
+
+/** Snooze choices, shared by the session menu and the row's snooze button. */
+export function AgentSnoozeItems({
+  onSnooze,
+  onCustomSnooze,
+}: {
+  onSnooze: (until: string) => void;
+  onCustomSnooze: () => void;
+}) {
+  const s = useAgentStrings();
+  return (
+    <>
+      {agentSnoozePresets(new Date()).map(({ id, until }) => (
+        <ContextMenu.Item
+          key={id}
+          nativeButton
+          render={
+            <MenuItem
+              title={
+                id === "indefinitely"
+                  ? undefined
+                  : new Date(until).toLocaleString()
+              }
+            />
+          }
+          onClick={() => onSnooze(until)}
+        >
+          {s.snoozePresets[id]}
+        </ContextMenu.Item>
+      ))}
+      <ContextMenu.Separator className="agent-menu-separator" />
+      <ContextMenu.Item
+        nativeButton
+        render={<MenuItem />}
+        onClick={onCustomSnooze}
+      >
+        {s.snoozeCustom}
+      </ContextMenu.Item>
     </>
   );
 }

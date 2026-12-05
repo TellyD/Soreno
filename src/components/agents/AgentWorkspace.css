@@ -844,7 +844,7 @@
   color: var(--primary-hover);
   stroke-width: 2.75;
 }
-/* Shown on hover, left of the time, like T3 Code's row controls. */
+/* Shown on hover in place of the time, like T3 Code's row controls. */
 .agent-priority-action {
   --app-icon-button-size: 18px;
   display: none;
@@ -855,10 +855,37 @@
   touch-action: none;
   user-select: none;
 }
+.agent-priority-settle {
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  border: 0;
+  border-radius: var(--control-radius, 5px);
+  padding: 0 4px;
+  color: var(--text-faint);
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.agent-priority-settle:hover:not(:disabled) {
+  color: var(--text-heading);
+  background: var(--surface-active);
+}
+.agent-priority-settle:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus-ring) 28%, transparent);
+  outline-offset: 1px;
+}
 .agent-priority-sessions
-  > li:is(:hover, :has(:focus-visible), [data-range])
+  > li:is(:hover, :has(:focus-visible), :has([data-popup-open]), [data-range])
   .agent-priority-action {
   display: inline-flex;
+}
+.agent-priority-sessions
+  > li:is(:hover, :has(:focus-visible), :has([data-popup-open]), [data-range])
+  .agent-priority-age {
+  display: none;
 }
 .agent-priority-toggle {
   position: relative;

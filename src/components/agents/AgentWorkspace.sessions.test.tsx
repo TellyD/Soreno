@@ -338,6 +338,39 @@ it("marks a session woken from its snooze until it is opened or dismissed", asyn
   expect(woken()).toEqual([]);
 });
 
+it("snoozes a session from its row button and wakes it back", async () => {
+  await render();
+  await showInbox();
+  await click("Mettre en pause · Codex tests");
+  const preset = [
+    ...document.querySelectorAll<HTMLElement>(
+      '[role="menu"] [role="menuitem"]',
+    ),
+  ].find((item) => item.textContent === "Dans 1 heure")!;
+  await act(async () => preset.click());
+  await toggleShelf("En pause");
+  expect(prioritySections()[1]).toEqual(["En pause · 1", ["Codex tests"]]);
+
+  await click("Réveiller · Codex tests");
+  expect(prioritySections()[0][1]).toContain("Codex tests");
+
+  // Cancelling a custom snooze returns focus to the row, not a stale target.
+  await click("Mettre en pause · Codex tests");
+  const custom = [
+    ...document.querySelectorAll<HTMLElement>(
+      '[role="menu"] [role="menuitem"]',
+    ),
+  ].find((item) => item.textContent === "Personnalisé…")!;
+  await act(async () => custom.click());
+  await click("Annuler", dialog());
+  expect(document.activeElement).toBe(
+    container
+      .querySelector('[aria-label="Mettre en pause · Codex tests"]')!
+      .closest("li")!
+      .querySelector(".agent-priority-session"),
+  );
+});
+
 it("shows priority cards newest first with their project on top and the group's rail project count", async () => {
   data.projects.push(
     { ...project, id: "p2", name: "Member", path: "/projects/member" },
