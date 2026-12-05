@@ -124,33 +124,57 @@ it("orders tabs per project with pins first", () => {
   ).toEqual(["b1", "a2", "a3", "a1"]);
 });
 
-it("ranks waits before unread turns, then working and live sessions, then the rest", () => {
-  const marks: Record<string, "awaiting" | "unread"> = {
-    unread: "unread",
-    awaiting: "awaiting",
-    liveAwaiting: "awaiting",
-  };
+it("places snoozed, settled, pinned then working sessions, active ones last returned first", () => {
+  const now = Date.parse("2026-01-10T12:00:00Z");
+  const ago = (minutes: number) =>
+    new Date(now - minutes * 60_000).toISOString();
   const sections = agentPrioritySections(
     [
-      session("stopped", "a"),
-      session("unread", "a"),
-      session("live", "b"),
-      session("awaiting", "b"),
-      session("liveAwaiting", "a"),
-      session("working", "c"),
+      session("old", "a", { createdAt: ago(300) }),
+      session("returned", "a", { createdAt: ago(400) }),
+      session("new", "b", { createdAt: ago(100) }),
+      session("pinB", "a"),
+      session("pinA", "b"),
+      session("pinnedSettled", "a"),
+      session("settledSnoozed", "a"),
+      session("snoozeEnded", "a", { createdAt: ago(500) }),
+      session("working", "a"),
+      session("workingPinned", "a"),
+      session("settledOld", "a"),
+      session("settledNew", "a"),
+      session("wakesLater", "a"),
     ],
-    (id) => marks[id] ?? null,
-    (id) => id === "working",
-    (id) => id.startsWith("live"),
+    {
+      records: {
+        returned: { turnEndedAt: ago(10) },
+        pinnedSettled: { settledAt: ago(5) },
+        settledSnoozed: { settledAt: ago(5), snoozedUntil: ago(-60) },
+        snoozeEnded: { snoozedUntil: ago(1) },
+        settledOld: { settledAt: ago(50) },
+        settledNew: { settledAt: ago(20) },
+        wakesLater: { snoozedUntil: ago(-120) },
+      },
+      pinnedIds: new Set(["pinA", "pinB", "pinnedSettled", "workingPinned"]),
+      isWorking: (id) => id.startsWith("working"),
+      now,
+    },
   );
+  const ids = (sessions: AgentSession[]) => sessions.map(({ id }) => id);
 
-  expect(sections.toHandle.map(({ id }) => id)).toEqual([
-    "awaiting",
-    "liveAwaiting",
-    "unread",
+  expect(ids(sections.pinned)).toEqual(["pinA", "pinB", "workingPinned"]);
+  expect(ids(sections.active)).toEqual([
+    "returned",
+    "new",
+    "old",
+    "snoozeEnded",
   ]);
-  expect(sections.live.map(({ id }) => id)).toEqual(["working", "live"]);
-  expect(sections.idle.map(({ id }) => id)).toEqual(["stopped"]);
+  expect(ids(sections.working)).toEqual(["working"]);
+  expect(ids(sections.snoozed)).toEqual(["settledSnoozed", "wakesLater"]);
+  expect(ids(sections.settled)).toEqual([
+    "pinnedSettled",
+    "settledNew",
+    "settledOld",
+  ]);
 });
 
 it("keeps Design boards' sessions and project out of the agents space", () => {

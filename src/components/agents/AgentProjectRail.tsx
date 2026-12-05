@@ -1,5 +1,9 @@
 import { ContextMenu } from "@base-ui/react/context-menu";
+import { Menu } from "@base-ui/react/menu";
 import {
+  AlarmClock,
+  AlarmClockOff,
+  Check,
   ChevronRight,
   Folder,
   FolderPlus,
@@ -11,11 +15,13 @@ import {
   LoaderCircle,
   Palette,
   Pencil,
+  RotateCcw,
   Trash2,
   X,
 } from "lucide-react";
 import {
   Fragment,
+  useEffect,
   useRef,
   useState,
   type Dispatch,
@@ -39,12 +45,26 @@ import {
   type AgentSessionStatus,
   type AgentWorkspace,
 } from "../../domain/agentSessions";
-import type { AgentSessionAttention } from "../../domain/agentAttention";
+import {
+  agentFolderDot,
+  agentStatusPill,
+  type AgentSessionAttention,
+} from "../../domain/agentAttention";
+import {
+  agentInboxAge,
+  agentReturnAt,
+  agentSnoozed,
+  agentWokeAt,
+  agentSnoozeLeft,
+  SETTLED_INITIAL_COUNT,
+  SETTLED_PAGE_COUNT,
+} from "../../domain/agentInbox";
 import { agentPrioritySections } from "../../domain/agentWorkspaceView";
 import { NavItem } from "../SidebarNav";
 import { IconButton } from "../ui/IconButton";
-import { MenuItem } from "../ui/Menu";
-import type { AgentProjectGroup } from "./AgentForms";
+import { MenuItem, MenuSurface } from "../ui/Menu";
+import { AgentSnoozeForm, type AgentProjectGroup } from "./AgentForms";
+import { AgentInboxActions, AgentSnoozeItems } from "./AgentSessionActions";
 import {
   agentRailLayout,
   AgentProjectList,
@@ -65,12 +85,28 @@ import { useAgentStrings } from "./agentStrings";
 import { useGitStrings } from "./gitStrings";
 import {
   readHiddenRailDetails,
-  readNewestSessionsFirst,
+  readExpandedPriorityShelves,
   readPriorityView,
+  writeExpandedPriorityShelves,
   writeHiddenRailDetails,
-  writeNewestSessionsFirst,
   writePriorityView,
 } from "./agentWorkspaceStorage";
+import type { AgentInboxControls } from "./useAgentInbox";
+
+type PrioritySection = "pinned" | "active" | "working" | "snoozed" | "settled";
+
+/** Settle, reopen or wake over a contiguous range of one section's rows. */
+type RangeGesture = {
+  section: PrioritySection;
+  ids: readonly string[];
+  anchor: number;
+  focus: number;
+  pointer?: boolean;
+  /** Escape pressed while the pointer is still down. */
+  cancelled?: boolean;
+};
+
+const sessionDragType = "application/x-soreno-agent-session";
 
 type AgentProjectRailForm = (
   | { kind: "project"; project?: AgentProject }
@@ -125,7 +161,11 @@ type AgentProjectRailProps = {
   onSelectProject: (project: AgentProject) => Promise<boolean>;
   onSelectSession: (session: AgentSession) => void;
   onCloseSession: (session: AgentSession) => void;
+  /** In manual order. */
   pinnedSessionIds: ReadonlySet<string>;
+  /** Places the pin among all pins; null unpins. */
+  onPinSession: (session: AgentSession, index: number | null) => void;
+  inbox: AgentInboxControls;
   onOpenForm: (form: AgentProjectRailForm) => void;
   onClone: () => void;
   onAsk: (confirmation: Confirmation) => void;
@@ -205,6 +245,8 @@ export function AgentProjectRail({
   onSelectSession: selectSession,
   onCloseSession: closeSession,
   pinnedSessionIds,
+  onPinSession,
+  inbox,
   onOpenForm: openForm,
   onClone,
   onAsk: ask,
@@ -243,7 +285,6 @@ export function AgentProjectRail({
   } | null>(null);
   const [priorityView, setPriorityView] = useState(readPriorityView);
   const [hiddenDetails, setHiddenDetails] = useState(readHiddenRailDetails);
-  const [newestFirst, setNewestFirst] = useState(readNewestSessionsFirst);
   const visibleSessions = hiddenDetails.has("terminals")
     ? allVisibleSessions.filter(
         (session) => agentProviderOf(session.executable) !== null,
@@ -256,32 +297,121 @@ export function AgentProjectRail({
     worktreeGroups,
     sectionOrder,
   });
-  // Tree display order: overview, then each repository followed by its worktrees.
-  // shortcut: when the main checkout is gone and a later worktree represents the group, its sessions rank before earlier worktrees; rank by worktree rows only if that setup shows up.
-  const railRank = new Map<string, number>();
-  for (const section of railLayout.railSections)
-    for (const id of [
-      ...(section.group?.groupProjectId ? [section.group.groupProjectId] : []),
-      ...section.projects.flatMap((project) => [
-        project.id,
-        ...(railLayout.worktreeGroupByProjectId
-          .get(project.id)
-          ?.worktrees.flatMap((worktree) => worktree.projectIds) ?? []),
-      ]),
-    ])
-      if (!railRank.has(id)) railRank.set(id, railRank.size);
-  const isLive = (id: string) => busy(id) || statusOf(id)?.state === "running";
-  const priority = agentPrioritySections(
-    [...visibleSessions].sort((a, b) =>
-      newestFirst
-        ? Date.parse(b.createdAt) - Date.parse(a.createdAt)
-        : (railRank.get(a.projectId) ?? railRank.size) -
-          (railRank.get(b.projectId) ?? railRank.size),
-    ),
-    attentionOf,
-    busy,
-    isLive,
+  const pillOf = (id: string) =>
+    agentStatusPill(
+      statusOf(id),
+      attentionOf(id) === "unread",
+      busy(id),
+      !inbox.records[id]?.settledAt &&
+        agentWokeAt(inbox.records[id], inbox.now) !== null,
+    );
+  const priority = agentPrioritySections(visibleSessions, {
+    records: inbox.records,
+    pinnedIds: pinnedSessionIds,
+    isWorking: (id) => busy(id) || inbox.isWorking(id),
+    now: inbox.now,
+  });
+  const [settledShown, setSettledShown] = useState(SETTLED_INITIAL_COUNT);
+  const [expandedShelves, setExpandedShelves] = useState(
+    readExpandedPriorityShelves,
   );
+  const [snoozeTarget, setSnoozeTarget] = useState<AgentSession | null>(null);
+  const [dragged, setDragged] = useState<string | null>(null);
+  const draggedRef = useRef<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{
+    section: PrioritySection;
+    beforeId: string | null;
+  } | null>(null);
+  const dragging = dragged !== null;
+  useEffect(() => {
+    if (!dragging) return;
+    // A source unmounted mid-drag gets no dragend: mouse events only resume once the drag is over.
+    function endDrag() {
+      draggedRef.current = null;
+      setDragged(null);
+      setDropTarget(null);
+    }
+    const events = ["dragend", "drop", "pointerdown", "mousemove"] as const;
+    // Bubble phase: a section's own drop handler runs first.
+    for (const type of events) window.addEventListener(type, endDrag);
+    return () => {
+      for (const type of events) window.removeEventListener(type, endDrag);
+    };
+  }, [dragging]);
+  const [range, setRangeState] = useState<RangeGesture | null>(null);
+  const rangeRef = useRef<RangeGesture | null>(null);
+  const setRange = (next: RangeGesture | null) => {
+    rangeRef.current = next;
+    setRangeState(next);
+  };
+  const ranging = range !== null;
+  useEffect(() => {
+    if (!ranging) return;
+    function cancelRange(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      // A pressed pointer still releases on the button: the gesture stays, marked void.
+      const gesture = rangeRef.current;
+      setRange(gesture?.pointer ? { ...gesture, cancelled: true } : null);
+    }
+    document.addEventListener("keydown", cancelRange, true);
+    return () => document.removeEventListener("keydown", cancelRange, true);
+  }, [ranging]);
+  // A row that changes section unmounts without blur or pointerup: drop its gesture.
+  useEffect(() => {
+    const gesture = rangeRef.current;
+    if (
+      gesture &&
+      !priority[gesture.section].some(
+        ({ id }) => id === gesture.ids[gesture.anchor],
+      )
+    )
+      setRange(null);
+  });
+  // A row that left the section since the gesture began is never acted on.
+  const rangeIds = ({ section, ids, anchor, focus }: RangeGesture) => {
+    const present = new Set(priority[section].map(({ id }) => id));
+    return ids
+      .slice(Math.min(anchor, focus), Math.max(anchor, focus) + 1)
+      .filter((id) => present.has(id));
+  };
+  const rangeSet = range && !range.cancelled ? new Set(rangeIds(range)) : null;
+  function applySectionAction(section: PrioritySection, ids: string[]) {
+    // Every row of the range may have left the section meanwhile.
+    if (ids.length === 0) return;
+    if (section === "settled") inbox.unsettle(ids);
+    else if (section === "snoozed") inbox.wake(ids);
+    else inbox.settle(ids, s.sessionsSettled(ids.length));
+  }
+  /** Drag and drop between sections: dropping out of Snoozed wakes the session. */
+  function moveSession(
+    session: AgentSession,
+    to: PrioritySection,
+    beforeId: string | null,
+  ) {
+    const record = inbox.records[session.id];
+    if (to === "settled") {
+      // Settling clears the snooze itself, so its undo restores it.
+      if (!record?.settledAt) inbox.settle([session.id], s.sessionsSettled(1));
+      else if (agentSnoozed(record, inbox.now)) inbox.wake([session.id]);
+      return;
+    }
+    if (agentSnoozed(record, inbox.now)) inbox.wake([session.id]);
+    if (record?.settledAt) inbox.unsettle([session.id]);
+    if (to === "pinned") {
+      const pins = [...pinnedSessionIds].filter((id) => id !== session.id);
+      // Dropped on its own upper half: the pin stays where it is.
+      onPinSession(
+        session,
+        beforeId === session.id
+          ? [...pinnedSessionIds].indexOf(session.id)
+          : beforeId
+            ? pins.indexOf(beforeId)
+            : pins.length,
+      );
+    } else if (pinnedSessionIds.has(session.id)) onPinSession(session, null);
+  }
   const appearanceItem =
     appearanceTarget?.kind === "group"
       ? projectGroups.find((group) => group.id === appearanceTarget.id)
@@ -509,29 +639,37 @@ export function AgentProjectRail({
     const sessions = visibleSessions.filter((session) =>
       projectIds.includes(session.projectId),
     );
-    const activeSessions = sessions.filter(
+    const count = sessions.filter(
       (session) =>
         startingSessionId === session.id ||
         statusOf(session.id)?.state === "running",
+    ).length;
+    // T3's folder dot has no woken state: a woken unread session still shows "done".
+    const dot = agentFolderDot(
+      sessions.map((session) =>
+        agentStatusPill(
+          statusOf(session.id),
+          attentionOf(session.id) === "unread",
+          busy(session.id),
+        ),
+      ),
     );
-    const busySession = activeSessions.find(
-      (session) => startingSessionId === session.id || isWorking(session.id),
-    );
-    const marks = sessions.map((session) => attentionOf(session.id));
-    const attention = marks.includes("awaiting")
-      ? "awaiting"
-      : marks.includes("unread")
-        ? "unread"
-        : null;
-    const count = activeSessions.length;
-    if (count === 0 && !attention) return null;
+    if (count === 0 && !dot) return null;
+    const busySession =
+      dot === "working"
+        ? sessions.find((session) => busy(session.id))
+        : undefined;
     const label = [
       count > 0 ? s.groupActiveAgents(count) : null,
       busySession
         ? statusLabel(busySession.id)
-        : attention
-          ? s[attention]
-          : null,
+        : dot === "attention"
+          ? s.awaiting
+          : dot === "failed"
+            ? s.notificationTurnFailed
+            : dot === "unread"
+              ? s.unread
+              : null,
     ]
       .filter(Boolean)
       .join(" · ");
@@ -551,7 +689,7 @@ export function AgentProjectRail({
             />
           ) : (
             <span
-              className={`agent-status-dot is-${attention ?? "running"}`}
+              className={`agent-status-dot is-${dot === "attention" ? "awaiting" : (dot ?? "running")}`}
               aria-hidden="true"
             />
           )}
@@ -1030,146 +1168,531 @@ export function AgentProjectRail({
       </>
     );
   };
-  const prioritySession = (session: AgentSession) => {
-    const project = workspace.projects.find(
-      (item) => item.id === session.projectId,
-    );
-    const overviewGroup = projectGroups.find(
-      (group) => group.groupProjectId === session.projectId,
-    );
-    const mark = attentionOf(session.id);
-    const branch = hiddenDetails.has("branch")
-      ? null
-      : branches[session.projectId];
-    const showProject = !hiddenDetails.has("project");
-    const context = [
-      overviewGroup && !hiddenDetails.has("groupSummary")
-        ? s.groupOverview
-        : null,
-      project && !hiddenDetails.has("host")
-        ? project.environment.kind === "ssh"
-          ? s.ssh
-          : agentEnvironmentLabel(project.environment, s.local)
-        : null,
-      overviewGroup && !hiddenDetails.has("groupSummary")
-        ? s.groupProjectCount(
-            railLayout.groupedRailProjects.find(
-              (item) => item.group.id === overviewGroup.id,
-            )?.projects.length ?? 0,
-          )
-        : null,
-      branch ? "" : null,
-    ]
-      .filter((part) => part != null)
-      // Each part follows the project name, so the first one drops its separator without it.
-      .map((part, index) =>
-        showProject || index > 0 ? `· ${part}`.trim() : part,
-      )
-      .join(" ");
-    return (
-      <li key={session.id}>
-        <RowContextMenu
-          disabled={disabled}
-          returnFocusRef={returnFocusRef}
-          actions={() => sessionActions(session)}
-        >
+  const prioritySession =
+    (section: PrioritySection, ids: readonly string[]) =>
+    (session: AgentSession, index: number) => {
+      const project = workspace.projects.find(
+        (item) => item.id === session.projectId,
+      );
+      const overviewGroup = projectGroups.find(
+        (group) => group.groupProjectId === session.projectId,
+      );
+      const branch = hiddenDetails.has("branch")
+        ? null
+        : branches[session.projectId];
+      const shownProject = hiddenDetails.has("project") ? undefined : project;
+      const groupSummary =
+        !!overviewGroup && !hiddenDetails.has("groupSummary");
+      const context = [
+        groupSummary ? s.groupOverview : null,
+        project && !hiddenDetails.has("host")
+          ? project.environment.kind === "ssh"
+            ? s.ssh
+            : agentEnvironmentLabel(project.environment, s.local)
+          : null,
+        groupSummary && overviewGroup
+          ? s.groupProjectCount(
+              railLayout.groupedRailProjects.find(
+                (item) => item.group.id === overviewGroup.id,
+              )?.projects.length ?? 0,
+            )
+          : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const record = inbox.records[session.id];
+      const pill = pillOf(session.id);
+      const turnStart = inbox.turnStartedAt(session.id);
+      const snoozeLeft =
+        section === "snoozed" && record?.snoozedUntil
+          ? agentSnoozeLeft(record.snoozedUntil, inbox.now)
+          : undefined;
+      const age = agentInboxAge(agentReturnAt(session, record), inbox.now);
+      const inRange =
+        range?.section === section && rangeSet?.has(session.id) === true;
+      const action =
+        section === "settled"
+          ? s.unsettle
+          : section === "snoozed"
+            ? s.wake
+            : s.settle;
+      const slim = section === "snoozed" || section === "settled";
+      const corner = (
+        <>
+          {slim ? null : (
+            // Like T3 Code, a hovered row offers Snooze next to Settle.
+            <Menu.Root
+              modal={false}
+              onOpenChange={(open, { trigger }) => {
+                // The hover trigger hides once unhovered; dialogs return focus to the row.
+                if (open)
+                  returnFocusRef.current =
+                    trigger
+                      ?.closest("li")
+                      ?.querySelector<HTMLElement>(".agent-priority-session") ??
+                    null;
+              }}
+            >
+              <Menu.Trigger
+                render={
+                  <IconButton
+                    size="small"
+                    className="agent-priority-action"
+                    aria-label={`${s.snooze} · ${sessionName(session)}`}
+                    title={s.snooze}
+                    disabled={disabled}
+                  >
+                    <AlarmClock aria-hidden="true" />
+                  </IconButton>
+                }
+              />
+              <Menu.Portal>
+                <Menu.Positioner
+                  className="agent-menu-positioner"
+                  sideOffset={4}
+                  align="end"
+                  collisionPadding={8}
+                >
+                  <Menu.Popup
+                    render={<MenuSurface className="agent-launcher-menu" />}
+                  >
+                    <AgentSnoozeItems
+                      onSnooze={(until) =>
+                        inbox.snooze(session.id, until, s.sessionSnoozed)
+                      }
+                      onCustomSnooze={() => setSnoozeTarget(session)}
+                    />
+                  </Menu.Popup>
+                </Menu.Positioner>
+              </Menu.Portal>
+            </Menu.Root>
+          )}
           <button
             type="button"
-            className="agent-priority-session"
-            title={agentProviderLabel(session.executable)}
-            aria-current={activeSessionId === session.id ? "page" : undefined}
-            disabled={navigationDisabled}
-            onClick={() => selectSession(session)}
+            className="agent-priority-action agent-priority-settle"
+            aria-label={`${action} · ${sessionName(session)}`}
+            aria-description={s.settleRangeHint}
+            disabled={disabled}
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              event.currentTarget.setPointerCapture?.(event.pointerId);
+              setRange({
+                section,
+                ids,
+                anchor: index,
+                focus: index,
+                pointer: true,
+              });
+            }}
+            onPointerMove={(event) => {
+              const gesture = rangeRef.current;
+              if (!gesture?.pointer || gesture.cancelled) return;
+              const row = document
+                .elementFromPoint(event.clientX, event.clientY)
+                ?.closest<HTMLElement>("[data-session-id]");
+              const focus = gesture.ids.indexOf(row?.dataset.sessionId ?? "");
+              if (focus >= 0 && focus !== gesture.focus)
+                setRange({ ...gesture, focus });
+            }}
+            onPointerUp={() => {
+              const gesture = rangeRef.current;
+              setRange(null);
+              if (gesture?.pointer && !gesture.cancelled)
+                applySectionAction(section, rangeIds(gesture));
+            }}
+            onPointerCancel={() => setRange(null)}
+            onKeyDown={(event) => {
+              if (
+                !event.shiftKey ||
+                (event.key !== "ArrowDown" && event.key !== "ArrowUp")
+              )
+                return;
+              event.preventDefault();
+              const stored = rangeRef.current;
+              const gesture =
+                stored?.section === section &&
+                stored.ids[stored.anchor] === session.id
+                  ? stored
+                  : { section, ids, anchor: index, focus: index };
+              const step = event.key === "ArrowDown" ? 1 : -1;
+              setRange({
+                ...gesture,
+                focus: Math.min(
+                  gesture.ids.length - 1,
+                  Math.max(0, gesture.focus + step),
+                ),
+              });
+            }}
+            onBlur={() => {
+              if (!rangeRef.current?.pointer) setRange(null);
+            }}
+            onClick={(event) => {
+              // A pointer acts on release; only a keyboard click has no detail.
+              if (event.detail > 0) return;
+              const stored = rangeRef.current;
+              const gesture =
+                stored?.section === section &&
+                stored.ids[stored.anchor] === session.id
+                  ? stored
+                  : null;
+              setRange(null);
+              applySectionAction(
+                section,
+                gesture ? rangeIds(gesture) : [session.id],
+              );
+            }}
           >
-            {mark ? (
-              <span
-                className={`agent-status-dot is-${mark}`}
-                aria-hidden="true"
-              />
-            ) : busy(session.id) ? (
-              <LoaderCircle
-                size={12}
-                className="app-loading-spinner"
-                aria-hidden="true"
-              />
+            {section === "settled" ? (
+              <RotateCcw size={12} aria-hidden="true" />
+            ) : section === "snoozed" ? (
+              <AlarmClockOff size={12} aria-hidden="true" />
             ) : (
-              <span
-                className={`agent-status-dot is-${isLive(session.id) ? "running" : (statusOf(session.id)?.state ?? "idle")}`}
-                aria-hidden="true"
-              />
+              <Check size={12} aria-hidden="true" />
             )}
-            <AgentProviderIcon executable={session.executable} />
-            <span className="agent-priority-name">{sessionName(session)}</span>
-            {mark ? (
-              <span className="agent-priority-reason" data-attention={mark}>
-                {mark === "awaiting"
-                  ? s.notificationAwaiting
-                  : s.notificationFinished}
-              </span>
-            ) : null}
-            <span className="sr-only">
-              {startingSessionId === session.id
-                ? s.startingShort
-                : statusLabel(session.id)}
-            </span>
-            <span className="agent-priority-context">
-              {showProject ? <span>{project?.name}</span> : null}
-              {context ? <span>{context}</span> : null}
-              {branch ? (
-                <>
-                  <GitBranch size={10} aria-hidden="true" />
-                  <span>{branch}</span>
-                </>
+            {action}
+          </button>
+          {pill === "woke" ? (
+            // Like T3 Code, the woken mark lasts until the session is seen, or dismissed here.
+            <button
+              type="button"
+              className="agent-priority-reason agent-priority-woke"
+              data-pill={pill}
+              aria-label={s.dismissWoke}
+              title={s.dismissWoke}
+              onClick={() => inbox.see([session.id])}
+            >
+              <AlarmClock size={11} aria-hidden="true" />
+              {s.statusPills.woke}
+            </button>
+          ) : pill ? (
+            <span
+              className="agent-priority-reason"
+              data-pill={pill}
+              aria-hidden="true"
+            >
+              {pill === "working" ? (
+                <LoaderCircle
+                  size={11}
+                  className="app-loading-spinner"
+                  aria-hidden="true"
+                />
+              ) : (
+                <span
+                  className={`agent-status-dot is-${pill === "failed" ? "failed" : pill === "done" ? "unread" : "awaiting"}`}
+                  aria-hidden="true"
+                />
+              )}
+              {s.statusPills[pill]}
+              {pill === "working" && turnStart !== undefined ? (
+                <WorkingDuration since={turnStart} />
               ) : null}
             </span>
+          ) : (
+            <span
+              className="agent-priority-reason agent-priority-age"
+              aria-hidden="true"
+            >
+              {snoozeLeft !== undefined ? (
+                <>
+                  <AlarmClock size={11} aria-hidden="true" />
+                  {snoozeLeft
+                    ? s.shortSpan(snoozeLeft.count, snoozeLeft.unit)
+                    : "∞"}
+                </>
+              ) : age ? (
+                s.shortSpan(age.count, age.unit)
+              ) : (
+                s.justNow
+              )}
+            </span>
+          )}
+        </>
+      );
+      return (
+        <li
+          key={session.id}
+          data-session-id={session.id}
+          data-range={inRange || undefined}
+          data-drop-before={
+            (dropTarget?.section === section &&
+              dropTarget.beforeId === session.id) ||
+            undefined
+          }
+        >
+          <RowContextMenu
+            className={`agent-priority-row${slim ? " is-slim" : ""}`}
+            disabled={disabled}
+            returnFocusRef={returnFocusRef}
+            actions={() => (
+              <>
+                <AgentInboxActions
+                  settled={section === "settled"}
+                  snoozed={section === "snoozed"}
+                  autoSettleNever={record?.autoSettle === "never"}
+                  onSettle={() =>
+                    inbox.settle([session.id], s.sessionsSettled(1))
+                  }
+                  onUnsettle={() => inbox.unsettle([session.id])}
+                  onSnooze={(until) =>
+                    inbox.snooze(session.id, until, s.sessionSnoozed)
+                  }
+                  onCustomSnooze={() => setSnoozeTarget(session)}
+                  onWake={() => inbox.wake([session.id])}
+                  onAutoSettleChange={(never) =>
+                    inbox.setAutoSettle(session.id, never)
+                  }
+                />
+                {sessionActions(session)}
+              </>
+            )}
+          >
+            <button
+              type="button"
+              className="agent-priority-session"
+              title={agentProviderLabel(session.executable)}
+              aria-current={activeSessionId === session.id ? "page" : undefined}
+              disabled={navigationDisabled}
+              draggable={!navigationDisabled}
+              onDragStart={(event) => {
+                event.dataTransfer.setData(sessionDragType, session.id);
+                event.dataTransfer.effectAllowed = "move";
+                // The button only covers the card: drag the card it lies under.
+                event.dataTransfer.setDragImage(
+                  event.currentTarget.parentElement ?? event.currentTarget,
+                  event.nativeEvent.offsetX,
+                  event.nativeEvent.offsetY,
+                );
+                draggedRef.current = session.id;
+                // Revealing the drop targets within dragstart would move the row and abort the drag.
+                window.setTimeout(() => {
+                  if (draggedRef.current === session.id) setDragged(session.id);
+                });
+              }}
+              onDragEnd={() => {
+                draggedRef.current = null;
+                setDragged(null);
+                setDropTarget(null);
+              }}
+              onClick={() => selectSession(session)}
+            >
+              <span className="sr-only">
+                {[
+                  sessionName(session),
+                  shownProject?.name,
+                  context,
+                  branch,
+                  startingSessionId === session.id
+                    ? s.startingShort
+                    : pill
+                      ? s.statusPills[pill]
+                      : statusLabel(session.id),
+                  snoozeLeft === undefined
+                    ? null
+                    : snoozeLeft
+                      ? s.shortSpan(snoozeLeft.count, snoozeLeft.unit)
+                      : s.snoozePresets.indefinitely,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            </button>
+            {/* Like T3 Code, Snoozed and Settled rows take one slim line. */}
+            {slim ? (
+              <span className="agent-priority-slim">
+                {shownProject ? (
+                  <span className="agent-priority-slim-icon" aria-hidden="true">
+                    <AgentProjectIcon project={shownProject} size={14} />
+                  </span>
+                ) : null}
+                <span className="agent-priority-name" aria-hidden="true">
+                  {sessionName(session)}
+                </span>
+                {corner}
+              </span>
+            ) : (
+              <>
+                {shownProject ? (
+                  <span className="agent-priority-top">
+                    <span className="agent-priority-project" aria-hidden="true">
+                      <AgentProjectIcon project={shownProject} size={13} />
+                      <span>{shownProject.name}</span>
+                    </span>
+                    {corner}
+                  </span>
+                ) : null}
+                {/* Like T3 Code, a line left with only the agent icon or the time folds into the title line. */}
+                <span className="agent-priority-title">
+                  <span className="agent-priority-name" aria-hidden="true">
+                    {sessionName(session)}
+                  </span>
+                  {shownProject ? null : corner}
+                  {context || branch ? null : (
+                    <AgentProviderIcon executable={session.executable} />
+                  )}
+                </span>
+                {context || branch ? (
+                  <span className="agent-priority-context" aria-hidden="true">
+                    {context ? <span>{context}</span> : null}
+                    {branch ? (
+                      <span className="agent-priority-branch">
+                        <GitBranch size={10} aria-hidden="true" />
+                        <span>{branch}</span>
+                      </span>
+                    ) : null}
+                    <AgentProviderIcon executable={session.executable} />
+                  </span>
+                ) : null}
+              </>
+            )}
+          </RowContextMenu>
+        </li>
+      );
+    };
+  const toggleShelf = (id: PrioritySection) => {
+    const next = new Set(expandedShelves);
+    if (!next.delete(id)) next.add(id);
+    setExpandedShelves(next);
+    writeExpandedPriorityShelves(next);
+  };
+  // After T3 Code: Pinned and Active are untitled until a drag; Working, Snoozed and Settled are collapsible shelves.
+  const sectionList = (id: PrioritySection, sessions: AgentSession[]) => {
+    const shelf = id === "working" || id === "snoozed" || id === "settled";
+    const droppable = dragged !== null && id !== "working" && id !== "snoozed";
+    if (sessions.length === 0 && id !== "settled" && !droppable) return null;
+    const expanded = expandedShelves.has(id);
+    // The open session stays listed beyond the settled page and in a collapsed shelf.
+    const listed =
+      id === "settled"
+        ? sessions.filter(
+            (session, index) =>
+              index < settledShown || session.id === activeSessionId,
+          )
+        : sessions;
+    const shown =
+      !shelf || expanded
+        ? listed
+        : listed.filter((session) => session.id === activeSessionId);
+    const hidden = sessions.length - listed.length;
+    const ids = shown.map((session) => session.id);
+    const label = s.prioritySections[id];
+    return (
+      <section
+        key={id}
+        aria-label={label}
+        data-drop-target={
+          (droppable && dropTarget?.section === id) || undefined
+        }
+        onDragOver={(event) => {
+          if (!droppable || !event.dataTransfer.types.includes(sessionDragType))
+            return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+          // Only pins keep a manual order: elsewhere the drop position is irrelevant.
+          const row =
+            id === "pinned"
+              ? (event.target as Element).closest<HTMLElement>(
+                  "[data-session-id]",
+                )
+              : null;
+          const index = ids.indexOf(row?.dataset.sessionId ?? "");
+          const rect = row?.getBoundingClientRect();
+          const beforeId =
+            index < 0 || !rect
+              ? null
+              : event.clientY < rect.top + rect.height / 2
+                ? ids[index]
+                : (ids[index + 1] ?? null);
+          if (dropTarget?.section !== id || dropTarget.beforeId !== beforeId)
+            setDropTarget({ section: id, beforeId });
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+            setDropTarget(null);
+        }}
+        onDrop={(event) => {
+          if (!droppable || !event.dataTransfer.types.includes(sessionDragType))
+            return;
+          event.preventDefault();
+          const session = visibleSessions.find((item) => item.id === dragged);
+          if (session)
+            moveSession(
+              session,
+              id,
+              dropTarget?.section === id ? dropTarget.beforeId : null,
+            );
+          draggedRef.current = null;
+          setDragged(null);
+          setDropTarget(null);
+        }}
+      >
+        {shelf ? (
+          <h3 className="agent-priority-shelf-heading">
+            <button
+              type="button"
+              className="agent-priority-shelf-toggle"
+              aria-expanded={expanded}
+              onClick={() => toggleShelf(id)}
+            >
+              <ChevronRight size={12} aria-hidden="true" />
+              <span>{label}</span>
+              <span className="agent-priority-shelf-count">
+                {sessions.length}
+              </span>
+            </button>
+          </h3>
+        ) : (
+          <h3 className={dragged ? "agent-priority-heading" : "sr-only"}>
+            {label}
+          </h3>
+        )}
+        <ul className="agent-priority-sessions">
+          {shown.map(prioritySession(id, ids))}
+        </ul>
+        {expanded && hidden > 0 ? (
+          <button
+            type="button"
+            className="agent-priority-more"
+            onClick={() =>
+              setSettledShown((count) => count + SETTLED_PAGE_COUNT)
+            }
+          >
+            {s.showMoreSettled(Math.min(hidden, SETTLED_PAGE_COUNT))}
           </button>
-        </RowContextMenu>
-      </li>
+        ) : null}
+      </section>
     );
   };
   const priorityList = (
-    <div className="agent-priority-list">
-      {priority.toHandle.length > 0 ? (
-        <section aria-labelledby="agent-priority-to-handle">
-          <h3 id="agent-priority-to-handle" className="agent-priority-heading">
-            {s.toHandle}
-          </h3>
-          <ul className="agent-priority-sessions">
-            {priority.toHandle.map(prioritySession)}
-          </ul>
-        </section>
-      ) : null}
-      {priority.live.length > 0 ? (
-        <section aria-labelledby="agent-priority-live">
-          <h3 id="agent-priority-live" className="agent-priority-heading">
-            {s.inProgress(priority.live.length)}
-          </h3>
-          <ul className="agent-priority-sessions">
-            {priority.live.map(prioritySession)}
-          </ul>
-        </section>
-      ) : null}
-      {!onlyWithAgents && priority.idle.length > 0 ? (
-        <section aria-labelledby="agent-priority-idle">
-          <h3 id="agent-priority-idle" className="agent-priority-heading">
-            {s.inactiveSessions(priority.idle.length)}
-          </h3>
-          <ul className="agent-priority-sessions">
-            {priority.idle.map(prioritySession)}
-          </ul>
-        </section>
-      ) : null}
-      {priority.toHandle.length +
-        priority.live.length +
-        (onlyWithAgents ? 0 : priority.idle.length) ===
+    <div
+      className="agent-priority-list"
+      data-dragging={dragged !== null || undefined}
+    >
+      {priority.pinned.length +
+        priority.active.length +
+        priority.working.length +
+        priority.snoozed.length +
+        priority.settled.length ===
       0 ? (
         <p className="agent-priority-empty">{s.priorityEmpty}</p>
-      ) : null}
+      ) : (
+        <>
+          {sectionList("pinned", priority.pinned)}
+          {sectionList("active", priority.active)}
+          <div className="agent-priority-shelves">
+            {sectionList("working", priority.working)}
+            {sectionList("snoozed", priority.snoozed)}
+            {sectionList("settled", priority.settled)}
+          </div>
+        </>
+      )}
     </div>
   );
+  const marked = visibleSessions.filter(
+    (session) => attentionOf(session.id) !== null,
+  );
   const priorityLabel =
-    priority.toHandle.length > 0
-      ? `${s.priorityView} · ${s.toHandle} · ${priority.toHandle.length}`
+    marked.length > 0
+      ? `${s.priorityView} · ${s.toHandle} · ${marked.length}`
       : s.priorityView;
   const setStatusGrouping = (value: boolean) => {
     setPriorityView(value);
@@ -1198,11 +1721,16 @@ export function AgentProjectRail({
             onClick={() => setStatusGrouping(!priorityView)}
           >
             <Inbox aria-hidden="true" />
-            {priority.toHandle.length > 0 ? (
+            {marked.length > 0 ? (
               <span
                 className="agent-priority-mark"
-                // Awaiting sessions come first, so the first mark is the most urgent.
-                data-attention={attentionOf(priority.toHandle[0].id)}
+                data-attention={
+                  marked.some(
+                    (session) => attentionOf(session.id) === "awaiting",
+                  )
+                    ? "awaiting"
+                    : "unread"
+                }
                 aria-hidden="true"
               />
             ) : null}
@@ -1215,12 +1743,6 @@ export function AgentProjectRail({
               }
               allCollapsed={allProjectsCollapsed}
               statusGrouping={priorityView}
-              onStatusGroupingChange={setStatusGrouping}
-              newestFirst={newestFirst}
-              onNewestFirstChange={(value) => {
-                setNewestFirst(value);
-                writeNewestSessionsFirst(value);
-              }}
               onlyWithAgents={onlyWithAgents}
               onOnlyWithAgentsChange={onOnlyWithAgentsChange}
               hiddenDetails={hiddenDetails}
@@ -1321,6 +1843,32 @@ export function AgentProjectRail({
           }}
         />
       ) : null}
+      {snoozeTarget && !hidden ? (
+        <AgentSnoozeForm
+          busy={false}
+          returnFocusRef={returnFocusRef}
+          onCancel={() => setSnoozeTarget(null)}
+          onSnooze={(until) => {
+            inbox.snooze(snoozeTarget.id, until, s.sessionSnoozed);
+            setSnoozeTarget(null);
+          }}
+        />
+      ) : null}
     </aside>
+  );
+}
+
+/** Like T3 Code's working duration; it ticks on its own so only the pill re-renders each second. */
+function WorkingDuration({ since }: { since: number }) {
+  const s = useAgentStrings();
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <span className="agent-priority-duration">
+      {s.workingFor(Math.max(0, Math.floor((now - since) / 1000)))}
+    </span>
   );
 }

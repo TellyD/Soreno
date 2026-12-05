@@ -28,29 +28,54 @@ import { localTestProject as project } from "./testProject";
 import * as api from "../../data/agentSessionsApi";
 import * as attentionApi from "../../data/agentAttentionApi";
 import { getNotifications } from "../../notifications";
-import { projectSectionOrderKey } from "./agentWorkspaceStorage";
+import { agentInboxKey } from "./agentWorkspaceStorage";
 
-/** Opens the rail's view menu, and the submenu when given, then returns the item. */
-async function viewOption(label: string, submenu?: string) {
+/** Each section's name, with its count for a shelf, and its listed sessions. */
+function prioritySections() {
+  return [...container.querySelectorAll(".agent-rail section")].map(
+    (section) => {
+      const count = section.querySelector(
+        ".agent-priority-shelf-count",
+      )?.textContent;
+      return [
+        [section.getAttribute("aria-label"), count].filter(Boolean).join(" · "),
+        [...section.querySelectorAll(".agent-priority-name")].map(
+          (item) => item.textContent,
+        ),
+      ];
+    },
+  );
+}
+async function toggleShelf(label: string) {
+  const toggle = container.querySelector<HTMLButtonElement>(
+    `.agent-rail section[aria-label="${label}"] [aria-expanded]`,
+  );
+  if (!toggle) throw new Error(`Missing shelf: ${label}`);
+  await act(async () => toggle.click());
+}
+
+/** Opens the rail's view menu, then returns the item. */
+async function viewOption(label: string) {
   if (!document.querySelector('[role="menu"]'))
     await click("Options d’affichage");
-  if (submenu) {
-    const trigger = button(submenu, document.querySelector('[role="menu"]')!);
-    if (trigger.getAttribute("aria-expanded") !== "true")
-      await act(async () => trigger.click());
-  }
-  const menus = document.querySelectorAll('[role="menu"]');
   const found = [
-    ...menus[submenu ? menus.length - 1 : 0].querySelectorAll<HTMLElement>(
-      '[role^="menuitem"]',
+    ...document.querySelectorAll<HTMLElement>(
+      '[role="menu"] [role^="menuitem"]',
     ),
   ].find((element) => element.textContent === label);
   if (!found) throw new Error(`Missing menu item: ${label}`);
   return found;
 }
-async function chooseViewOption(label: string, submenu?: string) {
-  const item = await viewOption(label, submenu);
+async function chooseViewOption(label: string) {
+  const item = await viewOption(label);
   await act(async () => item.click());
+}
+async function showInbox() {
+  await act(async () =>
+    container
+      .querySelector<HTMLButtonElement>(".agent-priority-toggle")!
+      .click(),
+  );
 }
 
 it("filters projects without agents from the view menu and keeps the filter visible", async () => {
@@ -75,7 +100,7 @@ it("filters projects without agents from the view menu and keeps the filter visi
     container.querySelector(".agent-rail-filter-notice span")?.textContent,
   ).toBe("1 projet masqué");
   expect(details()).toContain("Local");
-  await chooseViewOption("Hôte", "Afficher");
+  await chooseViewOption("Hôte");
   expect(details() ?? "").not.toContain("Local");
 
   await act(async () => root.render(null));
@@ -95,54 +120,258 @@ it("filters projects without agents from the view menu and keeps the filter visi
   expect(container.querySelector(".agent-rail-filter-notice")).toBeNull();
 });
 
-it("ranks sessions when grouped by status and remembers it", async () => {
+it("groups sessions by status, brings a finished turn back on top of Active and remembers both", async () => {
   vi.useFakeTimers();
   data.sessions.push({ ...session, id: "s3", name: "Stopped" });
   data.statuses.push({ sessionId: "s3", state: "exited", exitCode: 0 });
-  setStatus("s2", "running");
   await render();
-  data.statuses[1].working = true;
-  data.statuses[1].awaiting = true;
-  await act(async () => vi.advanceTimersByTimeAsync(1000));
-  await act(async () => vi.advanceTimersByTimeAsync(1000));
-  const sections = () =>
-    [...container.querySelectorAll(".agent-rail section")].map((section) => [
-      section.querySelector("h3")?.textContent,
-      [...section.querySelectorAll(".agent-priority-name")].map(
-        (item) => item.textContent,
-      ),
-    ]);
+  const poll = () => act(async () => vi.advanceTimersByTimeAsync(1000));
 
-  expect(
-    container
-      .querySelector(".agent-priority-toggle")
-      ?.getAttribute("aria-label"),
-  ).toBe("Vue par priorités · À traiter · 1");
-  await chooseViewOption("Statut", "Regroupement");
+  await showInbox();
   expect(
     container
       .querySelector(".agent-priority-toggle")
       ?.getAttribute("aria-pressed"),
   ).toBe("true");
-  expect(sections()).toEqual([
-    ["À traiter", ["Codex tests"]],
-    ["En cours · 1", ["Pi notes"]],
-    ["Inactives · 1", ["Stopped"]],
+  expect(prioritySections()).toEqual([
+    ["Actives", ["Pi notes", "Codex tests", "Stopped"]],
+    ["Terminées · 0", []],
   ]);
-  await chooseViewOption("Uniquement les sessions actives");
-  expect(sections()).toEqual([
-    ["À traiter", ["Codex tests"]],
-    ["En cours · 1", ["Pi notes"]],
+
+  data.statuses[1] = { ...data.statuses[1], state: "running", working: true };
+  await poll();
+  await poll();
+  expect(prioritySections()).toEqual([
+    ["Actives", ["Pi notes", "Stopped"]],
+    ["En cours · 1", []],
+    ["Terminées · 0", []],
   ]);
+  await toggleShelf("En cours");
+  expect(prioritySections()[1]).toEqual(["En cours · 1", ["Codex tests"]]);
+  expect(container.querySelector('[data-pill="working"]')?.textContent).toMatch(
+    /^En cours\d+ s$/,
+  );
+  // An unknown activity for a poll keeps the working row in place.
+  data.statuses[1] = { ...data.statuses[1], working: null };
+  await poll();
+  expect(prioritySections()[1]).toEqual(["En cours · 1", ["Codex tests"]]);
+  data.statuses[1] = { ...data.statuses[1], working: true };
+  await poll();
+  expect(prioritySections()[1]).toEqual(["En cours · 1", ["Codex tests"]]);
+  data.statuses[1] = { ...data.statuses[1], working: false };
+  await poll();
+  // The grace keeps the finished row in place in case the next turn starts right away.
+  expect(prioritySections()[1]).toEqual(["En cours · 1", ["Codex tests"]]);
+  expect(container.querySelector("[data-pill]")?.textContent).toBe("Terminé");
+  await poll();
+  await poll();
+  await poll();
+  expect(prioritySections()).toEqual([
+    ["Actives", ["Codex tests", "Pi notes", "Stopped"]],
+    ["Terminées · 0", []],
+  ]);
+  expect(
+    container
+      .querySelector(".agent-priority-toggle")
+      ?.getAttribute("aria-label"),
+  ).toBe("Boîte de réception · À traiter · 1");
 
   await act(async () => root.render(null));
   await render();
-  expect(
-    (await viewOption("Statut", "Regroupement")).getAttribute("aria-checked"),
-  ).toBe("true");
+  expect(prioritySections()[0]).toEqual([
+    "Actives",
+    ["Codex tests", "Pi notes", "Stopped"],
+  ]);
 });
 
-it("lists priority sessions in the tree's section order with the group's rail project count", async () => {
+it("settles a range from the keyboard, undoes it with mod+z and keeps a settled session after a restart", async () => {
+  vi.useFakeTimers();
+  data.sessions.push({ ...session, id: "s3", name: "Stopped" });
+  data.statuses.push({ sessionId: "s3", state: "exited", exitCode: 0 });
+  await render();
+  const poll = () => act(async () => vi.advanceTimersByTimeAsync(1000));
+  await showInbox();
+  await act(async () =>
+    container
+      .querySelector<HTMLButtonElement>(".agent-priority-session")!
+      .click(),
+  );
+  const settle = button("Terminer · Pi notes");
+
+  const extendDown = () =>
+    act(async () => {
+      settle.focus();
+      settle.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          shiftKey: true,
+          bubbles: true,
+        }),
+      );
+    });
+  const undoLast = () =>
+    act(async () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "z",
+          ctrlKey: true,
+          bubbles: true,
+        }),
+      );
+    });
+
+  // Another row's button acts on that row alone, not on the range started elsewhere.
+  await extendDown();
+  await act(async () => button("Terminer · Stopped").click());
+  expect(prioritySections()).toEqual([
+    ["Actives", ["Pi notes", "Codex tests"]],
+    ["Terminées · 1", []],
+  ]);
+  await undoLast();
+
+  await extendDown();
+  await act(async () => settle.click());
+  // A collapsed shelf still lists the open session.
+  expect(prioritySections()).toEqual([
+    ["Actives", ["Stopped"]],
+    ["Terminées · 2", ["Pi notes"]],
+  ]);
+  expect(notificationMessages()).toContain("2 sessions terminées");
+
+  // A text field in the rail keeps its own undo.
+  const field = document.createElement("input");
+  container.querySelector(".agent-rail")!.append(field);
+  field.focus();
+  const textUndo = new KeyboardEvent("keydown", {
+    key: "z",
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(async () => field.dispatchEvent(textUndo));
+  expect(textUndo.defaultPrevented).toBe(false);
+  expect(prioritySections()[1]).toEqual(["Terminées · 2", ["Pi notes"]]);
+  field.remove();
+
+  // A turn ending before the undo still brings its session back on top.
+  data.statuses[1] = { ...data.statuses[1], state: "running", working: true };
+  await poll();
+  await poll();
+  data.statuses[1] = { ...data.statuses[1], working: false };
+  await poll();
+  await undoLast();
+  await poll();
+  await poll();
+  await poll();
+  expect(prioritySections()).toEqual([
+    ["Actives", ["Codex tests", "Pi notes", "Stopped"]],
+    ["Terminées · 0", []],
+  ]);
+  expect(notificationMessages()).not.toContain("2 sessions terminées");
+
+  await click("Terminer · Codex tests");
+  await toggleShelf("Terminées");
+  await act(async () => root.render(null));
+  await render();
+  expect(prioritySections()).toEqual([
+    ["Actives", ["Pi notes", "Stopped"]],
+    ["Terminées · 1", ["Codex tests"]],
+  ]);
+  await click("Rouvrir · Codex tests");
+  expect(prioritySections()).toEqual([
+    ["Actives", ["Codex tests", "Pi notes", "Stopped"]],
+    ["Terminées · 0", []],
+  ]);
+
+  // A row that leaves the section during the range is skipped, not a limit.
+  const settleCodex = button("Terminer · Codex tests");
+  const extendCodex = () =>
+    act(async () => {
+      settleCodex.focus();
+      settleCodex.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          shiftKey: true,
+          bubbles: true,
+        }),
+      );
+    });
+  await extendCodex();
+  data.statuses[0] = { ...data.statuses[0], state: "running", working: true };
+  await poll();
+  await poll();
+  await extendCodex();
+  await act(async () => settleCodex.click());
+  expect(prioritySections()).toEqual([
+    ["En cours · 1", ["Pi notes"]],
+    ["Terminées · 2", ["Codex tests", "Stopped"]],
+  ]);
+});
+
+it("marks a session woken from its snooze until it is opened or dismissed", async () => {
+  const expired = {
+    snoozedAt: "2026-01-01T00:00:00.000Z",
+    snoozedUntil: "2026-01-01T01:00:00.000Z",
+  };
+  localStorage.setItem(
+    agentInboxKey,
+    JSON.stringify({
+      since: new Date().toISOString(),
+      records: { s1: expired, s2: expired },
+    }),
+  );
+  await render();
+  await showInbox();
+  const woken = () =>
+    [...container.querySelectorAll('[data-pill="woke"]')].map((pill) =>
+      pill.closest("[data-session-id]")?.getAttribute("data-session-id"),
+    );
+  expect(woken()).toEqual(["s1", "s2"]);
+
+  await act(async () =>
+    container
+      .querySelector<HTMLButtonElement>(".agent-priority-session")!
+      .click(),
+  );
+  expect(woken()).toEqual(["s2"]);
+  await click("Effacer « Réveillée »");
+  expect(woken()).toEqual([]);
+});
+
+it("snoozes a session from its row button and wakes it back", async () => {
+  await render();
+  await showInbox();
+  await click("Mettre en pause · Codex tests");
+  const preset = [
+    ...document.querySelectorAll<HTMLElement>(
+      '[role="menu"] [role="menuitem"]',
+    ),
+  ].find((item) => item.textContent === "Dans 1 heure")!;
+  await act(async () => preset.click());
+  await toggleShelf("En pause");
+  expect(prioritySections()[1]).toEqual(["En pause · 1", ["Codex tests"]]);
+
+  await click("Réveiller · Codex tests");
+  expect(prioritySections()[0][1]).toContain("Codex tests");
+
+  // Cancelling a custom snooze returns focus to the row, not a stale target.
+  await click("Mettre en pause · Codex tests");
+  const custom = [
+    ...document.querySelectorAll<HTMLElement>(
+      '[role="menu"] [role="menuitem"]',
+    ),
+  ].find((item) => item.textContent === "Personnalisé…")!;
+  await act(async () => custom.click());
+  await click("Annuler", dialog());
+  expect(document.activeElement).toBe(
+    container
+      .querySelector('[aria-label="Mettre en pause · Codex tests"]')!
+      .closest("li")!
+      .querySelector(".agent-priority-session"),
+  );
+});
+
+it("shows priority cards newest first with their project on top and the group's rail project count", async () => {
   data.projects.push(
     { ...project, id: "p2", name: "Member", path: "/projects/member" },
     {
@@ -165,30 +394,59 @@ it("lists priority sessions in the tree's section order with the group's rail pr
     id: "s3",
     projectId: "group-g1",
     name: "Group agent",
+    createdAt: "2026-01-02T00:00:00Z",
   });
   data.statuses.push({ sessionId: "s3", state: "running", exitCode: null });
-  localStorage.setItem(
-    projectSectionOrderKey,
-    JSON.stringify(["group:g1", "project:p1"]),
-  );
   await render();
-  await chooseViewOption("Statut", "Regroupement");
+  await showInbox();
 
-  const cards = [...container.querySelectorAll(".agent-priority-session")];
-  expect(
-    cards.map(
-      (card) => card.querySelector(".agent-priority-name")?.textContent,
-    ),
-  ).toEqual(["Group agent", "Pi notes", "Codex tests"]);
+  expect(prioritySections()[0]).toEqual([
+    "Actives",
+    ["Group agent", "Pi notes", "Codex tests"],
+  ]);
+  const projectName = () =>
+    container.querySelector(".agent-priority-project")?.textContent;
   const context = () =>
     container.querySelector(".agent-priority-context")?.textContent;
-  expect(context()).toContain("1 projet");
-  expect(context()).toMatch(/^Suite/);
-
-  await chooseViewOption("Projet", "Afficher");
+  expect(projectName()).toBe("Suite");
   expect(context()).toBe("Vue d’ensemble · Local · 1 projet");
-  await chooseViewOption("Résumé des groupes", "Afficher");
+
+  // A drag whose source unmounts gets no dragend: the next mouse move ends it.
+  const dragStart = new Event("dragstart", { bubbles: true });
+  Object.defineProperty(dragStart, "dataTransfer", {
+    value: { setData() {}, setDragImage() {}, types: [] },
+  });
+  await act(async () => {
+    container
+      .querySelector(".agent-priority-session")!
+      .dispatchEvent(dragStart);
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  expect(container.querySelector("[data-dragging]")).not.toBeNull();
+  await act(async () => {
+    window.dispatchEvent(new MouseEvent("mousemove"));
+  });
+  expect(container.querySelector("[data-dragging]")).toBeNull();
+
+  await chooseViewOption("Projet");
+  expect(
+    container.querySelector(".agent-priority-session")?.textContent,
+  ).not.toContain("Suite");
+  // Without the project, the time joins the title line.
+  expect(container.querySelector(".agent-priority-top")).toBeNull();
+  expect(
+    container.querySelector(".agent-priority-title .agent-priority-reason"),
+  ).not.toBeNull();
+  await chooseViewOption("Résumé des groupes");
   expect(context()).toBe("Local");
+
+  // With nothing left beside the agent icon, the bottom line folds into the title line.
+  await chooseViewOption("Hôte");
+  const card = container.querySelector(".agent-priority-row")!;
+  expect(card.querySelector(".agent-priority-context")).toBeNull();
+  expect(
+    card.querySelector(".agent-priority-title .agent-provider-icon"),
+  ).not.toBeNull();
 });
 
 it("shows live work in tabs and the sidebar, including hidden sessions, without confusing it with process lifetime", async () => {

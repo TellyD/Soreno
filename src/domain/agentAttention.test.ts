@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  agentFolderDot,
   agentNotification,
+  agentStatusPill,
   emptyAgentAttention,
   nextAgentAttentionSession,
   notifiableAgentEvents,
@@ -253,5 +255,52 @@ describe("nextAgentAttentionSession", () => {
         new Set(["a"]),
       ),
     ).toBeNull();
+  });
+});
+
+describe("agentStatusPill", () => {
+  const status = (
+    activity: Activity,
+    awaitingKind?: "permission" | "question" | "auth",
+  ) => ({
+    ...statuses({ a: activity }).get("a")!,
+    awaitingKind,
+  });
+
+  it.each([
+    [
+      "a permission over an unread turn",
+      status("awaiting", "permission"),
+      true,
+      false,
+      "approval",
+    ],
+    ["a sign-in", status("awaiting", "auth"), false, false, "approval"],
+    ["a question", status("awaiting", "question"), false, false, "input"],
+    ["a wait of unknown kind", status("awaiting"), false, false, "input"],
+    ["an unseen failure", status("failed"), true, false, "failed"],
+    ["work", status("working"), false, true, "working"],
+    ["an unseen finished turn", status("idle"), true, false, "done"],
+    ["a seen failure", status("failed"), false, false, null],
+  ] as const)("shows %s", (_, value, unread, working, pill) => {
+    expect(agentStatusPill(value, unread, working)).toBe(pill);
+  });
+
+  it("shows a woken session after failures and work, before a finished turn", () => {
+    expect(agentStatusPill(status("idle"), true, false, true)).toBe("woke");
+    expect(agentStatusPill(status("working"), false, true, true)).toBe(
+      "working",
+    );
+    expect(agentStatusPill(status("failed"), true, false, true)).toBe("failed");
+  });
+
+  it("dots a folder with its most urgent pill", () => {
+    expect(agentFolderDot(["working", "done", "failed", "input"])).toBe(
+      "attention",
+    );
+    expect(agentFolderDot(["working", "done", "failed"])).toBe("failed");
+    expect(agentFolderDot(["working", "done"])).toBe("unread");
+    expect(agentFolderDot([null, "working"])).toBe("working");
+    expect(agentFolderDot([null])).toBeNull();
   });
 });

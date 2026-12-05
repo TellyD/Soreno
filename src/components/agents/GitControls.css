@@ -370,7 +370,8 @@
 .agent-launcher-menu .app-menu-item:has(svg) {
   --menu-item-columns: 16px minmax(0, 1fr);
 }
-.agent-launcher-menu .app-menu-item:has(svg + .app-menu-item-label + svg) {
+:is(.agent-launcher-menu, .agent-actions-menu)
+  .app-menu-item:has(svg + .app-menu-item-label + svg) {
   --menu-item-columns: 16px minmax(0, 1fr) 16px;
 }
 .agent-launcher-menu

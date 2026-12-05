@@ -2,6 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { defaultAppSettings } from "../data/settingsApi";
+import { I18nProvider } from "../i18n";
 import {
   clearNotifications,
   closeNotification,
@@ -12,6 +14,17 @@ import {
   useNotification,
   type NotificationInput,
 } from "./notifications";
+
+const language = vi.hoisted(() => ({ preference: "fr" }));
+vi.mock("../settings", () => ({
+  useAppSettings: () => ({
+    settings: {
+      ...defaultAppSettings,
+      languagePreference: language.preference,
+    },
+    updateSettings: vi.fn(),
+  }),
+}));
 
 let container: HTMLDivElement;
 let root: Root;
@@ -143,6 +156,31 @@ it("does not reopen a dismissed condition until its message changes", async () =
   await render("Dépôt Git introuvable.");
   expect(getNotifications()).toMatchObject([
     { message: "Dépôt Git introuvable." },
+  ]);
+});
+
+it("does not bring back a condition gone from view when the language changes", async () => {
+  const render = (languagePreference: string, message: string) => {
+    language.preference = languagePreference;
+    return act(async () =>
+      root.render(
+        <I18nProvider>
+          <Condition input={{ key: "conversation", message }} />
+        </I18nProvider>,
+      ),
+    );
+  };
+  await render("fr", "Impossible de relier la conversation.");
+  dismissNotification("conversation");
+  await render("en", "Unable to link the conversation.");
+  expect(getNotifications()).toEqual([]);
+
+  // Still on screen, it follows the new language.
+  await act(async () => root.render(<></>));
+  await render("fr", "Impossible de relier la conversation.");
+  await render("en", "Unable to link the conversation.");
+  expect(getNotifications()).toMatchObject([
+    { message: "Unable to link the conversation." },
   ]);
 });
 

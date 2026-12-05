@@ -130,6 +130,7 @@ import {
 } from "./operationError";
 import { useGitStrings } from "./gitStrings";
 import { useQuickWorktree } from "./useQuickWorktree";
+import { useAgentInbox } from "./useAgentInbox";
 import { useAgentSessionLifecycle } from "./useAgentSessionLifecycle";
 import { useProjectGroupMigration } from "./useProjectGroupMigration";
 import { useLinkedAgentLaunch } from "./useLinkedAgentLaunch";
@@ -975,6 +976,31 @@ export function AgentWorkspace({
       : attention.unread.includes(id) && !isWorking(id)
         ? "unread"
         : null;
+  const inboxSessions = useMemo(
+    () => workspace.sessions.filter((session) => session.kind !== "service"),
+    [workspace.sessions],
+  );
+  const inbox = useAgentInbox({
+    ready: desktop && hasLoaded,
+    sessions: inboxSessions,
+    statuses: statusById,
+    autoSettleBlocked: (id) =>
+      startingSessionId === id || isWorking(id) || attentionOf(id) !== null,
+    pullRequestScope: (session) => {
+      const branch = branches[session.projectId];
+      // A detached checkout reads "HEAD @ <sha>": no pull request.
+      return branch && !branch.startsWith("HEAD @ ")
+        ? {
+            projectId:
+              groupByProjectId.get(session.projectId)?.repositoryProjectId ??
+              session.projectId,
+            branch,
+          }
+        : null;
+    },
+    undoLabel: s.undo,
+    displayed: displayedSessionIds,
+  });
   const statusLabel = (id: string) => {
     if (startingSessionId === id) return s.starting;
     if (isWorking(id)) return s.working;
@@ -1377,24 +1403,60 @@ export function AgentWorkspace({
   }
 
   function toggleSessionPin(session: AgentSession) {
-    if (disabled || hidden || form || confirmation) return;
-    const next = new Set(pinnedSessionIds);
-    if (!next.delete(session.id)) next.add(session.id);
-    setPinnedSessionIds(next);
-    setTabOrder((previous) => ({
-      ...previous,
-      [session.projectId]: pinnedAgentItemsFirst(
-        orderAgentItems(
-          workspace.sessions.filter(
-            (item) =>
-              item.projectId === session.projectId && item.kind !== "service",
-          ),
-          previous[session.projectId] ?? [],
-        ),
-        next,
-      ).map(({ id }) => id),
-    }));
+    pinSession(
+      session,
+      pinnedSessionIds.has(session.id) ? null : pinnedSessionIds.size,
+    );
   }
+
+  /** Places the pin at `index` among all pins; null unpins and offers to undo. */
+  function pinSession(
+    session: AgentSession,
+    index: number | null,
+    formerOrder?: readonly string[],
+  ) {
+    if (disabled || hidden || form || confirmation) return;
+    const pinned = [...pinnedSessionIds];
+    const previousIndex = pinned.indexOf(session.id);
+    const ids = pinned.filter((id) => id !== session.id);
+    if (index !== null) ids.splice(index, 0, session.id);
+    const next = new Set(ids);
+    const tabs = workspace.sessions.filter(
+      (item) => item.projectId === session.projectId && item.kind !== "service",
+    );
+    const order = (ids: readonly string[] = [], pins = next) =>
+      pinnedAgentItemsFirst(orderAgentItems(tabs, ids), pins).map(
+        ({ id }) => id,
+      );
+    const previousOrder = order(tabOrder[session.projectId], pinnedSessionIds);
+    setPinnedSessionIds(next);
+    setTabOrder((previous) => {
+      let current = order(previous[session.projectId]);
+      if (formerOrder) {
+        // Undo puts the session back before its former follower still present.
+        current = current.filter((id) => id !== session.id);
+        const former = formerOrder.indexOf(session.id);
+        const follower = formerOrder
+          .slice(former + 1)
+          .find((id) => current.includes(id));
+        current.splice(
+          follower
+            ? current.indexOf(follower)
+            : Math.min(former, current.length),
+          0,
+          session.id,
+        );
+      }
+      return { ...previous, [session.projectId]: order(current) };
+    });
+    // shortcut: the undo goes through pinSession's guards, so it does nothing once the workspace is hidden or a form is open; restore the pins directly if that comes up.
+    if (index === null && previousIndex >= 0)
+      inbox.offerUndo(s.sessionUnpinned, () =>
+        latestPinSession.current(session, previousIndex, previousOrder),
+      );
+  }
+  const latestPinSession = useRef(pinSession);
+  latestPinSession.current = pinSession;
 
   function toggleSessionFavorite(session: AgentSession) {
     if (disabled || hidden || form || confirmation) return;
@@ -2639,6 +2701,8 @@ export function AgentWorkspace({
         void performAction({ kind: "close", session })
       }
       pinnedSessionIds={pinnedSessionIds}
+      onPinSession={pinSession}
+      inbox={inbox}
       onOpenForm={openForm}
       onClone={() => {
         setCloneRecovery(null);

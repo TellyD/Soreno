@@ -1,3 +1,4 @@
+import type { AgentInbox } from "../../domain/agentInbox";
 import type { AgentProjectGroup } from "./AgentForms";
 
 export type ServiceView = {
@@ -20,7 +21,8 @@ export const hideProjectsWithoutAgentsKey =
   "soreno.agents.hide-projects-without-agents.v1";
 const priorityViewKey = "soreno.agents.priority-view.v1";
 const hiddenRailDetailsKey = "soreno.agents.hidden-rail-details.v1";
-const newestSessionsFirstKey = "soreno.agents.newest-sessions-first.v1";
+const expandedPriorityShelvesKey = "soreno.agents.priority-shelves.v1";
+export const agentInboxKey = "soreno.agents.inbox.v1";
 export const serviceViewsKey = "soreno.agents.service-views.v1";
 export const servicesPanelHeightKey = "soreno.agents.services-panel-height.v1";
 const kanbanSelectedKey = "soreno.agents.kanban.v1";
@@ -147,17 +149,78 @@ export const readPriorityView = () => readStoredFlag(priorityViewKey);
 export const writePriorityView = (value: boolean) =>
   writeStoredJson(priorityViewKey, value);
 
-export const readNewestSessionsFirst = () =>
-  readStoredFlag(newestSessionsFirstKey);
+const inboxDateKeys = [
+  "settledAt",
+  "unsettledAt",
+  "snoozedAt",
+  "snoozedUntil",
+  "turnStartedAt",
+  "turnEndedAt",
+  "wokeAt",
+] as const;
+const validStoredDate = (value: unknown): value is string =>
+  typeof value === "string" &&
+  value.length <= 64 &&
+  Number.isFinite(Date.parse(value));
 
-export const writeNewestSessionsFirst = (value: boolean) =>
-  writeStoredJson(newestSessionsFirstKey, value);
+export function readAgentInbox(now = new Date()): AgentInbox {
+  try {
+    const value: unknown = JSON.parse(
+      localStorage.getItem(agentInboxKey) ?? "null",
+    );
+    const { since, records } = (value ?? {}) as Partial<
+      Record<keyof AgentInbox, unknown>
+    >;
+    if (
+      validStoredDate(since) &&
+      records &&
+      typeof records === "object" &&
+      !Array.isArray(records)
+    )
+      return {
+        since,
+        records: Object.fromEntries(
+          Object.entries(records)
+            .slice(0, 1024)
+            .filter(
+              ([id, record]) =>
+                validStoredId(id) && !!record && typeof record === "object",
+            )
+            .map(([id, record]) => {
+              const stored = record as Record<string, unknown>;
+              return [
+                id,
+                {
+                  ...Object.fromEntries(
+                    inboxDateKeys.flatMap((key) =>
+                      validStoredDate(stored[key]) ? [[key, stored[key]]] : [],
+                    ),
+                  ),
+                  ...(stored.autoSettle === "never"
+                    ? { autoSettle: "never" as const }
+                    : {}),
+                },
+              ];
+            }),
+        ),
+      };
+  } catch {
+    /* A damaged value starts tracking anew. */
+  }
+  return { since: now.toISOString(), records: {} };
+}
 
 export const readHiddenRailDetails = () =>
   new Set(readStoredIds(hiddenRailDetailsKey));
 
 export const writeHiddenRailDetails = (value: ReadonlySet<string>) =>
   writeStoredJson(hiddenRailDetailsKey, [...value]);
+
+export const readExpandedPriorityShelves = () =>
+  new Set(readStoredIds(expandedPriorityShelvesKey));
+
+export const writeExpandedPriorityShelves = (value: ReadonlySet<string>) =>
+  writeStoredJson(expandedPriorityShelvesKey, [...value]);
 
 export const readKanbanSelected = () => readStoredFlag(kanbanSelectedKey);
 

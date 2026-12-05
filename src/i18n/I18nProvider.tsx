@@ -95,3 +95,8 @@ export function useI18n() {
 
   return value;
 }
+
+/** The app language, or undefined outside I18nProvider. */
+export function useAppLanguage(): AppLanguage | undefined {
+  return useContext(I18nContext)?.language;
+}

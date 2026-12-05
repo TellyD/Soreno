@@ -377,6 +377,37 @@ it("keeps pinned tabs first, compact and protected until they are unpinned", asy
   expect(api.deleteAgentSession).toHaveBeenCalledExactlyOnceWith("s3");
 });
 
+it("puts an unpinned tab back at its place when the unpin is undone", async () => {
+  localStorage.setItem(pinnedTabsKey, JSON.stringify(["s1", "s2"]));
+  await render();
+  const order = () =>
+    [...container.querySelectorAll(".agent-session-tab")].map(
+      (tab) => tab.getAttribute("aria-label")!.split(" · ")[0],
+    );
+  expect(order()).toEqual(["Pi notes", "Codex tests"]);
+  const label = container
+    .querySelector(".agent-session-tab")!
+    .getAttribute("aria-label")!;
+  await action(label, "Désépingler l’onglet");
+  expect(order()).toEqual(["Codex tests", "Pi notes"]);
+
+  // Focus stays in the tab bar, where Ctrl+Z is not an undo.
+  (document.activeElement as HTMLElement).blur();
+  await act(async () =>
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true }),
+    ),
+  );
+  expect(order()).toEqual(["Pi notes", "Codex tests"]);
+  expect(JSON.parse(localStorage.getItem(pinnedTabsKey)!)).toEqual([
+    "s1",
+    "s2",
+  ]);
+  expect(JSON.parse(localStorage.getItem(tabOrderKey)!)).toEqual({
+    p1: ["s1", "s2"],
+  });
+});
+
 it("offers the session menu on sidebar rows of another project", async () => {
   data.projects.push({ ...project, id: "p2", name: "Other" });
   data.sessions.push(

@@ -3,9 +3,7 @@ import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import {
   Check,
-  CircleDashed,
   ChevronRight,
-  Clock,
   ChevronsDownUp,
   ChevronsUpDown,
   Folder,
@@ -119,54 +117,11 @@ const railDetails = [
   { id: "terminals", icon: <SquareTerminal />, label: "railTerminals" },
 ] as const;
 
-const railGroupings = [
-  { id: "project", icon: <Folder />, label: "groupByProject" },
-  { id: "status", icon: <CircleDashed />, label: "groupByStatus" },
-] as const;
-
-const railSorts = [
-  { id: "project", icon: <Folder />, label: "sortByProject" },
-  { id: "newest", icon: <Clock />, label: "sortByNewest" },
-] as const;
-
-function ViewSubmenu({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
-  return (
-    <Menu.SubmenuRoot>
-      <Menu.SubmenuTrigger
-        nativeButton
-        render={<MenuItem trailing={<ChevronRight />} />}
-      >
-        {label}
-      </Menu.SubmenuTrigger>
-      <Menu.Portal>
-        <Menu.Positioner
-          className="agent-menu-positioner"
-          alignOffset={-4}
-          collisionPadding={8}
-        >
-          <Menu.Popup render={<MenuSurface className="agent-launcher-menu" />}>
-            {children}
-          </Menu.Popup>
-        </Menu.Positioner>
-      </Menu.Portal>
-    </Menu.SubmenuRoot>
-  );
-}
-
 export function ProjectViewControls({
   filterDisabled,
   collapseDisabled,
   allCollapsed,
   statusGrouping,
-  onStatusGroupingChange,
-  newestFirst,
-  onNewestFirstChange,
   onlyWithAgents,
   onOnlyWithAgentsChange,
   hiddenDetails,
@@ -177,9 +132,6 @@ export function ProjectViewControls({
   collapseDisabled: boolean;
   allCollapsed: boolean;
   statusGrouping: boolean;
-  onStatusGroupingChange: (value: boolean) => void;
-  newestFirst: boolean;
-  onNewestFirstChange: (value: boolean) => void;
   onlyWithAgents: boolean;
   onOnlyWithAgentsChange: (value: boolean) => void;
   hiddenDetails: ReadonlySet<string>;
@@ -191,22 +143,24 @@ export function ProjectViewControls({
     ? s.expandAllProjects
     : s.collapseAllProjects;
   const grouping = statusGrouping ? "status" : "project";
-  const filterLabel = statusGrouping
-    ? s.onlyActiveSessions
-    : s.onlyProjectsWithAgents;
   return (
     <>
-      <IconButton
-        aria-label={filterLabel}
-        aria-pressed={onlyWithAgents}
-        title={filterLabel}
-        disabled={filterDisabled}
-        selected={onlyWithAgents}
-        onClick={() => onOnlyWithAgentsChange(!onlyWithAgents)}
-      >
-        <ListFilter aria-hidden="true" />
-      </IconButton>
-      <span className="agent-rail-separator" aria-hidden="true" />
+      {/* The inbox declutters by settling and snoozing: the filter only serves the tree. */}
+      {statusGrouping ? null : (
+        <>
+          <IconButton
+            aria-label={s.onlyProjectsWithAgents}
+            aria-pressed={onlyWithAgents}
+            title={s.onlyProjectsWithAgents}
+            disabled={filterDisabled}
+            selected={onlyWithAgents}
+            onClick={() => onOnlyWithAgentsChange(!onlyWithAgents)}
+          >
+            <ListFilter aria-hidden="true" />
+          </IconButton>
+          <span className="agent-rail-separator" aria-hidden="true" />
+        </>
+      )}
       <Menu.Root modal={false}>
         <Menu.Trigger
           render={
@@ -225,59 +179,10 @@ export function ProjectViewControls({
             <Menu.Popup
               render={<MenuSurface className="agent-launcher-menu" />}
             >
-              <ViewSubmenu label={s.grouping}>
-                <Menu.RadioGroup
-                  aria-label={s.grouping}
-                  value={grouping}
-                  onValueChange={(value) =>
-                    onStatusGroupingChange(value === "status")
-                  }
-                >
-                  {railGroupings.map(({ id, icon, label }) => (
-                    <Menu.RadioItem
-                      key={id}
-                      nativeButton
-                      value={id}
-                      render={
-                        <MenuItem
-                          leading={icon}
-                          trailing={<Check aria-hidden="true" />}
-                        />
-                      }
-                    >
-                      {s[label]}
-                    </Menu.RadioItem>
-                  ))}
-                </Menu.RadioGroup>
-              </ViewSubmenu>
-              {statusGrouping ? (
-                <ViewSubmenu label={s.sorting}>
-                  <Menu.RadioGroup
-                    aria-label={s.sorting}
-                    value={newestFirst ? "newest" : "project"}
-                    onValueChange={(value) =>
-                      onNewestFirstChange(value === "newest")
-                    }
-                  >
-                    {railSorts.map(({ id, icon, label }) => (
-                      <Menu.RadioItem
-                        key={id}
-                        nativeButton
-                        value={id}
-                        render={
-                          <MenuItem
-                            leading={icon}
-                            trailing={<Check aria-hidden="true" />}
-                          />
-                        }
-                      >
-                        {s[label]}
-                      </Menu.RadioItem>
-                    ))}
-                  </Menu.RadioGroup>
-                </ViewSubmenu>
-              ) : null}
-              <ViewSubmenu label={s.showInRail}>
+              <Menu.Group>
+                <Menu.GroupLabel className="agent-menu-group-label">
+                  {s.showInRail}
+                </Menu.GroupLabel>
                 {railDetails.map((detail) => {
                   if ("grouping" in detail && detail.grouping !== grouping)
                     return null;
@@ -305,17 +210,23 @@ export function ProjectViewControls({
                     </Menu.CheckboxItem>
                   );
                 })}
-              </ViewSubmenu>
-              <Menu.Separator className="agent-menu-separator" />
-              <Menu.CheckboxItem
-                nativeButton
-                disabled={filterDisabled}
-                checked={onlyWithAgents}
-                onCheckedChange={onOnlyWithAgentsChange}
-                render={<MenuItem trailing={<Check aria-hidden="true" />} />}
-              >
-                {filterLabel}
-              </Menu.CheckboxItem>
+              </Menu.Group>
+              {statusGrouping ? null : (
+                <>
+                  <Menu.Separator className="agent-menu-separator" />
+                  <Menu.CheckboxItem
+                    nativeButton
+                    disabled={filterDisabled}
+                    checked={onlyWithAgents}
+                    onCheckedChange={onOnlyWithAgentsChange}
+                    render={
+                      <MenuItem trailing={<Check aria-hidden="true" />} />
+                    }
+                  >
+                    {s.onlyProjectsWithAgents}
+                  </Menu.CheckboxItem>
+                </>
+              )}
             </Menu.Popup>
           </Menu.Positioner>
         </Menu.Portal>

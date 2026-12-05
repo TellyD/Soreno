@@ -302,22 +302,6 @@
   margin-top: 6px;
 }
 
-.automations-time {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--text-faint);
-}
-
-.automations-time .app-select {
-  width: 58px;
-}
-
-.app-select-popup.automations-time-popup {
-  width: max-content;
-  min-width: var(--anchor-width);
-}
-
 .automations-weekday {
   width: 128px;
 }
