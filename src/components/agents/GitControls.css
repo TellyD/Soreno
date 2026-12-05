@@ -363,7 +363,7 @@
 }
 .agent-launcher-menu {
   min-width: 150px;
-  max-height: var(--available-height);
+  max-height: min(420px, var(--available-height));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
