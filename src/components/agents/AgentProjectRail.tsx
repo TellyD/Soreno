@@ -15,6 +15,7 @@ import {
   LoaderCircle,
   Palette,
   Pencil,
+  Pin,
   RotateCcw,
   Trash2,
   X,
@@ -1217,6 +1218,9 @@ export function AgentProjectRail({
             ? s.wake
             : s.settle;
       const slim = section === "snoozed" || section === "settled";
+      // The pinned section is untitled: the pin explains why the row sits above newer ones.
+      const pin =
+        section === "pinned" ? <Pin size={11} aria-hidden="true" /> : null;
       const corner = (
         <>
           {slim ? null : (
@@ -1361,6 +1365,7 @@ export function AgentProjectRail({
               title={s.dismissWoke}
               onClick={() => inbox.see([session.id])}
             >
+              {pin}
               <AlarmClock size={11} aria-hidden="true" />
               {s.statusPills.woke}
             </button>
@@ -1370,6 +1375,7 @@ export function AgentProjectRail({
               data-pill={pill}
               aria-hidden="true"
             >
+              {pin}
               {pill === "working" ? (
                 <LoaderCircle
                   size={11}
@@ -1392,6 +1398,7 @@ export function AgentProjectRail({
               className="agent-priority-reason agent-priority-age"
               aria-hidden="true"
             >
+              {pin}
               {snoozeLeft !== undefined ? (
                 <>
                   <AlarmClock size={11} aria-hidden="true" />
