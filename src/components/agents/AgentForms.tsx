@@ -186,7 +186,8 @@ export function AgentSnoozeForm({
           <Input
             id={`${id}-amount`}
             type="number"
-            min={1}
+            min={0}
+            step="any"
             required
             value={amount}
             onChange={(event) => setAmount(event.target.value)}

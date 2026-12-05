@@ -185,6 +185,12 @@ const en = {
   shortSpan: (count: number, unit: "minute" | "hour" | "day") =>
     `${count}${{ minute: "m", hour: "h", day: "d" }[unit]}`,
   justNow: "now",
+  workingFor: (seconds: number) =>
+    seconds < 60
+      ? `${seconds}s`
+      : seconds < 3600
+        ? `${Math.floor(seconds / 60)}m`
+        : `${Math.floor(seconds / 3600)}h ${Math.floor(seconds / 60) % 60}m`,
   autoSettle: "Auto-settle",
   autoSettleDefault: "After 7 days idle, or a merged or closed PR/MR",
   autoSettleNever: "Never",
@@ -721,6 +727,12 @@ const fr: typeof en = {
   shortSpan: (count: number, unit: "minute" | "hour" | "day") =>
     `${count} ${{ minute: "min", hour: "h", day: "j" }[unit]}`,
   justNow: "maintenant",
+  workingFor: (seconds: number) =>
+    seconds < 60
+      ? `${seconds} s`
+      : seconds < 3600
+        ? `${Math.floor(seconds / 60)} min`
+        : `${Math.floor(seconds / 3600)} h ${Math.floor(seconds / 60) % 60} min`,
   autoSettle: "Terminaison automatique",
   autoSettleDefault: "Après 7 jours d’inactivité, ou PR/MR fusionnée ou fermée",
   autoSettleNever: "Jamais",

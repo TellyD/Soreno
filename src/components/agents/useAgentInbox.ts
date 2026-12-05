@@ -48,6 +48,8 @@ export type AgentInboxControls = {
   now: number;
   /** Placed in Working: last known activity is working, or its grace after a turn still runs. */
   isWorking: (id: string) => boolean;
+  /** Start of the turn under way, when the app saw it begin. */
+  turnStartedAt: (id: string) => number | undefined;
   offerUndo: (message: string, revert: () => void) => void;
   settle: (ids: readonly string[], message: string) => void;
   unsettle: (ids: readonly string[]) => void;
@@ -302,6 +304,7 @@ export function useAgentInbox(options: AgentInboxOptions): AgentInboxControls {
     isWorking: (id: string) =>
       tracking.current.activities.get(id) === "working" ||
       (tracking.current.holds.get(id) ?? 0) > now,
+    turnStartedAt: (id: string) => tracking.current.turnStarts.get(id),
     offerUndo,
     settle: (ids: readonly string[], message: string) =>
       undoable(

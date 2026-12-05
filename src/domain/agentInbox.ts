@@ -57,11 +57,24 @@ export type AgentInboxTracking = {
   activities: ReadonlyMap<string, AgentSessionActivity>;
   /** Sessions kept in Working after their turn ends, until this time. */
   holds: ReadonlyMap<string, number>;
+  /** Start of the turn under way; unknown when it began before the app saw it. */
+  turnStarts: ReadonlyMap<string, number>;
 };
 
 export const emptyAgentInboxTracking: AgentInboxTracking = {
   activities: new Map(),
   holds: new Map(),
+  turnStarts: new Map(),
+};
+
+/** A wait belongs to the turn it interrupts. */
+const ongoingTurn = (activity: AgentSessionActivity) =>
+  activity === "working" || activity === "awaiting";
+
+/** A turn already under way when first seen: its start is known only if no end followed it. */
+const knownTurnStart = (record: AgentInboxRecord | undefined) => {
+  const start = inboxTime(record?.turnStartedAt);
+  return start > inboxTime(record?.turnEndedAt) ? start : undefined;
 };
 
 /** A turn can end moments before its continuation starts: the row waits this long before leaving Working. */
@@ -154,6 +167,7 @@ export function observeAgentInbox(
   const at = new Date(now).toISOString();
   const activities = new Map<string, AgentSessionActivity>();
   const holds = new Map<string, number>();
+  const turnStarts = new Map<string, number>();
   let next: Record<string, AgentInboxRecord> | null = null;
   const update = (
     id: string,
@@ -176,16 +190,26 @@ export function observeAgentInbox(
       previous !== undefined && (status === undefined || reported === "running")
         ? previous
         : reported;
+    // An unknown first activity leaves the session untracked so its next known one is a first observation.
+    if (previous === undefined && activity === "running") continue;
     activities.set(id, activity);
+    const turnStart = ongoingTurn(activity)
+      ? previous === undefined
+        ? knownTurnStart(records[id])
+        : ongoingTurn(previous)
+          ? tracking.turnStarts.get(id)
+          : now
+      : undefined;
+    if (turnStart !== undefined) turnStarts.set(id, turnStart);
     const hold = tracking.holds.get(id);
     // shortcut: a turn that starts and fails between two polls leaves the activity unchanged, so it neither dates the turn nor wakes a snooze; compare turnEnd too if instant failures show up.
     if (previous === undefined || previous === activity) {
       if (hold !== undefined && hold > now) holds.set(id, hold);
       continue;
     }
-    const ongoing = previous === "working" || previous === "awaiting";
+    const ongoing = ongoingTurn(previous);
     // Answering a wait resumes the same turn; a wait seen before any work starts one.
-    if (!ongoing && (activity === "working" || activity === "awaiting"))
+    if (!ongoing && ongoingTurn(activity))
       update(id, ({ settledAt, ...record }) => ({
         ...awake(record, at, now),
         turnStartedAt: at,
@@ -200,7 +224,10 @@ export function observeAgentInbox(
       if (previous === "working") holds.set(id, now + WORKING_EXIT_GRACE_MS);
     } else if (hold !== undefined && hold > now) holds.set(id, hold);
   }
-  return { records: next ?? records, tracking: { activities, holds } };
+  return {
+    records: next ?? records,
+    tracking: { activities, holds, turnStarts },
+  };
 }
 
 /**

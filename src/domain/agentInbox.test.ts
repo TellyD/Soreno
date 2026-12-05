@@ -134,16 +134,54 @@ describe("observeAgentInbox", () => {
       settledAt: "2026-01-01T00:00:00.000Z",
       turnStartedAt: "2026-01-01T00:00:00.000Z",
     };
-    const { records } = observeAll(
+    const { records, tracking } = observeAll(
       [
-        [0, { snoozed: "working", settled: "working" }],
-        [1, { snoozed: "unknown", settled: "unknown" }],
-        [2, { snoozed: "working", settled: "working" }],
+        [
+          0,
+          {
+            snoozed: "working",
+            settled: "working",
+            firstSnoozed: "unknown",
+            firstSettled: "unknown",
+          },
+        ],
+        [
+          1,
+          {
+            snoozed: "unknown",
+            settled: "unknown",
+            firstSnoozed: "working",
+            firstSettled: "working",
+          },
+        ],
+        [
+          2,
+          {
+            snoozed: "working",
+            settled: "working",
+            firstSnoozed: "working",
+            firstSettled: "working",
+          },
+        ],
       ],
-      { snoozed, settled },
+      {
+        snoozed,
+        settled,
+        firstSnoozed: snoozed,
+        firstSettled: { settledAt: settled.settledAt },
+      },
     );
 
-    expect(records).toEqual({ snoozed, settled });
+    expect(records).toEqual({
+      snoozed,
+      settled,
+      firstSnoozed: snoozed,
+      firstSettled: { settledAt: settled.settledAt },
+    });
+    expect(tracking.turnStarts.get("firstSnoozed")).toBe(
+      Date.parse(snoozed.turnStartedAt),
+    );
+    expect(tracking.turnStarts.has("firstSettled")).toBe(false);
   });
 
   it("wakes a snoozed session on a new wait, a failed or a new turn, and reactivates a settled one", () => {
@@ -226,6 +264,51 @@ describe("observeAgentInbox", () => {
     expect(records.settledAnswer).toEqual({
       settledAt: "2026-01-01T00:00:00.000Z",
       turnEndedAt: at,
+    });
+  });
+
+  it("tracks the start of the turn under way through its waits, unless it began unseen", () => {
+    const { tracking } = observeAll(
+      [
+        [
+          10_000,
+          {
+            seen: "waiting",
+            resumed: "working",
+            unseen: "working",
+            ended: "working",
+          },
+        ],
+        [
+          11_000,
+          {
+            seen: "working",
+            resumed: "awaiting",
+            unseen: "working",
+            ended: "waiting",
+          },
+        ],
+        [
+          12_000,
+          {
+            seen: "awaiting",
+            resumed: "working",
+            unseen: "working",
+            ended: "waiting",
+          },
+        ],
+      ],
+      {
+        resumed: { turnStartedAt: new Date(5_000).toISOString() },
+        unseen: {
+          turnStartedAt: new Date(1_000).toISOString(),
+          turnEndedAt: new Date(7_000).toISOString(),
+        },
+      },
+    );
+    expect(Object.fromEntries(tracking.turnStarts)).toEqual({
+      seen: 11_000,
+      resumed: 5_000,
     });
   });
 

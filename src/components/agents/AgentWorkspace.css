@@ -914,6 +914,9 @@
 .agent-priority-reason[data-pill="done"] {
   color: var(--warning-accent);
 }
+.agent-priority-duration {
+  font-variant-numeric: tabular-nums;
+}
 .agent-priority-woke {
   border: 0;
   border-radius: 4px;

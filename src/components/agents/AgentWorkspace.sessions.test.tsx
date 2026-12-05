@@ -148,6 +148,9 @@ it("groups sessions by status, brings a finished turn back on top of Active and 
   ]);
   await toggleShelf("En cours");
   expect(prioritySections()[1]).toEqual(["En cours · 1", ["Codex tests"]]);
+  expect(container.querySelector('[data-pill="working"]')?.textContent).toMatch(
+    /^En cours\d+ s$/,
+  );
   // An unknown activity for a poll keeps the working row in place.
   data.statuses[1] = { ...data.statuses[1], working: null };
   await poll();
@@ -280,26 +283,28 @@ it("settles a range from the keyboard, undoes it with mod+z and keeps a settled 
     ["Terminées · 0", []],
   ]);
 
-  // A row that leaves the section during the range is no longer acted on.
-  const settlePi = button("Terminer · Pi notes");
-  await act(async () => {
-    settlePi.focus();
-    settlePi.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "ArrowDown",
-        shiftKey: true,
-        bubbles: true,
-      }),
-    );
-  });
-  data.statuses[2] = { ...data.statuses[2], state: "running", working: true };
+  // A row that leaves the section during the range is skipped, not a limit.
+  const settleCodex = button("Terminer · Codex tests");
+  const extendCodex = () =>
+    act(async () => {
+      settleCodex.focus();
+      settleCodex.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          shiftKey: true,
+          bubbles: true,
+        }),
+      );
+    });
+  await extendCodex();
+  data.statuses[0] = { ...data.statuses[0], state: "running", working: true };
   await poll();
   await poll();
-  await act(async () => settlePi.click());
+  await extendCodex();
+  await act(async () => settleCodex.click());
   expect(prioritySections()).toEqual([
-    ["Actives", ["Codex tests"]],
-    ["En cours · 1", []],
-    ["Terminées · 1", ["Pi notes"]],
+    ["En cours · 1", ["Pi notes"]],
+    ["Terminées · 2", ["Codex tests", "Stopped"]],
   ]);
 });
 

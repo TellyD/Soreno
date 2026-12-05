@@ -369,10 +369,13 @@ export function AgentProjectRail({
       setRange(null);
   });
   // A row that left the section since the gesture began is never acted on.
-  const rangeIds = ({ section, ids, anchor, focus }: RangeGesture) =>
-    ids
+  const rangeIds = ({ section, ids, anchor, focus }: RangeGesture) => {
+    const present = new Set(priority[section].map(({ id }) => id));
+    return ids
       .slice(Math.min(anchor, focus), Math.max(anchor, focus) + 1)
-      .filter((id) => priority[section].some((session) => session.id === id));
+      .filter((id) => present.has(id));
+  };
+  const rangeSet = range && !range.cancelled ? new Set(rangeIds(range)) : null;
   function applySectionAction(section: PrioritySection, ids: string[]) {
     // Every row of the range may have left the section meanwhile.
     if (ids.length === 0) return;
@@ -1198,15 +1201,14 @@ export function AgentProjectRail({
         .join(" · ");
       const record = inbox.records[session.id];
       const pill = pillOf(session.id);
+      const turnStart = inbox.turnStartedAt(session.id);
       const snoozeLeft =
         section === "snoozed" && record?.snoozedUntil
           ? agentSnoozeLeft(record.snoozedUntil, inbox.now)
           : undefined;
       const age = agentInboxAge(agentReturnAt(session, record), inbox.now);
       const inRange =
-        range?.section === section &&
-        !range.cancelled &&
-        rangeIds(range).includes(session.id);
+        range?.section === section && rangeSet?.has(session.id) === true;
       const action =
         section === "settled"
           ? s.unsettle
@@ -1268,7 +1270,7 @@ export function AgentProjectRail({
               setRange({
                 ...gesture,
                 focus: Math.min(
-                  ids.length - 1,
+                  gesture.ids.length - 1,
                   Math.max(0, gesture.focus + step),
                 ),
               });
@@ -1332,6 +1334,9 @@ export function AgentProjectRail({
                 />
               )}
               {s.statusPills[pill]}
+              {pill === "working" && turnStart !== undefined ? (
+                <WorkingDuration since={turnStart} />
+              ) : null}
             </span>
           ) : (
             <span className="agent-priority-reason" aria-hidden="true">
@@ -1798,5 +1803,20 @@ export function AgentProjectRail({
         />
       ) : null}
     </aside>
+  );
+}
+
+/** Like T3 Code's working duration; it ticks on its own so only the pill re-renders each second. */
+function WorkingDuration({ since }: { since: number }) {
+  const s = useAgentStrings();
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <span className="agent-priority-duration">
+      {s.workingFor(Math.max(0, Math.floor((now - since) / 1000)))}
+    </span>
   );
 }
