@@ -186,7 +186,7 @@ const en = {
     `${count}${{ minute: "m", hour: "h", day: "d" }[unit]}`,
   justNow: "now",
   autoSettle: "Auto-settle",
-  autoSettleDefault: "After 7 days or a closed pull request",
+  autoSettleDefault: "After 7 days idle, or a merged or closed PR/MR",
   autoSettleNever: "Never",
   sessionsSettled: (count: number) =>
     count === 1 ? "Session settled" : `${count} sessions settled`,
@@ -722,7 +722,7 @@ const fr: typeof en = {
     `${count} ${{ minute: "min", hour: "h", day: "j" }[unit]}`,
   justNow: "maintenant",
   autoSettle: "Terminaison automatique",
-  autoSettleDefault: "Après 7 jours ou une PR fermée",
+  autoSettleDefault: "Après 7 jours d’inactivité, ou PR/MR fusionnée ou fermée",
   autoSettleNever: "Jamais",
   sessionsSettled: (count: number) =>
     count === 1 ? "Session terminée" : `${count} sessions terminées`,
