@@ -5,7 +5,6 @@ import {
   Check,
   CloudUpload,
   Ellipsis,
-  GitBranch,
   GitCommitHorizontal,
   LoaderCircle,
   RefreshCw,
@@ -454,22 +453,8 @@ export function GitRemoteActions({
   ) : null;
   const toolbar = (
     <div className="git-remote-toolbar">
-      {git.repo?.branch ? (
-        <span
-          className="git-sync-branch"
-          title={
-            hasReliableTracking ? s.trackingStatus(ahead, behind) : undefined
-          }
-        >
-          <GitBranch size={14} aria-hidden="true" />
-          <span className="git-sync-ref">{git.repo.branch}</span>
-          {git.repo.upstream ? (
-            <span className="git-sync-ref git-sync-upstream">
-              → {git.repo.upstream}
-            </span>
-          ) : null}
-        </span>
-      ) : git.repo?.head ? (
+      {/* The panel header already shows the branch, its upstream on hover and the tracking counts. */}
+      {git.repo?.branch ? null : git.repo?.head ? (
         <span className="git-sync-branch">
           <GitCommitHorizontal size={14} aria-hidden="true" />
           <span className="git-sync-ref">{git.repo.head.slice(0, 7)}</span>
