@@ -724,6 +724,9 @@
 .agent-priority-shelf-heading {
   margin: 0;
 }
+.agent-priority-shelves .agent-priority-sessions:not(:empty) {
+  padding-bottom: 8px;
+}
 .agent-priority-shelf-toggle {
   display: flex;
   align-items: center;
