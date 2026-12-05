@@ -286,6 +286,14 @@ describe("agentStatusPill", () => {
     expect(agentStatusPill(value, unread, working)).toBe(pill);
   });
 
+  it("shows a woken session after failures and work, before a finished turn", () => {
+    expect(agentStatusPill(status("idle"), true, false, true)).toBe("woke");
+    expect(agentStatusPill(status("working"), false, true, true)).toBe(
+      "working",
+    );
+    expect(agentStatusPill(status("failed"), true, false, true)).toBe("failed");
+  });
+
   it("dots a folder with its most urgent pill", () => {
     expect(agentFolderDot(["working", "done", "failed", "input"])).toBe(
       "attention",

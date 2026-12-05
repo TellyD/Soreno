@@ -3,10 +3,12 @@ import {
   agentAutoSettleIds,
   agentInboxAge,
   agentSnoozeLeft,
+  agentWokeAt,
   agentSnoozePresets,
   emptyAgentInboxTracking,
   INDEFINITE_SNOOZE_UNTIL,
   observeAgentInbox,
+  seeAgentInbox,
   resolveAgentCustomSnooze,
   WORKING_EXIT_GRACE_MS,
   type AgentInboxRecords,
@@ -200,14 +202,19 @@ describe("observeAgentInbox", () => {
     );
     const at = new Date(1).toISOString();
 
-    expect(records.waits).toEqual({ turnStartedAt: at, turnEndedAt: at });
-    expect(records.fails).toEqual({ turnEndedAt: at });
-    expect(records.starts).toEqual({ turnStartedAt: at });
+    // An early wake marks the session woken, until seen.
+    expect(records.waits).toEqual({
+      turnStartedAt: at,
+      turnEndedAt: at,
+      wokeAt: at,
+    });
+    expect(records.fails).toEqual({ turnEndedAt: at, wokeAt: at });
+    expect(records.starts).toEqual({ turnStartedAt: at, wokeAt: at });
     // A finished turn or an answered wait leaves the snooze alone: only new requests wake.
     expect(records.ends).toEqual({ ...snoozed, turnEndedAt: at });
     expect(records.answered).toEqual(snoozed);
     expect(records.stillWaiting).toEqual(snoozed);
-    expect(records.answerFails).toEqual({ turnEndedAt: at });
+    expect(records.answerFails).toEqual({ turnEndedAt: at, wokeAt: at });
     expect(records.answerEnds).toEqual({ ...snoozed, turnEndedAt: at });
     expect(records.settled).toEqual({ turnStartedAt: at, unsettledAt: at });
     // Permission asked before the turn was seen working: still a new turn.
@@ -229,6 +236,31 @@ describe("observeAgentInbox", () => {
     });
 
     expect(Object.keys(records)).toEqual(["kept"]);
+  });
+
+  it("reads a session as woken once its snooze ends, until it is seen", () => {
+    const now = Date.parse("2026-01-02T00:00:00Z");
+    const records: AgentInboxRecords = {
+      expired: {
+        snoozedAt: "2026-01-01T00:00:00.000Z",
+        snoozedUntil: "2026-01-01T12:00:00.000Z",
+      },
+      pending: { snoozedUntil: "2026-01-03T00:00:00.000Z" },
+      indefinite: { snoozedUntil: INDEFINITE_SNOOZE_UNTIL },
+      early: {
+        wokeAt: "2026-01-01T06:00:00.000Z",
+        turnEndedAt: "2026-01-01T06:00:00.000Z",
+      },
+    };
+
+    expect(
+      Object.keys(records).filter((id) => agentWokeAt(records[id], now)),
+    ).toEqual(["expired", "early"]);
+    const seen = seeAgentInbox(records, ["expired", "early", "pending"], now);
+    expect(seen.expired).toEqual({});
+    expect(seen.early).toEqual({ turnEndedAt: "2026-01-01T06:00:00.000Z" });
+    expect(seen.pending).toBe(records.pending);
+    expect(seeAgentInbox(seen, ["expired", "early"], now)).toBe(seen);
   });
 });
 

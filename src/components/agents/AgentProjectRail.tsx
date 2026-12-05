@@ -53,6 +53,7 @@ import {
   agentInboxAge,
   agentReturnAt,
   agentSnoozed,
+  agentWokeAt,
   agentSnoozeLeft,
   SETTLED_INITIAL_COUNT,
   SETTLED_PAGE_COUNT,
@@ -296,7 +297,13 @@ export function AgentProjectRail({
     sectionOrder,
   });
   const pillOf = (id: string) =>
-    agentStatusPill(statusOf(id), attentionOf(id) === "unread", busy(id));
+    agentStatusPill(
+      statusOf(id),
+      attentionOf(id) === "unread",
+      busy(id),
+      !inbox.records[id]?.settledAt &&
+        agentWokeAt(inbox.records[id], inbox.now) !== null,
+    );
   const priority = agentPrioritySections(visibleSessions, {
     records: inbox.records,
     pinnedIds: pinnedSessionIds,
@@ -361,9 +368,14 @@ export function AgentProjectRail({
     )
       setRange(null);
   });
-  const rangeIds = ({ ids, anchor, focus }: RangeGesture) =>
-    ids.slice(Math.min(anchor, focus), Math.max(anchor, focus) + 1);
+  // A row that left the section since the gesture began is never acted on.
+  const rangeIds = ({ section, ids, anchor, focus }: RangeGesture) =>
+    ids
+      .slice(Math.min(anchor, focus), Math.max(anchor, focus) + 1)
+      .filter((id) => priority[section].some((session) => session.id === id));
   function applySectionAction(section: PrioritySection, ids: string[]) {
+    // Every row of the range may have left the section meanwhile.
+    if (ids.length === 0) return;
     if (section === "settled") inbox.unsettle(ids);
     else if (section === "snoozed") inbox.wake(ids);
     else inbox.settle(ids, s.sessionsSettled(ids.length));
@@ -628,7 +640,16 @@ export function AgentProjectRail({
         startingSessionId === session.id ||
         statusOf(session.id)?.state === "running",
     ).length;
-    const dot = agentFolderDot(sessions.map((session) => pillOf(session.id)));
+    // T3's folder dot has no woken state: a woken unread session still shows "done".
+    const dot = agentFolderDot(
+      sessions.map((session) =>
+        agentStatusPill(
+          statusOf(session.id),
+          attentionOf(session.id) === "unread",
+          busy(session.id),
+        ),
+      ),
+    );
     if (count === 0 && !dot) return null;
     const busySession =
       dot === "working"
@@ -1279,7 +1300,20 @@ export function AgentProjectRail({
               <CircleCheck aria-hidden="true" />
             )}
           </IconButton>
-          {pill ? (
+          {pill === "woke" ? (
+            // Like T3 Code, the woken mark lasts until the session is seen, or dismissed here.
+            <button
+              type="button"
+              className="agent-priority-reason agent-priority-woke"
+              data-pill={pill}
+              aria-label={s.dismissWoke}
+              title={s.dismissWoke}
+              onClick={() => inbox.see([session.id])}
+            >
+              <AlarmClock size={11} aria-hidden="true" />
+              {s.statusPills.woke}
+            </button>
+          ) : pill ? (
             <span
               className="agent-priority-reason"
               data-pill={pill}

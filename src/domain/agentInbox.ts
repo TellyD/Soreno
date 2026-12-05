@@ -40,6 +40,8 @@ export type AgentInboxRecord = {
   turnStartedAt?: string;
   turnEndedAt?: string;
   autoSettle?: "never";
+  /** A snooze that ended early; a scheduled one reads from `snoozedUntil` once past. */
+  wokeAt?: string;
 };
 
 export type AgentInboxRecords = Readonly<Record<string, AgentInboxRecord>>;
@@ -92,11 +94,51 @@ export const agentReturnAt = (
     inboxTime(record?.turnEndedAt),
   );
 
-const awake = ({
-  snoozedAt: _at,
-  snoozedUntil: _until,
-  ...record
-}: AgentInboxRecord): AgentInboxRecord => record;
+/** When a snooze ended without the user waking it, until the session is seen. */
+export function agentWokeAt(
+  record: AgentInboxRecord | undefined,
+  now: number,
+): string | null {
+  if (record?.wokeAt) return record.wokeAt;
+  return record?.snoozedUntil && inboxTime(record.snoozedUntil) <= now
+    ? record.snoozedUntil
+    : null;
+}
+
+/** Ends the snooze; the session reads as woken until seen. */
+const awake = (
+  { snoozedAt: _at, snoozedUntil, ...record }: AgentInboxRecord,
+  at: string,
+  now: number,
+): AgentInboxRecord =>
+  snoozedUntil
+    ? {
+        ...record,
+        wokeAt: inboxTime(snoozedUntil) > now ? at : snoozedUntil,
+      }
+    : record;
+
+/** Clears the woken mark of the sessions the user is looking at. */
+export function seeAgentInbox(
+  records: AgentInboxRecords,
+  ids: Iterable<string>,
+  now: number,
+): AgentInboxRecords {
+  let next: Record<string, AgentInboxRecord> | null = null;
+  for (const id of ids) {
+    const record = records[id];
+    if (!agentWokeAt(record, now)) continue;
+    const {
+      wokeAt: _wokeAt,
+      snoozedAt: _snoozedAt,
+      snoozedUntil: _snoozedUntil,
+      ...seen
+    } = record;
+    next ??= { ...records };
+    next[id] = seen;
+  }
+  return next ?? records;
+}
 
 /**
  * Applies one status refresh. A new turn reactivates a settled session; a new turn,
@@ -145,14 +187,14 @@ export function observeAgentInbox(
     // Answering a wait resumes the same turn; a wait seen before any work starts one.
     if (!ongoing && (activity === "working" || activity === "awaiting"))
       update(id, ({ settledAt, ...record }) => ({
-        ...awake(record),
+        ...awake(record, at, now),
         turnStartedAt: at,
         ...(settledAt ? { unsettledAt: at } : {}),
       }));
     if (activity === "working") continue;
     // A wait belongs to its turn; only a working turn gets the grace.
     if (activity === "awaiting" || (ongoing && status?.turnEnd === "failed"))
-      update(id, (record) => ({ ...awake(record), turnEndedAt: at }));
+      update(id, (record) => ({ ...awake(record, at, now), turnEndedAt: at }));
     else if (ongoing) {
       update(id, (record) => ({ ...record, turnEndedAt: at }));
       if (previous === "working") holds.set(id, now + WORKING_EXIT_GRACE_MS);

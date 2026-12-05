@@ -999,6 +999,7 @@ export function AgentWorkspace({
         : null;
     },
     undoLabel: s.undo,
+    displayed: displayedSessionIds,
   });
   const statusLabel = (id: string) => {
     if (startingSessionId === id) return s.starting;

@@ -5,6 +5,7 @@ import {
   emptyAgentInboxTracking,
   inboxTime,
   observeAgentInbox,
+  seeAgentInbox,
   type AgentInbox,
   type AgentInboxRecord,
   type AgentInboxRecords,
@@ -38,6 +39,8 @@ type AgentInboxOptions = {
     session: AgentSession,
   ) => { projectId: string; branch: string } | null;
   undoLabel: string;
+  /** Sessions on screen: seeing one clears its woken mark. */
+  displayed: ReadonlySet<string>;
 };
 
 export type AgentInboxControls = {
@@ -50,6 +53,8 @@ export type AgentInboxControls = {
   unsettle: (ids: readonly string[]) => void;
   snooze: (id: string, until: string, message: string) => void;
   wake: (ids: readonly string[]) => void;
+  /** Clears the woken mark, as seeing the session does. */
+  see: (ids: readonly string[]) => void;
   setAutoSettle: (id: string, never: boolean) => void;
 };
 
@@ -108,7 +113,7 @@ export function useAgentInbox(options: AgentInboxOptions): AgentInboxControls {
   function undoable(
     ids: readonly string[],
     message: string,
-    fields: readonly ("settledAt" | "snoozedAt" | "snoozedUntil")[],
+    fields: readonly ("settledAt" | "snoozedAt" | "snoozedUntil" | "wokeAt")[],
     change: (record: AgentInboxRecord) => AgentInboxRecord,
   ) {
     const previous = ids.map((id) => inboxRef.current.records[id] ?? {});
@@ -131,10 +136,20 @@ export function useAgentInbox(options: AgentInboxOptions): AgentInboxControls {
     ({
       snoozedAt: _snoozedAt,
       snoozedUntil: _snoozedUntil,
+      wokeAt: _wokeAt,
       ...record
     }: AgentInboxRecord): AgentInboxRecord => ({ ...record, settledAt: at });
 
   useEffect(() => writeStoredJson(agentInboxKey, inbox), [inbox]);
+
+  function see(ids: Iterable<string>) {
+    commit((current) => {
+      const records = seeAgentInbox(current.records, ids, Date.now());
+      return records === current.records ? current : { ...current, records };
+    });
+  }
+  const displayedKey = [...options.displayed].join("\n");
+  useEffect(() => see(options.displayed), [displayedKey, inbox, now]);
 
   useEffect(() => {
     if (!ready) return;
@@ -292,7 +307,7 @@ export function useAgentInbox(options: AgentInboxOptions): AgentInboxControls {
       undoable(
         ids,
         message,
-        ["settledAt", "snoozedAt", "snoozedUntil"],
+        ["settledAt", "snoozedAt", "snoozedUntil", "wokeAt"],
         settled(new Date().toISOString()),
       ),
     unsettle: (ids: readonly string[]) =>
@@ -301,17 +316,27 @@ export function useAgentInbox(options: AgentInboxOptions): AgentInboxControls {
         unsettledAt: new Date().toISOString(),
       })),
     snooze: (id: string, until: string, message: string) =>
-      undoable([id], message, ["snoozedAt", "snoozedUntil"], (record) => ({
-        ...record,
-        snoozedAt: new Date().toISOString(),
-        snoozedUntil: until,
-      })),
+      undoable(
+        [id],
+        message,
+        ["snoozedAt", "snoozedUntil", "wokeAt"],
+        ({ wokeAt: _wokeAt, ...record }) => ({
+          ...record,
+          snoozedAt: new Date().toISOString(),
+          snoozedUntil: until,
+        }),
+      ),
     wake: (ids: readonly string[]) =>
       update(
         ids,
-        ({ snoozedAt: _snoozedAt, snoozedUntil: _snoozedUntil, ...record }) =>
-          record,
+        ({
+          snoozedAt: _snoozedAt,
+          snoozedUntil: _snoozedUntil,
+          wokeAt: _wokeAt,
+          ...record
+        }) => record,
       ),
+    see,
     setAutoSettle: (id: string, never: boolean) =>
       update([id], ({ autoSettle: _autoSettle, ...record }) =>
         never ? { ...record, autoSettle: "never" } : record,

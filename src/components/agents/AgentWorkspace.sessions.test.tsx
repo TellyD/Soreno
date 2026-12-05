@@ -28,6 +28,7 @@ import { localTestProject as project } from "./testProject";
 import * as api from "../../data/agentSessionsApi";
 import * as attentionApi from "../../data/agentAttentionApi";
 import { getNotifications } from "../../notifications";
+import { agentInboxKey } from "./agentWorkspaceStorage";
 
 /** Each section's name, with its count for a shelf, and its listed sessions. */
 function prioritySections() {
@@ -278,6 +279,58 @@ it("settles a range from the keyboard, undoes it with mod+z and keeps a settled 
     ["Actives", ["Codex tests", "Pi notes", "Stopped"]],
     ["Terminées · 0", []],
   ]);
+
+  // A row that leaves the section during the range is no longer acted on.
+  const settlePi = button("Terminer · Pi notes");
+  await act(async () => {
+    settlePi.focus();
+    settlePi.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "ArrowDown",
+        shiftKey: true,
+        bubbles: true,
+      }),
+    );
+  });
+  data.statuses[2] = { ...data.statuses[2], state: "running", working: true };
+  await poll();
+  await poll();
+  await act(async () => settlePi.click());
+  expect(prioritySections()).toEqual([
+    ["Actives", ["Codex tests"]],
+    ["En cours · 1", []],
+    ["Terminées · 1", ["Pi notes"]],
+  ]);
+});
+
+it("marks a session woken from its snooze until it is opened or dismissed", async () => {
+  const expired = {
+    snoozedAt: "2026-01-01T00:00:00.000Z",
+    snoozedUntil: "2026-01-01T01:00:00.000Z",
+  };
+  localStorage.setItem(
+    agentInboxKey,
+    JSON.stringify({
+      since: new Date().toISOString(),
+      records: { s1: expired, s2: expired },
+    }),
+  );
+  await render();
+  await showInbox();
+  const woken = () =>
+    [...container.querySelectorAll('[data-pill="woke"]')].map((pill) =>
+      pill.closest("[data-session-id]")?.getAttribute("data-session-id"),
+    );
+  expect(woken()).toEqual(["s1", "s2"]);
+
+  await act(async () =>
+    container
+      .querySelector<HTMLButtonElement>(".agent-priority-session")!
+      .click(),
+  );
+  expect(woken()).toEqual(["s2"]);
+  await click("Effacer « Réveillée »");
+  expect(woken()).toEqual([]);
 });
 
 it("shows priority cards newest first with their project on top and the group's rail project count", async () => {

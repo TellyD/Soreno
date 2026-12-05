@@ -11,13 +11,15 @@ type AgentAttentionKind = "finished" | "failed" | "awaiting";
 export type AgentSessionAttention = "awaiting" | "unread";
 
 export type AgentStatusPill =
-  "approval" | "input" | "failed" | "working" | "done";
+  "approval" | "input" | "failed" | "working" | "woke" | "done";
 
 /** After T3 Code's resolveThreadStatusPill: the most urgent state of a session row. */
 export function agentStatusPill(
   status: AgentSessionStatus | undefined,
   unread: boolean,
   working: boolean,
+  /** Out of a snooze and not seen since. */
+  woke = false,
 ): AgentStatusPill | null {
   if (agentSessionActivity(status) === "awaiting")
     return status?.awaitingKind === "permission" ||
@@ -26,6 +28,7 @@ export function agentStatusPill(
       : "input";
   if (unread && status?.turnEnd === "failed") return "failed";
   if (working) return "working";
+  if (woke) return "woke";
   return unread ? "done" : null;
 }
 

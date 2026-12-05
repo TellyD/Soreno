@@ -156,6 +156,7 @@ const inboxDateKeys = [
   "snoozedUntil",
   "turnStartedAt",
   "turnEndedAt",
+  "wokeAt",
 ] as const;
 const validStoredDate = (value: unknown): value is string =>
   typeof value === "string" &&
