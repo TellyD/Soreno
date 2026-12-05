@@ -139,6 +139,7 @@ export function DesignBoardGallery({
   onCreate,
   onEdit,
   onDelete,
+  onDeleteAll,
   createRef,
 }: {
   boards: readonly DesignBoard[];
@@ -147,6 +148,7 @@ export function DesignBoardGallery({
   onCreate: () => void;
   onEdit: (board: DesignBoard, trigger: HTMLElement | undefined) => void;
   onDelete: (board: DesignBoard, trigger: HTMLElement | undefined) => void;
+  onDeleteAll: (trigger: HTMLElement) => void;
   createRef: Ref<HTMLButtonElement>;
 }) {
   const { locale, t } = useI18n();
@@ -193,6 +195,15 @@ export function DesignBoardGallery({
                 size="small"
                 value={sort.field}
               />
+              <IconButton
+                aria-label={t("design.deleteAll")}
+                onClick={(event) => onDeleteAll(event.currentTarget)}
+                size="small"
+                title={t("design.deleteAll")}
+                tone="danger"
+              >
+                <Trash2 size={14} />
+              </IconButton>
             </>
           ) : null}
           <Button

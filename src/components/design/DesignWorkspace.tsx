@@ -151,7 +151,7 @@ export function DesignWorkspace({
   const design = useDesignBoard(visible, registerTransitionGuard);
   const { board, boards } = design;
   const [form, setForm] = useState<BoardForm | null>(null);
-  const [deleting, setDeleting] = useState<DesignBoard | null>(null);
+  const [deleting, setDeleting] = useState<DesignBoard[] | null>(null);
   const [pending, setPending] = useState(false);
   // Outside the remounted board view: a prompt queued then switched away from is still followed.
   const [drafts, setDrafts] = useState<Record<string, DesignDraft>>({});
@@ -323,9 +323,9 @@ export function DesignWorkspace({
     cardTriggerRef.current = trigger ?? null;
     setForm(next);
   };
-  const openDelete = (target: DesignBoard, trigger?: HTMLElement) => {
+  const openDelete = (targets: DesignBoard[], trigger?: HTMLElement) => {
     cardTriggerRef.current = trigger ?? null;
-    setDeleting(target);
+    setDeleting(targets);
   };
   const projectName = (id: string | null) =>
     id === null
@@ -397,17 +397,26 @@ export function DesignWorkspace({
   async function confirmDelete() {
     if (!deleting || pending) return;
     setPending(true);
+    // Sequential: a failure keeps the dialog open on the boards still left.
+    const remaining = [...deleting];
     try {
-      if (statusOf(deleting.sessionId)?.state === "running")
-        await onStop(deleting.sessionId);
-      await design.deleteBoard(deleting.id);
-      const deletedId = deleting.id;
-      forgetBoards((id) => id !== deletedId);
-      void onSessionsChange();
+      while (remaining.length) {
+        const target = remaining[0];
+        if (statusOf(target.sessionId)?.state === "running")
+          await onStop(target.sessionId);
+        await design.deleteBoard(target.id);
+        remaining.shift();
+      }
       setDeleting(null);
     } catch (reason) {
+      setDeleting(remaining);
       notifyError(errorMessage(reason));
     } finally {
+      const left = new Set(remaining.map(({ id }) => id));
+      forgetBoards(
+        (id) => left.has(id) || !deleting.some((item) => item.id === id),
+      );
+      void onSessionsChange();
       setPending(false);
     }
   }
@@ -431,7 +440,9 @@ export function DesignWorkspace({
           session={session}
           status={session && statusOf(session.id)}
           starting={!!session && startingSessionId === session.id}
-          deleting={pending && deleting?.id === board.id}
+          deleting={
+            pending && !!deleting?.some((item) => item.id === board.id)
+          }
           unavailable={
             !!session && unavailableProjectIds.has(session.projectId)
           }
@@ -583,7 +594,7 @@ export function DesignWorkspace({
                     <Menu.Item
                       nativeButton
                       render={<MenuItem danger leading={<Trash2 />} />}
-                      onClick={() => openDelete(board)}
+                      onClick={() => openDelete([board])}
                     >
                       {t("design.delete")}
                     </Menu.Item>
@@ -602,7 +613,8 @@ export function DesignWorkspace({
           onEdit={(item, trigger) =>
             openForm({ kind: "edit", board: item }, trigger)
           }
-          onDelete={openDelete}
+          onDelete={(item, trigger) => openDelete([item], trigger)}
+          onDeleteAll={(trigger) => openDelete(boards, trigger)}
           createRef={returnFocusRef}
         />
       ) : null}
@@ -621,11 +633,21 @@ export function DesignWorkspace({
       {deleting
         ? createPortal(
             <ConfirmationDialog
-              title={t("design.deleteTitle", { name: deleting.name })}
-              description={t("design.deleteDescription")}
+              title={
+                deleting.length === 1
+                  ? t("design.deleteTitle", { name: deleting[0].name })
+                  : t("design.deleteAllTitle", { count: deleting.length })
+              }
+              description={t(
+                deleting.length === 1
+                  ? "design.deleteDescription"
+                  : "design.deleteAllDescription",
+              )}
               cancelLabel={t("design.cancel")}
               closeLabel={t("design.close")}
-              confirmLabel={t("design.delete")}
+              confirmLabel={t(
+                deleting.length === 1 ? "design.delete" : "design.deleteAll",
+              )}
               confirmPending={pending}
               cancelDisabled={pending}
               returnFocusRef={dialogReturnRef}

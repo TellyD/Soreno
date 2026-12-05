@@ -882,6 +882,10 @@ export const en = {
   "design.deleteTitle": "Delete “{name}”?",
   "design.deleteDescription":
     "Its frames and agent session are deleted. The agent is stopped if it runs.",
+  "design.deleteAll": "Delete all boards",
+  "design.deleteAllTitle": "Delete all {count} boards?",
+  "design.deleteAllDescription":
+    "Their frames and agent sessions are deleted. Running agents are stopped.",
   "design.field.name": "Name",
   "design.field.nameOptional": "Name (optional)",
   "design.field.project": "Project",

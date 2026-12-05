@@ -897,6 +897,10 @@ export const fr = {
   "design.deleteTitle": "Supprimer « {name} » ?",
   "design.deleteDescription":
     "Ses cadres et sa session d’agent sont supprimés. L’agent est arrêté s’il tourne.",
+  "design.deleteAll": "Supprimer tous les tableaux",
+  "design.deleteAllTitle": "Supprimer les {count} tableaux ?",
+  "design.deleteAllDescription":
+    "Leurs cadres et leurs sessions d’agent sont supprimés. Les agents en cours sont arrêtés.",
   "design.field.name": "Nom",
   "design.field.nameOptional": "Nom (facultatif)",
   "design.field.project": "Projet",
