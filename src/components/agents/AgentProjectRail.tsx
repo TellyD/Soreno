@@ -1030,6 +1030,10 @@ export function AgentProjectRail({
       } else next.add(key);
       return next;
     });
+  const groupSessionDisabled = (group: AgentProjectGroup) =>
+    group.projectIds.length === 0 ||
+    (!!group.groupProjectId &&
+      sessionLaunchBlocked(workspace, group.groupProjectId));
   const renderGroup = ({
     group,
     count,
@@ -1131,12 +1135,7 @@ export function AgentProjectRail({
             <NewSessionMenu
               projectName={overviewName}
               size="small"
-              disabled={
-                disabled ||
-                group.projectIds.length === 0 ||
-                (!!groupProject &&
-                  sessionLaunchBlocked(workspace, groupProject.id))
-              }
+              disabled={disabled || groupSessionDisabled(group)}
               returnFocusRef={returnFocusRef}
               triggerRef={sessionTrigger(group.id)}
               onPreset={(preset) => void createGroupSession(group, preset)}
@@ -1786,6 +1785,10 @@ export function AgentProjectRail({
             }
             sessionDisabled={(project) =>
               sessionLaunchBlocked(workspace, project.id)
+            }
+            groupSessionDisabled={groupSessionDisabled}
+            onGroupSession={(group, preset) =>
+              void createGroupSession(group, preset)
             }
             onSession={(project, preset) => void createSession(project, preset)}
             returnFocusRef={returnFocusRef}

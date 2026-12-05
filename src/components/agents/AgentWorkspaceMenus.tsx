@@ -36,6 +36,7 @@ import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
 import { IconButton } from "../ui/IconButton";
 import { MenuItem, MenuSurface } from "../ui/Menu";
+import type { AgentProjectGroup } from "./AgentForms";
 import { useAgentStrings } from "./agentStrings";
 import type { ProjectRailSection } from "./AgentProjectList";
 import { AgentProviderIcon } from "./AgentProviderIcon";
@@ -239,6 +240,8 @@ export function NewProjectMenu({
   onGroup,
   sections,
   sessionDisabled,
+  groupSessionDisabled,
+  onGroupSession,
   onSession,
   returnFocusRef,
   triggerRef,
@@ -250,6 +253,11 @@ export function NewProjectMenu({
   /** Rail sections in rail order; empty groups are skipped. */
   sections: ProjectRailSection[];
   sessionDisabled: (project: AgentProject) => boolean;
+  groupSessionDisabled: (group: AgentProjectGroup) => boolean;
+  onGroupSession: (
+    group: AgentProjectGroup,
+    preset: (typeof agentPresets)[number],
+  ) => void;
   onSession: (
     project: AgentProject,
     preset: (typeof agentPresets)[number],
@@ -263,18 +271,23 @@ export function NewProjectMenu({
   const projectSections = sections.filter(
     (section) => section.projects.length > 0,
   );
-  const projectItem = (project: AgentProject) => (
+  const launcherItem = (
+    key: string,
+    label: string,
+    launchDisabled: boolean,
+    launch: (preset: (typeof agentPresets)[number]) => void,
+  ) => (
     <Menu.SubmenuRoot
-      key={project.id}
+      key={key}
       // Base UI does not pass the root `disabled` to submenus.
       // shortcut: disabling also turns off Escape/outside-press dismissal while a reload runs, close the menu on lock if it bothers users.
-      disabled={disabled || sessionDisabled(project)}
+      disabled={disabled || launchDisabled}
     >
       <Menu.SubmenuTrigger
         nativeButton
         render={<MenuItem trailing={<ChevronRight />} />}
       >
-        {project.name}
+        {label}
       </Menu.SubmenuTrigger>
       <Menu.Portal>
         <Menu.Positioner
@@ -288,7 +301,7 @@ export function NewProjectMenu({
                 nativeButton
                 key={preset.executable}
                 render={<MenuItem />}
-                onClick={() => onSession(project, preset)}
+                onClick={() => launch(preset)}
               >
                 {preset.name}
               </Menu.Item>
@@ -351,19 +364,34 @@ export function NewProjectMenu({
                   <Menu.Popup
                     render={<MenuSurface className="agent-launcher-menu" />}
                   >
-                    {projectSections.map((section, index) => (
-                      <Fragment key={section.id}>
+                    {projectSections.map(({ id, group, projects }, index) => (
+                      <Fragment key={id}>
                         {/* Ungrouped projects after a group would read as its members. */}
                         {index > 0 &&
-                        (section.group || projectSections[index - 1].group) ? (
+                        (group || projectSections[index - 1].group) ? (
                           <Menu.Separator className="agent-menu-separator" />
                         ) : null}
-                        {section.group ? (
-                          <div className="agent-menu-group-label">
-                            {section.group.name}
-                          </div>
+                        {group ? (
+                          <>
+                            <div className="agent-menu-group-label">
+                              {group.name}
+                            </div>
+                            {launcherItem(
+                              `overview:${group.id}`,
+                              s.groupOverview,
+                              groupSessionDisabled(group),
+                              (preset) => onGroupSession(group, preset),
+                            )}
+                          </>
                         ) : null}
-                        {section.projects.map(projectItem)}
+                        {projects.map((project) =>
+                          launcherItem(
+                            project.id,
+                            project.name,
+                            sessionDisabled(project),
+                            (preset) => onSession(project, preset),
+                          ),
+                        )}
                       </Fragment>
                     ))}
                   </Menu.Popup>
