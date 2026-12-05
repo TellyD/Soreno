@@ -717,10 +717,9 @@
   flex-shrink: 0;
   align-items: center;
   gap: 8px;
-  /* With the toolbar gap, matches the 10px column gap so the action ends where the Commit button does. */
-  margin-right: 6px;
+  margin-right: auto;
 }
-.git-remote-toolbar > :first-child:not(.git-sync-branch) {
+.git-remote-toolbar > :first-child:not(.git-sync-branch, .git-sync-primary) {
   margin-left: auto;
 }
 .git-sync-primary > .app-button {
