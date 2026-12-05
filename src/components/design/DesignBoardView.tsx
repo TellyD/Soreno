@@ -134,7 +134,7 @@ export function DesignBoardView({
   frames,
   session,
   status,
-  starting,
+  starting: launching,
   unavailable,
   deleting,
   visible,
@@ -166,6 +166,9 @@ export function DesignBoardView({
   const [mode, setMode] = useState<DesignFrameMode>("canvas");
   const [presenting, setPresenting] = useState(false);
   const [changingLaunch, setChangingLaunch] = useState(false);
+  // A launch change stops then relaunches a running agent: show the gap as starting, not stopped.
+  const [restarting, setRestarting] = useState(false);
+  const starting = launching || restarting;
   if (presenting && !visible) setPresenting(false);
   const logsButtonRef = useRef<HTMLButtonElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -406,7 +409,11 @@ export function DesignBoardView({
     activity === "awaiting";
   function changeLaunch(launch: DesignLaunch) {
     setChangingLaunch(true);
-    void onLaunchChange(launch).finally(() => setChangingLaunch(false));
+    setRestarting(running);
+    void onLaunchChange(launch).finally(() => {
+      setChangingLaunch(false);
+      setRestarting(false);
+    });
   }
 
   async function send() {
