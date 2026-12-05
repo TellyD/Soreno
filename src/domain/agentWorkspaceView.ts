@@ -13,7 +13,12 @@ import {
   type AgentSessionStatus,
   type AgentWorkspace,
 } from "./agentSessions";
-import type { AgentSessionAttention } from "./agentAttention";
+import {
+  agentReturnAt,
+  agentSnoozed,
+  inboxTime,
+  type AgentInboxRecords,
+} from "./agentInbox";
 import type { ProjectService } from "./projectServices";
 
 export const worktreeName = (
@@ -105,30 +110,65 @@ export function visibleAgentSessions({
     );
 }
 
-/** Rail priority view: waits then unread turns, then working then other live sessions; the rest stays in the tree. */
+/**
+ * Rail priority view, after T3 Code's thread list: snoozed, then settled, then pinned in
+ * manual order, then working by last turn start; the rest is active, last returned first.
+ */
 export function agentPrioritySections(
   sessions: readonly AgentSession[],
-  attentionOf: (id: string) => AgentSessionAttention | null,
-  isWorking: (id: string) => boolean,
-  isLive: (id: string) => boolean,
+  {
+    records,
+    pinnedIds,
+    isWorking,
+    now,
+  }: {
+    records: AgentInboxRecords;
+    /** In manual order. */
+    pinnedIds: ReadonlySet<string>;
+    /** Includes the exit grace. */
+    isWorking: (id: string) => boolean;
+    now: number;
+  },
 ) {
-  const awaiting: AgentSession[] = [];
-  const unread: AgentSession[] = [];
+  const pinned: AgentSession[] = [];
+  const active: AgentSession[] = [];
   const working: AgentSession[] = [];
-  const live: AgentSession[] = [];
-  const idle: AgentSession[] = [];
+  const snoozed: AgentSession[] = [];
+  const settled: AgentSession[] = [];
   for (const session of sessions) {
-    const mark = attentionOf(session.id);
-    if (mark === "awaiting") awaiting.push(session);
-    else if (mark === "unread") unread.push(session);
+    const record = records[session.id];
+    if (agentSnoozed(record, now)) snoozed.push(session);
+    else if (record?.settledAt) settled.push(session);
+    else if (pinnedIds.has(session.id)) pinned.push(session);
     else if (isWorking(session.id)) working.push(session);
-    else if (isLive(session.id)) live.push(session);
-    else idle.push(session);
+    else active.push(session);
   }
+  const newestFirst =
+    (at: (session: AgentSession) => number) =>
+    (left: AgentSession, right: AgentSession) =>
+      at(right) - at(left) || left.id.localeCompare(right.id);
+  const pinOrder = new Map([...pinnedIds].map((id, index) => [id, index]));
   return {
-    toHandle: [...awaiting, ...unread],
-    live: [...working, ...live],
-    idle,
+    pinned: pinned.sort((a, b) => pinOrder.get(a.id)! - pinOrder.get(b.id)!),
+    active: active.sort(
+      newestFirst((session) => agentReturnAt(session, records[session.id])),
+    ),
+    working: working.sort(
+      newestFirst((session) =>
+        Math.max(
+          inboxTime(session.createdAt),
+          inboxTime(records[session.id]?.turnStartedAt),
+        ),
+      ),
+    ),
+    snoozed: snoozed.sort(
+      (a, b) =>
+        inboxTime(records[a.id]?.snoozedUntil) -
+        inboxTime(records[b.id]?.snoozedUntil),
+    ),
+    settled: settled.sort(
+      newestFirst((session) => inboxTime(records[session.id]?.settledAt)),
+    ),
   };
 }
 

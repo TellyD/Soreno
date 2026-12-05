@@ -66,6 +66,7 @@ vi.mock("../../data/projectGitApi", () => ({
 }));
 vi.mock("../../data/forgeApi", () => ({
   readForgeRemote: vi.fn(),
+  readForgeRequests: vi.fn(),
 }));
 vi.mock("../../data/projectFilesApi", () => ({
   readProjectFile: vi.fn(),
@@ -353,6 +354,7 @@ beforeEach(() => {
   runtime.worktreeRemovalRestore = null;
   vi.mocked(designApi.loadDesignBoards).mockResolvedValue([]);
   vi.mocked(forgeApi.readForgeRemote).mockReturnValue(new Promise(() => {}));
+  vi.mocked(forgeApi.readForgeRequests).mockResolvedValue([]);
   vi.mocked(designApi.loadDesignFrames).mockResolvedValue([]);
   vi.mocked(designApi.listenDesignFramesChanged).mockResolvedValue(() => {});
   vi.mocked(api.listAgentSessionMessages).mockResolvedValue([]);

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
+// Not the i18n index: many tests mock it with only useI18n.
+import { useAppLanguage } from "../i18n/I18nProvider";
 
 export type NotificationTone = "error" | "warning" | "info";
 
@@ -149,9 +151,33 @@ export function useNotification(input: NotificationInput | null) {
   const tone = input?.tone;
   const actionLabel = input?.action?.label;
   const hasDismissHandler = input?.onDismiss !== undefined;
+  const language = useAppLanguage();
+  // Whether the notification was still on screen when its condition last changed.
+  const last = useRef<{ language: string | undefined; shown: boolean } | null>(
+    null,
+  );
 
   useEffect(() => {
-    if (key === null || message === undefined) return;
+    if (key === null || message === undefined) {
+      last.current = null;
+      return;
+    }
+    // A language switch only rewords a condition the user already saw go away.
+    if (
+      last.current &&
+      !last.current.shown &&
+      last.current.language !== language
+    ) {
+      last.current = { language, shown: false };
+      return;
+    }
+    const withdraw = () => {
+      last.current = {
+        language,
+        shown: notifications.some((item) => item.key === key),
+      };
+      dismissNotification(key);
+    };
     const resolvedTone = tone ?? "error";
     // Several owners may mirror one condition; that is not a repeated failure.
     const mirrored = notifications.some(
@@ -160,7 +186,7 @@ export function useNotification(input: NotificationInput | null) {
         item.message === message &&
         item.tone === resolvedTone,
     );
-    if (mirrored) return () => dismissNotification(key);
+    if (mirrored) return withdraw;
     notify({
       key,
       message,
@@ -176,6 +202,6 @@ export function useNotification(input: NotificationInput | null) {
         ? () => callbacksRef.current?.onDismiss?.()
         : undefined,
     });
-    return () => dismissNotification(key);
-  }, [actionLabel, hasDismissHandler, key, message, tone]);
+    return withdraw;
+  }, [actionLabel, hasDismissHandler, key, message, tone, language]);
 }

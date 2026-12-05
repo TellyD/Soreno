@@ -33,12 +33,14 @@ import {
   type LinearProjectSummary,
 } from "../../domain/kanban";
 import { errorMessage } from "../../domain/errors";
+import { localDate, resolveAgentCustomSnooze } from "../../domain/agentInbox";
 import { useAgentEnvironmentDiscovery } from "../../hooks/useAgentEnvironmentDiscovery";
 import { useNotification, useScopedNotification } from "../../notifications";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { DialogOverlay, DialogSurface } from "../ui/Dialog";
 import { Input } from "../ui/Input";
+import { SegmentedControl, SegmentedControlItem } from "../ui/SegmentedControl";
 import { Select } from "../ui/Select";
 import { useDismissibleLayer } from "../ui/useDismissibleLayer";
 import {
@@ -131,6 +133,98 @@ export function FormDialog({
         </form>
       </DialogSurface>
     </DialogOverlay>
+  );
+}
+
+export function AgentSnoozeForm({
+  onSnooze,
+  ...shared
+}: SharedProps & { onSnooze: (until: string) => void }) {
+  const s = useAgentStrings();
+  const id = useId();
+  const [mode, setMode] = useState<"duration" | "date">("duration");
+  const [amount, setAmount] = useState("2");
+  const [unit, setUnit] = useState<"minutes" | "hours" | "days">("hours");
+  const [date, setDate] = useState(() =>
+    localDate(new Date(Date.now() + 86_400_000)),
+  );
+  const [time, setTime] = useState("09:00");
+  const resolve = () =>
+    resolveAgentCustomSnooze(
+      mode === "date" ? { mode, date, time } : { mode, amount, unit },
+      new Date(),
+    );
+  return (
+    <FormDialog
+      {...shared}
+      title={s.snoozeCustomTitle}
+      submitLabel={s.snooze}
+      submitDisabled={!resolve()}
+      onSubmit={() => {
+        // A duration starts when it is confirmed.
+        const until = resolve();
+        if (until) onSnooze(until);
+      }}
+    >
+      <SegmentedControl aria-label={s.snoozeCustomTitle}>
+        <SegmentedControlItem
+          selected={mode === "duration"}
+          onClick={() => setMode("duration")}
+        >
+          {s.snoozeDuration}
+        </SegmentedControlItem>
+        <SegmentedControlItem
+          selected={mode === "date"}
+          onClick={() => setMode("date")}
+        >
+          {s.snoozeDate}
+        </SegmentedControlItem>
+      </SegmentedControl>
+      {mode === "duration" ? (
+        <>
+          <label htmlFor={`${id}-amount`}>{s.snoozeAmount}</label>
+          <Input
+            id={`${id}-amount`}
+            type="number"
+            min={1}
+            required
+            value={amount}
+            onChange={(event) => setAmount(event.target.value)}
+          />
+          <label htmlFor={`${id}-unit`}>{s.snoozeUnit}</label>
+          <Select
+            id={`${id}-unit`}
+            aria-label={s.snoozeUnit}
+            value={unit}
+            options={(["minutes", "hours", "days"] as const).map((value) => ({
+              value,
+              label: s.snoozeUnits[value],
+            }))}
+            onValueChange={(value) => setUnit(value as typeof unit)}
+          />
+        </>
+      ) : (
+        <>
+          <label htmlFor={`${id}-date`}>{s.snoozeDate}</label>
+          <Input
+            id={`${id}-date`}
+            type="date"
+            required
+            value={date}
+            onChange={(event) => setDate(event.target.value)}
+          />
+          <label htmlFor={`${id}-time`}>{s.snoozeTime}</label>
+          <Input
+            id={`${id}-time`}
+            type="time"
+            required
+            value={time}
+            onChange={(event) => setTime(event.target.value)}
+          />
+        </>
+      )}
+      <p className="agent-form-hint">{s.snoozeCustomDescription}</p>
+    </FormDialog>
   );
 }
 

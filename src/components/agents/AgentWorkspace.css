@@ -384,7 +384,8 @@
   width: calc(100% - 24px);
   margin: 4px 0 0 24px;
 }
-.agent-group-empty-action {
+.agent-group-empty-action,
+.agent-priority-more {
   width: 100%;
   border-radius: 5px;
   padding: 5px 6px;
@@ -393,10 +394,10 @@
   font-weight: 450;
   text-align: left;
 }
-.agent-group-empty-action:hover {
+:is(.agent-group-empty-action, .agent-priority-more):hover {
   background: var(--surface-active);
 }
-.agent-group-empty-action:focus-visible {
+:is(.agent-group-empty-action, .agent-priority-more):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
@@ -666,15 +667,16 @@
 .agent-activity-name,
 .agent-priority-name {
   overflow: hidden;
-  color: var(--text-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-:root:not([data-theme="dark"]) :is(.agent-activity-name, .agent-priority-name) {
+.agent-activity-name {
+  color: var(--text-muted);
+}
+:root:not([data-theme="dark"]) .agent-activity-name {
   color: color-mix(in srgb, var(--text-muted) 94%, var(--surface));
 }
-.agent-activity-session[aria-current="page"] .agent-activity-name,
-.agent-priority-session[aria-current="page"] .agent-priority-name {
+.agent-activity-session[aria-current="page"] .agent-activity-name {
   color: var(--text-soft);
   font-weight: 700;
 }
@@ -701,16 +703,67 @@
   border-color: var(--danger-action);
   background: var(--danger-action);
 }
+.agent-status-dot.is-failed {
+  border-color: var(--danger-text);
+  background: var(--danger-text);
+}
 .agent-activity-list .app-loading-spinner,
 .agent-session-indicator .app-loading-spinner {
   color: var(--primary-hover);
   stroke-width: 2.75;
 }
 .agent-priority-list {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 8px 10px;
+  padding: 4px 8px 10px;
+}
+/* Like T3 Code, the shelves sit at the bottom of the rail while the list is short. */
+.agent-priority-shelves {
+  margin-top: auto;
+  padding-top: 8px;
+}
+.agent-priority-shelf-heading {
+  margin: 0;
+}
+.agent-priority-shelf-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 8px 6px 6px;
+  color: var(--text-muted);
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-align: left;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.agent-priority-shelf-toggle:hover {
+  background: var(--agent-hover-bg);
+}
+.agent-priority-shelf-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.agent-priority-shelf-toggle > svg {
+  transition: transform 120ms ease;
+}
+.agent-priority-shelf-toggle[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+.agent-priority-shelf-count {
+  margin-left: auto;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
 }
 .agent-priority-heading {
   margin: 0;
@@ -729,36 +782,83 @@
   padding: 0;
   list-style: none;
 }
-.agent-priority-session {
-  display: grid;
-  grid-template-columns: 14px 14px minmax(0, 1fr) auto;
-  align-items: center;
-  column-gap: 7px;
-  width: 100%;
-  border: 0;
+/* While dragging, an empty Pinned, Active or Settled list still takes a drop. */
+.agent-priority-list[data-dragging] .agent-priority-sessions:empty {
+  min-height: 24px;
+}
+.agent-priority-list section[data-drop-target] {
   border-radius: 6px;
-  padding: 6px 8px;
+  background: var(--agent-hover-bg);
+}
+.agent-priority-sessions > li {
+  position: relative;
+}
+.agent-priority-sessions > li[data-drop-before]::before {
+  position: absolute;
+  top: -2px;
+  right: 6px;
+  left: 6px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--primary);
+  content: "";
+  pointer-events: none;
+}
+/* The select button covers the card; the text lies over it, letting clicks through, so the settle button can sit within. */
+.agent-priority-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 1px;
+  min-width: 0;
+  padding: 7px 8px;
   color: var(--text-heading);
-  background: transparent;
-  font: inherit;
   font-size: 12px;
   line-height: 18px;
-  text-align: left;
+}
+.agent-priority-row > :not(.agent-priority-session) {
+  position: relative;
+  pointer-events: none;
+}
+.agent-priority-session {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  border-radius: 6px;
+  padding: 0;
+  background: transparent;
   cursor: pointer;
 }
-.agent-priority-session:hover:not(:disabled) {
+.agent-priority-row:hover > .agent-priority-session:not(:disabled) {
   background: var(--agent-hover-bg);
+}
+.agent-priority-session[aria-current="page"],
+.agent-priority-sessions > li[data-range] .agent-priority-session {
+  background: var(--surface-selected);
 }
 .agent-priority-session:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
-.agent-priority-session > :first-child {
-  justify-self: center;
-}
-.agent-priority-session .app-loading-spinner {
+.agent-priority-row .app-loading-spinner {
   color: var(--primary-hover);
   stroke-width: 2.75;
+}
+/* Shown on hover, left of the time, like T3 Code's row controls. */
+.agent-priority-action {
+  --app-icon-button-size: 18px;
+  display: none;
+  flex-shrink: 0;
+  margin-block: -1px;
+  pointer-events: auto;
+  /* The press drags over neighbors: the list must not scroll or select instead. */
+  touch-action: none;
+  user-select: none;
+}
+.agent-priority-sessions
+  > li:is(:hover, :has(:focus-visible), [data-range])
+  .agent-priority-action {
+  display: inline-flex;
 }
 .agent-priority-toggle {
   position: relative;
@@ -787,6 +887,8 @@
 }
 .agent-priority-name {
   min-width: 0;
+  color: var(--text-heading);
+  font-weight: 600;
 }
 .agent-priority-reason {
   display: inline-flex;
@@ -796,30 +898,112 @@
   font-size: 11px;
   white-space: nowrap;
 }
-.agent-priority-reason[data-attention="awaiting"] {
+/* An 11px icon centered in an even line lands on a half pixel and reads low; this puts the clock face on the text's center. */
+.agent-priority-reason > .lucide-alarm-clock {
+  margin-top: -1px;
+}
+.agent-priority-reason:is([data-pill="approval"], [data-pill="input"]) {
   color: var(--danger-action);
 }
-.agent-priority-reason[data-attention="unread"] {
+.agent-priority-reason[data-pill="failed"] {
+  color: var(--danger-text);
+}
+.agent-priority-reason[data-pill="working"] {
+  color: var(--primary-hover);
+}
+.agent-priority-reason[data-pill="done"] {
   color: var(--warning-accent);
 }
+.agent-priority-top,
 .agent-priority-context {
   display: flex;
-  grid-column: 3 / 5;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
-  overflow: hidden;
   color: var(--text-muted);
   font-size: 11px;
+  line-height: 16px;
 }
-.agent-priority-context > span {
+.agent-priority-project {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.agent-priority-project > :is(svg, img) {
+  flex-shrink: 0;
+}
+:is(.agent-priority-project > span, .agent-priority-context span) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Long project or group names give way first; the environment stays readable. */
-.agent-priority-context > :is(span:nth-child(2), svg) {
+.agent-priority-top {
+  margin-bottom: 5px;
+}
+/* Like T3 Code, the corner holds the status, else the time since the session last came back. */
+.agent-priority-top > .agent-priority-reason {
+  flex-shrink: 0;
+}
+.agent-priority-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.agent-priority-branch > svg {
+  flex-shrink: 0;
+}
+.agent-priority-row.is-slim {
+  padding-block: 9px;
+}
+.agent-priority-slim {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.agent-priority-slim > .agent-priority-name {
+  flex: 1;
+  color: var(--text-soft);
+  font-weight: 400;
+}
+.agent-priority-slim > .agent-priority-reason {
+  flex-shrink: 0;
+}
+/* Like T3 Code, a parked row's project stays faint until hovered, focused or open. */
+.agent-priority-slim-icon {
+  display: flex;
+  flex-shrink: 0;
+  opacity: 0.4;
+  filter: grayscale(1);
+  transition: opacity 120ms ease;
+}
+.agent-priority-row:is(:hover, :has(:focus-visible)) .agent-priority-slim-icon,
+.agent-priority-session[aria-current="page"]
+  ~ .agent-priority-slim
+  .agent-priority-slim-icon {
+  opacity: 1;
+  filter: none;
+}
+.agent-priority-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.agent-priority-title > .agent-priority-name {
+  flex: 1;
+}
+.agent-priority-title > .agent-priority-reason {
+  flex-shrink: 0;
+}
+.agent-priority-context > .agent-provider-icon {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.agent-priority-title > .agent-provider-icon {
   flex-shrink: 0;
 }
 .agent-priority-empty {

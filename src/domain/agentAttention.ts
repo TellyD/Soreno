@@ -10,6 +10,35 @@ type AgentAttentionKind = "finished" | "failed" | "awaiting";
 /** What a session's mark asks of the user, the wait first. */
 export type AgentSessionAttention = "awaiting" | "unread";
 
+export type AgentStatusPill =
+  "approval" | "input" | "failed" | "working" | "done";
+
+/** After T3 Code's resolveThreadStatusPill: the most urgent state of a session row. */
+export function agentStatusPill(
+  status: AgentSessionStatus | undefined,
+  unread: boolean,
+  working: boolean,
+): AgentStatusPill | null {
+  if (agentSessionActivity(status) === "awaiting")
+    return status?.awaitingKind === "permission" ||
+      status?.awaitingKind === "auth"
+      ? "approval"
+      : "input";
+  if (unread && status?.turnEnd === "failed") return "failed";
+  if (working) return "working";
+  return unread ? "done" : null;
+}
+
+/** After T3 Code's resolveSidebarFolderDot: the most urgent pill among a collapsed project's sessions. */
+export function agentFolderDot(
+  pills: readonly (AgentStatusPill | null)[],
+): "attention" | "failed" | "unread" | "working" | null {
+  if (pills.includes("approval") || pills.includes("input")) return "attention";
+  if (pills.includes("failed")) return "failed";
+  if (pills.includes("done")) return "unread";
+  return pills.includes("working") ? "working" : null;
+}
+
 export type AgentAttentionEvent = {
   sessionId: string;
   kind: AgentAttentionKind;

@@ -1,0 +1,295 @@
+/*
+ * Session inbox rules adapted from T3 Code (packages/client-runtime/src/state/
+ * threadList.ts, threadInbox.ts and threadSettled.ts).
+ *
+ * MIT License
+ *
+ * Copyright (c) 2026 T3 Tools Inc.
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+import {
+  agentSessionActivity,
+  type AgentSession,
+  type AgentSessionActivity,
+  type AgentSessionStatus,
+} from "./agentSessions";
+
+export type AgentInboxRecord = {
+  settledAt?: string;
+  /** Last reactivation: left Settled by hand or with a new turn. */
+  unsettledAt?: string;
+  snoozedAt?: string;
+  snoozedUntil?: string;
+  turnStartedAt?: string;
+  turnEndedAt?: string;
+  autoSettle?: "never";
+};
+
+export type AgentInboxRecords = Readonly<Record<string, AgentInboxRecord>>;
+
+export type AgentInbox = {
+  /** Start of tracking: activity before it is unknown, so inactivity counts from here at the earliest. */
+  since: string;
+  records: AgentInboxRecords;
+};
+
+/** In-memory only: turns are dated from the transitions seen while the app runs. */
+export type AgentInboxTracking = {
+  activities: ReadonlyMap<string, AgentSessionActivity>;
+  /** Sessions kept in Working after their turn ends, until this time. */
+  holds: ReadonlyMap<string, number>;
+};
+
+export const emptyAgentInboxTracking: AgentInboxTracking = {
+  activities: new Map(),
+  holds: new Map(),
+};
+
+/** A turn can end moments before its continuation starts: the row waits this long before leaving Working. */
+export const WORKING_EXIT_GRACE_MS = 2_000;
+export const AUTO_SETTLE_INACTIVE_MS = 7 * 24 * 60 * 60_000;
+export const SETTLED_INITIAL_COUNT = 10;
+export const SETTLED_PAGE_COUNT = 25;
+/** A wake so far out it never comes; the session stays snoozed until woken. */
+export const INDEFINITE_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
+
+export const inboxTime = (iso: string | undefined) => {
+  const ms = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(ms) ? ms : 0;
+};
+
+export const agentSnoozed = (
+  record: AgentInboxRecord | undefined,
+  now: number,
+) => inboxTime(record?.snoozedUntil) > now;
+
+/** When the session last came back: creation, reactivation, or the start or end of its last turn. */
+export const agentReturnAt = (
+  session: AgentSession,
+  record: AgentInboxRecord | undefined,
+) =>
+  Math.max(
+    inboxTime(session.createdAt),
+    inboxTime(record?.unsettledAt),
+    inboxTime(record?.turnStartedAt),
+    inboxTime(record?.turnEndedAt),
+  );
+
+const awake = ({
+  snoozedAt: _at,
+  snoozedUntil: _until,
+  ...record
+}: AgentInboxRecord): AgentInboxRecord => record;
+
+/**
+ * Applies one status refresh. A new turn reactivates a settled session; a new turn,
+ * a new wait or a failed turn wakes a snoozed one. Records of removed sessions go.
+ */
+export function observeAgentInbox(
+  records: AgentInboxRecords,
+  tracking: AgentInboxTracking,
+  statuses: ReadonlyMap<string, AgentSessionStatus>,
+  sessionIds: ReadonlySet<string>,
+  now: number,
+): { records: AgentInboxRecords; tracking: AgentInboxTracking } {
+  const at = new Date(now).toISOString();
+  const activities = new Map<string, AgentSessionActivity>();
+  const holds = new Map<string, number>();
+  let next: Record<string, AgentInboxRecord> | null = null;
+  const update = (
+    id: string,
+    change: (record: AgentInboxRecord) => AgentInboxRecord,
+  ) => {
+    next ??= { ...records };
+    next[id] = change(next[id] ?? {});
+  };
+  for (const id of Object.keys(records))
+    if (!sessionIds.has(id)) {
+      next ??= { ...records };
+      delete next[id];
+    }
+  for (const id of sessionIds) {
+    const status = statuses.get(id);
+    const previous = tracking.activities.get(id);
+    const reported = agentSessionActivity(status);
+    // Missing status or unknown activity is not a transition.
+    const activity =
+      previous !== undefined && (status === undefined || reported === "running")
+        ? previous
+        : reported;
+    activities.set(id, activity);
+    const hold = tracking.holds.get(id);
+    // shortcut: a turn that starts and fails between two polls leaves the activity unchanged, so it neither dates the turn nor wakes a snooze; compare turnEnd too if instant failures show up.
+    if (previous === undefined || previous === activity) {
+      if (hold !== undefined && hold > now) holds.set(id, hold);
+      continue;
+    }
+    const ongoing = previous === "working" || previous === "awaiting";
+    // Answering a wait resumes the same turn; a wait seen before any work starts one.
+    if (!ongoing && (activity === "working" || activity === "awaiting"))
+      update(id, ({ settledAt, ...record }) => ({
+        ...awake(record),
+        turnStartedAt: at,
+        ...(settledAt ? { unsettledAt: at } : {}),
+      }));
+    if (activity === "working") continue;
+    // A wait belongs to its turn; only a working turn gets the grace.
+    if (activity === "awaiting" || (ongoing && status?.turnEnd === "failed"))
+      update(id, (record) => ({ ...awake(record), turnEndedAt: at }));
+    else if (ongoing) {
+      update(id, (record) => ({ ...record, turnEndedAt: at }));
+      if (previous === "working") holds.set(id, now + WORKING_EXIT_GRACE_MS);
+    } else if (hold !== undefined && hold > now) holds.set(id, hold);
+  }
+  return { records: next ?? records, tracking: { activities, holds } };
+}
+
+/**
+ * Sessions to settle: 7 days without activity, or a pull request of their branch
+ * merged or closed. Never one that works, waits, is snoozed or holds an unread turn.
+ */
+export function agentAutoSettleIds(
+  sessions: readonly AgentSession[],
+  { since, records }: AgentInbox,
+  now: number,
+  blocked: (id: string) => boolean,
+  closedRequests: (session: AgentSession) => readonly { createdAt: string }[],
+): string[] {
+  return sessions.flatMap((session) => {
+    const record = records[session.id];
+    if (
+      record?.settledAt ||
+      record?.autoSettle === "never" ||
+      agentSnoozed(record, now) ||
+      blocked(session.id)
+    )
+      return [];
+    // shortcut: a pull request opened before the session or its reactivation never settles it, as closing dates are not read; read them if such sessions linger.
+    const linkedAfter = Math.max(
+      inboxTime(session.createdAt),
+      inboxTime(record?.unsettledAt),
+    );
+    const inactive =
+      now - Math.max(agentReturnAt(session, record), inboxTime(since)) >=
+      AUTO_SETTLE_INACTIVE_MS;
+    return inactive ||
+      closedRequests(session).some(
+        (request) => inboxTime(request.createdAt) > linkedAfter,
+      )
+      ? [session.id]
+      : [];
+  });
+}
+
+export type AgentSnoozePresetId =
+  "hour" | "hours" | "evening" | "tomorrow" | "week" | "indefinitely";
+
+/** Soonest first; this evening only while it is ahead. */
+export function agentSnoozePresets(
+  now: Date,
+): { id: AgentSnoozePresetId; until: string }[] {
+  const at = (days: number, hours: number) => {
+    // Calendar days rather than 24 h steps, which land on the wrong day across DST changes.
+    const date = new Date(now);
+    date.setDate(date.getDate() + days);
+    date.setHours(hours, 0, 0, 0);
+    return date;
+  };
+  const evening = at(0, 18);
+  const presets: { id: AgentSnoozePresetId; until: Date }[] = [
+    { id: "hour", until: new Date(now.getTime() + 60 * 60_000) },
+    { id: "hours", until: new Date(now.getTime() + 3 * 60 * 60_000) },
+    ...(evening > now ? [{ id: "evening" as const, until: evening }] : []),
+    { id: "tomorrow", until: at(1, 9) },
+    { id: "week", until: at((8 - now.getDay()) % 7 || 7, 9) },
+  ];
+  return [
+    ...presets.map(({ id, until }) => ({ id, until: until.toISOString() })),
+    { id: "indefinitely", until: INDEFINITE_SNOOZE_UNTIL },
+  ];
+}
+
+export type AgentCustomSnooze =
+  | { mode: "date"; date: string; time: string }
+  | { mode: "duration"; amount: string; unit: "minutes" | "hours" | "days" };
+
+const pad = (value: number, length = 2) => String(value).padStart(length, "0");
+export const localDate = (date: Date) =>
+  `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+export const localTime = (date: Date) =>
+  `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+
+/** The wake time, or null when it is invalid or not ahead. */
+export function resolveAgentCustomSnooze(
+  input: AgentCustomSnooze,
+  now: Date,
+): string | null {
+  let wake: Date;
+  if (input.mode === "duration") {
+    const amount = Number(input.amount);
+    if (!Number.isFinite(amount) || amount <= 0) return null;
+    const unit = { minutes: 60_000, hours: 3_600_000, days: 86_400_000 };
+    wake = new Date(now.getTime() + amount * unit[input.unit]);
+  } else {
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(input.date) ||
+      !/^\d{2}:\d{2}$/.test(input.time)
+    )
+      return null;
+    wake = new Date(`${input.date}T${input.time}:00`);
+    // Rejects rolled-over dates and local times skipped by a DST change.
+    if (localDate(wake) !== input.date || localTime(wake) !== input.time)
+      return null;
+  }
+  return Number.isFinite(wake.getTime()) && wake.getTime() > now.getTime()
+    ? wake.toISOString()
+    : null;
+}
+
+export type AgentInboxSpan = {
+  count: number;
+  unit: "minute" | "hour" | "day";
+};
+
+const largestUnit = (
+  minutes: number,
+  round: (value: number) => number,
+): AgentInboxSpan =>
+  minutes < 60
+    ? { count: minutes, unit: "minute" }
+    : minutes < 24 * 60
+      ? { count: round(minutes / 60), unit: "hour" }
+      : { count: round(minutes / (24 * 60)), unit: "day" };
+
+/** Time left before waking, rounded up; null for an indefinite snooze. */
+export function agentSnoozeLeft(
+  until: string,
+  now: number,
+): AgentInboxSpan | null {
+  const wake = inboxTime(until);
+  if (wake >= inboxTime(INDEFINITE_SNOOZE_UNTIL)) return null;
+  return largestUnit(Math.max(1, Math.ceil((wake - now) / 60_000)), Math.ceil);
+}
+
+/** Time since `at`, rounded down; null under a minute. */
+export function agentInboxAge(at: number, now: number): AgentInboxSpan | null {
+  const minutes = Math.floor((now - at) / 60_000);
+  return minutes < 1 ? null : largestUnit(minutes, Math.floor);
+}
