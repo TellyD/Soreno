@@ -10,7 +10,6 @@ import {
   Folders,
   FolderPlus,
   GitBranch,
-  ListFilter,
   Pencil,
   Plus,
   Server,
@@ -145,22 +144,6 @@ export function ProjectViewControls({
   const grouping = statusGrouping ? "status" : "project";
   return (
     <>
-      {/* The inbox declutters by settling and snoozing: the filter only serves the tree. */}
-      {statusGrouping ? null : (
-        <>
-          <IconButton
-            aria-label={s.onlyProjectsWithAgents}
-            aria-pressed={onlyWithAgents}
-            title={s.onlyProjectsWithAgents}
-            disabled={filterDisabled}
-            selected={onlyWithAgents}
-            onClick={() => onOnlyWithAgentsChange(!onlyWithAgents)}
-          >
-            <ListFilter aria-hidden="true" />
-          </IconButton>
-          <span className="agent-rail-separator" aria-hidden="true" />
-        </>
-      )}
       <Menu.Root modal={false}>
         <Menu.Trigger
           render={
