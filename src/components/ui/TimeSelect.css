@@ -1,0 +1,15 @@
+.app-time-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-faint);
+}
+
+.app-time-select .app-select {
+  width: 58px;
+}
+
+.app-select-popup.app-time-select-popup {
+  width: max-content;
+  min-width: var(--anchor-width);
+}

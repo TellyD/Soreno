@@ -35,13 +35,16 @@ import {
 import { errorMessage } from "../../domain/errors";
 import { localDate, resolveAgentCustomSnooze } from "../../domain/agentInbox";
 import { useAgentEnvironmentDiscovery } from "../../hooks/useAgentEnvironmentDiscovery";
+import { useI18n } from "../../i18n";
 import { useNotification, useScopedNotification } from "../../notifications";
 import { Button } from "../ui/Button";
+import { Calendar } from "../ui/Calendar";
 import { Checkbox } from "../ui/Checkbox";
 import { DialogOverlay, DialogSurface } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { SegmentedControl, SegmentedControlItem } from "../ui/SegmentedControl";
 import { Select } from "../ui/Select";
+import { TimeSelect } from "../ui/TimeSelect";
 import { useDismissibleLayer } from "../ui/useDismissibleLayer";
 import {
   AgentEnvironmentSelect,
@@ -141,6 +144,7 @@ export function AgentSnoozeForm({
   ...shared
 }: SharedProps & { onSnooze: (until: string) => void }) {
   const s = useAgentStrings();
+  const { locale } = useI18n();
   const id = useId();
   const [mode, setMode] = useState<"duration" | "date">("duration");
   const [amount, setAmount] = useState("2");
@@ -206,21 +210,21 @@ export function AgentSnoozeForm({
         </>
       ) : (
         <>
-          <label htmlFor={`${id}-date`}>{s.snoozeDate}</label>
-          <Input
-            id={`${id}-date`}
-            type="date"
-            required
-            value={date}
-            onChange={(event) => setDate(event.target.value)}
+          <Calendar
+            value={new Date(`${date}T00:00`)}
+            min={new Date(`${localDate(new Date())}T00:00`)}
+            locale={locale}
+            previousLabel={s.previousMonth}
+            nextLabel={s.nextMonth}
+            onChange={(day) => setDate(localDate(day))}
           />
           <label htmlFor={`${id}-time`}>{s.snoozeTime}</label>
-          <Input
+          <TimeSelect
             id={`${id}-time`}
-            type="time"
-            required
             value={time}
-            onChange={(event) => setTime(event.target.value)}
+            hourLabel={s.snoozeTime}
+            minuteLabel={s.snoozeUnits.minutes}
+            onChange={setTime}
           />
         </>
       )}

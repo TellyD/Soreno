@@ -39,17 +39,10 @@ import { Input } from "../ui/Input";
 import { SegmentedControl, SegmentedControlItem } from "../ui/SegmentedControl";
 import { Select } from "../ui/Select";
 import { Switch } from "../ui/Switch";
+import { TimeSelect } from "../ui/TimeSelect";
 import { AutomationPromptField } from "./AutomationPromptField";
 import "./AutomationsBoard.css";
 
-// House selects instead of `type="time"`, whose native picker the webview cannot style.
-const twoDigitOptions = (count: number) =>
-  Array.from({ length: count }, (_, value) => {
-    const label = String(value).padStart(2, "0");
-    return { value: label, label };
-  });
-const hourOptions = twoDigitOptions(24);
-const minuteOptions = twoDigitOptions(60);
 const frequencies: AutomationFrequency[] = ["daily", "weekdays", "weekly"];
 // Pi, OMP, Codex, Claude Code: the CLIs a scheduled run can start with a first message.
 const presets = agentLaunchPresets.filter(
@@ -658,29 +651,12 @@ function AutomationDetail({
                   }
                 />
               ) : null}
-              <span className="automations-time">
-                <Select
-                  size="small"
-                  aria-label={t("automations.field.time")}
-                  value={draft.time.slice(0, 2)}
-                  options={hourOptions}
-                  popupClassName="automations-time-popup"
-                  onValueChange={(hour) =>
-                    update({ time: `${hour}:${draft.time.slice(3)}` })
-                  }
-                />
-                <span aria-hidden="true">:</span>
-                <Select
-                  size="small"
-                  aria-label={t("automations.field.minutes")}
-                  value={draft.time.slice(3)}
-                  options={minuteOptions}
-                  popupClassName="automations-time-popup"
-                  onValueChange={(minute) =>
-                    update({ time: `${draft.time.slice(0, 2)}:${minute}` })
-                  }
-                />
-              </span>
+              <TimeSelect
+                value={draft.time}
+                hourLabel={t("automations.field.time")}
+                minuteLabel={t("automations.field.minutes")}
+                onChange={(time) => update({ time })}
+              />
               <span className="automations-hint">
                 {t("automations.field.timeZone", {
                   zone: Intl.DateTimeFormat().resolvedOptions().timeZone,

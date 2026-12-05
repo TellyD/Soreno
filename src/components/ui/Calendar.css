@@ -1,0 +1,77 @@
+.app-calendar {
+  display: grid;
+  gap: 6px;
+}
+
+.app-calendar-header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.app-calendar-title {
+  flex: 1;
+  padding-left: 4px;
+  color: var(--text-heading);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.app-calendar-title::first-letter {
+  text-transform: uppercase;
+}
+
+.app-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+
+.app-calendar-weekday {
+  padding-block: 2px 4px;
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 500;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.app-calendar-day {
+  height: 30px;
+  border: 0;
+  border-radius: var(--control-radius, 5px);
+  padding: 0;
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.app-calendar-day:hover:not(:disabled) {
+  color: var(--text-heading);
+  background: var(--surface-active);
+}
+
+.app-calendar-day[aria-current="date"] {
+  color: var(--primary-hover);
+  font-weight: 600;
+}
+
+.app-calendar-day[aria-pressed="true"],
+.app-calendar-day[aria-pressed="true"]:hover {
+  color: var(--button-primary-text);
+  background: var(--button-primary-bg);
+}
+
+.app-calendar-day:disabled {
+  color: var(--text-faint);
+  opacity: 0.45;
+  cursor: default;
+}
+
+.app-calendar-day:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
