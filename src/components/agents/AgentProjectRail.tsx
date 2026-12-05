@@ -1180,6 +1180,7 @@ export function AgentProjectRail({
         ? null
         : branches[session.projectId];
       const shownProject = hiddenDetails.has("project") ? undefined : project;
+      const projectIcon = !hiddenDetails.has("projectIcon");
       const groupSummary =
         !!overviewGroup && !hiddenDetails.has("groupSummary");
       const context = [
@@ -1498,7 +1499,7 @@ export function AgentProjectRail({
             {/* Like T3 Code, Snoozed and Settled rows take one slim line. */}
             {slim ? (
               <span className="agent-priority-slim">
-                {shownProject ? (
+                {shownProject && projectIcon ? (
                   <span className="agent-priority-slim-icon" aria-hidden="true">
                     <AgentProjectIcon
                       project={overviewGroup ?? shownProject}
@@ -1517,11 +1518,13 @@ export function AgentProjectRail({
                 {shownProject ? (
                   <span className="agent-priority-top">
                     <span className="agent-priority-project" aria-hidden="true">
-                      <AgentProjectIcon
-                        project={overviewGroup ?? shownProject}
-                        size={13}
-                        fallback={overviewGroup ? Folders : undefined}
-                      />
+                      {projectIcon ? (
+                        <AgentProjectIcon
+                          project={overviewGroup ?? shownProject}
+                          size={13}
+                          fallback={overviewGroup ? Folders : undefined}
+                        />
+                      ) : null}
                       <span>{shownProject.name}</span>
                     </span>
                     {corner}

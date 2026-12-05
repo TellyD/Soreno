@@ -16,6 +16,7 @@ const en = {
   railHost: "Host",
   railBranch: "Branch",
   railProject: "Project",
+  railProjectIcon: "Project icon",
   railGroupSummary: "Group summary",
   railTerminals: "Terminals",
   hiddenProjects: (count: number) =>
@@ -558,6 +559,7 @@ const fr: typeof en = {
   railHost: "Hôte",
   railBranch: "Branche",
   railProject: "Projet",
+  railProjectIcon: "Icône du projet",
   railGroupSummary: "Résumé des groupes",
   railTerminals: "Terminaux",
   hiddenProjects: (count: number) =>
