@@ -1347,7 +1347,10 @@ export function AgentProjectRail({
               )}
               {startingSessionId === session.id
                 ? s.startingShort
-                : s.statusPills[pill]}
+                : // With its duration, the spinner says working; the screen-reader label keeps the word.
+                  pill === "working" && turnStart !== undefined
+                  ? null
+                  : s.statusPills[pill]}
               {pill === "working" && turnStart !== undefined ? (
                 <WorkingDuration since={turnStart} />
               ) : null}

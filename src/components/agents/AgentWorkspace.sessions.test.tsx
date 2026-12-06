@@ -148,8 +148,9 @@ it("groups sessions by status, brings a finished turn back on top of Active and 
   ]);
   await toggleShelf("En cours");
   expect(prioritySections()[1]).toEqual(["En cours · 1", ["Codex tests"]]);
+  // With its duration, the spinner stands for the word.
   expect(container.querySelector('[data-pill="working"]')?.textContent).toMatch(
-    /^En cours\d+ s$/,
+    /^\d+ s$/,
   );
   // An unknown activity for a poll keeps the working row in place.
   data.statuses[1] = { ...data.statuses[1], working: null };
