@@ -1632,29 +1632,38 @@ export function AgentProjectRail({
       </section>
     );
   };
+  const sessionCount =
+    priority.pinned.length +
+    priority.active.length +
+    priority.working.length +
+    priority.snoozed.length +
+    priority.settled.length;
+  // While dragging, the empty Pinned and Active sections must stay as drop targets.
+  const idle =
+    dragged === null && priority.pinned.length + priority.active.length === 0;
   const priorityList = (
     <div
       className="agent-priority-list"
       data-dragging={dragged !== null || undefined}
     >
-      {priority.pinned.length +
-        priority.active.length +
-        priority.working.length +
-        priority.snoozed.length +
-        priority.settled.length ===
-      0 ? (
-        <p className="agent-priority-empty">{s.priorityEmpty}</p>
+      {idle ? (
+        <div className="agent-priority-empty">
+          <Inbox size={20} aria-hidden="true" />
+          <p>{sessionCount === 0 ? s.priorityEmpty : s.priorityIdle}</p>
+        </div>
       ) : (
         <>
           {sectionList("pinned", priority.pinned)}
           {sectionList("active", priority.active)}
-          <div className="agent-priority-shelves">
-            {sectionList("working", priority.working)}
-            {sectionList("snoozed", priority.snoozed)}
-            {sectionList("settled", priority.settled)}
-          </div>
         </>
       )}
+      {sessionCount > 0 ? (
+        <div className="agent-priority-shelves">
+          {sectionList("working", priority.working)}
+          {sectionList("snoozed", priority.snoozed)}
+          {sectionList("settled", priority.settled)}
+        </div>
+      ) : null}
     </div>
   );
   const marked = visibleSessions.filter(
