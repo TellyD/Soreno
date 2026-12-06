@@ -55,17 +55,24 @@ type KanbanCreateDestination = {
   states: readonly KanbanWorkflowState[];
   labels: readonly KanbanLabel[];
   projects: readonly AgentProject[];
+  // Where a new issue's agent can start, when wider than `projects`.
+  agentProjects?: readonly AgentProject[];
   // Linear only.
   members?: readonly KanbanUserRef[];
 };
+
+// With an agent, Linear also offers group overviews: they host the agent while the issue gets no project.
+function projectChoices(destination: KanbanCreateDestination, agent: boolean) {
+  return (agent && destination.agentProjects) || destination.projects;
+}
 
 function createFields(
   destination: KanbanCreateDestination,
   column: KanbanColumn | null,
   project: KanbanProjectRef | null,
-  restrictProjects: boolean,
+  allowedProjects: readonly AgentProject[] | null,
 ): KanbanIssueCreateFields {
-  const { states, projects } = destination;
+  const { states } = destination;
   const state =
     (column && linearColumnState(column, states)) ??
     states.find(({ type }) => type === "unstarted") ??
@@ -74,7 +81,7 @@ function createFields(
     stateId: state?.id ?? "",
     priority: 0,
     project:
-      !restrictProjects || projects.some(({ id }) => id === project?.id)
+      !allowedProjects || allowedProjects.some(({ id }) => id === project?.id)
         ? project
         : null,
     labels: [],
@@ -149,19 +156,13 @@ export function KanbanIssueCreateDialog({
   const destinationSource: KanbanSource =
     source === "linear" && linear ? "linear" : "local";
   const destination = destinationSource === "linear" && linear ? linear : local;
-  const {
-    labels,
-    members,
-    projects: kanbanProjects,
-    states,
-    team,
-  } = destination;
+  const { labels, members, states, team } = destination;
   const [fields, setFields] = useState<KanbanIssueCreateFields>(() =>
     createFields(
       destination,
       defaults.column,
       defaults.project,
-      destinationSource === "linear",
+      destinationSource === "linear" ? destination.projects : null,
     ),
   );
   const [createMore, setCreateMore] = useState(false);
@@ -170,6 +171,7 @@ export function KanbanIssueCreateDialog({
     executable: null,
     worktree: true,
   });
+  const projects = projectChoices(destination, agent.enabled);
   const [creating, setCreating] = useState(false);
   const [labelCreations, setLabelCreations] = useState(0);
   const [uploads, setUploads] = useState(0);
@@ -186,7 +188,7 @@ export function KanbanIssueCreateDialog({
     agentPresets.find(
       ({ executable }) => executable === (agent.executable ?? agentPreset),
     ) ?? agentPresets[0];
-  const agentUnavailable = kanbanProjects.length === 0;
+  const agentUnavailable = projectChoices(destination, true).length === 0;
   const agentProjectUnavailable =
     agent.enabled &&
     fields.project !== null &&
@@ -195,6 +197,10 @@ export function KanbanIssueCreateDialog({
     (agent.enabled && !fields.project) || agentProjectUnavailable;
   const agentWorktree =
     !fields.project || !overviewProjectIds.has(fields.project.id);
+  const overviewWithoutProject =
+    destinationSource === "linear" &&
+    fields.project !== null &&
+    overviewProjectIds.has(fields.project.id);
 
   async function uploadImage(file: File) {
     setUploads((count) => count + 1);
@@ -211,6 +217,9 @@ export function KanbanIssueCreateDialog({
 
   function changeAgent(patch: Partial<KanbanIssueCreateAgent>) {
     setAgent((current) => ({ ...current, ...patch }));
+    // Without an agent, Linear no longer offers the overview.
+    if (patch.enabled === false && overviewWithoutProject)
+      changeFields({ project: null });
   }
 
   // States and labels belong to the destination: the state keeps its column, labels start over.
@@ -218,13 +227,16 @@ export function KanbanIssueCreateDialog({
     // Select reports reselecting the current option too.
     if (next === destinationSource) return;
     const state = states.find(({ id }) => id === fields.stateId);
+    const nextDestination = next === "linear" && linear ? linear : local;
     setSource(next);
     setFields((current) => ({
       ...createFields(
-        next === "linear" && linear ? linear : local,
+        nextDestination,
         state ? kanbanColumn(state) : null,
         current.project,
-        next === "linear",
+        next === "linear"
+          ? projectChoices(nextDestination, agent.enabled)
+          : null,
       ),
       priority: current.priority,
     }));
@@ -248,7 +260,8 @@ export function KanbanIssueCreateDialog({
     };
     if (description.trim()) input.description = description;
     if (fields.priority !== 0) input.priority = fields.priority;
-    if (fields.project) input.projectId = fields.project.id;
+    if (fields.project && !overviewWithoutProject)
+      input.projectId = fields.project.id;
     if (fields.labels.length > 0) {
       input.labelIds = fields.labels.map(({ id }) => id);
     }
@@ -427,7 +440,7 @@ export function KanbanIssueCreateDialog({
               }
               onChange={(project) => changeFields({ project })}
               overviewProjectIds={overviewProjectIds}
-              projects={kanbanProjects}
+              projects={projects}
               value={fields.project}
             />
             <KanbanLabelsMenu
@@ -475,6 +488,11 @@ export function KanbanIssueCreateDialog({
               {agentProjectUnavailable ? (
                 <span className="kanban-issue-muted">
                   {t("kanban.agent.projectUnavailable")}
+                </span>
+              ) : null}
+              {overviewWithoutProject ? (
+                <span className="kanban-issue-muted">
+                  {t("kanban.create.overviewWithoutProject")}
                 </span>
               ) : null}
             </div>

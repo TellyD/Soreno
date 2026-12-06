@@ -3999,6 +3999,146 @@ it("converts the draft to Linear when the destination changes", async () => {
   });
 });
 
+// Website (sp2) is a group overview; only Soreno app (sp1) is linked to a Linear project.
+function linearOverviewBoard(issues: KanbanIssue[]): LinearKanbanBoard {
+  return {
+    source: "linear",
+    teams: [{ id: "lt1", key: "ENG", name: "Engineering", workspace: "Acme" }],
+    team: { id: "lt1", key: "ENG", name: "Engineering" },
+    states: [
+      {
+        id: "lt-todo",
+        name: "Todo",
+        type: "unstarted",
+        color: "#888",
+        position: 0,
+      },
+    ],
+    labels: [],
+    issues,
+    truncated: false,
+    linkedProjectIds: ["sp1"],
+    linearProjects: [],
+    members: [],
+  };
+}
+const linearOverviewProps: BoardProps = {
+  kanbanProjects: sorenoProjects,
+  projects: sorenoProjects,
+  linearProjectLinks: [{ projectId: "sp1", linearProjectId: "lp1" }],
+  overviewProjectIds: new Set(["sp2"]),
+};
+
+async function projectOptionLabels(select: HTMLElement) {
+  await act(async () => select.click());
+  // A popup closed just before may still be leaving the DOM.
+  const labels = [
+    ...document.querySelectorAll('[data-open] [role="option"]'),
+  ].map((option) => option.textContent);
+  await act(async () => select.click());
+  return labels;
+}
+
+it("starts a new Linear issue's agent in a group overview and files the issue without a project", async () => {
+  vi.mocked(api.listLinearWorkspaces).mockResolvedValue([acme]);
+  vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue(
+    linearOverviewBoard([]),
+  );
+  vi.mocked(api.createKanbanIssue).mockResolvedValue({
+    ...createdIssue,
+    source: "linear",
+    stateId: "lt-todo",
+  });
+  const onStartIssueAgent = vi.fn().mockResolvedValue(undefined);
+  await remountBoard({ ...linearOverviewProps, onStartIssueAgent });
+  await openColumnDialog("Todo");
+  await chooseOption(
+    createDialog()!.querySelector<HTMLElement>(
+      '[role="combobox"][aria-label="Destination"]',
+    )!,
+    "Engineering",
+  );
+  const toggleAgent = () =>
+    act(async () => dialogCheckbox("Start an agent").click());
+
+  // Without an agent, the overview would leave a project-less issue behind.
+  expect(await projectOptionLabels(dialogField("Project"))).toEqual([
+    "No project",
+    "Soreno appLocal",
+  ]);
+  await toggleAgent();
+  expect(await projectOptionLabels(dialogField("Project"))).toEqual([
+    "No project",
+    "WebsiteLocal",
+    "Soreno appLocal",
+  ]);
+  await chooseOption(dialogField("Project"), "Website");
+  expect(createDialog()!.textContent).toContain(
+    "The Linear issue gets no project: only the agent runs in the overview.",
+  );
+  await toggleAgent();
+  expect(dialogField("Project").textContent).toBe("Project");
+
+  await toggleAgent();
+  await chooseOption(dialogField("Project"), "Website");
+  await act(async () => setInputValue(dialogTitle(), "Write the docs"));
+  await act(async () => agentSubmitButton().click());
+
+  expect(api.createKanbanIssue).toHaveBeenCalledExactlyOnceWith("linear", {
+    teamId: "lt1",
+    title: "Write the docs",
+    stateId: "lt-todo",
+  });
+  expect(onStartIssueAgent).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ projectId: "sp2", worktree: false }),
+  );
+});
+
+it("starts a Linear issue's agent in a group overview the issue cannot belong to", async () => {
+  const linearIssue: KanbanIssue = {
+    ...structuredClone(board.issues[0]),
+    source: "linear",
+    id: "li1",
+    identifier: "ENG-1",
+    stateId: "lt-todo",
+  };
+  vi.mocked(api.listLinearWorkspaces).mockResolvedValue([acme]);
+  vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue(
+    linearOverviewBoard([linearIssue]),
+  );
+  storedIssue = {
+    ...storedIssue,
+    source: "linear",
+    id: "li1",
+    identifier: "ENG-1",
+    teamId: "lt1",
+  };
+  const onStartIssueAgent = vi.fn().mockResolvedValue(undefined);
+  await remountBoard({
+    ...linearOverviewProps,
+    onStartIssueAgent,
+    issueRequest: {
+      issue: { id: "li1", identifier: "ENG-1", source: "linear" as const },
+    },
+  });
+  await vi.waitFor(() => expect(agentSelect("Start in")).not.toBeNull());
+
+  expect(await projectOptionLabels(agentSelect("Project"))).toEqual([
+    "No project",
+    "Soreno appLocal",
+  ]);
+  await chooseOption(agentSelect("Start in"), "Website");
+  await act(async () => agentButton("Start agent").click());
+
+  expect(onStartIssueAgent).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      projectId: "sp2",
+      worktree: false,
+      issue: expect.objectContaining({ id: "li1", source: "linear" }),
+    }),
+  );
+});
+
 it("reloads Linear when a project link changes, not when the same links are passed again", async () => {
   vi.mocked(api.listLinearWorkspaces).mockResolvedValue([acme]);
   vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue({

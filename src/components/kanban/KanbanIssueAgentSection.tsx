@@ -2,6 +2,7 @@ import { GitBranch } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   visibleIssueAgentPresets,
+  type AgentProject,
   type AgentSessionEndReason,
   type AgentSessionKanbanIssue,
 } from "../../domain/agentSessions";
@@ -18,7 +19,10 @@ import { AgentProviderIcon } from "../agents/AgentProviderIcon";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { kanbanAgentStateLabelKey } from "./KanbanIssueCard";
-import { KanbanAgentPresetSelect } from "./KanbanIssueFieldControls";
+import {
+  KanbanAgentPresetSelect,
+  KanbanProjectSelect,
+} from "./KanbanIssueFieldControls";
 
 const endReasonLabelKeys: Record<AgentSessionEndReason, TranslationKey> = {
   merged: "kanban.agent.ended.merged",
@@ -72,8 +76,9 @@ export function KanbanIssueAgentSection({
   formatDate,
   onOpenSession,
   onStart,
-  overview,
+  overviewProjectIds,
   project,
+  projects,
   projectUnavailable,
   starting,
 }: {
@@ -81,14 +86,16 @@ export function KanbanIssueAgentSection({
   agentSession: KanbanIssueAgentSession | undefined;
   branchName: string;
   endedAgent: AgentSessionKanbanIssue | undefined;
-  // The project is a group overview: the agent starts in its folder, never in a worktree.
-  overview: boolean;
+  // Group overviews: the agent starts in their folder, never in a worktree.
+  overviewProjectIds: ReadonlySet<string>;
   formatDate: (value: string) => string;
   // Unset where the session is already on screen: no button to open it.
   onOpenSession?: (sessionId: string) => void;
   onStart: (target: KanbanIssueAgentTarget) => Promise<void>;
   // The agent starts in the issue's project, chosen in the issue properties.
   project: KanbanProjectRef | null;
+  // Where the agent may start instead: a Linear issue cannot belong to a group overview, its agent can.
+  projects?: readonly AgentProject[];
   // The issue's project is gone or not agent-eligible: the user must pick another.
   projectUnavailable: boolean;
   // The board's start is in flight for this issue, whichever control launched it.
@@ -98,6 +105,12 @@ export function KanbanIssueAgentSection({
   const formatError = useKanbanErrorFormatter();
   const { settings } = useAppSettings();
   const [chosenPreset, setChosenPreset] = useState<string | null>(null);
+  // Undefined follows the issue's project.
+  // shortcut: a chosen overview deleted while the issue stays open keeps winning, so Start fails until the issue is reopened; drop picks missing from `projects` if users hit it.
+  const [chosenProject, setChosenProject] = useState<KanbanProjectRef | null>();
+  const target = chosenProject === undefined ? project : chosenProject;
+  const targetUnavailable = chosenProject === undefined && projectUnavailable;
+  const overview = target !== null && overviewProjectIds.has(target.id);
   const [worktree, setWorktree] = useState(true);
   const [open, setOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -108,7 +121,7 @@ export function KanbanIssueAgentSection({
     presets.find(
       ({ executable }) => executable === (chosenPreset ?? agentPreset),
     ) ?? presets[0];
-  const showSettings = settingsOpen || !project || projectUnavailable;
+  const showSettings = settingsOpen || !target || targetUnavailable;
   const edit =
     <T,>(set: (value: T) => void) =>
     (value: T) => {
@@ -123,10 +136,10 @@ export function KanbanIssueAgentSection({
   }, [settingsOpen]);
 
   async function start() {
-    if (!project || projectUnavailable || starting) return;
+    if (!target || targetUnavailable || starting) return;
     try {
       await onStart({
-        projectId: project.id,
+        projectId: target.id,
         executable: preset.executable,
         presetName: preset.name,
         worktree: !overview && worktree,
@@ -187,15 +200,25 @@ export function KanbanIssueAgentSection({
           <div className="kanban-issue-agent-form">
             {showSettings ? (
               <>
-                {project ? null : (
+                {target || projects ? null : (
                   <p className="kanban-issue-muted">
                     {t("kanban.agent.projectRequired")}
                   </p>
                 )}
-                {projectUnavailable ? (
+                {targetUnavailable ? (
                   <p className="kanban-issue-muted">
                     {t("kanban.agent.projectUnavailable")}
                   </p>
+                ) : null}
+                {projects ? (
+                  <KanbanProjectSelect
+                    disabled={starting}
+                    label={t("kanban.agent.target")}
+                    onChange={edit(setChosenProject)}
+                    overviewProjectIds={overviewProjectIds}
+                    projects={projects}
+                    value={target}
+                  />
                 ) : null}
                 <KanbanAgentPresetSelect
                   disabled={starting}
@@ -226,7 +249,7 @@ export function KanbanIssueAgentSection({
                   <span>{t("kanban.agent.openAfterStart")}</span>
                 </label>
               </>
-            ) : project ? (
+            ) : target ? (
               <>
                 <span className="kanban-issue-property">
                   <AgentProviderIcon executable={preset.executable} size={14} />
@@ -235,7 +258,7 @@ export function KanbanIssueAgentSection({
                       overview
                         ? "kanban.agent.summaryInProject"
                         : "kanban.agent.summary",
-                      { agent: preset.name, project: project.name },
+                      { agent: preset.name, project: target.name },
                     )}
                   </span>
                 </span>
@@ -244,7 +267,7 @@ export function KanbanIssueAgentSection({
             ) : null}
             <div className="kanban-issue-agent-actions">
               <Button
-                disabled={!project || projectUnavailable || starting}
+                disabled={!target || targetUnavailable || starting}
                 onClick={() => void start()}
                 size="small"
                 variant="primary"

@@ -158,6 +158,7 @@ export const fr = {
   "kanban.agent.starting": "Démarrage…",
   "kanban.agent.summary": "{agent} dans un worktree de {project}",
   "kanban.agent.summaryInProject": "{agent} dans {project}",
+  "kanban.agent.target": "Lancer dans",
   "kanban.agent.title": "Agent",
   "kanban.agent.worktree": "Travailler dans un worktree dédié",
   "kanban.agentPrompt.cancel": "Pas maintenant",
@@ -185,6 +186,8 @@ export const fr = {
   "kanban.create.descriptionPlaceholder": "Ajouter une description…",
   "kanban.create.inState": "Nouvelle issue dans {state}",
   "kanban.create.more": "Créer à la suite",
+  "kanban.create.overviewWithoutProject":
+    "L’issue Linear reste sans projet : seul l’agent démarre dans la vue d’ensemble.",
   "kanban.create.submit": "Créer l’issue",
   "kanban.create.submitWithAgent": "Créer et lancer l’agent",
   "kanban.create.title": "Nouvelle issue",

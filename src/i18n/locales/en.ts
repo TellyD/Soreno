@@ -158,6 +158,7 @@ export const en = {
   "kanban.agent.starting": "Starting…",
   "kanban.agent.summary": "{agent} in a {project} worktree",
   "kanban.agent.summaryInProject": "{agent} in {project}",
+  "kanban.agent.target": "Start in",
   "kanban.agent.title": "Agent",
   "kanban.agent.worktree": "Work in a dedicated worktree",
   "kanban.agentPrompt.cancel": "Not now",
@@ -184,6 +185,8 @@ export const en = {
   "kanban.create.descriptionPlaceholder": "Add description…",
   "kanban.create.inState": "New issue in {state}",
   "kanban.create.more": "Create more",
+  "kanban.create.overviewWithoutProject":
+    "The Linear issue gets no project: only the agent runs in the overview.",
   "kanban.create.submit": "Create issue",
   "kanban.create.submitWithAgent": "Create and start agent",
   "kanban.create.title": "New issue",

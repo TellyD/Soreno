@@ -381,6 +381,14 @@ export function KanbanIssueView({
       {detail ? (
         <KanbanIssueContent
           agentPreset={kanban.agentPreset}
+          // A Linear issue cannot belong to a group overview, but its agent can start there.
+          agentProjects={
+            selection.source === "linear" &&
+            kanban.linearAgentProjects.length >
+              kanban.linearKanbanProjects.length
+              ? kanban.linearAgentProjects
+              : undefined
+          }
           agentSession={agentSession}
           agentStarting={kanban.startingAgentIssueIds.has(selection.id)}
           sessions={kanban.sessions}

@@ -202,16 +202,20 @@ export function KanbanProjectSelect({
   chip,
   disabled,
   emptyLabel,
+  label,
   onChange,
   overviewProjectIds,
   projects,
   value,
 }: FieldControlProps<KanbanProjectRef | null> & {
   emptyLabel?: string;
+  // Defaults to the issue's project field.
+  label?: string;
   overviewProjectIds: ReadonlySet<string>;
   projects: readonly AgentProject[];
 }) {
   const { t } = useI18n();
+  const name = label ?? t("kanban.project.label");
   const options = withCurrent<KanbanProjectRef>(projects, value ? [value] : []);
   const projectOptions = kanbanProjectOptions(
     options,
@@ -222,7 +226,7 @@ export function KanbanProjectSelect({
   return (
     <Select
       {...selectClasses(chip)}
-      aria-label={t("kanban.project.label")}
+      aria-label={name}
       disabled={disabled}
       onValueChange={(option) => {
         if (option === (value?.id ?? noneValue)) return;
@@ -241,7 +245,7 @@ export function KanbanProjectSelect({
           <Box size={14} />
         ) : undefined
       }
-      title={t("kanban.project.label")}
+      title={name}
       value={value?.id ?? noneValue}
       valueLabel={
         chip && !value ? (emptyLabel ?? t("kanban.project.label")) : undefined

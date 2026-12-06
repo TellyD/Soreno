@@ -207,6 +207,15 @@ export function useKanbanController({
       ),
     [kanbanProjects, linear],
   );
+  // An agent may also start in a group overview, which no Linear project stands for.
+  const linearAgentProjects = useMemo(
+    () =>
+      kanbanProjects.filter(
+        ({ id }) =>
+          overviewProjectIds.has(id) || linear?.linkedProjectIds.includes(id),
+      ),
+    [kanbanProjects, linear, overviewProjectIds],
+  );
   const linearAvailable = linearConnected && linear !== null;
 
   const issueAgents = useMemo(
@@ -728,7 +737,11 @@ export function useKanbanController({
             knownProjects,
             linear:
               linearAvailable && linear
-                ? { ...linear, projects: linearKanbanProjects }
+                ? {
+                    ...linear,
+                    projects: linearKanbanProjects,
+                    agentProjects: linearAgentProjects,
+                  }
                 : null,
             local: { ...board, projects: kanbanProjects },
             overviewProjectIds,
@@ -746,6 +759,7 @@ export function useKanbanController({
       knownProjects,
       linear,
       linearAvailable,
+      linearAgentProjects,
       linearKanbanProjects,
       overviewProjectIds,
     ],
@@ -783,6 +797,7 @@ export function useKanbanController({
       linearAvailable,
       linearConnected,
       linearError,
+      linearAgentProjects,
       linearKanbanProjects,
       linearWorkspaces,
       loading,
@@ -835,6 +850,7 @@ export function useKanbanController({
       linearAvailable,
       linearConnected,
       linearError,
+      linearAgentProjects,
       linearKanbanProjects,
       linearWorkspaces,
       loading,

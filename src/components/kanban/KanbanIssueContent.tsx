@@ -76,6 +76,8 @@ type KanbanIssueDetailProps = {
   formatError: (error: unknown) => string;
   // Soreno projects an issue can belong to.
   kanbanProjects: readonly AgentProject[];
+  // Where the agent may start instead of the issue's project, when that list is wider.
+  agentProjects?: readonly AgentProject[];
   // Soreno projects a project chip can open or an agent can start in, by id.
   knownProjects: ReadonlyMap<string, AgentProject>;
   // Group overview projects, where agents start without a worktree.
@@ -107,6 +109,7 @@ type KanbanIssueContentProps = KanbanIssueDetailProps & {
 
 export function KanbanIssueContent({
   agentPreset,
+  agentProjects,
   agentSession,
   agentStarting,
   besideSession,
@@ -572,10 +575,9 @@ export function KanbanIssueContent({
               },
             })
           }
-          overview={
-            issue.project !== null && overviewProjectIds.has(issue.project.id)
-          }
+          overviewProjectIds={overviewProjectIds}
           project={knownProject ?? issue.project}
+          projects={agentProjects}
           projectUnavailable={issue.project !== null && !knownProject}
           starting={agentStarting}
         />
