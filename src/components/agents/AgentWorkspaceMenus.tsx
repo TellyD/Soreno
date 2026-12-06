@@ -109,8 +109,7 @@ export function RowContextMenu({
   );
 }
 
-// `grouping` limits an option to the rail view where it has an effect;
-// `requires` names the detail it is drawn inside.
+// `grouping` limits an option to the rail view where it has an effect.
 const railDetails = [
   { id: "host", icon: <Server />, label: "railHost" },
   { id: "branch", icon: <GitBranch />, label: "railBranch" },
@@ -120,7 +119,6 @@ const railDetails = [
     icon: <Shapes />,
     label: "railProjectIcon",
     grouping: "status",
-    requires: "project",
   },
   { id: "groupSummary", icon: <Folders />, label: "railGroupSummary" },
   { id: "terminals", icon: <SquareTerminal />, label: "railTerminals" },
@@ -180,15 +178,12 @@ export function ProjectViewControls({
                   if ("grouping" in detail && detail.grouping !== grouping)
                     return null;
                   const { id, icon, label } = detail;
-                  const disabled =
-                    "requires" in detail && hiddenDetails.has(detail.requires);
                   const shown = !hiddenDetails.has(id);
                   return (
                     <Menu.CheckboxItem
                       key={id}
                       nativeButton
-                      disabled={disabled}
-                      checked={shown && !disabled}
+                      checked={shown}
                       onCheckedChange={(checked) => {
                         const next = new Set(hiddenDetails);
                         if (checked) next.delete(id);

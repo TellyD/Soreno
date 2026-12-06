@@ -1061,7 +1061,7 @@
   flex-shrink: 0;
   margin-left: auto;
 }
-.agent-priority-title > .agent-provider-icon {
+.agent-priority-title > :is(.agent-provider-icon, svg, img) {
   flex-shrink: 0;
 }
 .agent-priority-empty {

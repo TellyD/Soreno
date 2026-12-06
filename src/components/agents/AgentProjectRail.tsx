@@ -1173,7 +1173,15 @@ export function AgentProjectRail({
         ? null
         : branches[session.projectId];
       const shownProject = hiddenDetails.has("project") ? undefined : project;
-      const projectIcon = !hiddenDetails.has("projectIcon");
+      const slim = section === "snoozed" || section === "settled";
+      const projectIcon =
+        project && !hiddenDetails.has("projectIcon") ? (
+          <AgentProjectIcon
+            project={overviewGroup ?? project}
+            size={shownProject && !slim ? 13 : 14}
+            group={!!overviewGroup}
+          />
+        ) : null;
       const groupSummary =
         !!overviewGroup && !hiddenDetails.has("groupSummary");
       const context = [
@@ -1209,7 +1217,6 @@ export function AgentProjectRail({
           : section === "snoozed"
             ? s.wake
             : s.settle;
-      const slim = section === "snoozed" || section === "settled";
       // The pinned section is untitled: the pin explains why the row sits above newer ones.
       const pin =
         section === "pinned" ? <Pin size={11} aria-hidden="true" /> : null;
@@ -1458,13 +1465,9 @@ export function AgentProjectRail({
             {/* Like T3 Code, Snoozed and Settled rows take one slim line. */}
             {slim ? (
               <span className="agent-priority-slim">
-                {shownProject && projectIcon ? (
+                {projectIcon ? (
                   <span className="agent-priority-slim-icon" aria-hidden="true">
-                    <AgentProjectIcon
-                      project={overviewGroup ?? shownProject}
-                      size={14}
-                      group={!!overviewGroup}
-                    />
+                    {projectIcon}
                   </span>
                 ) : null}
                 <span className="agent-priority-name" aria-hidden="true">
@@ -1477,13 +1480,7 @@ export function AgentProjectRail({
                 {shownProject ? (
                   <span className="agent-priority-top">
                     <span className="agent-priority-project" aria-hidden="true">
-                      {projectIcon ? (
-                        <AgentProjectIcon
-                          project={overviewGroup ?? shownProject}
-                          size={13}
-                          group={!!overviewGroup}
-                        />
-                      ) : null}
+                      {projectIcon}
                       <span>{shownProject.name}</span>
                     </span>
                     {corner}
@@ -1491,6 +1488,7 @@ export function AgentProjectRail({
                 ) : null}
                 {/* Like T3 Code, a line left with only the agent icon or the time folds into the title line. */}
                 <span className="agent-priority-title">
+                  {shownProject ? null : projectIcon}
                   <span className="agent-priority-name" aria-hidden="true">
                     {sessionName(session)}
                   </span>
