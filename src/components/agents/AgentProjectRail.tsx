@@ -1388,7 +1388,9 @@ export function AgentProjectRail({
                   aria-hidden="true"
                 />
               )}
-              {s.statusPills[pill]}
+              {startingSessionId === session.id
+                ? s.startingShort
+                : s.statusPills[pill]}
               {pill === "working" && turnStart !== undefined ? (
                 <WorkingDuration since={turnStart} />
               ) : null}

@@ -1264,7 +1264,12 @@ body.is-resizing-services iframe {
     [data-saving-favorite],
     [data-moving-project]
   )
-  :is(.agent-session-tab, .app-icon-button, .agent-activity-session):disabled {
+  :is(
+      .agent-session-tab,
+      .app-icon-button,
+      .agent-activity-session,
+      .agent-priority-session
+    ):disabled {
   opacity: 1;
 }
 :is(.agent-workspace, .agent-rail):is(
