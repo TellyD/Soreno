@@ -1,4 +1,9 @@
-import { graphemes, overviewGroupId, type AgentProject } from "./agentSessions";
+import {
+  designProjectId,
+  graphemes,
+  overviewGroupId,
+  type AgentProject,
+} from "./agentSessions";
 import { paletteColorOptions } from "./palette";
 
 // Gray is too pale behind a white initial.
@@ -37,6 +42,38 @@ export function nextProjectColor({
   return avatarColors.reduce((best, color) =>
     counts.get(color)! < counts.get(best)! ? color : best,
   );
+}
+
+type MigratedItem = AvatarItem & Pick<AgentProject, "icon">;
+
+/** Colors to persist for items still showing a computed one, groups then projects, each taking the least used. */
+export function missingAvatarColors({
+  projects,
+  groups = [],
+}: {
+  projects: readonly MigratedItem[];
+  groups?: readonly MigratedItem[];
+}) {
+  // Overviews show their group's color; Rust rewrites the Design project without one.
+  const owned = projects.filter(
+    ({ id }) => overviewGroupId(id) === null && id !== designProjectId,
+  );
+  const assigned: AvatarItem[] = [...owned, ...groups].filter(
+    (item) => item.color,
+  );
+  const colors: { target: "groups" | "projects"; id: string; color: string }[] =
+    [];
+  for (const [target, items] of [
+    ["groups", groups],
+    ["projects", owned],
+  ] as const)
+    for (const item of items) {
+      if (item.color || item.icon || item.iconDataUrl) continue;
+      const color = nextProjectColor({ projects: assigned });
+      assigned.push({ id: item.id, color });
+      colors.push({ target, id: item.id, color });
+    }
+  return colors;
 }
 
 export function projectInitial(name: string): string {

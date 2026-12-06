@@ -1,13 +1,36 @@
 import { expect, test, vi } from "vitest";
 import { paletteColorOptions } from "./palette";
 import {
+  missingAvatarColors,
   nextProjectColor,
   projectAvatarColor,
   projectInitial,
 } from "./projectAvatar";
 
-const [blue, purple, green] = paletteColorOptions.map(({ color }) => color);
 const gray = paletteColorOptions.find(({ id }) => id === "gray")!.color;
+const [blue, purple, green, pink] = paletteColorOptions.map(
+  ({ color }) => color,
+);
+
+test("existing items without a color each get their own, around the ones already set", () => {
+  expect(
+    missingAvatarColors({
+      groups: [{ id: "g" }, { id: "kept", color: blue }],
+      projects: [
+        { id: "a" },
+        { id: "icon", icon: "rocket" },
+        { id: "image", iconDataUrl: "data:image/png;base64," },
+        { id: "group-g" },
+        { id: "design" },
+        { id: "b" },
+      ],
+    }),
+  ).toEqual([
+    { target: "groups", id: "g", color: purple },
+    { target: "projects", id: "a", color: green },
+    { target: "projects", id: "b", color: pink },
+  ]);
+});
 
 test.each([
   ["soreno", "S"],

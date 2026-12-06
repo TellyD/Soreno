@@ -20,6 +20,7 @@ export const collapsedProjectsKey = "soreno.agents.collapsed-projects.v1";
 export const hideProjectsWithoutAgentsKey =
   "soreno.agents.hide-projects-without-agents.v1";
 const priorityViewKey = "soreno.agents.priority-view.v1";
+const avatarColorsMigratedKey = "soreno.agents.avatar-colors-migrated.v1";
 const hiddenRailDetailsKey = "soreno.agents.hidden-rail-details.v1";
 const expandedPriorityShelvesKey = "soreno.agents.priority-shelves.v1";
 export const agentInboxKey = "soreno.agents.inbox.v1";
@@ -148,6 +149,12 @@ export const readPriorityView = () => readStoredFlag(priorityViewKey);
 
 export const writePriorityView = (value: boolean) =>
   writeStoredJson(priorityViewKey, value);
+
+export const readAvatarColorsMigrated = () =>
+  readStoredFlag(avatarColorsMigratedKey);
+
+export const writeAvatarColorsMigrated = () =>
+  writeStoredJson(avatarColorsMigratedKey, true);
 
 const inboxDateKeys = [
   "settledAt",

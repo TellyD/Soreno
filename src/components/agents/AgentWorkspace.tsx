@@ -55,7 +55,10 @@ import {
   visibleAgentSessions,
   worktreeName,
 } from "../../domain/agentWorkspaceView";
-import { nextProjectColor } from "../../domain/projectAvatar";
+import {
+  missingAvatarColors,
+  nextProjectColor,
+} from "../../domain/projectAvatar";
 import { pruneRecentProjectFiles } from "../../domain/recentProjectFiles";
 import type { ForgeKind } from "../../domain/forge";
 import type { KanbanIssueSelection } from "../../domain/kanban";
@@ -144,6 +147,7 @@ import {
   projectOrderKey,
   pinnedTabsKey,
   projectSectionOrderKey,
+  readAvatarColorsMigrated,
   readCollapsedProjects,
   readHideProjectsWithoutAgents,
   readKanbanSelected,
@@ -156,6 +160,7 @@ import {
   selectionKey,
   tabOrderKey,
   terminalTitlesKey,
+  writeAvatarColorsMigrated,
   writeHideProjectsWithoutAgents,
   writeKanbanSelected,
   writeStoredJson,
@@ -1275,6 +1280,39 @@ export function AgentWorkspace({
       return sameItems(next, previous) ? previous : next;
     });
   }, [desktop, workspace.projects, hasLoaded, loading, loadError]);
+
+  // One-time migration: once every save succeeded it never runs again, so a later reset keeps no color.
+  const avatarColorMigration = useRef(false);
+  useEffect(() => {
+    if (!desktop || !hasLoaded || loading || loadError) return;
+    if (!settings.projectInitialIconsEnabled || avatarColorMigration.current)
+      return;
+    if (readAvatarColorsMigrated()) return;
+    avatarColorMigration.current = true;
+    // shortcut: legacy localStorage groups imported later by useProjectGroupMigration keep a computed color; wait for that import if those upgrades still matter.
+    const saves = missingAvatarColors({
+      projects: orderAgentItems(workspace.projects, projectOrder),
+      groups: workspace.groups,
+    }).map(({ target, id, color }) =>
+      (target === "groups" ? saveGroupAppearance : saveProjectAppearance)(id, {
+        color,
+      }),
+    );
+    void Promise.all(saves).then((saved) => {
+      if (saved.every(Boolean)) writeAvatarColorsMigrated();
+    });
+  }, [
+    desktop,
+    hasLoaded,
+    loading,
+    loadError,
+    settings.projectInitialIconsEnabled,
+    workspace.projects,
+    workspace.groups,
+    projectOrder,
+    saveGroupAppearance,
+    saveProjectAppearance,
+  ]);
 
   useEffect(() => {
     if (!desktop || !hasLoaded || loading || loadError) return;

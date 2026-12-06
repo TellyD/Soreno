@@ -6,6 +6,7 @@ import {
   container,
   gitPanelContainer,
   data,
+  root,
   guard,
   session,
   setStatus,
@@ -332,6 +333,34 @@ it.each([
   },
 );
 
+it("gives each existing project without a color its own, once", async () => {
+  runtime.settings.projectInitialIconsEnabled = true;
+  const other = { ...project, id: "p2", name: "Other", path: "/other" };
+  setData({ projects: [project, other], sessions: [], statuses: [] });
+  await render();
+  await act(async () => {});
+
+  expect(vi.mocked(api.updateAgentProjectAppearance).mock.calls).toEqual([
+    [project.id, { color: "#608ef8" }],
+    [other.id, { color: "#8d6bd8" }],
+  ]);
+  expect(data.projects.map(({ color }) => color)).toEqual([
+    "#608ef8",
+    "#8d6bd8",
+  ]);
+
+  // A later reset (no color) survives a relaunch: the migration already ran.
+  vi.mocked(api.updateAgentProjectAppearance).mockClear();
+  data.projects = data.projects.map((item) =>
+    item.id === other.id ? { ...item, color: undefined } : item,
+  );
+  await act(async () => root.render(null));
+  await render();
+  await act(async () => {});
+
+  expect(api.updateAgentProjectAppearance).not.toHaveBeenCalled();
+});
+
 it("reuses batch IDs after reload failure and closes when navigation is refused", async () => {
   setData({ projects: [project], sessions: [], statuses: [], groups: [] });
   vi.mocked(api.browseAgentSsh).mockResolvedValue({
@@ -439,7 +468,6 @@ it("clones the exact request selected by the picker, registers it once, and sele
     parentPath: "/home/me/Projects",
     folderName: "repo",
     url: "ssh://host/repo.git",
-    color: "#608ef8",
   });
   expect(api.saveAgentProject).not.toHaveBeenCalled();
   expect(api.startAgentSession).not.toHaveBeenCalled();
@@ -566,7 +594,6 @@ it("keeps a clone failure path and opens it as a project without cloning again",
     name: "repo",
     path: "/tmp/kept",
     environment: { kind: "local", distribution: null },
-    color: "#608ef8",
   });
   expect(api.startAgentSession).not.toHaveBeenCalled();
   expect(button("repo").getAttribute("aria-current")).toBe("page");
@@ -595,7 +622,7 @@ it("keeps the environment control usable during discovery", async () => {
   expect(button("WSL", dialog()).getAttribute("aria-pressed")).toBe("true");
 });
 
-it("customizes the sidebar icon from the row menu: reset to the initial, then catalog picks", async () => {
+it("customizes the sidebar icon from the row menu: reset to the folder, then catalog picks", async () => {
   const iconDataUrl = "data:image/png;base64,aWNvbg==";
   data.projects = [{ ...project, iconDataUrl }];
   await render();
@@ -614,11 +641,7 @@ it("customizes the sidebar icon from the row menu: reset to the initial, then ca
     { iconDataUrl: null, icon: null, color: null },
   );
   expect(button("Soreno").querySelector(".nav-icon img")).toBeNull();
-  expect(
-    button("Soreno")
-      .querySelector(".nav-icon [data-initial]")
-      ?.getAttribute("data-initial"),
-  ).toBe("S");
+  expect(button("Soreno").querySelector(".nav-icon svg")).not.toBeNull();
 
   const save = deferred<void>();
   const persist = vi
