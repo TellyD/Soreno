@@ -95,13 +95,12 @@ import type { AgentInboxControls } from "./useAgentInbox";
 
 type PrioritySection = "pinned" | "active" | "working" | "snoozed" | "settled";
 
-/** Settle, reopen or wake over a contiguous range of one section's rows. */
+/** Settle, reopen or wake over a contiguous range of one section's rows, dragged from a row's button. */
 type RangeGesture = {
   section: PrioritySection;
   ids: readonly string[];
   anchor: number;
   focus: number;
-  pointer?: boolean;
   /** Escape pressed while the pointer is still down. */
   cancelled?: boolean;
 };
@@ -351,14 +350,14 @@ export function AgentProjectRail({
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
-      // A pressed pointer still releases on the button: the gesture stays, marked void.
+      // The pressed pointer still releases on the button: the gesture stays, marked void.
       const gesture = rangeRef.current;
-      setRange(gesture?.pointer ? { ...gesture, cancelled: true } : null);
+      if (gesture) setRange({ ...gesture, cancelled: true });
     }
     document.addEventListener("keydown", cancelRange, true);
     return () => document.removeEventListener("keydown", cancelRange, true);
   }, [ranging]);
-  // A row that changes section unmounts without blur or pointerup: drop its gesture.
+  // A row that changes section unmounts without pointerup: drop its gesture.
   useEffect(() => {
     const gesture = rangeRef.current;
     if (
@@ -1268,22 +1267,15 @@ export function AgentProjectRail({
             type="button"
             className="agent-priority-action agent-priority-settle"
             aria-label={`${action} · ${sessionName(session)}`}
-            aria-description={s.settleRangeHint}
             disabled={disabled}
             onPointerDown={(event) => {
               if (event.button !== 0) return;
               event.currentTarget.setPointerCapture?.(event.pointerId);
-              setRange({
-                section,
-                ids,
-                anchor: index,
-                focus: index,
-                pointer: true,
-              });
+              setRange({ section, ids, anchor: index, focus: index });
             }}
             onPointerMove={(event) => {
               const gesture = rangeRef.current;
-              if (!gesture?.pointer || gesture.cancelled) return;
+              if (!gesture || gesture.cancelled) return;
               const row = document
                 .elementFromPoint(event.clientX, event.clientY)
                 ?.closest<HTMLElement>("[data-session-id]");
@@ -1294,49 +1286,14 @@ export function AgentProjectRail({
             onPointerUp={() => {
               const gesture = rangeRef.current;
               setRange(null);
-              if (gesture?.pointer && !gesture.cancelled)
+              if (gesture && !gesture.cancelled)
                 applySectionAction(section, rangeIds(gesture));
             }}
             onPointerCancel={() => setRange(null)}
-            onKeyDown={(event) => {
-              if (
-                !event.shiftKey ||
-                (event.key !== "ArrowDown" && event.key !== "ArrowUp")
-              )
-                return;
-              event.preventDefault();
-              const stored = rangeRef.current;
-              const gesture =
-                stored?.section === section &&
-                stored.ids[stored.anchor] === session.id
-                  ? stored
-                  : { section, ids, anchor: index, focus: index };
-              const step = event.key === "ArrowDown" ? 1 : -1;
-              setRange({
-                ...gesture,
-                focus: Math.min(
-                  gesture.ids.length - 1,
-                  Math.max(0, gesture.focus + step),
-                ),
-              });
-            }}
-            onBlur={() => {
-              if (!rangeRef.current?.pointer) setRange(null);
-            }}
             onClick={(event) => {
               // A pointer acts on release; only a keyboard click has no detail.
               if (event.detail > 0) return;
-              const stored = rangeRef.current;
-              const gesture =
-                stored?.section === section &&
-                stored.ids[stored.anchor] === session.id
-                  ? stored
-                  : null;
-              setRange(null);
-              applySectionAction(
-                section,
-                gesture ? rangeIds(gesture) : [session.id],
-              );
+              applySectionAction(section, [session.id]);
             }}
           >
             {section === "settled" ? (

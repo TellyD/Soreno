@@ -162,8 +162,6 @@ const en = {
   priorityEmpty: "No session.",
   settle: "Settle",
   unsettle: "Reopen",
-  settleRangeHint:
-    "Shift+Up or Down extends to neighbors, Enter applies, Escape cancels.",
   snooze: "Snooze",
   wake: "Wake",
   snoozePresets: {
@@ -708,8 +706,6 @@ const fr: typeof en = {
   priorityEmpty: "Aucune session.",
   settle: "Terminer",
   unsettle: "Rouvrir",
-  settleRangeHint:
-    "Maj+Haut ou Bas étend aux voisines, Entrée applique, Échap annule.",
   snooze: "Mettre en pause",
   wake: "Réveiller",
   snoozePresets: {

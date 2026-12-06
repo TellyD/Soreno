@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import {
   runtime,
   container,
@@ -184,7 +184,7 @@ it("groups sessions by status, brings a finished turn back on top of Active and 
   ]);
 });
 
-it("settles a range from the keyboard, undoes it with mod+z and keeps a settled session after a restart", async () => {
+it("settles a dragged range, undoes it with mod+z and keeps a settled session after a restart", async () => {
   vi.useFakeTimers();
   data.sessions.push({ ...session, id: "s3", name: "Stopped" });
   data.statuses.push({ sessionId: "s3", state: "exited", exitCode: 0 });
@@ -196,17 +196,29 @@ it("settles a range from the keyboard, undoes it with mod+z and keeps a settled 
       .querySelector<HTMLButtonElement>(".agent-priority-session")!
       .click(),
   );
-  const settle = button("Terminer · Pi notes");
-
-  const extendDown = () =>
+  // jsdom has no layout: the pointer lands on whichever row the test names.
+  let pointed = "";
+  Object.defineProperty(document, "elementFromPoint", {
+    configurable: true,
+    value: () =>
+      button(`Terminer · ${pointed}`).closest("[data-session-id]"),
+  });
+  onTestFinished(() => {
+    Reflect.deleteProperty(document, "elementFromPoint");
+  });
+  const pressAndDrag = (from: string, to: string) =>
     act(async () => {
-      settle.focus();
+      const settle = button(`Terminer · ${from}`);
+      pointed = to;
       settle.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "ArrowDown",
-          shiftKey: true,
-          bubbles: true,
-        }),
+        new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+      );
+      settle.dispatchEvent(new MouseEvent("pointermove", { bubbles: true }));
+    });
+  const release = (from: string) =>
+    act(async () => {
+      button(`Terminer · ${from}`).dispatchEvent(
+        new MouseEvent("pointerup", { bubbles: true }),
       );
     });
   const undoLast = () =>
@@ -220,17 +232,20 @@ it("settles a range from the keyboard, undoes it with mod+z and keeps a settled 
       );
     });
 
-  // Another row's button acts on that row alone, not on the range started elsewhere.
-  await extendDown();
-  await act(async () => button("Terminer · Stopped").click());
+  // A keyboard click acts on its row alone.
+  await act(async () => {
+    const settleStopped = button("Terminer · Stopped");
+    settleStopped.focus();
+    settleStopped.click();
+  });
   expect(prioritySections()).toEqual([
     ["Actives", ["Pi notes", "Codex tests"]],
     ["Terminées · 1", []],
   ]);
   await undoLast();
 
-  await extendDown();
-  await act(async () => settle.click());
+  await pressAndDrag("Pi notes", "Codex tests");
+  await release("Pi notes");
   // A collapsed shelf still lists the open session.
   expect(prioritySections()).toEqual([
     ["Actives", ["Stopped"]],
@@ -284,24 +299,11 @@ it("settles a range from the keyboard, undoes it with mod+z and keeps a settled 
   ]);
 
   // A row that leaves the section during the range is skipped, not a limit.
-  const settleCodex = button("Terminer · Codex tests");
-  const extendCodex = () =>
-    act(async () => {
-      settleCodex.focus();
-      settleCodex.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "ArrowDown",
-          shiftKey: true,
-          bubbles: true,
-        }),
-      );
-    });
-  await extendCodex();
+  await pressAndDrag("Codex tests", "Stopped");
   data.statuses[0] = { ...data.statuses[0], state: "running", working: true };
   await poll();
   await poll();
-  await extendCodex();
-  await act(async () => settleCodex.click());
+  await release("Codex tests");
   expect(prioritySections()).toEqual([
     ["En cours · 1", ["Pi notes"]],
     ["Terminées · 2", ["Codex tests", "Stopped"]],
