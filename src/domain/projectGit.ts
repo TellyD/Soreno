@@ -7,6 +7,7 @@ export type GitCloneRequest = {
   parentPath: string;
   folderName: string;
   url: string;
+  color?: string | null;
 };
 export function gitRepositoryName(url: string): string {
   return (

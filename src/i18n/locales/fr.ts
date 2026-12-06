@@ -611,6 +611,9 @@ export const fr = {
   "settings.fileIcons.title": "Icônes de fichiers colorées",
   "settings.fileIcons.description":
     "Afficher une icône colorée par type de fichier, issue de Material Icon Theme, dans l’explorateur et la recherche.",
+  "settings.projectInitials.title": "Initiales des projets",
+  "settings.projectInitials.description":
+    "Afficher les projets et groupes sans icône par leur première lettre sur une couleur, et donner à chaque nouveau sa propre couleur.",
   "settings.windowSizes.title": "Taille des fenêtres et panneaux",
   "settings.windowSizes.description":
     "Rétablir les dimensions d’origine, sans modifier vos notes ni vos autres préférences.",

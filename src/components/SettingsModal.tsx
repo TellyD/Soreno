@@ -2,6 +2,7 @@ import {
   ALargeSmall,
   Bell,
   Bot,
+  CaseUpper,
   Check,
   Files,
   FolderOpen,
@@ -119,6 +120,7 @@ export function SettingsModal({
     agentNotificationsEnabled,
     languagePreference,
     materialFileIconsEnabled,
+    projectInitialIconsEnabled,
     terminalLogEnabled,
     terminalThemePreference,
     themePreference,
@@ -384,6 +386,22 @@ export function SettingsModal({
                         onCheckedChange={(enabled) =>
                           handleSettingsPatch({
                             materialFileIconsEnabled: enabled,
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="settings-section">
+                      <SettingsIcon icon={CaseUpper} />
+                      <div>
+                        <h5>{t("settings.projectInitials.title")}</h5>
+                        <p>{t("settings.projectInitials.description")}</p>
+                      </div>
+                      <Switch
+                        aria-label={t("settings.projectInitials.title")}
+                        checked={projectInitialIconsEnabled}
+                        onCheckedChange={(enabled) =>
+                          handleSettingsPatch({
+                            projectInitialIconsEnabled: enabled,
                           })
                         }
                       />

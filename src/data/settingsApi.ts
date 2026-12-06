@@ -40,6 +40,7 @@ export type AppSettings = {
   terminalLogEnabled: boolean;
   agentNotificationsEnabled: boolean;
   materialFileIconsEnabled: boolean;
+  projectInitialIconsEnabled: boolean;
   noteLockMinutes: NoteLockMinutes;
   agentTextSize: AgentTextSize;
 };
@@ -59,6 +60,7 @@ export const defaultAppSettings: AppSettings = {
   terminalLogEnabled: false,
   agentNotificationsEnabled: true,
   materialFileIconsEnabled: false,
+  projectInitialIconsEnabled: true,
   noteLockMinutes: 10,
   agentTextSize: 100,
 };
@@ -142,6 +144,7 @@ export function normalizeSettings(settings: Partial<AppSettings>): AppSettings {
     terminalLogEnabled: settings.terminalLogEnabled === true,
     agentNotificationsEnabled: settings.agentNotificationsEnabled !== false,
     materialFileIconsEnabled: settings.materialFileIconsEnabled === true,
+    projectInitialIconsEnabled: settings.projectInitialIconsEnabled !== false,
     noteLockMinutes: noteLockMinutesOptions.includes(
       settings.noteLockMinutes as NoteLockMinutes,
     )

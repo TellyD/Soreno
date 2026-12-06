@@ -296,6 +296,8 @@ export const groupOverviewProjectId = ({
   groupProjectId,
 }: Pick<AgentProjectGroupRecord, "id" | "groupProjectId">) =>
   groupProjectId ?? `group-${id}`;
+export const overviewGroupId = (projectId: string) =>
+  projectId.startsWith("group-") ? projectId.slice("group-".length) : null;
 
 export type AgentSessionEndReason =
   "session" | "project" | "worktree" | "merged";
@@ -751,7 +753,7 @@ export function agentSessionTitle(
 
 const CODEX_TITLE_PROJECT_MAX = 24;
 
-function graphemes(value: string): string[] {
+export function graphemes(value: string): string[] {
   // Older macOS WebKit lacks Intl.Segmenter: fall back to code points.
   if (typeof Intl.Segmenter !== "function") return Array.from(value);
   return Array.from(

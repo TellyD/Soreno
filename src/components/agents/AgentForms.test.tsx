@@ -21,6 +21,9 @@ const i18n = vi.hoisted(() => ({ language: "fr" }));
 vi.mock("../../i18n", () => ({
   useI18n: () => ({ locale: i18n.language === "fr" ? "fr-FR" : "en-US" }),
 }));
+vi.mock("../../settings", () => ({
+  useAppSettings: () => ({ settings: { projectInitialIconsEnabled: true } }),
+}));
 vi.mock("../../data/agentSessionsApi", () => ({
   browseAgentSsh: vi.fn(),
   discoverAgentEnvironments: vi.fn(),

@@ -309,6 +309,7 @@ fn remote_project_end_to_end() {
             environment: project.environment.clone(),
             parent_path: home.path,
             folder_name: "clone ' folder".into(),
+            color: None,
             url: path.into(),
         },
     )
@@ -325,6 +326,7 @@ fn remote_project_end_to_end() {
             environment: project.environment.clone(),
             parent_path: "/home/soreno".into(),
             folder_name: "clone ' folder".into(),
+            color: None,
             url: path.into()
         }
     )

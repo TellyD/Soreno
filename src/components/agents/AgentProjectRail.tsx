@@ -7,7 +7,6 @@ import {
   ChevronRight,
   Folder,
   FolderPlus,
-  Folders,
   GitBranch,
   GitMerge,
   Inbox,
@@ -1099,13 +1098,7 @@ export function AgentProjectRail({
                   .filter(Boolean)
                   .join(" · ") || undefined
               }
-              icon={
-                <AgentProjectIcon
-                  project={group}
-                  size={15}
-                  fallback={Folders}
-                />
-              }
+              icon={<AgentProjectIcon project={group} size={15} group />}
               isSelected={
                 !!groupProject && railSelectedProjectId === groupProject.id
               }
@@ -1513,7 +1506,7 @@ export function AgentProjectRail({
                     <AgentProjectIcon
                       project={overviewGroup ?? shownProject}
                       size={14}
-                      fallback={overviewGroup ? Folders : undefined}
+                      group={!!overviewGroup}
                     />
                   </span>
                 ) : null}
@@ -1531,7 +1524,7 @@ export function AgentProjectRail({
                         <AgentProjectIcon
                           project={overviewGroup ?? shownProject}
                           size={13}
-                          fallback={overviewGroup ? Folders : undefined}
+                          group={!!overviewGroup}
                         />
                       ) : null}
                       <span>{shownProject.name}</span>

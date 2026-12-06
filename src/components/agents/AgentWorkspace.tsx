@@ -55,6 +55,7 @@ import {
   visibleAgentSessions,
   worktreeName,
 } from "../../domain/agentWorkspaceView";
+import { nextProjectColor } from "../../domain/projectAvatar";
 import { pruneRecentProjectFiles } from "../../domain/recentProjectFiles";
 import type { ForgeKind } from "../../domain/forge";
 import type { KanbanIssueSelection } from "../../domain/kanban";
@@ -242,6 +243,9 @@ export function AgentWorkspace({
 }: AgentWorkspaceProps) {
   const s = useAgentStrings();
   const { settings } = useAppSettings();
+  // With initials off, new projects and groups stay uncolored as before.
+  const newProjectColor = (items: Parameters<typeof nextProjectColor>[0]) =>
+    settings.projectInitialIconsEnabled ? nextProjectColor(items) : undefined;
   const gitStrings = useGitStrings();
   const selectedProjectIdRef = useRef<string | null>(null);
   const {
@@ -1812,7 +1816,8 @@ export function AgentWorkspace({
       return;
     // The form no longer edits appearance, so keep the latest saved one once queued picks have landed.
     const saveWithLatestAppearance = async () => {
-      const latest = (await waitForProjectAppearance()).projects.find(
+      const latestWorkspace = await waitForProjectAppearance();
+      const latest = latestWorkspace.projects.find(
         (item) => item.id === project.id,
       );
       await api.saveAgentProject(
@@ -1823,7 +1828,7 @@ export function AgentWorkspace({
               color: latest.color,
               iconDataUrl: latest.iconDataUrl,
             }
-          : project,
+          : { ...project, color: newProjectColor(latestWorkspace) },
       );
     };
     const currentLinearProjectId =
@@ -1879,13 +1884,20 @@ export function AgentWorkspace({
     const existingIds = new Set(savedProjects.map((project) => project.id));
     if (
       await execute(async () => {
+        const { groups } = current.current.workspace;
+        const colored = [...savedProjects];
         for (const project of selectedProjects)
-          if (!existingIds.has(project.id)) await api.saveAgentProject(project);
+          if (!existingIds.has(project.id)) {
+            const color = newProjectColor({ projects: colored, groups });
+            const saved = { ...project, color };
+            colored.push(saved);
+            await api.saveAgentProject(saved);
+          }
         if (groupName) {
           const projectIds = selectedProjects.map((project) => project.id);
           // An existing group keeps its members; a project grouped elsewhere moves here.
-          const members =
-            projectGroups.find((item) => item.id === groupId)?.projectIds ?? [];
+          const existing = projectGroups.find((item) => item.id === groupId);
+          const members = existing?.projectIds ?? [];
           await api.saveAgentProjectGroup({
             id: groupId,
             name: groupName,
@@ -1893,6 +1905,9 @@ export function AgentWorkspace({
               ...members.filter((id) => !projectIds.includes(id)),
               ...projectIds,
             ],
+            color: existing
+              ? undefined
+              : newProjectColor({ projects: colored, groups }),
           });
         }
       })
@@ -1932,7 +1947,16 @@ export function AgentWorkspace({
   async function saveProjectGroup(group: AgentProjectGroup) {
     const { id, name, projectIds } = group;
     if (
-      await execute(() => api.saveAgentProjectGroup({ id, name, projectIds }))
+      await execute(() =>
+        api.saveAgentProjectGroup({
+          id,
+          name,
+          projectIds,
+          color: projectGroups.some((item) => item.id === id)
+            ? undefined
+            : newProjectColor(current.current.workspace),
+        }),
+      )
     ) {
       setForm(null);
       restoreProjectRailFocus({ groupId: group.id });
@@ -2073,7 +2097,10 @@ export function AgentWorkspace({
     };
     const succeeded = await execute(async () => {
       try {
-        result.cloned = await gitApi.cloneGitRepository(request);
+        result.cloned = await gitApi.cloneGitRepository({
+          ...request,
+          color: newProjectColor(current.current.workspace),
+        });
       } catch (reason) {
         result.failure = reason;
         throw new Error(gitErrorMessage(reason));
@@ -2167,6 +2194,7 @@ export function AgentWorkspace({
       name: recovery.request.name,
       environment: recovery.request.environment,
       path: recovery.path,
+      color: newProjectColor(current.current.workspace),
     };
     // shortcut: does not update the last SSH connection; call rememberSshConnection here if preserved SSH clones become common.
     if (await execute(() => api.saveAgentProject(project))) {

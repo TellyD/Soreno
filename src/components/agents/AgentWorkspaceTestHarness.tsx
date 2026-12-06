@@ -36,6 +36,7 @@ const runtime = vi.hoisted(() => ({
     hiddenAgentPresets: [] as AgentProvider[],
     agentPresetArgs: {} as Partial<Record<AgentProvider, string[]>>,
     agentNotificationsEnabled: false,
+    projectInitialIconsEnabled: true,
   },
   showWorkspace: vi.fn(),
 }));
@@ -362,6 +363,7 @@ beforeEach(() => {
   runtime.settings.hiddenAgentPresets = [];
   runtime.settings.agentPresetArgs = {};
   runtime.settings.agentNotificationsEnabled = false;
+  runtime.settings.projectInitialIconsEnabled = true;
   localStorage.clear();
   data = {
     projects: [project],

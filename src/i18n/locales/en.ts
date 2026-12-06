@@ -599,6 +599,9 @@ export const en = {
   "settings.fileIcons.title": "Colored file icons",
   "settings.fileIcons.description":
     "Show a colored icon for each file type, from Material Icon Theme, in the explorer and search.",
+  "settings.projectInitials.title": "Project initials",
+  "settings.projectInitials.description":
+    "Show projects and groups without an icon as their first letter on a color, and give each new one its own color.",
   "settings.windowSizes.title": "Window and panel sizes",
   "settings.windowSizes.description":
     "Restore the original dimensions without changing your notes or other preferences.",

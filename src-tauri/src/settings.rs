@@ -91,6 +91,8 @@ pub struct AppSettings {
     pub agent_notifications_enabled: bool,
     #[serde(default)]
     pub material_file_icons_enabled: bool,
+    #[serde(default = "enabled")]
+    pub project_initial_icons_enabled: bool,
     #[serde(default = "default_note_lock_minutes")]
     pub note_lock_minutes: u32,
     #[serde(default = "default_agent_text_size")]
@@ -133,6 +135,7 @@ impl Default for AppSettings {
             terminal_log_enabled: false,
             agent_notifications_enabled: true,
             material_file_icons_enabled: false,
+            project_initial_icons_enabled: true,
             note_lock_minutes: default_note_lock_minutes(),
             agent_text_size: default_agent_text_size(),
         }
@@ -300,6 +303,7 @@ mod tests {
             terminal_log_enabled: true,
             agent_notifications_enabled: false,
             material_file_icons_enabled: true,
+            project_initial_icons_enabled: false,
             note_lock_minutes: 30,
             agent_text_size: 125,
         };

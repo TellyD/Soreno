@@ -113,6 +113,7 @@ fn clones_literal_paths_and_preserves_failed_or_occupied_destinations() {
             environment: Temp::environment(),
             parent_path: parent.to_string_lossy().into(),
             folder_name: "copy with spaces".into(),
+            color: None,
             url: source.to_string_lossy().into(),
         },
     )
@@ -143,6 +144,7 @@ fn clones_literal_paths_and_preserves_failed_or_occupied_destinations() {
                 environment: Temp::environment(),
                 parent_path: parent.to_string_lossy().into(),
                 folder_name: "rewritten".into(),
+                color: None,
                 url: "https://rewrite.invalid/repository".into(),
             },
         )
@@ -169,6 +171,7 @@ fn clones_literal_paths_and_preserves_failed_or_occupied_destinations() {
             environment: Temp::environment(),
             parent_path: parent.to_string_lossy().into(),
             folder_name: "duplicate id".into(),
+            color: None,
             url: source.to_string_lossy().into(),
         },
     )
@@ -187,6 +190,7 @@ fn clones_literal_paths_and_preserves_failed_or_occupied_destinations() {
             environment: Temp::environment(),
             parent_path: parent.to_string_lossy().into(),
             folder_name: "occupied".into(),
+            color: None,
             url: source.to_string_lossy().into(),
         },
     )
@@ -203,6 +207,7 @@ fn clones_literal_paths_and_preserves_failed_or_occupied_destinations() {
             environment: Temp::environment(),
             parent_path: parent.to_string_lossy().into(),
             folder_name: "partial".into(),
+            color: None,
             url: temp.root.join("missing.git").to_string_lossy().into(),
         },
     )
@@ -299,6 +304,7 @@ fn keeps_clone_when_registration_capacity_is_exhausted() {
             environment: Temp::environment(),
             parent_path: parent.to_string_lossy().into(),
             folder_name: "preserved".into(),
+            color: None,
             url: source.to_string_lossy().into(),
         },
     )

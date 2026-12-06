@@ -208,6 +208,7 @@ fn a_group_overview_agent_is_scheduled_with_the_group_repositories() {
             id: "g1".into(),
             name: "Suite".into(),
             project_ids: vec![member.id.clone()],
+            color: None,
         })
         .unwrap();
     let overview = state

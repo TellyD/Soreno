@@ -14,6 +14,9 @@ import { AgentProjectAppearancePopover } from "./AgentProjectAppearancePopover";
 vi.mock("../../i18n", () => ({
   useI18n: () => ({ locale: "fr-FR", t: (key: string) => key }),
 }));
+vi.mock("../../settings", () => ({
+  useAppSettings: () => ({ settings: { projectInitialIconsEnabled: true } }),
+}));
 vi.mock("../../data/agentProjectIcon", () => ({
   importAgentProjectIcon: vi.fn(),
   PROJECT_ICON_ACCEPT: "image/png,image/jpeg,image/webp,image/gif",

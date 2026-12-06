@@ -398,6 +398,18 @@
   object-fit: contain;
   border-radius: 20%;
 }
+.agent-project-initial {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  border-radius: 20%;
+  color: #fff;
+  font-weight: 600;
+  line-height: 1;
+}
+.agent-project-initial::before {
+  content: attr(data-initial);
+}
 .agent-project-select > span:nth-child(2) {
   min-width: 0;
   overflow: hidden;

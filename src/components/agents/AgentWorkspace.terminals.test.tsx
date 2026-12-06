@@ -296,28 +296,41 @@ it("shows the real empty workspace only after a successful empty snapshot", asyn
   expect(dialog().textContent).toContain("Ajouter un projet");
 });
 
-it("saves and selects the first project from an empty workspace", async () => {
-  setData({ projects: [], sessions: [], statuses: [] });
-  vi.mocked(api.pickAgentProjectDirectory).mockResolvedValue({
-    path: "/projects/first",
-    suggestedName: "first",
-    environment: project.environment,
-  });
-  await render();
-  await addProject("Ajouter un projet");
-  await input("Nom affiché", "First project");
-  await click("Choisir un dossier…", dialog());
-  await click("Enregistrer", dialog());
+it.each([
+  [true, "#608ef8", "F"],
+  [false, undefined, undefined],
+])(
+  "saves and selects the first project from an empty workspace (initials: %s)",
+  async (initials, color, initial) => {
+    runtime.settings.projectInitialIconsEnabled = initials;
+    setData({ projects: [], sessions: [], statuses: [] });
+    vi.mocked(api.pickAgentProjectDirectory).mockResolvedValue({
+      path: "/projects/first",
+      suggestedName: "first",
+      environment: project.environment,
+    });
+    await render();
+    await addProject("Ajouter un projet");
+    await input("Nom affiché", "First project");
+    await click("Choisir un dossier…", dialog());
+    await click("Enregistrer", dialog());
 
-  expect(api.saveAgentProject).toHaveBeenCalledExactlyOnceWith({
-    id: expect.any(String),
-    name: "First project",
-    path: "/projects/first",
-    environment: { kind: "local", distribution: null },
-  });
-  expect(document.querySelector('[role="dialog"]')).toBeNull();
-  expect(button("First project").getAttribute("aria-current")).toBe("page");
-});
+    expect(api.saveAgentProject).toHaveBeenCalledExactlyOnceWith({
+      id: expect.any(String),
+      name: "First project",
+      path: "/projects/first",
+      environment: { kind: "local", distribution: null },
+      color,
+    });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(button("First project").getAttribute("aria-current")).toBe("page");
+    expect(
+      button("First project")
+        .querySelector("[data-initial]")
+        ?.getAttribute("data-initial"),
+    ).toBe(initial);
+  },
+);
 
 it("reuses batch IDs after reload failure and closes when navigation is refused", async () => {
   setData({ projects: [project], sessions: [], statuses: [], groups: [] });
@@ -426,6 +439,7 @@ it("clones the exact request selected by the picker, registers it once, and sele
     parentPath: "/home/me/Projects",
     folderName: "repo",
     url: "ssh://host/repo.git",
+    color: "#608ef8",
   });
   expect(api.saveAgentProject).not.toHaveBeenCalled();
   expect(api.startAgentSession).not.toHaveBeenCalled();
@@ -552,6 +566,7 @@ it("keeps a clone failure path and opens it as a project without cloning again",
     name: "repo",
     path: "/tmp/kept",
     environment: { kind: "local", distribution: null },
+    color: "#608ef8",
   });
   expect(api.startAgentSession).not.toHaveBeenCalled();
   expect(button("repo").getAttribute("aria-current")).toBe("page");
@@ -580,7 +595,7 @@ it("keeps the environment control usable during discovery", async () => {
   expect(button("WSL", dialog()).getAttribute("aria-pressed")).toBe("true");
 });
 
-it("customizes the sidebar icon from the row menu: reset to the folder, then catalog picks", async () => {
+it("customizes the sidebar icon from the row menu: reset to the initial, then catalog picks", async () => {
   const iconDataUrl = "data:image/png;base64,aWNvbg==";
   data.projects = [{ ...project, iconDataUrl }];
   await render();
@@ -599,7 +614,11 @@ it("customizes the sidebar icon from the row menu: reset to the folder, then cat
     { iconDataUrl: null, icon: null, color: null },
   );
   expect(button("Soreno").querySelector(".nav-icon img")).toBeNull();
-  expect(button("Soreno").querySelector(".nav-icon svg")).not.toBeNull();
+  expect(
+    button("Soreno")
+      .querySelector(".nav-icon [data-initial]")
+      ?.getAttribute("data-initial"),
+  ).toBe("S");
 
   const save = deferred<void>();
   const persist = vi

@@ -118,6 +118,8 @@ type AgentProjectGroupInput = {
   id: string;
   name: string;
   projectIds: string[];
+  // Applied only when the group is created.
+  color?: string | null;
 };
 export const saveAgentProjectGroup = (group: AgentProjectGroupInput) =>
   invoke<void>("agent_save_project_group", { group });

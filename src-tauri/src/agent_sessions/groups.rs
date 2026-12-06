@@ -49,6 +49,9 @@ pub struct AgentProjectGroupInput {
     pub id: String,
     pub name: String,
     pub project_ids: Vec<String>,
+    /// Applied only when `save_group` creates the group.
+    #[serde(default)]
+    pub color: Option<String>,
 }
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -578,9 +581,17 @@ impl AgentSessions {
             environments.push(project.environment);
             members.push((project.name, project.path));
         }
-        let (group_project_id, appearance) = existing
-            .map(|group| (group.group_project_id, group.appearance))
-            .unwrap_or_default();
+        let (group_project_id, appearance) = match existing {
+            Some(group) => (group.group_project_id, group.appearance),
+            None => {
+                validate_appearance(None, input.color.as_deref(), None)?;
+                let appearance = AgentProjectGroupAppearance {
+                    color: input.color,
+                    ..Default::default()
+                };
+                (None, appearance)
+            }
+        };
         let group_project = group_project_id
             .map(|project_id| require_project(&store, &project_id))
             .transpose()?;

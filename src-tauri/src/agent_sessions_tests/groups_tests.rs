@@ -6,6 +6,7 @@ fn group(group_id: &str, name: &str, project_ids: &[&str]) -> AgentProjectGroupI
         id: group_id.into(),
         name: name.into(),
         project_ids: project_ids.iter().map(|id| (*id).into()).collect(),
+        color: None,
     }
 }
 fn groups(state: &AgentSessions) -> Vec<AgentProjectGroup> {
@@ -59,6 +60,26 @@ fn save_group_requires_members_on_one_machine() {
             group_project_id: None,
             appearance: Default::default(),
         }]
+    );
+}
+
+#[test]
+fn a_group_takes_its_color_only_when_created() {
+    let state = memory_state();
+    insert_project(&state, &local_project("a"));
+    let created = |color: &str| AgentProjectGroupInput {
+        color: Some(color.into()),
+        ..group("g1", "Jinka", &["a"])
+    };
+    assert_eq!(
+        state.save_group(created("blue")).unwrap_err(),
+        "Couleur du projet invalide."
+    );
+    state.save_group(created("#608ef8")).unwrap();
+    state.save_group(created("#8d6bd8")).unwrap();
+    assert_eq!(
+        groups(&state)[0].appearance.color.as_deref(),
+        Some("#608ef8")
     );
 }
 

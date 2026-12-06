@@ -1947,6 +1947,7 @@ fn real_wsl_repository_round_trip_and_clone_opt_in() {
             environment: fixture.environment.clone(),
             parent_path: fixture.linux_root.clone(),
             folder_name: "clone sibling".into(),
+            color: None,
             url: source_linux,
         },
     )

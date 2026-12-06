@@ -10,6 +10,7 @@ import type {
   AgentProjectAppearance,
 } from "../../domain/agentSessions";
 import { useScopedNotification } from "../../notifications";
+import { useAppSettings } from "../../settings";
 import {
   AppearanceCustomizer,
   appearancePopoverSize,
@@ -42,6 +43,7 @@ export function AgentProjectAppearancePopover({
   onClose: () => void;
 }) {
   const s = useAgentStrings();
+  const { projectInitialIconsEnabled } = useAppSettings().settings;
   const hintId = useId();
   const layerRef = useDismissibleLayer<HTMLElement>(true, onClose);
   const notice = useScopedNotification("agent-project-appearance");
@@ -123,7 +125,7 @@ export function AgentProjectAppearancePopover({
       <div className="appearance-customizer-section">
         <span className="appearance-customizer-label">{s.projectImage}</span>
         <div className="agent-project-image-row">
-          <AgentProjectIcon project={shown} size={20} />
+          <AgentProjectIcon project={{ ...project, ...shown }} size={20} />
           <input
             ref={fileInput}
             type="file"
@@ -144,6 +146,15 @@ export function AgentProjectAppearancePopover({
           >
             {importing ? s.importingProjectIcon : s.importProjectIcon}
           </Button>
+          {projectInitialIconsEnabled && (shown.iconDataUrl || shown.icon) ? (
+            <Button
+              size="small"
+              disabled={disabled || importing}
+              onClick={() => pick({ iconDataUrl: null, icon: null })}
+            >
+              {s.useProjectInitial}
+            </Button>
+          ) : null}
           {shown.iconDataUrl || shown.icon || shown.color ? (
             <Button
               size="small"

@@ -1,5 +1,5 @@
 import { Menu } from "@base-ui/react/menu";
-import { Box, Check, Folders, Plus, Tag } from "lucide-react";
+import { Box, Check, Plus, Tag } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type Ref } from "react";
 import { isImeComposing } from "../../domain/keyboard";
 import type {
@@ -179,7 +179,7 @@ export function kanbanProjectOption(
   };
 }
 
-/** Group overviews first, ruled off from the projects; groups without their own icon get the rail's group icon. */
+/** Group overviews first, ruled off from the projects. */
 export function kanbanProjectOptions(
   refs: readonly KanbanProjectRef[],
   projects: readonly AgentProject[],
@@ -188,20 +188,14 @@ export function kanbanProjectOptions(
 ) {
   const overviews = refs.filter(({ id }) => overviewProjectIds.has(id));
   const others = refs.filter(({ id }) => !overviewProjectIds.has(id));
-  return [...overviews, ...others].map((ref, index) => {
-    const project = projects.find((item) => item.id === ref.id);
-    return {
-      ...kanbanProjectOption(ref, project, localLabel),
-      icon: (
-        <AgentProjectIcon
-          project={project}
-          size={14}
-          fallback={overviewProjectIds.has(ref.id) ? Folders : undefined}
-        />
-      ),
-      separated: index === overviews.length && index > 0,
-    };
-  });
+  return [...overviews, ...others].map((ref, index) => ({
+    ...kanbanProjectOption(
+      ref,
+      projects.find((item) => item.id === ref.id),
+      localLabel,
+    ),
+    separated: index === overviews.length && index > 0,
+  }));
 }
 
 export function KanbanProjectSelect({

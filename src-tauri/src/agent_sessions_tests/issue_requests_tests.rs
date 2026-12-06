@@ -1095,6 +1095,7 @@ fn group_session_requests_go_to_the_member_the_agent_names() {
             id: "g1".into(),
             name: "Jinka".into(),
             project_ids: vec!["a".into(), "b".into()],
+            color: None,
         })
         .unwrap();
     let root = unique_temp_path("soreno-issue-request-group");

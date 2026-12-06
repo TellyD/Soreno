@@ -18,6 +18,7 @@ pub struct GitCloneRequest {
     pub parent_path: String,
     pub folder_name: String,
     pub url: String,
+    pub color: Option<String>,
 }
 
 pub(crate) fn init(
@@ -77,7 +78,7 @@ pub(crate) fn clone(
         environment: request.environment,
         icon_data_url: None,
         icon: None,
-        color: None,
+        color: request.color,
     };
     validate_project(&project).map_err(|message| GitError::new("invalidProject", message))?;
     let parent = AgentProject {

@@ -94,6 +94,7 @@ fn group_projects_cannot_be_linked() {
             id: "g1".into(),
             name: "Jinka".into(),
             project_ids: vec!["a".into()],
+            color: None,
         })
         .unwrap();
     let root = unique_temp_path("soreno-linear-links");
