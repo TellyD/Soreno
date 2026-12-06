@@ -6,10 +6,23 @@ import {
 } from "./agentSessions";
 import { paletteColorOptions } from "./palette";
 
-// Gray is too pale behind a white initial.
-const avatarColors = paletteColorOptions
-  .filter((option) => option.id !== "gray")
-  .map((option) => option.color);
+const palette = Object.fromEntries(
+  paletteColorOptions.map(({ id, color }) => [id, color]),
+);
+// Gray is too pale behind a white initial; red, lime and fuchsia are avatar-only.
+// Interleaved so consecutive picks differ in hue.
+const avatarColors = [
+  palette.blue,
+  palette.amber,
+  palette.purple,
+  palette.green,
+  palette.pink,
+  palette.teal,
+  "#d64545",
+  "#7a9a2e",
+  "#b45cc8",
+  palette.terracotta,
+];
 
 type AvatarItem = Pick<AgentProject, "id" | "color" | "iconDataUrl">;
 

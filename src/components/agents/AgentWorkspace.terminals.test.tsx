@@ -342,11 +342,11 @@ it("gives each existing project without a color its own, once", async () => {
 
   expect(vi.mocked(api.updateAgentProjectAppearance).mock.calls).toEqual([
     [project.id, { color: "#608ef8" }],
-    [other.id, { color: "#8d6bd8" }],
+    [other.id, { color: "#d28b36" }],
   ]);
   expect(data.projects.map(({ color }) => color)).toEqual([
     "#608ef8",
-    "#8d6bd8",
+    "#d28b36",
   ]);
 
   // A later reset (no color) survives a relaunch: the migration already ran.

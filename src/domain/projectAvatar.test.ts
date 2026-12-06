@@ -8,8 +8,8 @@ import {
 } from "./projectAvatar";
 
 const gray = paletteColorOptions.find(({ id }) => id === "gray")!.color;
-const [blue, purple, green, pink] = paletteColorOptions.map(
-  ({ color }) => color,
+const { blue, purple, green, amber } = Object.fromEntries(
+  paletteColorOptions.map(({ id, color }) => [id, color]),
 );
 
 test("existing items without a color each get their own, around the ones already set", () => {
@@ -26,9 +26,9 @@ test("existing items without a color each get their own, around the ones already
       ],
     }),
   ).toEqual([
-    { target: "groups", id: "g", color: purple },
-    { target: "projects", id: "a", color: green },
-    { target: "projects", id: "b", color: pink },
+    { target: "groups", id: "g", color: amber },
+    { target: "projects", id: "a", color: purple },
+    { target: "projects", id: "b", color: green },
   ]);
 });
 
@@ -68,7 +68,7 @@ test("the next color is the least used one among projects and groups", () => {
       projects: [{ id: "a", color: blue }],
       groups: [{ id: "g", color: purple }],
     }),
-  ).toBe(green);
+  ).toBe(amber);
   // An image hides the color; an overview shows its group's.
   expect(
     nextProjectColor({
@@ -78,7 +78,7 @@ test("the next color is the least used one among projects and groups", () => {
         { id: "group-g", color: null },
       ],
     }),
-  ).toBe(purple);
+  ).toBe(amber);
 });
 
 test("an overview without a color takes its group's", () => {
@@ -92,5 +92,5 @@ test("projects without a color get a stable color other than gray", () => {
     projectAvatarColor({ id: `project-${index}` }),
   );
   expect(colors).not.toContain(gray);
-  expect(new Set(colors).size).toBeGreaterThan(1);
+  expect(new Set(colors).size).toBeGreaterThan(7);
 });
