@@ -20,7 +20,8 @@ export const collapsedProjectsKey = "soreno.agents.collapsed-projects.v1";
 export const hideProjectsWithoutAgentsKey =
   "soreno.agents.hide-projects-without-agents.v1";
 const priorityViewKey = "soreno.agents.priority-view.v1";
-const avatarColorsMigratedKey = "soreno.agents.avatar-colors-migrated.v1";
+// v2: the pass that also splits colors repeated between rail neighbors.
+const avatarColorsMigratedKey = "soreno.agents.avatar-colors-migrated.v2";
 const hiddenRailDetailsKey = "soreno.agents.hidden-rail-details.v1";
 const expandedPriorityShelvesKey = "soreno.agents.priority-shelves.v1";
 export const agentInboxKey = "soreno.agents.inbox.v1";

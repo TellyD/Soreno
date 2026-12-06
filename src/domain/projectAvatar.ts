@@ -1,9 +1,4 @@
-import {
-  designProjectId,
-  graphemes,
-  overviewGroupId,
-  type AgentProject,
-} from "./agentSessions";
+import { graphemes, overviewGroupId, type AgentProject } from "./agentSessions";
 import { paletteColorOptions } from "./palette";
 
 const palette = Object.fromEntries(
@@ -24,7 +19,13 @@ const avatarColors = [
   palette.terracotta,
 ];
 
-type AvatarItem = Pick<AgentProject, "id" | "color" | "iconDataUrl">;
+type AvatarItem = Pick<AgentProject, "id" | "color" | "icon" | "iconDataUrl">;
+/** What the rail shows: groups with their member ids, then its project rows. */
+export type AvatarRail = {
+  groups: readonly (AvatarItem & { projectIds: readonly string[] })[];
+  projects: readonly AvatarItem[];
+};
+type Target = "groups" | "projects";
 
 export function projectAvatarColor(item: Pick<AvatarItem, "id" | "color">) {
   if (item.color) return item.color;
@@ -35,58 +36,87 @@ export function projectAvatarColor(item: Pick<AvatarItem, "id" | "color">) {
   return avatarColors[Math.abs(hash) % avatarColors.length];
 }
 
-export function nextProjectColor({
-  projects,
-  groups = [],
-}: {
-  projects: readonly AvatarItem[];
-  groups?: readonly AvatarItem[];
-}): string {
+function countColors(items: readonly AvatarItem[]) {
   const counts = new Map(avatarColors.map((color) => [color, 0]));
-  const count = (item: AvatarItem) => {
-    if (item.iconDataUrl) return;
+  for (const item of items) {
+    if (item.iconDataUrl || (item.icon && !item.color)) continue;
     const color = projectAvatarColor(item);
     const used = counts.get(color);
     if (used !== undefined) counts.set(color, used + 1);
-  };
-  for (const project of projects)
-    if (overviewGroupId(project.id) === null) count(project);
-  groups.forEach(count);
+  }
+  return counts;
+}
+
+// Least used among the neighbors, ties broken by the least used on the whole rail.
+function leastUsed(near: readonly AvatarItem[], all: readonly AvatarItem[]) {
+  const nearCounts = countColors(near);
+  const allCounts = countColors(all);
   return avatarColors.reduce((best, color) =>
-    counts.get(color)! < counts.get(best)! ? color : best,
+    (nearCounts.get(color)! - nearCounts.get(best)! ||
+      allCounts.get(color)! - allCounts.get(best)!) < 0
+      ? color
+      : best,
   );
 }
 
-type MigratedItem = AvatarItem & Pick<AgentProject, "icon">;
+// A group's neighbors are itself and its members; otherwise the groups and ungrouped projects.
+function neighborhood<T extends AvatarItem>(
+  rail: {
+    groups: readonly (T & { projectIds: readonly string[] })[];
+    projects: readonly T[];
+  },
+  groupId: string | null,
+): { target: Target; item: T }[] {
+  const group = rail.groups.find(({ id }) => id === groupId);
+  if (group)
+    return [
+      { target: "groups", item: group },
+      ...rail.projects
+        .filter(({ id }) => group.projectIds.includes(id))
+        .map((item) => ({ target: "projects" as const, item })),
+    ];
+  const grouped = new Set(rail.groups.flatMap(({ projectIds }) => projectIds));
+  return [
+    ...rail.groups.map((item) => ({ target: "groups" as const, item })),
+    ...rail.projects
+      .filter(({ id }) => !grouped.has(id))
+      .map((item) => ({ target: "projects" as const, item })),
+  ];
+}
 
-/** Colors to persist for items still showing a computed one, groups then projects, each taking the least used. */
-export function missingAvatarColors({
-  projects,
-  groups = [],
-}: {
-  projects: readonly MigratedItem[];
-  groups?: readonly MigratedItem[];
-}) {
-  // Overviews show their group's color; Rust rewrites the Design project without one.
-  const owned = projects.filter(
-    ({ id }) => overviewGroupId(id) === null && id !== designProjectId,
+/** Color for a new project in `groupId`, or for a new top-level project or group. */
+export function nextProjectColor(rail: AvatarRail, groupId: string | null) {
+  return leastUsed(
+    neighborhood(rail, groupId).map(({ item }) => item),
+    [...rail.groups, ...rail.projects],
   );
-  const assigned: AvatarItem[] = [...owned, ...groups].filter(
-    (item) => item.color,
-  );
-  const colors: { target: "groups" | "projects"; id: string; color: string }[] =
-    [];
-  for (const [target, items] of [
-    ["groups", groups],
-    ["projects", owned],
-  ] as const)
-    for (const item of items) {
-      if (item.color || item.icon || item.iconDataUrl) continue;
-      const color = nextProjectColor({ projects: assigned });
-      assigned.push({ id: item.id, color });
-      colors.push({ target, id: item.id, color });
+}
+
+/** Colors to persist so rail neighbors never share one: missing or repeated colors, first row kept. */
+export function avatarColorFixes(rail: AvatarRail) {
+  const copy = {
+    groups: rail.groups.map((group) => ({ ...group })),
+    projects: rail.projects.map((project) => ({ ...project })),
+  };
+  const fixes: { target: Target; id: string; color: string }[] = [];
+  // shortcut: top-level rows go groups then projects, not the user's section order, and repeated manual colors outside avatarColors (gray) are kept; follow the rail sections if the wrong row of a pair changes.
+  for (const groupId of [null, ...copy.groups.map(({ id }) => id)]) {
+    const seen: AvatarItem[] = [];
+    for (const { target, item } of neighborhood(copy, groupId)) {
+      const repeated =
+        !!item.color && (countColors(seen).get(item.color) ?? 0) > 0;
+      if (!item.icon && !item.iconDataUrl && (!item.color || repeated)) {
+        // Rows still without a color are about to get one: they do not weigh on the choice.
+        item.color = leastUsed(
+          seen,
+          [...copy.groups, ...copy.projects].filter(({ color }) => color),
+        );
+        fixes.push({ target, id: item.id, color: item.color });
+      }
+      seen.push(item);
     }
-  return colors;
+  }
+  return fixes;
 }
 
 export function projectInitial(name: string): string {

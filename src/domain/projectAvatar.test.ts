@@ -1,35 +1,51 @@
 import { expect, test, vi } from "vitest";
 import { paletteColorOptions } from "./palette";
 import {
-  missingAvatarColors,
+  avatarColorFixes,
   nextProjectColor,
   projectAvatarColor,
   projectInitial,
 } from "./projectAvatar";
 
 const gray = paletteColorOptions.find(({ id }) => id === "gray")!.color;
-const { blue, purple, green, amber } = Object.fromEntries(
+const { blue, purple, green, amber, pink } = Object.fromEntries(
   paletteColorOptions.map(({ id, color }) => [id, color]),
 );
 
-test("existing items without a color each get their own, around the ones already set", () => {
+test("rail neighbors stop sharing a color, the first row keeping its own", () => {
   expect(
-    missingAvatarColors({
-      groups: [{ id: "g" }, { id: "kept", color: blue }],
+    avatarColorFixes({
+      groups: [{ id: "g", color: blue, projectIds: ["a", "b", "c", "icon"] }],
       projects: [
-        { id: "a" },
-        { id: "icon", icon: "rocket" },
+        { id: "top", color: blue },
+        { id: "a", color: amber },
+        { id: "b", color: amber },
+        { id: "c" },
+        { id: "icon", icon: "rocket", color: amber },
         { id: "image", iconDataUrl: "data:image/png;base64," },
-        { id: "group-g" },
-        { id: "design" },
-        { id: "b" },
       ],
     }),
   ).toEqual([
-    { target: "groups", id: "g", color: amber },
-    { target: "projects", id: "a", color: purple },
+    { target: "projects", id: "top", color: purple },
     { target: "projects", id: "b", color: green },
+    { target: "projects", id: "c", color: pink },
   ]);
+});
+
+test("rows are checked in rail order, and an uncolored icon shows no color", () => {
+  expect(
+    avatarColorFixes({
+      groups: [
+        { id: "g", icon: "rocket", color: blue, projectIds: ["a", "b"] },
+        { id: "d", icon: "rocket", projectIds: ["c"] },
+      ],
+      projects: [
+        { id: "b", color: amber },
+        { id: "a", color: amber },
+        { id: "c", color: projectAvatarColor({ id: "d" }) },
+      ],
+    }),
+  ).toEqual([{ target: "projects", id: "a", color: purple }]);
 });
 
 test.each([
@@ -61,24 +77,18 @@ test("initials work without Intl.Segmenter", async () => {
   }
 });
 
-test("the next color is the least used one among projects and groups", () => {
-  expect(nextProjectColor({ projects: [] })).toBe(blue);
-  expect(
-    nextProjectColor({
-      projects: [{ id: "a", color: blue }],
-      groups: [{ id: "g", color: purple }],
-    }),
-  ).toBe(amber);
-  // An image hides the color; an overview shows its group's.
-  expect(
-    nextProjectColor({
-      projects: [
-        { id: "a", color: blue },
-        { id: "b", color: purple, iconDataUrl: "data:image/png;base64," },
-        { id: "group-g", color: null },
-      ],
-    }),
-  ).toBe(amber);
+test("a new project takes the color least used by its rail neighbors", () => {
+  expect(nextProjectColor({ groups: [], projects: [] }, null)).toBe(blue);
+  const rail = {
+    groups: [{ id: "g", color: blue, projectIds: ["a", "b"] }],
+    projects: [
+      { id: "a", color: amber },
+      // An image hides its color.
+      { id: "b", color: green, iconDataUrl: "data:image/png;base64," },
+      { id: "top", color: purple },
+    ],
+  };
+  expect(nextProjectColor(rail, "g")).toBe(green);
 });
 
 test("an overview without a color takes its group's", () => {

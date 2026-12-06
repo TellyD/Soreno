@@ -56,8 +56,9 @@ import {
   worktreeName,
 } from "../../domain/agentWorkspaceView";
 import {
-  missingAvatarColors,
+  avatarColorFixes,
   nextProjectColor,
+  type AvatarRail,
 } from "../../domain/projectAvatar";
 import { pruneRecentProjectFiles } from "../../domain/recentProjectFiles";
 import type { ForgeKind } from "../../domain/forge";
@@ -248,9 +249,6 @@ export function AgentWorkspace({
 }: AgentWorkspaceProps) {
   const s = useAgentStrings();
   const { settings } = useAppSettings();
-  // With initials off, new projects and groups stay uncolored as before.
-  const newProjectColor = (items: Parameters<typeof nextProjectColor>[0]) =>
-    settings.projectInitialIconsEnabled ? nextProjectColor(items) : undefined;
   const gitStrings = useGitStrings();
   const selectedProjectIdRef = useRef<string | null>(null);
   const {
@@ -577,6 +575,14 @@ export function AgentWorkspace({
     const group = groupByProjectId.get(project.id);
     return !group || group.repositoryProjectId === project.id;
   });
+  // With initials off, new projects and groups stay uncolored as before.
+  const newProjectColor = (
+    groupId: string | null,
+    rail: AvatarRail = { groups: projectGroups, projects: railProjects },
+  ) =>
+    settings.projectInitialIconsEnabled
+      ? nextProjectColor(rail, groupId)
+      : undefined;
   const derivedProjectSectionIds = projectSectionIds(
     railProjects,
     projectGroups,
@@ -1281,18 +1287,36 @@ export function AgentWorkspace({
     });
   }, [desktop, workspace.projects, hasLoaded, loading, loadError]);
 
-  // One-time migration: once every save succeeded it never runs again, so a later reset keeps no color.
+  // One-time pass: once every save succeeded it never runs again, so a later reset keeps no color.
   const avatarColorMigration = useRef(false);
+  // shortcut: a topology that stays partial (a disconnected project inside a connected repo's worktree) postpones the pass for the whole rail; gate per membership if that setup shows up.
   useEffect(() => {
-    if (!desktop || !hasLoaded || loading || loadError) return;
+    if (
+      !desktop ||
+      !hasLoaded ||
+      loading ||
+      busy ||
+      loadError ||
+      !worktreesLoaded ||
+      !worktreesComplete
+    )
+      return;
+    // Wait until saved memberships point at rail rows, or a row would be judged in the wrong neighborhood.
+    const railIds = new Set(railProjects.map(({ id }) => id));
+    if (
+      projectGroups.some(({ projectIds }) =>
+        projectIds.some((id) => !railIds.has(id)),
+      )
+    )
+      return;
     if (!settings.projectInitialIconsEnabled || avatarColorMigration.current)
       return;
-    if (readAvatarColorsMigrated()) return;
     avatarColorMigration.current = true;
+    if (readAvatarColorsMigrated()) return;
     // shortcut: legacy localStorage groups imported later by useProjectGroupMigration keep a computed color; wait for that import if those upgrades still matter.
-    const saves = missingAvatarColors({
-      projects: orderAgentItems(workspace.projects, projectOrder),
-      groups: workspace.groups,
+    const saves = avatarColorFixes({
+      groups: projectGroups,
+      projects: railProjects,
     }).map(({ target, id, color }) =>
       (target === "groups" ? saveGroupAppearance : saveProjectAppearance)(id, {
         color,
@@ -1305,11 +1329,13 @@ export function AgentWorkspace({
     desktop,
     hasLoaded,
     loading,
+    busy,
     loadError,
+    worktreesLoaded,
+    worktreesComplete,
     settings.projectInitialIconsEnabled,
-    workspace.projects,
-    workspace.groups,
-    projectOrder,
+    projectGroups,
+    railProjects,
     saveGroupAppearance,
     saveProjectAppearance,
   ]);
@@ -1858,6 +1884,7 @@ export function AgentWorkspace({
       const latest = latestWorkspace.projects.find(
         (item) => item.id === project.id,
       );
+      // shortcut: a new project's color uses the rendered rail, blind to a neighbor's pending appearance change; rebuild it from latestWorkspace if duplicates show up.
       await api.saveAgentProject(
         latest
           ? {
@@ -1866,7 +1893,7 @@ export function AgentWorkspace({
               color: latest.color,
               iconDataUrl: latest.iconDataUrl,
             }
-          : { ...project, color: newProjectColor(latestWorkspace) },
+          : { ...project, color: newProjectColor(groupId) },
       );
     };
     const currentLinearProjectId =
@@ -1922,32 +1949,46 @@ export function AgentWorkspace({
     const existingIds = new Set(savedProjects.map((project) => project.id));
     if (
       await execute(async () => {
-        const { groups } = current.current.workspace;
-        const colored = [...savedProjects];
+        const existing = projectGroups.find((item) => item.id === groupId);
+        const projectIds = selectedProjects.map((project) => project.id);
+        // An existing group keeps its members; a project grouped elsewhere moves here.
+        const members = [
+          ...(existing?.projectIds ?? []).filter(
+            (id) => !projectIds.includes(id),
+          ),
+          ...projectIds,
+        ];
+        const groupColor =
+          groupName && !existing ? newProjectColor(null) : undefined;
+        // New rows join the rail as they are colored, so each avoids the previous ones.
+        const rail = {
+          groups: groupName
+            ? [
+                ...projectGroups.filter(({ id }) => id !== groupId),
+                {
+                  ...existing,
+                  id: groupId,
+                  color: existing?.color ?? groupColor,
+                  projectIds: members,
+                },
+              ]
+            : projectGroups,
+          projects: [...railProjects],
+        };
         for (const project of selectedProjects)
           if (!existingIds.has(project.id)) {
-            const color = newProjectColor({ projects: colored, groups });
+            const color = newProjectColor(groupName ? groupId : null, rail);
             const saved = { ...project, color };
-            colored.push(saved);
+            rail.projects.push(saved);
             await api.saveAgentProject(saved);
           }
-        if (groupName) {
-          const projectIds = selectedProjects.map((project) => project.id);
-          // An existing group keeps its members; a project grouped elsewhere moves here.
-          const existing = projectGroups.find((item) => item.id === groupId);
-          const members = existing?.projectIds ?? [];
+        if (groupName)
           await api.saveAgentProjectGroup({
             id: groupId,
             name: groupName,
-            projectIds: [
-              ...members.filter((id) => !projectIds.includes(id)),
-              ...projectIds,
-            ],
-            color: existing
-              ? undefined
-              : newProjectColor({ projects: colored, groups }),
+            projectIds: members,
+            color: groupColor,
           });
-        }
       })
     ) {
       rememberSshConnection(selectedProjects[0].environment);
@@ -1992,7 +2033,7 @@ export function AgentWorkspace({
           projectIds,
           color: projectGroups.some((item) => item.id === id)
             ? undefined
-            : newProjectColor(current.current.workspace),
+            : newProjectColor(null),
         }),
       )
     ) {
@@ -2137,7 +2178,7 @@ export function AgentWorkspace({
       try {
         result.cloned = await gitApi.cloneGitRepository({
           ...request,
-          color: newProjectColor(current.current.workspace),
+          color: newProjectColor(null),
         });
       } catch (reason) {
         result.failure = reason;
@@ -2232,7 +2273,7 @@ export function AgentWorkspace({
       name: recovery.request.name,
       environment: recovery.request.environment,
       path: recovery.path,
-      color: newProjectColor(current.current.workspace),
+      color: newProjectColor(null),
     };
     // shortcut: does not update the last SSH connection; call rememberSshConnection here if preserved SSH clones become common.
     if (await execute(() => api.saveAgentProject(project))) {
