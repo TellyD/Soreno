@@ -396,6 +396,7 @@
 .agent-project-icon {
   display: block;
   object-fit: contain;
+  border-radius: 20%;
 }
 .agent-project-select > span:nth-child(2) {
   min-width: 0;
