@@ -104,6 +104,11 @@
   --app-button-text: var(--button-danger-text);
 }
 
+.app-button-primary .app-loading-spinner,
+.app-button-danger .app-loading-spinner {
+  color: inherit;
+}
+
 .app-button-icon {
   display: inline-flex;
   flex: 0 0 auto;
