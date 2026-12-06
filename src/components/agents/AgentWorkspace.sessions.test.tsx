@@ -200,8 +200,7 @@ it("settles a dragged range, undoes it with mod+z and keeps a settled session af
   let pointed = "";
   Object.defineProperty(document, "elementFromPoint", {
     configurable: true,
-    value: () =>
-      button(`Terminer · ${pointed}`).closest("[data-session-id]"),
+    value: () => button(`Terminer · ${pointed}`).closest("[data-session-id]"),
   });
   onTestFinished(() => {
     Reflect.deleteProperty(document, "elementFromPoint");

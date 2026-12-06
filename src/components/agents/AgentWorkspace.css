@@ -1278,11 +1278,11 @@ body.is-resizing-services iframe {
     [data-moving-project]
   )
   :is(
-      .agent-session-tab,
-      .app-icon-button,
-      .agent-activity-session,
-      .agent-priority-session
-    ):disabled {
+    .agent-session-tab,
+    .app-icon-button,
+    .agent-activity-session,
+    .agent-priority-session
+  ):disabled {
   opacity: 1;
 }
 :is(.agent-workspace, .agent-rail):is(
