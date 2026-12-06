@@ -1,6 +1,6 @@
 [package]
 name = "soreno"
-version = "1.5.9"
+version = "1.6.0"
 description = "Soreno - prise de notes locale (Tauri, React, SQLite)"
 authors = ["Soreno"]
 edition = "2021"
