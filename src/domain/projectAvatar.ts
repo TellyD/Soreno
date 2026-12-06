@@ -92,8 +92,24 @@ export function nextProjectColor(rail: AvatarRail, groupId: string | null) {
   );
 }
 
-/** Colors to persist so rail neighbors never share one: missing or repeated colors, first row kept. */
-export function avatarColorFixes(rail: AvatarRail) {
+/** Color for a reset row: unlike its neighbors, and for a group its members too. */
+export function resetProjectColor(rail: AvatarRail, id: string) {
+  const near = rail.groups.some((group) => group.id === id)
+    ? [...neighborhood(rail, null), ...neighborhood(rail, id)]
+    : neighborhood(
+        rail,
+        rail.groups.find(({ projectIds }) => projectIds.includes(id))?.id ??
+          null,
+      );
+  const others = (item: AvatarItem) => item.id !== id;
+  return leastUsed(
+    near.map(({ item }) => item).filter(others),
+    [...rail.groups, ...rail.projects].filter(others),
+  );
+}
+
+/** Colors to persist so rail neighbors never share one: missing or repeated colors (first row kept), or only missing ones. */
+export function avatarColorFixes(rail: AvatarRail, onlyMissing = false) {
   const copy = {
     groups: rail.groups.map((group) => ({ ...group })),
     projects: rail.projects.map((project) => ({ ...project })),
@@ -102,13 +118,19 @@ export function avatarColorFixes(rail: AvatarRail) {
   // shortcut: top-level rows go groups then projects, not the user's section order, and repeated manual colors outside avatarColors (gray) are kept; follow the rail sections if the wrong row of a pair changes.
   for (const groupId of [null, ...copy.groups.map(({ id }) => id)]) {
     const seen: AvatarItem[] = [];
-    for (const { target, item } of neighborhood(copy, groupId)) {
+    const rows = neighborhood(copy, groupId);
+    for (const { target, item } of rows) {
       const repeated =
-        !!item.color && (countColors(seen).get(item.color) ?? 0) > 0;
+        !onlyMissing &&
+        !!item.color &&
+        (countColors(seen).get(item.color) ?? 0) > 0;
       if (!item.icon && !item.iconDataUrl && (!item.color || repeated)) {
         // Rows still without a color are about to get one: they do not weigh on the choice.
+        // Filling only missing colors keeps later rows, so they count too.
         item.color = leastUsed(
-          seen,
+          onlyMissing
+            ? rows.map(({ item }) => item).filter(({ color }) => color)
+            : seen,
           [...copy.groups, ...copy.projects].filter(({ color }) => color),
         );
         fixes.push({ target, id: item.id, color: item.color });

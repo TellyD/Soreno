@@ -58,6 +58,7 @@ import {
 import {
   avatarColorFixes,
   nextProjectColor,
+  resetProjectColor,
   type AvatarRail,
 } from "../../domain/projectAvatar";
 import { pruneRecentProjectFiles } from "../../domain/recentProjectFiles";
@@ -583,6 +584,12 @@ export function AgentWorkspace({
     settings.projectInitialIconsEnabled
       ? nextProjectColor(rail, groupId)
       : undefined;
+  // A reset takes a free color like a new row; the id hash could match a neighbor.
+  // shortcut: two resets queued before the first save lands read the same rail and can pick one color; reserve pending picks if users report it.
+  const resetColor = (id: string) =>
+    settings.projectInitialIconsEnabled
+      ? resetProjectColor({ groups: projectGroups, projects: railProjects }, id)
+      : null;
   const derivedProjectSectionIds = projectSectionIds(
     railProjects,
     projectGroups,
@@ -1287,10 +1294,14 @@ export function AgentWorkspace({
     });
   }, [desktop, workspace.projects, hasLoaded, loading, loadError]);
 
-  // One-time pass: once every save succeeded it never runs again, so a later reset keeps no color.
+  // Fills colors still missing whenever initials turn on (rows made with initials off have none); recoloring repeated colors runs once, until every save succeeded.
   const avatarColorMigration = useRef(false);
   // shortcut: a topology that stays partial (a disconnected project inside a connected repo's worktree) postpones the pass for the whole rail; gate per membership if that setup shows up.
   useEffect(() => {
+    if (!settings.projectInitialIconsEnabled) {
+      avatarColorMigration.current = false;
+      return;
+    }
     if (
       !desktop ||
       !hasLoaded ||
@@ -1309,21 +1320,20 @@ export function AgentWorkspace({
       )
     )
       return;
-    if (!settings.projectInitialIconsEnabled || avatarColorMigration.current)
-      return;
+    if (avatarColorMigration.current) return;
     avatarColorMigration.current = true;
-    if (readAvatarColorsMigrated()) return;
+    const migrated = readAvatarColorsMigrated();
     // shortcut: legacy localStorage groups imported later by useProjectGroupMigration keep a computed color; wait for that import if those upgrades still matter.
-    const saves = avatarColorFixes({
-      groups: projectGroups,
-      projects: railProjects,
-    }).map(({ target, id, color }) =>
+    const saves = avatarColorFixes(
+      { groups: projectGroups, projects: railProjects },
+      migrated,
+    ).map(({ target, id, color }) =>
       (target === "groups" ? saveGroupAppearance : saveProjectAppearance)(id, {
         color,
       }),
     );
     void Promise.all(saves).then((saved) => {
-      if (saved.every(Boolean)) writeAvatarColorsMigrated();
+      if (!migrated && saved.every(Boolean)) writeAvatarColorsMigrated();
     });
   }, [
     desktop,
@@ -2833,12 +2843,22 @@ export function AgentWorkspace({
       onSaveProjectAppearance={(projectId, change) =>
         closing.current
           ? Promise.resolve(false)
-          : saveProjectAppearance(projectId, change)
+          : saveProjectAppearance(
+              projectId,
+              change.color === null
+                ? { ...change, color: resetColor(projectId) }
+                : change,
+            )
       }
       onSaveGroupAppearance={(groupId, change) =>
         closing.current
           ? Promise.resolve(false)
-          : saveGroupAppearance(groupId, change)
+          : saveGroupAppearance(
+              groupId,
+              change.color === null
+                ? { ...change, color: resetColor(groupId) }
+                : change,
+            )
       }
       sessionActions={sessionActions}
     />
@@ -2848,7 +2868,8 @@ export function AgentWorkspace({
     missingProjectIds.includes(projectId) ||
     (workspace.disconnectedProjectIds ?? []).includes(projectId)
       ? undefined
-      : workspace.projects.find((project) => project.id === projectId);
+      : (groupOverviewProjects.find((project) => project.id === projectId) ??
+        workspace.projects.find((project) => project.id === projectId));
   const launchProjects = agentLaunchProjects(
     listedProjects,
     missingProjectIds,

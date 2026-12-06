@@ -349,16 +349,52 @@ it("gives each existing project without a color its own, once", async () => {
     "#d28b36",
   ]);
 
-  // A later reset (no color) survives a relaunch: the migration already ran.
+  // After the migration, a relaunch fills a missing color but keeps an explicit duplicate.
   vi.mocked(api.updateAgentProjectAppearance).mockClear();
-  data.projects = data.projects.map((item) =>
-    item.id === other.id ? { ...item, color: undefined } : item,
-  );
+  const third = { ...project, id: "p3", name: "Third", path: "/third" };
+  data.projects = [
+    ...data.projects.map((item) =>
+      item.id === other.id ? { ...item, color: "#608ef8" } : item,
+    ),
+    third,
+  ];
   await act(async () => root.render(null));
   await render();
   await act(async () => {});
 
-  expect(api.updateAgentProjectAppearance).not.toHaveBeenCalled();
+  expect(vi.mocked(api.updateAgentProjectAppearance).mock.calls).toEqual([
+    [third.id, { color: "#d28b36" }],
+  ]);
+});
+
+it("resets a project to a color its neighbor does not use", async () => {
+  runtime.settings.projectInitialIconsEnabled = true;
+  const other = {
+    ...project,
+    id: "p2",
+    name: "Other",
+    path: "/other",
+    color: "#608ef8",
+  };
+  setData({
+    projects: [{ ...project, icon: "rocket" }, other],
+    sessions: [],
+    statuses: [],
+  });
+  await render();
+  await act(async () => {});
+  await action("Soreno", "Personnaliser l’icône et la couleur");
+  await click(
+    "Réinitialiser",
+    document.querySelector<HTMLElement>(
+      '[aria-label="Personnaliser l’icône et la couleur · Soreno"]',
+    )!,
+  );
+
+  expect(api.updateAgentProjectAppearance).toHaveBeenCalledExactlyOnceWith(
+    project.id,
+    { iconDataUrl: null, icon: null, color: "#d28b36" },
+  );
 });
 
 it("reuses batch IDs after reload failure and closes when navigation is refused", async () => {
