@@ -8,6 +8,7 @@ import type {
   AgentBoard,
   AgentTransitionGuard,
 } from "./components/agents/AgentWorkspace";
+import { setInputValue } from "./components/ui/testInput";
 import type { Note } from "./domain/notes";
 import { deferred } from "./testing/deferred";
 
@@ -79,6 +80,9 @@ vi.mock("./settings", () => ({
     settings: { noteLockMinutes: 10 },
     updateSettings: state.updateSettings,
   }),
+}));
+vi.mock("./theme", () => ({
+  useTheme: () => ({ theme: "light", setThemePreference: vi.fn() }),
 }));
 vi.mock("./components/agents/AgentWorkspace", () => ({
   AgentWorkspace: ({
@@ -1231,6 +1235,45 @@ it("toggles the sidebar with Ctrl+B unless a focused editor handled the key", as
     expect(visible()).toBe("false");
     await click("sidebar.notes");
     expect(visible()).toBe("true");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+it("runs a command palette entry once the palette has closed", async () => {
+  state.activeView = "all";
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  document.body.append(container);
+  try {
+    await act(async () => root.render(createElement(App)));
+    const open = new KeyboardEvent("keydown", {
+      key: "P",
+      ctrlKey: true,
+      shiftKey: true,
+      cancelable: true,
+    });
+    await act(async () => document.dispatchEvent(open));
+    expect(open.defaultPrevented).toBe(true);
+    const input =
+      document.querySelector<HTMLInputElement>('[role="combobox"]')!;
+    await act(async () => setInputValue(input, "hidesidebar"));
+    await act(async () =>
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      ),
+    );
+
+    expect(document.querySelector('[role="combobox"]')).toBeNull();
+    expect(
+      container
+        .querySelector("[data-sidebar-visible]")!
+        .getAttribute("data-sidebar-visible"),
+    ).toBe("false");
+    expect(localStorage.getItem("soreno:recent-commands")).toBe(
+      '["layout.sidebar"]',
+    );
   } finally {
     await act(async () => root.unmount());
     container.remove();

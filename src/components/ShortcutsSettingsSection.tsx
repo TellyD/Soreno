@@ -8,9 +8,8 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useI18n, type TranslationKey } from "../i18n";
+import { chordKeys, isMacOS } from "./shortcutKeys";
 import "./ShortcutsSettingsSection.css";
-
-const isMacOS = import.meta.env.TAURI_ENV_PLATFORM === "darwin";
 
 // "mod" is Cmd on macOS and Ctrl elsewhere; the last key is a physical key (KeyboardEvent.code).
 type Shortcut = {
@@ -30,6 +29,10 @@ const shortcutGroups: {
     icon: PanelLeft,
     tone: "primary",
     shortcuts: [
+      {
+        label: "settings.shortcuts.commandPalette",
+        chords: ["mod+shift+P"],
+      },
       { label: "settings.shortcuts.toggleSidebar", chords: ["mod+B"] },
       { label: "settings.shortcuts.toggleGitPanel", chords: ["mod+alt+B"] },
       {
@@ -138,29 +141,6 @@ const shortcutGroups: {
   },
 ];
 
-const macSymbols: Record<string, string> = {
-  mod: "⌘",
-  ctrl: "⌃",
-  alt: "⌥",
-  shift: "⇧",
-  Enter: "↩",
-  Backspace: "⌫",
-};
-
-const keyNames: Record<string, string> = {
-  mod: isMacOS ? "Cmd" : "Ctrl",
-  ctrl: "Ctrl",
-  alt: isMacOS ? "Option" : "Alt",
-};
-
-const translatedKeys: Record<string, TranslationKey> = {
-  shift: "settings.shortcuts.key.shift",
-  Enter: "settings.shortcuts.key.enter",
-  PageUp: "settings.shortcuts.key.pageUp",
-  PageDown: "settings.shortcuts.key.pageDown",
-  Delete: "settings.shortcuts.key.delete",
-};
-
 const keyCodes: Record<string, string> = {
   "[": "BracketLeft",
   "]": "BracketRight",
@@ -205,9 +185,6 @@ export function ShortcutsSettingsSection() {
     };
   }, []);
 
-  const keyName = (key: string) =>
-    keyNames[key] ?? (translatedKeys[key] ? t(translatedKeys[key]) : key);
-
   return (
     <>
       <div className="settings-panel-header">
@@ -230,29 +207,30 @@ export function ShortcutsSettingsSection() {
                 <li className="shortcut-row" key={label}>
                   <span>{t(label)}</span>
                   <span className="shortcut-chords">
-                    {((isMacOS && macChords) || chords).map((chord, index) => (
-                      <span className="shortcut-chord-option" key={chord}>
-                        {index > 0 ? (
-                          <span className="shortcut-or">
-                            {t("settings.shortcuts.or")}
-                          </span>
-                        ) : null}
-                        <kbd
-                          className="shortcut-chord"
-                          aria-label={chord.split("+").map(keyName).join("+")}
-                          data-active={
-                            (pressed && matchesChord(chord, pressed)) ||
-                            undefined
-                          }
-                        >
-                          {chord.split("+").map((key) => (
-                            <kbd key={key}>
-                              {(isMacOS && macSymbols[key]) || keyName(key)}
-                            </kbd>
-                          ))}
-                        </kbd>
-                      </span>
-                    ))}
+                    {((isMacOS && macChords) || chords).map((chord, index) => {
+                      const keys = chordKeys(chord, t);
+                      return (
+                        <span className="shortcut-chord-option" key={chord}>
+                          {index > 0 ? (
+                            <span className="shortcut-or">
+                              {t("settings.shortcuts.or")}
+                            </span>
+                          ) : null}
+                          <kbd
+                            className="shortcut-chord"
+                            aria-label={keys.label}
+                            data-active={
+                              (pressed && matchesChord(chord, pressed)) ||
+                              undefined
+                            }
+                          >
+                            {keys.caps.map((cap, capIndex) => (
+                              <kbd key={capIndex}>{cap}</kbd>
+                            ))}
+                          </kbd>
+                        </span>
+                      );
+                    })}
                   </span>
                 </li>
               ))}

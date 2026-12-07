@@ -1,13 +1,24 @@
 import "./App.css";
 import {
+  AArrowDown,
+  AArrowUp,
   CalendarClock,
   FileText,
   House,
+  Keyboard,
   ListTodo,
   LoaderCircle,
+  Maximize2,
+  Minimize2,
+  Moon,
   Palette,
+  PanelLeft,
+  PanelRight,
   Settings,
   SquareKanban,
+  SquarePen,
+  Sun,
+  Type,
 } from "lucide-react";
 import {
   lazy,
@@ -36,10 +47,17 @@ import type {
 import { useAgentStrings } from "./components/agents/agentStrings";
 import { readKanbanSelected } from "./components/agents/agentWorkspaceStorage";
 import { EditorPane } from "./components/EditorPane";
+import {
+  CommandPalette,
+  type PaletteCommand,
+} from "./components/CommandPalette";
 import { NoteBrowser } from "./components/NoteBrowser";
 import { ResizableWorkspace } from "./components/ResizableWorkspace";
 import { Sidebar } from "./components/Sidebar";
-import { SettingsModal } from "./components/SettingsModal";
+import {
+  SettingsModal,
+  type SettingsSection,
+} from "./components/SettingsModal";
 import { StatusBar } from "./components/StatusBar";
 import { TaskBoard } from "./components/tasks/TaskBoard";
 import { TaskLinkedNoteEditor } from "./components/tasks/TaskLinkedNoteEditor";
@@ -48,6 +66,7 @@ import {
   normalizeLibraryView,
   type LibraryView,
 } from "./domain/library";
+import { parseRecentCommands, rememberCommand } from "./domain/commandPalette";
 import {
   listenAgentNotificationActivated,
   takeAgentNotificationActivation,
@@ -73,6 +92,7 @@ import {
   useStoredPreference,
 } from "./hooks/useStoredPreference";
 import { useAppSettings } from "./settings";
+import { useTheme } from "./theme";
 
 const loadAgentWorkspace = () =>
   import("./components/agents/AgentWorkspace").then((module) => ({
@@ -80,6 +100,7 @@ const loadAgentWorkspace = () =>
   }));
 const AgentWorkspace = lazy(loadAgentWorkspace);
 const isMacOS = import.meta.env.TAURI_ENV_PLATFORM === "darwin";
+const recentCommandsKey = "soreno:recent-commands";
 const activityTabs = [
   "kanban",
   "automations",
@@ -160,7 +181,23 @@ function App() {
   });
   const activeVaultId = notes.activeVault?.id ?? null;
   const tasks = useTasksController(activeVaultId);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const { theme, setThemePreference } = useTheme();
+  const [settingsSection, setSettingsSection] =
+    useState<SettingsSection | null>(null);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [recentCommands, setRecentCommands] = useState(() =>
+    parseRecentCommands(readPreference(recentCommandsKey)),
+  );
+  const agentCommands = useRef<(() => PaletteCommand[]) | null>(null);
+  const registerAgentCommands = useCallback(
+    (getCommands: () => PaletteCommand[]) => {
+      agentCommands.current = getCommands;
+      return () => {
+        if (agentCommands.current === getCommands) agentCommands.current = null;
+      };
+    },
+    [],
+  );
   const [layoutResetRequest, setLayoutResetRequest] = useState(0);
   const [editorFocusRequest, setEditorFocusRequest] = useState(0);
   const [taskEditorNoteId, setTaskEditorNoteId] = useState<string | null>(null);
@@ -324,9 +361,24 @@ function App() {
     };
   }, []);
 
+  function toggleSidebar() {
+    const panelId = isSidebarHidden
+      ? undefined
+      : document.activeElement?.closest(
+          ".workspace-navigation .workspace-navigation-panel",
+        )?.id;
+    if (panelId)
+      document
+        .querySelector<HTMLElement>(
+          `.activity-bar [aria-controls="${panelId}"]`,
+        )
+        ?.focus();
+    setIsSidebarHidden(!isSidebarHidden);
+  }
+
   useEffect(() => {
     // Bubble phase: editors (Markdown bold) and the terminal (Ctrl+B) keep keys they handle.
-    function toggleSidebar(event: KeyboardEvent) {
+    function toggleSidebarFromKeyboard(event: KeyboardEvent) {
       if (
         event.defaultPrevented ||
         event.isComposing ||
@@ -340,22 +392,30 @@ function App() {
       )
         return;
       event.preventDefault();
-      const panelId = isSidebarHidden
-        ? undefined
-        : document.activeElement?.closest(
-            ".workspace-navigation .workspace-navigation-panel",
-          )?.id;
-      if (panelId)
-        document
-          .querySelector<HTMLElement>(
-            `.activity-bar [aria-controls="${panelId}"]`,
-          )
-          ?.focus();
-      setIsSidebarHidden(!isSidebarHidden);
+      toggleSidebar();
     }
-    document.addEventListener("keydown", toggleSidebar);
-    return () => document.removeEventListener("keydown", toggleSidebar);
+    document.addEventListener("keydown", toggleSidebarFromKeyboard);
+    return () =>
+      document.removeEventListener("keydown", toggleSidebarFromKeyboard);
   }, [isSidebarHidden, setIsSidebarHidden]);
+
+  // In the Kanban, the right panel holds the open issue instead of Git.
+  const boardIssue = agentBoard === "kanban" && isAgentBoardIssueOpen;
+  const rightPanelAvailable =
+    isAgentsView &&
+    (agentBoard === null ? agentProjectToolsAvailable : boardIssue);
+  const rightPanelOpen = boardIssue
+    ? !isAgentBoardIssueHidden
+    : isAgentGitPanelOpen;
+  function setRightPanelOpen(open: boolean) {
+    if (boardIssue) setIsAgentBoardIssueHidden(!open);
+    else setIsAgentGitPanelOpen(open);
+  }
+  // A closed panel opens straight into the expanded view.
+  function expandRightPanel() {
+    setIsAgentGitPanelExpanded(!rightPanelOpen || !isAgentGitPanelExpanded);
+    setRightPanelOpen(true);
+  }
 
   useEffect(() => {
     // Capture phase: a focused terminal would otherwise send the chord as input.
@@ -375,31 +435,18 @@ function App() {
         (/^[a-z]$/i.test(event.key)
           ? event.key.toLowerCase() === "m"
           : event.key > "\x7e" && event.code === "KeyM");
-      // In the Kanban, the right panel holds the open issue instead of Git.
-      const boardIssue = agentBoard === "kanban" && isAgentBoardIssueOpen;
       if (
         event.isComposing ||
         !mod ||
         !(toggle || expand) ||
-        !isAgentsView ||
-        !(agentBoard === null ? agentProjectToolsAvailable : boardIssue) ||
+        !rightPanelAvailable ||
         document.querySelector('[aria-modal="true"]')
       )
         return;
       event.preventDefault();
       event.stopPropagation();
-      const open = boardIssue ? !isAgentBoardIssueHidden : isAgentGitPanelOpen;
-      const setOpen = (next: boolean) =>
-        boardIssue
-          ? setIsAgentBoardIssueHidden(!next)
-          : setIsAgentGitPanelOpen(next);
-      if (toggle) {
-        setOpen(!open);
-        return;
-      }
-      // A closed panel opens straight into the expanded view.
-      setIsAgentGitPanelExpanded(!open || !isAgentGitPanelExpanded);
-      setOpen(true);
+      if (toggle) setRightPanelOpen(!rightPanelOpen);
+      else expandRightPanel();
     }
     document.addEventListener("keydown", toggleGitPanel, true);
     return () => document.removeEventListener("keydown", toggleGitPanel, true);
@@ -413,10 +460,24 @@ function App() {
     isAgentGitPanelExpanded,
   ]);
 
+  function changeAgentTextSize(step: -1 | 0 | 1) {
+    void updateSettings(({ agentTextSize }) => {
+      const index = agentTextSizeOptions.indexOf(agentTextSize) + step;
+      return {
+        agentTextSize:
+          step === 0
+            ? defaultAppSettings.agentTextSize
+            : agentTextSizeOptions[
+                Math.min(Math.max(index, 0), agentTextSizeOptions.length - 1)
+              ],
+      };
+    }).catch(() => notifyError(t("settings.updateError")));
+  }
+
   useEffect(() => {
     if (!isAgentsView || agentBoard !== null) return;
     // Capture phase: a focused terminal would otherwise send the chord as input.
-    function changeAgentTextSize(event: KeyboardEvent) {
+    function changeAgentTextSizeFromKeyboard(event: KeyboardEvent) {
       if (
         event.isComposing ||
         event.altKey ||
@@ -441,44 +502,40 @@ function App() {
       if (step === null) return;
       event.preventDefault();
       event.stopPropagation();
-      void updateSettings(({ agentTextSize }) => {
-        const index = agentTextSizeOptions.indexOf(agentTextSize) + step;
-        return {
-          agentTextSize:
-            step === 0
-              ? defaultAppSettings.agentTextSize
-              : agentTextSizeOptions[
-                  Math.min(Math.max(index, 0), agentTextSizeOptions.length - 1)
-                ],
-        };
-      }).catch(() => notifyError(t("settings.updateError")));
+      changeAgentTextSize(step);
     }
-    document.addEventListener("keydown", changeAgentTextSize, true);
+    document.addEventListener("keydown", changeAgentTextSizeFromKeyboard, true);
     return () =>
-      document.removeEventListener("keydown", changeAgentTextSize, true);
+      document.removeEventListener(
+        "keydown",
+        changeAgentTextSizeFromKeyboard,
+        true,
+      );
   }, [agentBoard, isAgentsView, t, updateSettings]);
 
   useEffect(() => {
     const modalSelector = '[aria-modal="true"]';
     const openSettings = () => {
-      if (!document.querySelector(modalSelector)) setIsSettingsOpen(true);
+      if (!document.querySelector(modalSelector)) setSettingsSection("general");
     };
     // Capture phase: a focused terminal would otherwise send the chord as input.
     function handleShortcut(event: KeyboardEvent) {
       if (
         event.isComposing ||
-        event.key !== "," ||
         event.altKey ||
-        event.shiftKey ||
         (isMacOS
           ? !event.metaKey || event.ctrlKey
           : !event.ctrlKey || event.metaKey) ||
         document.querySelector(modalSelector)
       )
         return;
+      // shortcut: during bootstrap no modal is rendered yet, so Ctrl+, then Ctrl+Shift+P queue both dialogs; gate on bootstrap if users hit it.
+      const key = event.key.toLowerCase();
+      if (key === "," && !event.shiftKey) setSettingsSection("general");
+      else if (key === "p" && event.shiftKey) setIsCommandPaletteOpen(true);
+      else return;
       event.preventDefault();
       event.stopPropagation();
-      setIsSettingsOpen(true);
     }
     document.addEventListener("keydown", handleShortcut, true);
     const unlisten = isTauri()
@@ -620,6 +677,190 @@ function App() {
     }
   }
 
+  const agentTerminalsShown = isAgentsView && agentBoard === null;
+  const paletteCommands: PaletteCommand[] = isCommandPaletteOpen
+    ? [
+        ...(
+          [
+            ["projects", null, House, "commandPalette.openProjects"],
+            ["kanban", "kanban", SquareKanban, "commandPalette.openKanban"],
+            [
+              "automations",
+              "automations",
+              CalendarClock,
+              "commandPalette.openAutomations",
+            ],
+            ["design", "design", Palette, "commandPalette.openDesign"],
+          ] as const
+        )
+          .filter(([, board]) => !isAgentsView || agentBoard !== board)
+          .map(([id, board, icon, label]) => ({
+            id: `view.${id}`,
+            label: t(label),
+            group: "views" as const,
+            icon,
+            run: () => handleShowAgentWorkspace(board),
+          })),
+        ...(isNoteView
+          ? []
+          : [
+              {
+                id: "view.notes",
+                label: t("commandPalette.openNotes"),
+                group: "views" as const,
+                icon: FileText,
+                run: () =>
+                  handleShowLibraryView(
+                    normalizeLibraryView(
+                      lastNotesView.current,
+                      notes.noteTypes,
+                    ),
+                  ),
+              },
+            ]),
+        ...(isTaskView
+          ? []
+          : [
+              {
+                id: "view.tasks",
+                label: t("commandPalette.openTasks"),
+                group: "views" as const,
+                icon: ListTodo,
+                run: () => handleShowLibraryView("tasks"),
+              },
+            ]),
+        ...(isNoteView || agentTerminalsShown
+          ? [
+              {
+                id: "layout.sidebar",
+                label: t(
+                  isSidebarHidden
+                    ? "commandPalette.showSidebar"
+                    : "commandPalette.hideSidebar",
+                ),
+                group: "display" as const,
+                icon: PanelLeft,
+                chord: "mod+B",
+                run: toggleSidebar,
+              },
+            ]
+          : []),
+        ...(rightPanelAvailable
+          ? [
+              {
+                id: "layout.rightPanel",
+                label: t(
+                  boardIssue
+                    ? rightPanelOpen
+                      ? "commandPalette.hideBoardIssue"
+                      : "commandPalette.showBoardIssue"
+                    : rightPanelOpen
+                      ? "commandPalette.hideGitPanel"
+                      : "commandPalette.showGitPanel",
+                ),
+                group: "display" as const,
+                icon: PanelRight,
+                chord: "mod+alt+B",
+                run: () => setRightPanelOpen(!rightPanelOpen),
+              },
+              {
+                id: "layout.expandRightPanel",
+                label: t(
+                  rightPanelOpen && isAgentGitPanelExpanded
+                    ? boardIssue
+                      ? "commandPalette.collapseBoardIssue"
+                      : "commandPalette.collapseGitPanel"
+                    : boardIssue
+                      ? "commandPalette.expandBoardIssue"
+                      : "commandPalette.expandGitPanel",
+                ),
+                group: "display" as const,
+                icon:
+                  rightPanelOpen && isAgentGitPanelExpanded
+                    ? Minimize2
+                    : Maximize2,
+                chord: "mod+shift+M",
+                run: expandRightPanel,
+              },
+            ]
+          : []),
+        ...(agentTerminalsShown
+          ? (
+              [
+                [1, AArrowUp, "mod+=", "settings.shortcuts.agentTextLarger"],
+                [
+                  -1,
+                  AArrowDown,
+                  "mod+-",
+                  "settings.shortcuts.agentTextSmaller",
+                ],
+                [0, Type, "mod+0", "settings.shortcuts.agentTextReset"],
+              ] as const
+            ).map(([step, icon, chord, label]) => ({
+              id: `text.size.${step}`,
+              label: t(label),
+              group: "display" as const,
+              icon,
+              chord,
+              run: () => changeAgentTextSize(step),
+            }))
+          : []),
+        {
+          id: "theme.toggle",
+          label: t(
+            theme === "dark"
+              ? "commandPalette.lightTheme"
+              : "commandPalette.darkTheme",
+          ),
+          keywords: t("commandPalette.themeKeywords"),
+          group: "display",
+          icon: theme === "dark" ? Sun : Moon,
+          run: () =>
+            void setThemePreference(theme === "dark" ? "light" : "dark").catch(
+              () => notifyError(t("settings.updateError")),
+            ),
+        },
+        ...(isNoteView && !notes.isCreatingNote && !isChangingVault
+          ? [
+              {
+                id: "note.new",
+                label: t("notes.new"),
+                group: "notes" as const,
+                icon: SquarePen,
+                run: () => void handleCreateNote(),
+              },
+            ]
+          : []),
+        {
+          id: "app.settings",
+          label: t("settings.shortcuts.openSettings"),
+          keywords: t("commandPalette.settingsKeywords"),
+          group: "app",
+          icon: Settings,
+          chord: "mod+,",
+          run: () => setSettingsSection("general"),
+        },
+        {
+          id: "app.shortcuts",
+          label: t("commandPalette.showShortcuts"),
+          group: "app",
+          icon: Keyboard,
+          run: () => setSettingsSection("shortcuts"),
+        },
+        // shortcut: read when App renders, so a workspace change while the palette is open (initial project load) shows after reopening; push the catalog as state if users notice.
+        ...(agentCommands.current?.() ?? []),
+      ]
+    : [];
+
+  function runCommand(command: PaletteCommand) {
+    const recent = rememberCommand(recentCommands, command.id);
+    setRecentCommands(recent);
+    writePreference(recentCommandsKey, JSON.stringify(recent));
+    // Closed first: commands refuse to run under a modal, and a dialog they open must find the focus restored.
+    flushSync(() => setIsCommandPaletteOpen(false));
+    command.run();
+  }
+
   if (notes.isBootstrapping) {
     return (
       <main className="app-shell app-shell-loading" aria-busy="true">
@@ -653,7 +894,7 @@ function App() {
               label={t("sidebar.settings")}
               selected={false}
               aria-haspopup="dialog"
-              onClick={() => setIsSettingsOpen(true)}
+              onClick={() => setSettingsSection("general")}
             />
           }
         >
@@ -869,6 +1110,7 @@ function App() {
                     projectLinkRequest={agentProjectLinkRequest}
                     sidebarContainer={agentSidebarContainer}
                     registerTransitionGuard={registerAgentTransitionGuard}
+                    registerCommands={registerAgentCommands}
                   />
                 ) : null}
               </Suspense>
@@ -889,17 +1131,9 @@ function App() {
             isAgentGitPanelExpanded
           }
           rightPanelResizeLabel={agentStrings.resizeChanges}
-          rightPanelVisible={
-            isAgentsView &&
-            (agentBoard === null
-              ? agentProjectToolsAvailable && isAgentGitPanelOpen
-              : agentBoard === "kanban" &&
-                isAgentBoardIssueOpen &&
-                !isAgentBoardIssueHidden)
-          }
+          rightPanelVisible={rightPanelAvailable && rightPanelOpen}
           sidebarVisible={
-            !isSidebarHidden &&
-            (isNoteView || (isAgentsView && agentBoard === null))
+            !isSidebarHidden && (isNoteView || agentTerminalsShown)
           }
         />
 
@@ -936,11 +1170,20 @@ function App() {
         saveStateText={saveStateText}
         showNotesInfo={!isAgentsView}
       />
-      {isSettingsOpen ? (
+      {settingsSection ? (
         <SettingsModal
+          initialSection={settingsSection}
           noteEncryption={notes.noteEncryption}
-          onClose={() => setIsSettingsOpen(false)}
+          onClose={() => setSettingsSection(null)}
           onResetLayout={() => setLayoutResetRequest((request) => request + 1)}
+        />
+      ) : null}
+      {isCommandPaletteOpen ? (
+        <CommandPalette
+          commands={paletteCommands}
+          recent={recentCommands}
+          onClose={() => setIsCommandPaletteOpen(false)}
+          onRun={runCommand}
         />
       ) : null}
     </main>

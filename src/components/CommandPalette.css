@@ -1,0 +1,93 @@
+/* Dialog, field, list and status come from QuickOpenDialog.css. */
+.command-palette-heading {
+  padding: 8px 8px 4px;
+  color: var(--text-meta);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  user-select: none;
+}
+
+.command-palette-section:first-child > .command-palette-heading {
+  padding-top: 2px;
+}
+
+.command-palette-option {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  min-height: 31px;
+  border-radius: 4px;
+  padding: 5px 8px;
+  color: var(--text-soft);
+  cursor: default;
+}
+
+.command-palette-option[aria-selected="true"] {
+  color: var(--text-heading);
+  background: var(--surface-selected);
+}
+
+.command-palette-option > svg {
+  color: var(--text-muted);
+}
+
+.command-palette-option[aria-selected="true"] > svg {
+  color: var(--text-soft);
+}
+
+.command-palette-label {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+
+.command-palette-label > strong {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-palette-label > span {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.command-palette-label mark {
+  border-radius: 2px;
+  color: var(--text-heading);
+  background: color-mix(in srgb, var(--primary) 26%, transparent);
+}
+
+.command-palette-chord {
+  display: inline-flex;
+  gap: 3px;
+  font: inherit;
+}
+
+.command-palette-chord kbd {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 20px;
+  height: 20px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 0 5px;
+  color: var(--text-muted);
+  background: var(--surface-control);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.command-palette-option[aria-selected="true"] kbd {
+  background: var(--surface);
+}

@@ -1007,6 +1007,10 @@
 .agent-priority-top > .agent-priority-reason {
   flex-shrink: 0;
 }
+/* The host label is short; the branch truncates first. */
+.agent-priority-context > span:not(.agent-priority-branch) {
+  flex-shrink: 0;
+}
 .agent-priority-branch {
   display: inline-flex;
   align-items: center;

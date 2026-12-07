@@ -95,10 +95,19 @@ export function useToolsPanelMode({
     if (gitPanelExpanded) onGitPanelExpandedChange?.(false);
     if (returnFocus) setToolbarFocusRequest({ ref: issuePanelButtonRef });
   }
-  const toggleIssuePanelRef = useRef(toggleIssuePanel);
-  toggleIssuePanelRef.current = toggleIssuePanel;
   const issuePanelAvailable =
     !hidden && !boardSelected && !!issuePanelSession && projectToolsAvailable;
+  // Focus leaves the panel only when the panel had it; a terminal keeps it.
+  function toggleIssuePanelKeepingFocus() {
+    // shortcut: an open Select popup is portalled outside the panel, so closing from it leaves focus on the body; map popups to their trigger if keyboard users hit it.
+    const focusInPanel = !!gitPanelContainer?.contains(document.activeElement);
+    // Unmounting a focused input fires no blur, and the issue title saves on blur.
+    // shortcut: untested, as it needs the real issue panel under AgentWorkspace; cover it once the panel has a light harness.
+    if (focusInPanel) (document.activeElement as HTMLElement).blur();
+    toggleIssuePanel(focusInPanel);
+  }
+  const toggleIssuePanelRef = useRef(toggleIssuePanelKeepingFocus);
+  toggleIssuePanelRef.current = toggleIssuePanelKeepingFocus;
   useEffect(() => {
     if (!issuePanelAvailable) return;
     // Capture phase: a focused terminal would otherwise send the chord as input.
@@ -110,15 +119,7 @@ export function useToolsPanelMode({
         return;
       event.preventDefault();
       event.stopPropagation();
-      // Focus leaves the panel only when the panel had it; a terminal keeps it.
-      // shortcut: an open Select popup is portalled outside the panel, so closing from it leaves focus on the body; map popups to their trigger if keyboard users hit it.
-      const focusInPanel = !!gitPanelContainer?.contains(
-        document.activeElement,
-      );
-      // Unmounting a focused input fires no blur, and the issue title saves on blur.
-      // shortcut: untested, as it needs the real issue panel under AgentWorkspace; cover it once the panel has a light harness.
-      if (focusInPanel) (document.activeElement as HTMLElement).blur();
-      toggleIssuePanelRef.current(focusInPanel);
+      toggleIssuePanelRef.current();
     }
     document.addEventListener("keydown", toggleIssuePanelFromKeyboard, true);
     return () =>
@@ -127,7 +128,7 @@ export function useToolsPanelMode({
         toggleIssuePanelFromKeyboard,
         true,
       );
-  }, [issuePanelAvailable, gitPanelContainer]);
+  }, [issuePanelAvailable]);
   function showGitInsteadOfIssue() {
     setIssuePanelOpen(issuePanelSession?.id, false);
     if (panelOpenedBy.current === issuePanelSession?.id)
@@ -182,6 +183,8 @@ export function useToolsPanelMode({
     designPanelButtonRef,
     gitPanelButtonRef,
     toggleIssuePanel,
+    issuePanelAvailable,
+    toggleIssuePanelKeepingFocus,
     closeIssuePanel,
     showGitInsteadOfIssue,
     toggleDesignPanel,
