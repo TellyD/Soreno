@@ -16,11 +16,8 @@ import type {
 } from "../../domain/agentSessions";
 import type { ForgeRequestSummary } from "../../domain/forge";
 import { dismissNotification, notifyInfo } from "../../notifications";
-import {
-  agentInboxKey,
-  readAgentInbox,
-  writeStoredJson,
-} from "./agentWorkspaceStorage";
+import { writeStoredJson } from "../../data/localStoragePreference";
+import { agentInboxKey, readAgentInbox } from "./agentWorkspaceStorage";
 
 const autoSettleIntervalMs = 15 * 60_000;
 const undoMs = 5_000;

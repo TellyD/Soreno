@@ -14,3 +14,11 @@ export function writePreference(key: string, value: string | null) {
     /* Optional preference. */
   }
 }
+
+export function writeStoredJson(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* Storage is optional: a denied permission must not block the app. */
+  }
+}

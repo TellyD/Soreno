@@ -22,12 +22,12 @@ import {
   useProjectServices,
   type ProjectServicesState,
 } from "../../hooks/useProjectServices";
+import { writeStoredJson } from "../../data/localStoragePreference";
 import {
   readServiceTrust,
   readServiceViews,
   serviceTrustKey,
   serviceViewsKey,
-  writeStoredJson,
   type ServiceView,
 } from "./agentWorkspaceStorage";
 

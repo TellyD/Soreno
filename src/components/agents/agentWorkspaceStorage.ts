@@ -1,3 +1,4 @@
+import { writeStoredJson } from "../../data/localStoragePreference";
 import type { AgentInbox } from "../../domain/agentInbox";
 import type { AgentProjectGroup } from "./AgentForms";
 
@@ -124,14 +125,6 @@ function readStoredFlag(key: string): boolean {
     return JSON.parse(localStorage.getItem(key) ?? "false") === true;
   } catch {
     return false;
-  }
-}
-
-export function writeStoredJson(key: string, value: unknown) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    /* Storage is optional: a denied permission must not block the workspace. */
   }
 }
 
