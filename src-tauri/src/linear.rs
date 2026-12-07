@@ -6,14 +6,12 @@ use crate::kanban::{
     KanbanIssueDescriptionUpdate, KanbanIssueDetail, KanbanIssueInput, KanbanIssueUpdate,
     KanbanLabel, KanbanLinearProjectRef, KanbanProjectRef, KanbanSource, KanbanTeam, KanbanUserRef,
 };
-use reqwest::header::{HeaderValue, AUTHORIZATION};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
     future::Future,
     sync::{LazyLock, Mutex, PoisonError},
-    time::Duration,
 };
 
 type Result<T, E = String> = std::result::Result<T, E>;
@@ -793,97 +791,6 @@ fn add_fetched_labels(issues: Vec<(&[String], &mut Vec<KanbanLabel>)>, fetched: 
     }
 }
 
-fn linear_client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(request_failed)
-}
-
-async fn graphql<T: DeserializeOwned>(
-    client: &reqwest::Client,
-    api_key: &str,
-    query: &str,
-    variables: Value,
-) -> Result<T> {
-    let response = client
-        .post(LINEAR_GRAPHQL_URL)
-        .header(AUTHORIZATION, authorization_header(api_key)?)
-        .json(&json!({ "query": query, "variables": variables }))
-        .send()
-        .await
-        .map_err(|_| unavailable())?;
-    let status = response.status().as_u16();
-    let body = response.text().await.map_err(|_| unavailable())?;
-
-    parse_graphql_response(status, &body)
-}
-
-fn authorization_header(api_key: &str) -> Result<HeaderValue> {
-    let mut authorization =
-        HeaderValue::from_str(api_key).map_err(|_| AUTH_ERROR_MESSAGE.to_string())?;
-    authorization.set_sensitive(true);
-    Ok(authorization)
-}
-
-fn parse_graphql_response<T: DeserializeOwned>(status: u16, body: &str) -> Result<T> {
-    if let Some(error) = classify_response_error(status, body) {
-        return Err(error);
-    }
-
-    serde_json::from_str::<GraphqlResponse<T>>(body)
-        .map_err(|error| request_failed(format!("Réponse inattendue de Linear ({error}).")))?
-        .data
-        .ok_or_else(|| request_failed("Réponse vide de Linear."))
-}
-
-fn classify_response_error(status: u16, body: &str) -> Option<String> {
-    let payload = serde_json::from_str::<Value>(body).unwrap_or(Value::Null);
-    let errors = payload
-        .get("errors")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let has_code = |code: &str| {
-        errors
-            .iter()
-            .any(|error| error.pointer("/extensions/code").and_then(Value::as_str) == Some(code))
-    };
-
-    if status == 401 || has_code("AUTHENTICATION_ERROR") {
-        return Some(AUTH_ERROR_MESSAGE.into());
-    }
-    if status == 429 || has_code("RATELIMITED") {
-        return Some(RATE_LIMIT_MESSAGE.into());
-    }
-    if status == 403 || has_code("FORBIDDEN") {
-        return Some(FORBIDDEN_MESSAGE.into());
-    }
-    if (500..600).contains(&status) {
-        return Some(unavailable());
-    }
-    if (200..300).contains(&status) && errors.is_empty() {
-        return None;
-    }
-
-    let detail = errors
-        .iter()
-        .find_map(|error| error.get("message").and_then(Value::as_str))
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("HTTP {status}"));
-    Some(request_failed(detail))
-}
-
-/// The text after the tag is shown to the user as is.
-fn request_failed(detail: impl std::fmt::Display) -> String {
-    format!("[Kanban/linearRequest] {detail}")
-}
-
-fn unavailable() -> String {
-    UNAVAILABLE_MESSAGE.into()
-}
-
 fn sorted_projects(pages: Vec<Vec<LinearProjectSummary>>) -> Vec<LinearProjectSummary> {
     let mut projects: Vec<_> = pages.into_iter().flatten().collect();
     projects.sort_by(|left, right| kanban::compare_names(&left.name, &right.name));
@@ -1011,6 +918,8 @@ mod queries;
 mod responses;
 #[path = "linear/storage.rs"]
 mod storage;
+#[path = "linear/transport.rs"]
+mod transport;
 
 use mapping::{map_issue, map_issue_detail, map_update};
 use mutations::{
@@ -1027,13 +936,14 @@ use queries::{
     UPDATE_ISSUE_DESCRIPTION_MUTATION, UPDATE_ISSUE_MUTATION,
 };
 use responses::{
-    CommentCreateData, CommentDeleteData, CommentUpdateData, GraphqlResponse, IssueConnectionData,
-    IssueCreateData, IssueDeleteData, IssueDescriptionUpdateData, IssueDetailData, IssueLabelsData,
+    CommentCreateData, CommentDeleteData, CommentUpdateData, IssueConnectionData, IssueCreateData,
+    IssueDeleteData, IssueDescriptionUpdateData, IssueDetailData, IssueLabelsData,
     IssuePlacementData, IssueUpdateData, IssueWorkflowData, LabelCreateData, LabelNodesData,
     OrganizationData, OwnerData, ProjectIdsData, ProjectTeamsData, ProjectsData, RawIssueComment,
     RawIssueComments, RawLabel, TeamBoardData, TeamsData,
 };
 use storage::{cached_workspaces, load_workspaces, store_workspaces, stored_workspaces};
+use transport::{authorization_header, graphql, linear_client, request_failed, unavailable};
 
 #[cfg(test)]
 #[path = "linear_tests.rs"]

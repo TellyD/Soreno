@@ -1,5 +1,6 @@
 use super::mutations::{upload_target, validate_image};
 use super::responses::{FileUploadData, RawComment, RawIssue, RawIssueCreate};
+use super::transport::{classify_response_error, parse_graphql_response};
 use super::*;
 use crate::kanban::{KanbanUserRef, KanbanWorkflowState};
 
