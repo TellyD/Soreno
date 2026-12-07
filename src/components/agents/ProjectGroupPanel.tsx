@@ -1285,6 +1285,7 @@ export function ProjectGroupPanel({
                       loading={shownDiff?.loading ?? false}
                       fileActions={fileActions}
                       navigation={fileNavigation}
+                      showMinimap
                       side={selection?.side}
                       commentTargets={commentTargets?.filter(
                         (target) =>
