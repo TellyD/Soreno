@@ -1,7 +1,7 @@
 use super::{
     block_mutations, bounded_by_read_deadline, check_read_deadline,
-    command_builder::ssh_git_script, failure_code, read_deadline, read_timeout_error,
-    ssh_connection, AgentProject, GitError, GitOutput, DATA_LIMIT,
+    command_builder::ssh_git_script, command_failure, read_deadline, read_timeout_error,
+    ssh_connection, AgentProject, Captured, GitError, GitOutput, DATA_LIMIT,
 };
 use std::time::{Duration, Instant};
 
@@ -59,18 +59,15 @@ pub(super) fn ssh_git_execute(
             #[cfg(all(test, unix))]
             stderr: output.stderr,
         }),
-        Ok(output) => {
-            let detail = if output.stderr.is_empty() {
-                String::from_utf8_lossy(&output.stdout).into_owned()
-            } else {
-                String::from_utf8_lossy(&output.stderr).into_owned()
-            };
-            Err(GitError::command(
-                failure_code(&output.stdout, &output.stderr),
-                format!("Git a échoué (code {}) : {}", output.status, detail.trim()),
-                mutation,
-            ))
-        }
+        Ok(output) => Err(command_failure(
+            format_args!("code {}", output.status),
+            Captured {
+                bytes: output.stderr,
+                truncated: false,
+            },
+            output.stdout,
+            mutation,
+        )),
         Err(message) => {
             if !mutation && read_budget_expires_first && message.contains("Délai SSH") {
                 return Err(read_timeout_error());

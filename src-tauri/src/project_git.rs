@@ -912,7 +912,9 @@ pub(crate) use branches::{
 pub(crate) use command_builder::git_command;
 #[cfg(any(windows, test))]
 use command_builder::wsl_readonly_command;
-use command_error::{command_failure, failure_code};
+use command_error::command_failure;
+#[cfg(test)]
+use command_error::failure_code;
 pub(crate) use commit_message::generate;
 pub(crate) use discovery::discover_repository;
 #[cfg(test)]
