@@ -108,7 +108,7 @@ pub(super) fn validate_initial_prompt(
     remote_host: Option<RemoteHost>,
 ) -> Result<()> {
     if session.kind == "service"
-        || remote_host == Some(RemoteHost::Live)
+        || remote_host.is_some_and(RemoteHost::running)
         || conversations::provider(&session.executable).is_none()
     {
         return Err(conversations::INITIAL_PROMPT_MESSAGE.into());

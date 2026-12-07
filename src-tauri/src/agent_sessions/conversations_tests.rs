@@ -1598,6 +1598,24 @@ fn claude_and_codex_hooks_link_ids_and_prepare_exact_resume_commands() {
         } else {
             assert!(resumed.args.windows(2).any(|args| args == ["resume", id]));
         }
+
+        // Stopped before its first message: no transcript, so no resume.
+        let record = get(&db, &session.id).unwrap().unwrap();
+        observe_hook(
+            &record,
+            provider,
+            serde_json::json!({
+                "hook_event_name": "SessionStart",
+                "session_id": id,
+                "transcript_path": case_root.join(format!("{id}.jsonl")),
+                "cwd": project.path,
+                "source": "resume"
+            }),
+        );
+        reconcile(&db, &session, &project, false).unwrap();
+        assert!(fields(&db, &session).unwrap().conversation.is_some());
+        let fresh = prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
+        assert!(!fresh.args.iter().any(|arg| arg == id), "{:?}", fresh.args);
     }
     assert!(validate_args(
         &["--dangerously-bypass-hook-trust".into()],

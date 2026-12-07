@@ -210,6 +210,8 @@ export type AgentSessionStatus = {
   exitCode: number | null;
   /** The launcher did not find the session executable in the project environment. */
   missingExecutable?: boolean;
+  /** Attached to an SSH run that was already going: an ongoing turn began before. */
+  reattached?: boolean;
   /** Claude Code or Codex too old to report its activity (OSC 7501). */
   outdatedCli?: boolean;
   /** Live agent activity, when reported by the CLI bridge. */

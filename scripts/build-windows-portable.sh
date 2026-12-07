@@ -16,7 +16,6 @@ destination="${SORENO_PORTABLE_DIR:-$(wslpath -u "$windows_user_profile")/Soreno
 build_dir="$(wslpath -u "$windows_local_app_data")/Soreno/target/release"
 source_exe="$build_dir/soreno.exe"
 source_conpty="$build_dir/conpty"
-source_dtach="$build_dir/dtach"
 destination_exe="$destination/soreno.exe"
 
 cd "$project_dir"
@@ -38,19 +37,11 @@ do
     exit 1
   fi
 done
-for relative_path in LICENSE SOURCE.md source/dtach-0.9.tar.gz build.sh soreno-history.patch soreno-input.patch
-do
-  if [ ! -f "$source_dtach/$relative_path" ]; then
-    printf 'Error: missing dtach resource: %s\n' "$source_dtach/$relative_path" >&2
-    exit 1
-  fi
-done
 
 staging_dir=$(mktemp -d "${TMPDIR:-/tmp}/soreno-portable.XXXXXX")
 trap 'rm -rf "$staging_dir"' EXIT
 if ! cp "$source_exe" "$staging_dir/soreno.exe" \
-  || ! cp -R "$source_conpty" "$staging_dir/conpty" \
-  || ! cp -R "$source_dtach" "$staging_dir/dtach"
+  || ! cp -R "$source_conpty" "$staging_dir/conpty"
 then
   printf 'Error: cannot prepare the temporary portable folder. Run the command again.\n' >&2
   exit 1
@@ -73,30 +64,27 @@ while ! cp "$staging_dir/soreno.exe" "$destination_exe" 2>/dev/null; do
   sleep 0.25
 done
 
-if ! cp -R "$staging_dir/conpty" "$staging_dir/dtach" "$destination/"; then
+if ! cp -R "$staging_dir/conpty" "$destination/"; then
   printf 'Error: cannot replace the resources in %s. Close Soreno, then run the command again.\n' \
     "$destination" >&2
   exit 1
 fi
 
-for resource in conpty dtach; do
-  if [ ! -f "$destination/$resource/LICENSE" ]; then
-    printf 'Error: incomplete resource folder in %s. Close Soreno, then run the command again.\n' \
-      "$destination/$resource" >&2
-    exit 1
-  fi
-done
+if [ ! -f "$destination/conpty/LICENSE" ]; then
+  printf 'Error: incomplete resource folder in %s. Close Soreno, then run the command again.\n' \
+    "$destination/conpty" >&2
+  exit 1
+fi
 
 destination_archive="$destination/soreno.zip"
 temporary_archive="$destination/.soreno-portable.zip"
 rm -f "$temporary_archive" "$destination_archive"
 exe_path=$(printf '%s' "$(wslpath -w "$destination_exe")" | base64 | tr -d '\r\n')
 conpty_path=$(printf '%s' "$(wslpath -w "$destination/conpty")" | base64 | tr -d '\r\n')
-dtach_path=$(printf '%s' "$(wslpath -w "$destination/dtach")" | base64 | tr -d '\r\n')
 archive_path=$(printf '%s' "$(wslpath -w "$temporary_archive")" | base64 | tr -d '\r\n')
 if ! "$powershell_exe" -NoProfile -NonInteractive -Command \
-  '& { $ErrorActionPreference = "Stop"; $decode = { param($value) [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($value)) }; $exe = & $decode $args[0]; $conpty = & $decode $args[1]; $dtach = & $decode $args[2]; $output = & $decode $args[3]; Compress-Archive -LiteralPath @($exe, $conpty, $dtach) -DestinationPath $output -Force }' \
-  "$exe_path" "$conpty_path" "$dtach_path" "$archive_path" \
+  '& { $ErrorActionPreference = "Stop"; $decode = { param($value) [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($value)) }; $exe = & $decode $args[0]; $conpty = & $decode $args[1]; $output = & $decode $args[2]; Compress-Archive -LiteralPath @($exe, $conpty) -DestinationPath $output -Force }' \
+  "$exe_path" "$conpty_path" "$archive_path" \
   || [ ! -f "$temporary_archive" ] \
   || ! mv "$temporary_archive" "$destination_archive"
 then

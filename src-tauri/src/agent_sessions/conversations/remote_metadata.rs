@@ -6,7 +6,7 @@ use std::{
 };
 
 pub(super) const OSC_PREFIX: &[u8] = b"\x1b]777;soreno;";
-// Emitted by dtach sessions launched before the Telaoi → Soreno rename.
+// Emitted by SSH sessions launched before the Telaoi → Soreno rename.
 pub(super) const LEGACY_OSC_PREFIX: &[u8] = b"\x1b]777;telaoi;";
 const OSC_PREFIXES: [&[u8]; 2] = [OSC_PREFIX, LEGACY_OSC_PREFIX];
 pub(super) const OSC_PAYLOAD_LIMIT: usize = 96 * 1024;
@@ -39,7 +39,7 @@ impl RemoteMetadataParser {
         self.filter(bytes, true)
     }
 
-    /// Hides frames replayed by dtach without applying them: the remote sidecar already
+    /// Hides frames a reattach replays without applying them: the remote sidecar already
     /// reflects them, and an older frame must never overwrite a newer state.
     pub(in crate::agent_sessions) fn push_history(&mut self, bytes: &[u8]) -> Vec<u8> {
         self.filter(bytes, false)

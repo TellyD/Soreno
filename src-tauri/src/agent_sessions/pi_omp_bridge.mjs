@@ -1,6 +1,6 @@
 // Loaded only by Soreno's Pi/OMP launch; Rust prepends the run-specific `soreno` config.
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 
 export default function (api) {
@@ -96,7 +96,10 @@ export function installBridge(api, config) {
       const serialized = JSON.stringify(snapshot);
       if (serialized !== previous) {
         if (config.remote === true) {
-          process.stdout.write(`\x1b]777;soreno;${config.runId};${Buffer.from(serialized).toString("base64")}\x07`);
+          const frame = `\x1b]777;soreno;${config.runId};${Buffer.from(serialized).toString("base64")}\x07`;
+          // OMP's TUI swallows what an extension writes to stdout: the frame goes to the terminal itself.
+          if (process.env.SORENO_CONVERSATION_OUTPUT) appendFileSync(process.env.SORENO_CONVERSATION_OUTPUT, frame);
+          else process.stdout.write(frame);
         }
         writeFileSync(`${config.metadataPath}.tmp`, serialized, { mode: 0o600 });
         renameSync(`${config.metadataPath}.tmp`, config.metadataPath);

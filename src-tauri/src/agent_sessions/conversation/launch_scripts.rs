@@ -30,9 +30,9 @@ pub(super) fn launch_script(
     crate::ssh::login_shell_script(&omp_script(directory, resume, launch_args))
 }
 
-/// `omp_script` in a raw terminal for a dtach run; the config overlay goes into the run's
-/// `session` directory, which, unlike a prompt directory, lives as long as the run: OMP rereads
-/// it after Soreno detaches.
+/// `omp_script` for a soreno-host run; the config overlay goes into the run's `session`
+/// directory, which, unlike a prompt directory, lives as long as the run: OMP rereads it after
+/// Soreno detaches.
 pub(super) fn detachable_script(
     session: Option<&str>,
     directory: &str,
@@ -52,9 +52,5 @@ pub(super) fn detachable_script(
             write
         })
         .unwrap_or_default();
-    // Raw, the terminal passes JSON lines untouched: no echo, line limit or CR.
-    format!(
-        "stty raw -echo -iexten; {config}{}",
-        omp_script(directory, resume, &launch_args)
-    )
+    format!("{config}{}", omp_script(directory, resume, &launch_args))
 }

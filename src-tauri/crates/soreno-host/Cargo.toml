@@ -1,0 +1,18 @@
+[package]
+name = "soreno-host"
+version = "0.1.0"
+description = "Hôte des sessions SSH de Soreno : garde un programme vivant après la déconnexion et le rejoue à chaque client"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+name = "soreno_host"
+
+[[bin]]
+name = "soreno-host"
+path = "src/main.rs"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+portable-pty = "0.9"

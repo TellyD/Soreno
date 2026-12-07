@@ -1,17 +1,12 @@
-//! Remote SSH sessions run under dtach so they outlive the local `ssh` client.
-use super::{remote_dtach, Result, Runtime};
+//! Remote SSH sessions run under `soreno-host`, one master per session, so they outlive the
+//! local `ssh` client; Soreno attaches through `ssh -T … soreno-host attach`.
+use super::{host_install, remote_legacy, Result};
 use crate::ssh::{quote, SshConnection};
-use portable_pty::PtySize;
 use sha2::{Digest, Sha256};
-use std::{
-    sync::{Mutex, Weak},
-    thread,
-    time::Duration,
-};
 
 /// Terminal sessions, which `soreno-attach` lists.
 pub(super) const TERMINALS: &str = "sessions";
-/// OMP Chat sessions: RPC JSON lines over their terminal.
+/// OMP Chat sessions: RPC JSON lines over pipes.
 pub(super) const CONVERSATIONS: &str = "conversations";
 // Removes the run's prompt directory (`upload_prompt_files`) named in `$d/prompt`, read from `$d`.
 macro_rules! purge_prompt {
@@ -20,74 +15,39 @@ macro_rules! purge_prompt {
     };
 }
 const PURGE_PROMPT: &str = purge_prompt!();
-// Runs inside the dtach PTY; its parent is the dtach master. The grid decodes UTF-8 only: under a
-// POSIX locale (no LANG from a macOS GUI app) readline misreads U+00A0 and non-ASCII prompts.
-// A set LC_ALL overrides LC_CTYPE, so it is the one replaced then.
+// The grid decodes UTF-8 only: under a POSIX locale (no LANG from a macOS GUI app) readline
+// misreads U+00A0 and non-ASCII prompts. A set LC_ALL overrides LC_CTYPE, so it is the one replaced.
 const WRAPPER: &str = concat!(
-    r#"d=$2; printf '%s %s\n' "$PPID" "$1" > "$d/pid"; tty > "$d/tty" || rm -f -- "$d/tty"; case $(locale charmap 2>/dev/null) in UTF-8) ;; *) for l in C.UTF-8 en_US.UTF-8; do [ "$(LC_ALL=$l locale charmap 2>/dev/null)" = UTF-8 ] && { if [ -n "${LC_ALL:-}" ]; then export LC_ALL=$l; else export LC_CTYPE=$l; fi; break; }; done;; esac; "${SHELL:-/bin/bash}" -ilc "$3"; code=$?; "#,
+    r#"d=$1; case $(locale charmap 2>/dev/null) in UTF-8) ;; *) for l in C.UTF-8 en_US.UTF-8; do [ "$(LC_ALL=$l locale charmap 2>/dev/null)" = UTF-8 ] && { if [ -n "${LC_ALL:-}" ]; then export LC_ALL=$l; else export LC_CTYPE=$l; fi; break; }; done;; esac; "${SHELL:-/bin/bash}" -ilc "$2"; code=$?; "#,
     purge_prompt!(),
-    r#"; printf '%s\n' "$code" > "$d/status"; rm -f -- "$d/pid"; exit "$code""#
+    r#"; exit "$code""#
 );
-// Shells and Node TUIs redraw only when the size really changes, so dtach's
-// SIGWINCH at an unchanged size shows nothing: grow the detached PTY by a row
-// first; attaching then restores the client's size.
-const FORCE_REDRAW: &str = r#"t=$(cat "$d/tty" 2>/dev/null) || t=
-case "$t" in /dev/*)
-  size=$(stty size < "$t" 2>/dev/null) || size=
-  case "$size" in [0-9]*' '[0-9]*)
-    set -- $size
-    stty rows "$(($1 + 1))" < "$t" 2>/dev/null && { sleep 0.3 2>/dev/null || sleep 1; };;
-  esac;;
-esac"#;
-// The dtach client always exits 0 on EOF: report the session's own exit code.
-const TAIL: &str = r#"code=$?
-if [ -f "$d/status" ]; then code=$(cat "$d/status"); rm -rf -- "$d"; fi
-exit "$code""#;
-const DTACH_OPTIONS: &str = "-E -z -r winch";
-// OMP blocks writing to a full terminal but spills its output to a file when a pipe backs up:
-// through `cat`, it keeps reading the input the dtach master may be blocked writing. Its stderr
-// stays out of the records, which a write of its own could split.
 const CONVERSATION_WRAPPER: &str = concat!(
-    r#"d=$2; printf '%s %s\n' "$PPID" "$1" > "$d/pid"; { "${SHELL:-/bin/bash}" -ilc "$3" 2>>"$d/stderr"; printf '%s\n' "$?" > "$d/code"; } | cat; code=$(cat "$d/code" 2>/dev/null) || code=1; "#,
+    r#"d=$1; "${SHELL:-/bin/bash}" -ilc "$2"; code=$?; "#,
     purge_prompt!(),
-    r#"; printf '%s\n' "$code" > "$d/status"; rm -f -- "$d/pid"; exit "$code""#
+    r#"; exit "$code""#
 );
-// Also reports the end of the run's stderr, which Soreno keeps from the terminal's text.
-const CONVERSATION_TAIL: &str = r#"code=$?
-if [ -f "$d/status" ]; then code=$(cat "$d/status"); tail -c 16384 "$d/stderr" 2>/dev/null; rm -rf -- "$d"; fi
-exit "$code""#;
-
-/// How a kind of dtach session runs.
-struct Layout {
-    root: &'static str,
-    options: &'static str,
-    wrapper: &'static str,
-    tail: &'static str,
-}
-const TERMINAL: Layout = Layout {
-    root: TERMINALS,
-    options: DTACH_OPTIONS,
-    wrapper: WRAPPER,
-    tail: TAIL,
-};
-const CONVERSATION: Layout = Layout {
-    root: CONVERSATIONS,
-    options: "-E -z -r none",
-    wrapper: CONVERSATION_WRAPPER,
-    tail: CONVERSATION_TAIL,
-};
-// dtach skips output for a client that cannot take it at once while another can: a client
-// stranded by a dropped connection would make the new one lose JSON lines. `dtach -c` stays
-// the first client under the master's args, so `-c` is killed only when `$d/pid` names the master.
-// SIGKILL: on SIGTERM a stranded client blocks for good printing its exit message to the dead
-// terminal, and the master, waiting for it, never serves the new client's attach.
-const DETACH_OTHERS: &str = r#"m=; read m _ < "$d/pid" 2>/dev/null || m=; { ps -A -ww -o pid= -o args= 2>/dev/null || ps -o pid= -o args= 2>/dev/null; } | S="$d/socket" M="$m" awk '$2 ~ /\/dtach$/ && $4 == ENVIRON["S"] && ($3 == "-a" || $3 == "-c" && ENVIRON["M"] ~ /^[0-9]+$/ && $1 != ENVIRON["M"]) { print $1 }' | while read -r p; do kill -9 "$p" 2>/dev/null; done"#;
+/// `$exe`: the `soreno-host` of the session's master, else any installed one: another installation's
+/// gc may remove a run's binary, and every version speaks the socket protocol; empty if none.
+const SESSION_HOST: &str = r#"exe= v= k= r=; read -r v k r exe < "$d/host" 2>/dev/null || exe=
+case $exe in "$HOME"/.cache/soreno/host/*/soreno-host) [ -x "$exe" ] || exe= ;; *) exe= ;; esac
+[ -n "$exe" ] || for exe in "$HOME"/.cache/soreno/host/*/soreno-host; do [ -f "$exe" ] && [ ! -L "$exe" ] && [ -x "$exe" ] && break; exe=; done"#;
+/// Size of a run started without a client; the first attach sets its own.
+const DETACHED_SIZE: (u16, u16) = (80, 24);
 const LABEL_LIMIT: usize = 120;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RemoteHost {
     Absent,
     Live,
+    /// A dtach run started before soreno-host.
+    Legacy,
+}
+
+impl RemoteHost {
+    pub(super) fn running(self) -> bool {
+        self != RemoteHost::Absent
+    }
 }
 
 pub(super) fn key(session_id: &str) -> String {
@@ -96,98 +56,63 @@ pub(super) fn key(session_id: &str) -> String {
     key
 }
 
-fn session_dir(root: &str, session_id: &str) -> String {
+pub(super) fn session_dir(root: &str, session_id: &str) -> String {
     format!("\"$HOME/.cache/soreno/{root}/{}\"", key(session_id))
 }
 
-const VERIFY_RUN: &str = r#"is_run() {
-  test -S "$d/socket" && kill -0 "$pid" 2>/dev/null || return 1
-  case "$token" in ????????????????????????????????) ;; *) return 1;; esac
-  case "$token" in *[!0-9a-f]*) return 1;; esac
-  if info=$(LC_ALL=C ps -ww -p "$pid" -o pid=,comm=,args= 2>/dev/null); then :
-  elif info=$(LC_ALL=C ps -o pid=,comm=,args= 2>/dev/null); then :
-  else return 2
-  fi
-  record=$(printf '%s\n' "$info" | while read -r found_pid found_comm found_args; do
-    test "$found_pid" = "$pid" || continue
-    printf '%s %s\n' "$found_comm" "$found_args"
-    break
-  done)
-  test -n "$record" || return 1
-  comm=${record%% *}; comm=${comm##*/}; args=${record#* }
-  test "$comm" = dtach || return 1
-  printf '%s\n' "$args" | grep -F -- "$d/socket" >/dev/null 2>&1 || return 1
-  printf '%s\n' "$args" | grep -F -- "$token" >/dev/null 2>&1
-}"#;
-
-// shortcut: removes the `soreno-remote` service of the withdrawn mobile access, silently and best
-// effort, before each session start; delete once servers had time to be cleaned.
-// A service still stopping (`--no-block`, the probe must not wait on systemd) or a standalone one
-// that outlives ~6 s keeps its files, for a later start to retry.
-// shortcut: Tailscale-era installs keep their tailnet-only `tailscale serve` on ports 8443/8444,
-// remove them by hand if a server still has one.
-// shortcut: ignores the `start.lock` of a Soreno 1.4.8 or older starting the standalone service at the
-// same moment on the same server, which can orphan that process; lock first if this is ever seen.
-// Only a regular unit running a Soreno binary is stopped, only a non-symlinked `remote` holding the
-// service's identity or binary is deleted: anything else is left alone.
-const REMOVE_MOBILE_SERVICE: &str = r#"(
-root="$HOME/.cache/soreno"
-base="$root/remote"
-unit="$HOME/.config/systemd/user/soreno-remote.service"
-[ -e "$base" ] || [ -e "$unit" ] || exit 0
-if [ -f "$unit" ] && [ ! -L "$unit" ] && grep -q '^ExecStart=%h/\.cache/soreno/remote/[^/][^/]*/soreno-remote serve ' "$unit"; then
-  if command -v systemctl >/dev/null 2>&1; then
-    systemctl --user disable --now --no-block soreno-remote.service
-    case "$(systemctl --user is-active soreno-remote.service)" in inactive|failed) ;; *) exit 0 ;; esac
-  fi
-  rm -f -- "$unit"
-  systemctl --user daemon-reload || :
-fi
-[ ! -L "$root" ] && [ -d "$base" ] && [ ! -L "$base" ] || exit 0
-set -- "$base"/*/soreno-remote
-[ -f "$base/identity.json" ] || [ -f "$1" ] || exit 0
-pid=
-read -r pid < "$base/pid" || pid=
-real=$(cd -- "$base" && pwd -P) || real=
-runs() { [ -n "$real" ] && case "$(readlink "/proc/$pid/exe")" in "$real"/*/soreno-remote) ;; *) false ;; esac; }
-case "$pid" in
-  ''|*[!0-9]*) ;;
-  *)
-    # The service writes a last state.json on SIGTERM: deleting before it exits leaves it behind.
-    if runs; then
-      kill "$pid"
-      tries=0
-      while runs; do
-        tries=$((tries + 1))
-        [ "$tries" -ne 25 ] || kill -9 "$pid"
-        [ "$tries" -le 30 ] || exit 0
-        sleep 0.2
-      done
-    fi
-    ;;
-esac
-rm -rf -- "$base"
-) < /dev/null > /dev/null 2>&1 || :"#;
-
-fn probe_script(root: &str, session_id: &str) -> String {
-    format!("{REMOVE_MOBILE_SERVICE}\n{}", probe_body(root, session_id))
-}
-
-/// Prints `live`, `absent` or `inspection_error` for the session's dtach run, then exits 0.
+/// Prints the session's `soreno-host status`, `legacy`, `absent` or `inspection_error`.
 pub(super) fn probe_body(root: &str, session_id: &str) -> String {
     format!(
         r#"d={}
-{VERIFY_RUN}
-pid= token= extra=
-read pid token extra < "$d/pid" 2>/dev/null || pid=
-case "$pid" in ''|*[!0-9]*) printf absent; exit 0;; esac
-if [ -n "$extra" ]; then printf absent; exit 0; fi
-is_run; result=$?
-case "$result" in 0) printf live;; 1) printf absent;; *) printf inspection_error;; esac"#,
-        session_dir(root, session_id)
+if [ -f "$d/host" ]; then
+{SESSION_HOST}
+  if [ -n "$exe" ]; then "$exe" status "$d" || printf absent; else printf absent; fi
+  exit 0
+fi
+{}"#,
+        session_dir(root, session_id),
+        remote_legacy::probe_body()
     )
 }
 
+/// The run's state and, once it ended, its exit code.
+pub(super) fn parse_probe(output: &[u8]) -> Result<(RemoteHost, Option<i32>)> {
+    match output {
+        b"absent" => Ok((RemoteHost::Absent, None)),
+        b"legacy" => Ok((RemoteHost::Legacy, None)),
+        b"inspection_error" => {
+            Err("Impossible d’inspecter le processus dtach sur le serveur SSH.".into())
+        }
+        _ => {
+            let status: serde_json::Value = serde_json::from_slice(output)
+                .map_err(|_| "Réponse SSH inattendue lors de la détection de la session.")?;
+            match status.get("state").and_then(serde_json::Value::as_str) {
+                Some("live") => Ok((RemoteHost::Live, None)),
+                Some("exited") => Ok((
+                    RemoteHost::Absent,
+                    status
+                        .get("code")
+                        .and_then(serde_json::Value::as_i64)
+                        .and_then(|code| i32::try_from(code).ok()),
+                )),
+                Some("absent") => Ok((RemoteHost::Absent, None)),
+                _ => Err("Réponse SSH inattendue lors de la détection de la session.".into()),
+            }
+        }
+    }
+}
+
+/// An ended run counts as absent: the next start replaces it.
+pub(super) fn probe(
+    connection: &SshConnection,
+    root: &str,
+    session_id: &str,
+) -> Result<RemoteHost> {
+    let output = crate::ssh::run(connection, &probe_body(root, session_id), None, 4096)?;
+    parse_probe(&output).map(|(host, _)| host)
+}
+
+/// The terminal run's state, and the `soreno-host` a new run starts with.
 pub(super) fn prepare(
     kind: &str,
     connection: Option<&SshConnection>,
@@ -196,25 +121,10 @@ pub(super) fn prepare(
     match (kind, connection) {
         ("ssh", Some(connection)) => {
             let host = probe(connection, TERMINALS, session_id)?;
-            let dtach = remote_dtach::ensure(connection)?;
-            Ok((Some(host), Some(dtach)))
+            let path = host_install::ensure(connection)?;
+            Ok((Some(host), Some(path)))
         }
         _ => Ok((None, None)),
-    }
-}
-
-pub(super) fn probe(
-    connection: &SshConnection,
-    root: &str,
-    session_id: &str,
-) -> Result<RemoteHost> {
-    match crate::ssh::run(connection, &probe_script(root, session_id), None, 64)?.as_slice() {
-        b"absent" => Ok(RemoteHost::Absent),
-        b"live" => Ok(RemoteHost::Live),
-        b"inspection_error" => {
-            Err("Impossible d’inspecter le processus dtach sur le serveur SSH.".into())
-        }
-        _ => Err("Réponse SSH inattendue lors de la détection de dtach.".into()),
     }
 }
 
@@ -231,7 +141,7 @@ fn label_line(label: &str) -> String {
     )
 }
 
-fn listing_lines(label: &str, agent: Option<&str>) -> String {
+pub(super) fn listing_lines(label: &str, agent: Option<&str>) -> String {
     let agent = match agent {
         // Renamed into place: the launch purge must never read a half-written pointer.
         Some(directory) => format!(
@@ -243,7 +153,7 @@ fn listing_lines(label: &str, agent: Option<&str>) -> String {
     format!("{}\n{agent}", label_line(label))
 }
 
-// Renames a running terminal session; a missing directory means it is not under dtach.
+// Renames a running terminal session; a missing directory means it is not running.
 fn label_script(session_id: &str, label: &str) -> String {
     format!(
         "d={}\n[ -d \"$d\" ] || exit 0\n{}",
@@ -256,159 +166,124 @@ pub(super) fn set_label(connection: &SshConnection, session_id: &str, label: &st
     crate::ssh::run(connection, &label_script(session_id, label), None, 64).map(|_| ())
 }
 
-/// `prompt` is the run's prompt directory, which the run removes when it ends.
-fn create_script(
-    dtach: &str,
-    session_id: &str,
-    label: &str,
-    agent: Option<&str>,
-    prompt: Option<&str>,
-    inner: &str,
-) -> String {
-    spawn_script(
-        dtach,
-        &TERMINAL,
-        session_id,
-        &listing_lines(label, agent),
-        prompt,
-        inner,
-    )
-}
-
-fn spawn_script(
-    dtach: &str,
-    layout: &Layout,
+/// Starts a run with `host`, a shell word naming the binary. Exits 75 when another start made
+/// the session live meanwhile. `prompt` is the run's prompt directory, which the run removes.
+#[allow(clippy::too_many_arguments)]
+fn spawn_lines(
+    host: &str,
+    kind: &str,
+    root: &str,
     session_id: &str,
     listing: &str,
     prompt: Option<&str>,
     inner: &str,
+    (cols, rows): (u16, u16),
 ) -> String {
-    format!(
-        "{}\n{}",
-        spawn_command(
-            &quote(dtach),
-            "-c",
-            layout,
-            session_id,
-            listing,
-            prompt,
-            inner
-        ),
-        layout.tail
-    )
-}
-
-/// `dtach` is a shell word naming the binary; `mode` is `-c` (create and attach) or `-n` (detached).
-fn spawn_command(
-    dtach: &str,
-    mode: &str,
-    layout: &Layout,
-    session_id: &str,
-    listing: &str,
-    prompt: Option<&str>,
-    inner: &str,
-) -> String {
+    let wrapper = if root == CONVERSATIONS {
+        CONVERSATION_WRAPPER
+    } else {
+        WRAPPER
+    };
     let prompt = prompt
         .map(|prompt| format!("printf '%s\\n' {} > \"$d/prompt\" || exit\n", quote(prompt)))
         .unwrap_or_default();
     // The previous run's prompt directory outlives it when that run was killed.
     format!(
-        "d={}\n{PURGE_PROMPT}\nrm -rf -- \"$d\" && (umask 077 && mkdir -p -- \"$d\" \"$d/clipboard\") || exit\n{prompt}{listing}\ntoken=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]') || exit\ncase \"$token\" in ????????????????????????????????) ;; *) exit 1;; esac\n{dtach} {mode} \"$d/socket\" {} sh -c {} soreno \"$token\" \"$d\" {}",
-        session_dir(layout.root, session_id),
-        layout.options,
-        quote(layout.wrapper),
+        "d={}\nh={host}\n[ ! -S \"$d/socket\" ] || ! \"$h\" status \"$d\" 2>/dev/null | grep -q '\"state\":\"live\"' || exit 75\n{PURGE_PROMPT}\nrm -rf -- \"$d\" && (umask 077 && mkdir -p -- \"$d\" \"$d/clipboard\") || exit\n{prompt}{listing}\n\"$h\" spawn \"$d\" {kind} {cols} {rows} -- sh -c {} soreno \"$d\" {} || exit",
+        session_dir(root, session_id),
+        quote(wrapper),
         quote(inner),
     )
 }
 
-/// Starts the terminal session detached with `"$dtach"`, where the desktop's next open attaches.
-/// Exits 75 while a run of it still lives, 76 when that cannot be checked, else with dtach's status.
+fn attach_lines(root: &str, session_id: &str, listing: &str) -> String {
+    format!(
+        "d={}\n{listing}\n{SESSION_HOST}\n[ -n \"$exe\" ] || {{ printf 'soreno-host introuvable pour cette session.\\n' >&2; exit 1; }}\nexec \"$exe\" attach \"$d\"",
+        session_dir(root, session_id)
+    )
+}
+
+/// For `crate::ssh::command`: starts the terminal run with `host` when absent, then attaches it.
+/// `agent` is the remote launch directory of a conversation-integrated agent; `prompt` see
+/// `spawn_lines`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn terminal_script(
+    host: &str,
+    state: RemoteHost,
+    session_id: &str,
+    label: &str,
+    agent: Option<&str>,
+    prompt: Option<&str>,
+    inner: &str,
+    size: (u16, u16),
+) -> Result<String> {
+    let listing = listing_lines(label, agent);
+    match state {
+        RemoteHost::Absent => Ok(format!(
+            "{}\nexec \"$h\" attach \"$d\"",
+            spawn_lines(
+                &quote(host),
+                "terminal",
+                TERMINALS,
+                session_id,
+                &listing,
+                prompt,
+                inner,
+                size
+            )
+        )),
+        RemoteHost::Live => Ok(attach_lines(TERMINALS, session_id, &listing)),
+        RemoteHost::Legacy => Err("Une session dtach se rattache par son terminal.".into()),
+    }
+}
+
+/// Starts or reattaches a Chat run; `inner` runs OMP on the run's pipes.
+pub(super) fn conversation_script(
+    host: &str,
+    state: RemoteHost,
+    session_id: &str,
+    prompt: Option<&str>,
+    inner: &str,
+) -> Result<String> {
+    match state {
+        // Nothing lists Chat sessions on the server, so no label.
+        RemoteHost::Absent => Ok(format!(
+            "{}\nexec \"$h\" attach \"$d\"",
+            spawn_lines(
+                &quote(host),
+                "pipes",
+                CONVERSATIONS,
+                session_id,
+                "",
+                prompt,
+                inner,
+                DETACHED_SIZE
+            )
+        )),
+        RemoteHost::Live => Ok(attach_lines(CONVERSATIONS, session_id, "")),
+        RemoteHost::Legacy => Err("Une session dtach se rattache par son terminal.".into()),
+    }
+}
+
+/// Starts the terminal run detached with `"$h"`, where the desktop's next open attaches.
+/// Exits 75 while a run of it still lives, 76 when that cannot be checked, else with spawn's status.
 // shortcut: a desktop launch probed `Absent` just before the timer fires still recreates the directory
-// and orphans that run's dtach; add a per-session remote lock if launches at the scheduled minute matter.
+// between the check and the spawn; add a per-session remote lock if launches at the scheduled minute matter.
 pub(super) fn scheduled_script(session_id: &str, label: &str, inner: &str) -> String {
     format!(
-        "live=$( ( {} ) )\ncase \"$live\" in live) exit 75;; absent) ;; *) exit 76;; esac\n{}",
+        "live=$( ( {} ) )\ncase \"$live\" in *'\"state\":\"live\"'*|legacy) exit 75;; inspection_error) exit 76;; esac\n{}",
         probe_body(TERMINALS, session_id),
-        spawn_command(
-            "\"$dtach\"",
-            "-n",
-            &TERMINAL,
+        spawn_lines(
+            "\"$h\"",
+            "terminal",
+            TERMINALS,
             session_id,
             &listing_lines(label, None),
             None,
             inner,
+            DETACHED_SIZE,
         )
     )
-}
-
-fn attach_script(
-    dtach: &str,
-    session_id: &str,
-    label: &str,
-    agent: Option<&str>,
-    default_shell: bool,
-) -> String {
-    let force_redraw = if default_shell { "" } else { FORCE_REDRAW };
-    let options = if default_shell {
-        "-E -z -r ctrl_l"
-    } else {
-        DTACH_OPTIONS
-    };
-    format!(
-        "d={}\n{}\n{force_redraw}\n{} -a \"$d/socket\" {options}\n{TAIL}",
-        session_dir(TERMINALS, session_id),
-        listing_lines(label, agent),
-        quote(dtach)
-    )
-}
-
-/// `agent` is the remote launch directory of a conversation-integrated agent; `prompt` see
-/// `create_script`.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn session_script(
-    dtach: Option<&str>,
-    host: Option<RemoteHost>,
-    session_id: &str,
-    label: &str,
-    agent: Option<&str>,
-    prompt: Option<&str>,
-    inner: &str,
-    default_shell: bool,
-) -> Result<String> {
-    let dtach = dtach.ok_or("Chemin dtach distant inconnu.")?;
-    match host.ok_or("État dtach distant inconnu.")? {
-        RemoteHost::Live => Ok(attach_script(
-            dtach,
-            session_id,
-            label,
-            agent,
-            default_shell,
-        )),
-        RemoteHost::Absent => Ok(create_script(
-            dtach, session_id, label, agent, prompt, inner,
-        )),
-    }
-}
-
-/// Starts or reattaches a Chat session; `inner` runs OMP in the session's terminal.
-pub(super) fn conversation_script(
-    dtach: &str,
-    host: RemoteHost,
-    session_id: &str,
-    prompt: Option<&str>,
-    inner: &str,
-) -> String {
-    match host {
-        // Nothing lists Chat sessions on the server, so no label.
-        RemoteHost::Absent => spawn_script(dtach, &CONVERSATION, session_id, "", prompt, inner),
-        RemoteHost::Live => format!(
-            "d={}\n{DETACH_OTHERS}\n{} -a \"$d/socket\" {}\n{}",
-            session_dir(CONVERSATIONS, session_id),
-            quote(dtach),
-            CONVERSATION.options,
-            CONVERSATION.tail
-        ),
-    }
 }
 
 pub(super) fn attach_command(connection: &SshConnection, session_id: &str) -> String {
@@ -430,63 +305,13 @@ pub(super) fn attach_command(connection: &SshConnection, session_id: &str) -> St
     command.push_str(&format!(
         " {} {} {}",
         connection.host,
-        remote_dtach::ATTACH_HELPER_PATH,
+        host_install::ATTACH_HELPER_PATH,
         key(session_id)
     ));
     command
 }
 
-fn redraw_locked(size: &Mutex<PtySize>, redraw: impl FnOnce(), restore: impl FnOnce(PtySize)) {
-    let Ok(size) = size.lock() else {
-        return;
-    };
-    redraw();
-    restore(*size);
-}
-
-pub(super) fn schedule_redraw(
-    runtime: Weak<Runtime>,
-    connection: Option<&SshConnection>,
-    host: Option<RemoteHost>,
-    session_id: &str,
-) {
-    if host != Some(RemoteHost::Live) {
-        return;
-    }
-    let Some(connection) = connection.cloned() else {
-        return;
-    };
-    let session_id = session_id.to_owned();
-    thread::spawn(move || {
-        thread::sleep(Duration::from_secs(1));
-        let Some(runtime) = runtime.upgrade() else {
-            return;
-        };
-        redraw_locked(
-            &runtime.size,
-            || {
-                let _ = redraw(&connection, &session_id);
-            },
-            |size| {
-                if let Ok(master) = runtime.master.lock() {
-                    if let Some(master) = master.as_ref() {
-                        let _ = master.resize(size);
-                    }
-                }
-            },
-        );
-    });
-}
-
-fn redraw(connection: &SshConnection, session_id: &str) -> Result<()> {
-    let script = format!(
-        "d={}\n{VERIFY_RUN}\npid= token= extra=\nread pid token extra < \"$d/pid\" 2>/dev/null || exit 0\n[ -z \"$extra\" ] && is_run || exit 0\nt=$(cat \"$d/tty\" 2>/dev/null) || exit 0\ncase \"$t\" in /dev/*) ;; *) exit 0;; esac\nsize=$(stty size < \"$t\" 2>/dev/null) || exit 0\nset -- $size\n[ \"$#\" -eq 2 ] || exit 0\ncase \"$1\" in ''|*[!0-9]*) exit 0;; esac\ncase \"$2\" in ''|*[!0-9]*) exit 0;; esac\nrows=$1 cols=$2\nsignal_tree() {{\n  kill -WINCH \"$1\" 2>/dev/null || :\n  ps -A -o pid= -o ppid= 2>/dev/null | while read -r child parent; do\n    [ \"$parent\" = \"$1\" ] && signal_tree \"$child\"\n  done\n  return 0\n}}\nstty rows \"$((rows + 1))\" cols \"$cols\" < \"$t\" 2>/dev/null || exit 0\nsignal_tree \"$pid\"\nsleep 0.1 2>/dev/null || sleep 1\nstty rows \"$rows\" cols \"$cols\" < \"$t\" 2>/dev/null || exit 0\nsignal_tree \"$pid\"",
-        session_dir(TERMINALS, session_id),
-    );
-    crate::ssh::run(connection, &script, None, 64).map(|_| ())
-}
-
-// Covers both roots: callers end sessions without knowing their kind.
+// Covers both roots: callers end sessions without knowing their kind. Masters stop in parallel.
 fn stop_script(session_ids: &[&str]) -> String {
     let keys = session_ids
         .iter()
@@ -499,40 +324,20 @@ fn stop_script(session_ids: &[&str]) -> String {
     format!(
         r#"set -u
 base="$HOME/.cache/soreno"
-{VERIFY_RUN}
+stopping=
 for k in {keys}; do
-  d="$base/$k"; pid= token= extra=
-  read pid token extra < "$d/pid" 2>/dev/null || pid=
-  case "$pid" in ''|*[!0-9]*) continue;; esac
-  [ -z "$extra" ] || continue
-  is_run; result=$?
-  [ "$result" -ne 2 ] || exit 2
-  [ "$result" -ne 0 ] || kill -TERM "$pid" 2>/dev/null
+  d="$base/$k"
+  [ -f "$d/host" ] || continue
+  {SESSION_HOST}
+  [ -n "$exe" ] || continue
+  "$exe" stop "$d" & stopping="$stopping $!"
 done
-i=0
-while [ "$i" -lt 5 ]; do
-  alive=
-  for k in {keys}; do
-    d="$base/$k"; pid= token= extra=
-    read pid token extra < "$d/pid" 2>/dev/null || pid=
-    case "$pid" in ''|*[!0-9]*) continue;; esac
-    [ -z "$extra" ] || continue
-    is_run; result=$?
-    [ "$result" -ne 2 ] || exit 2
-    [ "$result" -ne 0 ] || alive=1
-  done
-  [ -z "$alive" ] && break; sleep 1; i=$((i+1))
+for p in $stopping; do
+  wait "$p" || {{ printf 'Une session soreno-host ne s’est pas arrêtée.\n' >&2; exit 1; }}
 done
-for k in {keys}; do
-  d="$base/$k"; pid= token= extra=
-  read pid token extra < "$d/pid" 2>/dev/null || pid=
-  case "$pid" in ''|*[!0-9]*) continue;; esac
-  [ -z "$extra" ] || continue
-  is_run; result=$?
-  [ "$result" -ne 2 ] || exit 2
-  [ "$result" -ne 0 ] || kill -KILL "$pid" 2>/dev/null
-done
-for k in {keys}; do d="$base/$k"; {PURGE_PROMPT}; rm -rf -- "$d" || exit 1; done"#
+{}
+for k in {keys}; do d="$base/$k"; {PURGE_PROMPT}; rm -rf -- "$d" || exit 1; done"#,
+        remote_legacy::stop_body(&keys)
     )
 }
 
@@ -562,4 +367,4 @@ pub(super) fn clipboard_directory(output: Vec<u8>, root: &str, session_id: &str)
 
 #[cfg(all(test, unix))]
 #[path = "remote_host_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -22,7 +22,7 @@ pub(super) fn reply(message: &Value) -> Option<(String, Value)> {
     message_text(message).map(|text| (text, timestamp))
 }
 
-/// Stable across a dtach replay, which handles the same `agent_end` again: a summary posts once.
+/// Depends only on the reply, so a turn restored on reattach keeps its id: a summary posts once.
 // shortcut: two sessions ending on the same text at the same millisecond share an id, so the second summary is skipped; hash the Soreno session id too if that shows up.
 pub(super) fn turn_id(timestamp: &Value, text: &str) -> String {
     let mut hash = Sha256::new();

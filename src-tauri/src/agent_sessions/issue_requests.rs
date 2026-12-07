@@ -719,7 +719,7 @@ impl AgentSessions {
     }
 
     /// Writes the run's design board mirror once; retried on each scan until it succeeds, since an
-    /// SSH dtach launch only creates its directory once its remote script ran.
+    /// SSH launch only creates its directory once its remote script ran.
     pub fn sync_design_mirror(&self, watcher: &mut IssueRequestWatcher) {
         if !watcher.mirror_pending {
             return;

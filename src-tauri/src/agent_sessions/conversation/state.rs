@@ -1,8 +1,8 @@
 use super::{
     clean_name,
     message::{has_role, message_text, reply, turn_id},
-    message_preview, AgentTurn, Conversation, Gate, Handling, State, Titling, ANSWERED_PREFIX,
-    DIALOGS, HIDDEN_UI, HOST_PREFIX, STATE_PREFIX, STDERR_LIMIT, TITLE_PREFIX,
+    message_preview, AgentTurn, Conversation, Gate, Handling, State, Titling, DIALOGS, HIDDEN_UI,
+    HOST_PREFIX, STATE_PREFIX, STDERR_LIMIT, TITLE_PREFIX,
 };
 use serde_json::Value;
 
@@ -40,39 +40,17 @@ impl State {
         format!("{prefix}{}", self.requests)
     }
 
-    /// `replayed`: dtach output from before this client, seen by a previous one or by none.
-    pub(super) fn handle(&mut self, record: &Value, line: &str, replayed: bool) -> Handling {
+    /// `backlog`: a record the run wrote while no Soreno client read it, which updates the
+    /// state but reaches neither the view nor OMP: the view never saw it and no request may
+    /// answer it.
+    pub(super) fn handle(&mut self, record: &Value, line: &str, backlog: bool) -> Handling {
         let field = |key| record.get(key).and_then(Value::as_str);
         let succeeded = record.get("success") == Some(&Value::Bool(true));
         let mut handling = Handling {
-            forward: true,
+            forward: !backlog,
             refresh: false,
             rename: false,
         };
-        if replayed {
-            // Only what still holds counts: the previous client already titled and refreshed,
-            // and the responses answered its own requests.
-            let holds = match field("type").unwrap_or_default() {
-                "response" => field("id").is_some_and(|id| id.starts_with(ANSWERED_PREFIX)),
-                kind => matches!(
-                    kind,
-                    "agent_start"
-                        | "session_settled"
-                        | "prompt_result"
-                        | "message_end"
-                        | "agent_end"
-                        | "extension_ui_request"
-                ),
-            };
-            if holds {
-                self.handle(record, line, false);
-            }
-            return Handling {
-                forward: false,
-                refresh: false,
-                rename: false,
-            };
-        }
         match field("type").unwrap_or_default() {
             "ready" => {
                 handling.forward = false;
@@ -91,8 +69,6 @@ impl State {
                             self.working = !settled;
                         }
                     }
-                } else if let Some(dialog) = id.strip_prefix(ANSWERED_PREFIX) {
-                    self.dialogs.retain(|(id, _)| id != dialog);
                 } else if id.starts_with(TITLE_PREFIX) {
                     // shortcut: an OMP without `/rename` gets one per conversation; remember it per run if needed.
                     if record.pointer("/data/agentInvoked") != Some(&Value::Bool(false)) {
@@ -111,7 +87,8 @@ impl State {
                 }
             }
             "response" => {
-                handling.refresh = succeeded
+                handling.refresh = !backlog
+                    && succeeded
                     && matches!(
                         field("command"),
                         Some("new_session" | "switch_session" | "set_session_name")
@@ -130,7 +107,6 @@ impl State {
             }
             "agent_start" => self.working = true,
             // OMP 19.3.0 exits before `ready`, and any subscriber, when a resumed model is gone.
-            // shortcut: a dtach reattach during that failing startup replays the notice, which the replay filter drops, so no model picker; admit it there if reattaches hit it.
             "notice" if field("source") == Some("session-model-restore") => {
                 self.model_restore = field("message").map(str::to_owned);
             }
@@ -138,7 +114,7 @@ impl State {
                 self.working = false;
                 // An abort dismisses pending dialogs without a record of its own.
                 self.dialogs.clear();
-                handling.refresh = true;
+                handling.refresh = !backlog;
             }
             "prompt_result" => {
                 if record.get("sessionSettled") == Some(&Value::Bool(true)) {
@@ -146,7 +122,7 @@ impl State {
                 }
             }
             "session_info_update" => {
-                handling.refresh = true;
+                handling.refresh = !backlog;
                 if self.renaming {
                     self.titling = Titling::Generated;
                 }
@@ -162,7 +138,7 @@ impl State {
                     self.user_message(message_text(message));
                 } else if has_role(message, "assistant") && std::mem::take(&mut self.title_pending)
                 {
-                    handling.rename = self.start_renaming();
+                    handling.rename = !backlog && self.start_renaming();
                 }
             }
             "tool_execution_end"
@@ -171,7 +147,7 @@ impl State {
                     && record.get("isError") != Some(&Value::Bool(true))
                     && record.pointer("/result/details/op") == Some(&Value::from("init")) =>
             {
-                handling.rename = self.start_renaming();
+                handling.rename = !backlog && self.start_renaming();
             }
             "message_end" => {
                 let message = record.get("message").unwrap_or(&Value::Null);
@@ -211,7 +187,12 @@ impl State {
                     }
                 }
                 Some(method) if DIALOGS.contains(&method) => {
-                    if let Some(id) = field("id") {
+                    // shortcut: Soreno ending between a dialog's answer and the next snapshot
+                    // write restores that dialog on reattach, shown until the next settle; save
+                    // the snapshot with each answer if that shows up.
+                    if let Some(id) =
+                        field("id").filter(|id| self.dialogs.iter().all(|(d, _)| d != id))
+                    {
                         self.dialogs.push((id.to_owned(), line.to_owned()));
                     }
                 }

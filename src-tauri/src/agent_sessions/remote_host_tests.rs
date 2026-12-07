@@ -1,376 +1,408 @@
 use super::*;
 use std::{
-    os::unix::{fs::PermissionsExt, net::UnixListener},
+    io::Write,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Child, Command, Output, Stdio},
+    process::{Command, Output, Stdio},
     time::{Duration, Instant},
 };
 
+/// Installs this machine's embedded `soreno-host` in `home` as `host_install` does.
+#[cfg(target_os = "linux")]
+pub(in crate::agent_sessions) fn install_host(home: &Path) -> String {
+    let bytes = std::fs::read(format!(
+        "{}/host/bin/linux-{}/soreno-host",
+        env!("CARGO_MANIFEST_DIR"),
+        std::env::consts::ARCH
+    ))
+    .unwrap();
+    let path = home
+        .join(".cache/soreno/host")
+        .join(format!("{:x}", Sha256::digest(&bytes)))
+        .join("soreno-host");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, bytes).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    path.to_str().unwrap().into()
+}
+
+fn wait_until(what: &str, mut check: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !check() {
+        assert!(Instant::now() < deadline, "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 struct Sandbox {
     home: PathBuf,
-    bin: PathBuf,
+    shell: PathBuf,
 }
 impl Sandbox {
     fn new(name: &str) -> Self {
-        // The test socket must fit in sun_path (104 bytes on macOS), beyond reach of its long temp_dir().
         let root = Path::new("/tmp").join(format!("soreno-rh-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let home = root.join("home");
-        let bin = root.join("bin");
         std::fs::create_dir_all(&home).unwrap();
-        std::fs::create_dir_all(&bin).unwrap();
-        let dtach = bin.join("dtach");
-        std::fs::write(&dtach, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&dtach, std::fs::Permissions::from_mode(0o755)).unwrap();
-        Self { home, bin }
+        // Skips the login profiles of a real shell, which may print or set LANG.
+        let shell = root.join("shell");
+        std::fs::write(&shell, "#!/bin/sh\nshift\nexec /bin/sh -c \"$1\"\n").unwrap();
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Self { home, shell }
     }
-    fn session_dir(&self, session_id: &str) -> PathBuf {
-        self.root_dir(TERMINALS, session_id)
-    }
-    fn root_dir(&self, root: &str, session_id: &str) -> PathBuf {
+    fn dir(&self, root: &str, session_id: &str) -> PathBuf {
         self.home
             .join(".cache/soreno")
             .join(root)
             .join(key(session_id))
     }
-    fn command(&self, script: &str, path: &str) -> Command {
+    /// The script as `crate::ssh::command` runs it on the server.
+    fn command(&self, script: &str) -> Command {
         let mut command = Command::new("/bin/sh");
         command
             .args(["-c", script])
             .env_clear()
             .env("HOME", &self.home)
-            .env("PATH", path);
+            .env("PATH", "/usr/bin:/bin")
+            .env("SHELL", &self.shell);
         command
     }
-    fn with_dtach(&self) -> String {
-        format!("{}:/usr/bin:/bin", self.bin.display())
+    fn run(&self, script: &str) -> Output {
+        self.command(script).stdin(Stdio::null()).output().unwrap()
     }
-    fn run(&self, script: &str, path: &str) -> Output {
-        self.command(script, path).output().unwrap()
+    fn probe(&self, root: &str, session_id: &str) -> (RemoteHost, Option<i32>) {
+        let output = self.run(&probe_body(root, session_id));
+        assert!(output.status.success(), "{output:?}");
+        parse_probe(&output.stdout).unwrap()
     }
-    fn live(&self, session_id: &str, pid: &str, token: &str) -> UnixListener {
-        self.live_in(TERMINALS, session_id, pid, token)
+    #[cfg(target_os = "linux")]
+    fn host_path(&self) -> String {
+        install_host(&self.home)
     }
-    fn live_in(&self, root: &str, session_id: &str, pid: &str, token: &str) -> UnixListener {
-        let directory = self.root_dir(root, session_id);
-        std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(directory.join("pid"), format!("{pid} {token}\n")).unwrap();
-        UnixListener::bind(directory.join("socket")).unwrap()
+    #[cfg(target_os = "linux")]
+    #[allow(clippy::too_many_arguments)]
+    fn spawn(
+        &self,
+        host: &str,
+        kind: &str,
+        root: &str,
+        session_id: &str,
+        listing: &str,
+        prompt: Option<&str>,
+        inner: &str,
+    ) {
+        let output = self.run(&spawn_lines(
+            &quote(host),
+            kind,
+            root,
+            session_id,
+            listing,
+            prompt,
+            inner,
+            DETACHED_SIZE,
+        ));
+        assert!(output.status.success(), "{output:?}");
     }
-    /// Makes `dtach` a shell, so the processes it starts are named dtach.
-    fn shell_as_dtach(&self) -> PathBuf {
-        let dtach = self.bin.join("dtach");
-        std::fs::remove_file(&dtach).unwrap();
-        // Multicall coreutils (uutils) dispatch on the executable name, so `sleep` cannot pose as dtach.
-        #[cfg(not(target_os = "macos"))]
-        std::os::unix::fs::symlink("/bin/sh", &dtach).unwrap();
-        // macOS `/bin/sh` re-executes the selected shell, whose process would not be named dtach.
-        #[cfg(target_os = "macos")]
-        std::fs::copy("/bin/dash", &dtach).unwrap();
-        dtach
-    }
-    fn spawn_dtach(&self, socket_path: &Path, token: &str) -> Child {
-        Command::new(self.shell_as_dtach())
-            .args(["-c", "read line"])
-            .arg(socket_path)
-            .arg(token)
-            .stdin(Stdio::piped())
-            .spawn()
-            .unwrap()
+    #[cfg(target_os = "linux")]
+    fn wait_ended(&self, root: &str, session_id: &str) -> Option<i32> {
+        let mut code = None;
+        wait_until("run ended", || {
+            let (host, ended) = self.probe(root, session_id);
+            code = ended;
+            host == RemoteHost::Absent
+        });
+        code
     }
 }
 impl Drop for Sandbox {
     fn drop(&mut self) {
+        // A failed test must not leave its masters running.
+        let _ = self.run(
+            r#"for d in "$HOME"/.cache/soreno/*/*; do read -r v k r e < "$d/host" 2>/dev/null && "$e" stop "$d"; done"#,
+        );
         let _ = std::fs::remove_dir_all(self.home.parent().unwrap());
     }
 }
 
-fn probe_output(sandbox: &Sandbox, session_id: &str, path: &str) -> String {
-    let output = sandbox.run(&probe_script(TERMINALS, session_id), path);
-    assert!(output.status.success());
-    String::from_utf8(output.stdout).unwrap()
-}
-
 #[test]
-fn probe_reports_absent_live_and_invalid_pid_without_a_dtach_client() {
-    let sandbox = Sandbox::new("probe");
-    assert_eq!(probe_output(&sandbox, "s", "/usr/bin:/bin"), "absent");
-
-    let socket_path = sandbox.session_dir("s").join("socket");
-    let token = "0123456789abcdef0123456789abcdef";
-    let mut child = sandbox.spawn_dtach(&socket_path, token);
-    let _socket = sandbox.live("s", &child.id().to_string(), token);
-    let fallback_marker = sandbox.home.join("portable-ps-used");
-    let prefixed_record = format!(
-        "{}0 dtach dtach -c {} {token}",
-        child.id(),
-        socket_path.display()
-    );
-    let exact_record = format!(
-        "{} dtach dtach -c {} {token}",
-        child.id(),
-        socket_path.display()
-    );
-    let ps = format!(
-        "#!/bin/sh\nif [ \"$1\" = -ww ]; then : > {}; exit 1; fi\n[ -f {} ] || exit 2\n[ \"$#\" -eq 2 ] && [ \"$1\" = -o ] && [ \"$2\" = 'pid=,comm=,args=' ] || exit 2\nprintf '%s\\n' {} {}\n",
-        quote(fallback_marker.to_str().unwrap()),
-        quote(fallback_marker.to_str().unwrap()),
-        quote(&prefixed_record),
-        quote(&exact_record)
-    );
-    std::fs::write(sandbox.bin.join("ps"), ps).unwrap();
-    std::fs::set_permissions(
-        sandbox.bin.join("ps"),
-        std::fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
-    assert_eq!(probe_output(&sandbox, "s", &sandbox.with_dtach()), "live");
-    assert!(fallback_marker.exists());
-
-    std::fs::write(sandbox.bin.join("ps"), "#!/bin/sh\nexit 1\n").unwrap();
+fn probe_answers_are_parsed_into_a_state_and_an_exit_code() {
+    assert_eq!(parse_probe(b"absent").unwrap(), (RemoteHost::Absent, None));
+    assert_eq!(parse_probe(b"legacy").unwrap(), (RemoteHost::Legacy, None));
+    assert!(RemoteHost::Legacy.running());
     assert_eq!(
-        probe_output(&sandbox, "s", &sandbox.with_dtach()),
-        "inspection_error"
+        parse_probe(br#"{"state":"live","kind":"terminal","run":"r","clients":2}"#).unwrap(),
+        (RemoteHost::Live, None)
     );
-    let stopped = sandbox.run(&stop_script(&["s"]), &sandbox.with_dtach());
-    assert!(!stopped.status.success());
-    assert!(sandbox.session_dir("s").exists());
-    assert!(child.try_wait().unwrap().is_none());
-
-    std::fs::write(sandbox.session_dir("s").join("pid"), "abc\n").unwrap();
-    assert_eq!(probe_output(&sandbox, "s", &sandbox.with_dtach()), "absent");
-    child.kill().unwrap();
-    child.wait().unwrap();
-}
-
-#[test]
-fn stop_only_signals_the_dtach_process_for_this_socket() {
-    let sandbox = Sandbox::new("stop");
-    let socket_path = sandbox.session_dir("live session").join("socket");
-    let token = "0123456789abcdef0123456789abcdef";
-    let mut child = sandbox.spawn_dtach(&socket_path, token);
-    let _socket = sandbox.live("live session", &child.id().to_string(), token);
-    let mut stop = sandbox
-        .command(
-            &stop_script(&["live session", "never started"]),
-            &sandbox.with_dtach(),
-        )
-        .spawn()
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(6);
-    while child.try_wait().unwrap().is_none() {
-        assert!(Instant::now() < deadline, "session still running");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert!(stop.wait().unwrap().success());
-    assert!(!Path::new(&sandbox.session_dir("live session")).exists());
-
-    let mut foreign = Command::new("sleep").arg("60").spawn().unwrap();
-    let _foreign_socket = sandbox.live("stale", &foreign.id().to_string(), token);
     assert_eq!(
-        probe_output(&sandbox, "stale", &sandbox.with_dtach()),
-        "absent"
+        parse_probe(br#"{"state":"exited","kind":"pipes","run":"r","code":143}"#).unwrap(),
+        (RemoteHost::Absent, Some(143))
     );
-    assert!(sandbox
-        .run(&stop_script(&["stale"]), &sandbox.with_dtach())
-        .status
-        .success());
-    assert!(foreign.try_wait().unwrap().is_none());
-    foreign.kill().unwrap();
-    foreign.wait().unwrap();
-    // A Chat session lives under its own root.
-    let socket_path = sandbox.root_dir(CONVERSATIONS, "chat").join("socket");
-    let mut child = sandbox.spawn_dtach(&socket_path, token);
-    let _socket = sandbox.live_in(CONVERSATIONS, "chat", &child.id().to_string(), token);
-    assert!(sandbox
-        .run(&stop_script(&["chat"]), &sandbox.with_dtach())
-        .status
-        .success());
-    assert!(child.wait().is_ok());
-    assert!(!sandbox.root_dir(CONVERSATIONS, "chat").exists());
-}
-
-#[test]
-fn a_chat_reattach_detaches_only_the_other_clients_of_its_socket() {
-    let sandbox = Sandbox::new("detach");
-    let dtach = sandbox.shell_as_dtach();
-    let spawn = |args: &[&str]| Command::new(&dtach).args(args).spawn().unwrap();
-    let socket = sandbox.root_dir(CONVERSATIONS, "s").join("socket");
-    let other = sandbox.root_dir(CONVERSATIONS, "t").join("socket");
-    for path in [&socket, &other] {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        // `dtach -a <socket>` is a shell running this script; like a client stuck on a dead
-        // SSH terminal, it outlives SIGTERM.
-        std::fs::write(path, "trap '' TERM; while :; do sleep 0.1; done\n").unwrap();
-    }
-    let (socket, other) = (socket.to_str().unwrap(), other.to_str().unwrap());
-    // `$4` must be the socket, as in `dtach -c <socket> <command>`.
-    let first_client = format!("{socket} 2>/dev/null; trap '' TERM; while :; do sleep 0.1; done");
-    let mut stranded = spawn(&["-a", socket, "-E", "-z", "-r", "none"]);
-    let mut stranded_first = spawn(&["-c", &first_client]);
-    let mut elsewhere = spawn(&["-a", other, "-E", "-z", "-r", "none"]);
-    let mut master = spawn(&["-c", &first_client]);
-    std::fs::write(
-        sandbox.root_dir(CONVERSATIONS, "s").join("pid"),
-        format!("{} token\n", master.id()),
-    )
-    .unwrap();
-    std::thread::sleep(Duration::from_millis(200));
-
-    let detached = sandbox.run(
-        &format!("d={}\n{DETACH_OTHERS}", session_dir(CONVERSATIONS, "s")),
-        &sandbox.with_dtach(),
+    assert_eq!(
+        parse_probe(br#"{"state":"absent"}"#).unwrap(),
+        (RemoteHost::Absent, None)
     );
-    assert!(detached.status.success());
-    let deadline = Instant::now() + Duration::from_secs(5);
-    for client in [&mut stranded, &mut stranded_first] {
-        while client.try_wait().unwrap().is_none() {
-            assert!(Instant::now() < deadline, "stranded client still attached");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-    assert!(elsewhere.try_wait().unwrap().is_none());
-    assert!(master.try_wait().unwrap().is_none());
-    for child in [&mut elsewhere, &mut master] {
-        child.kill().unwrap();
-        child.wait().unwrap();
-    }
+    assert!(parse_probe(b"inspection_error").is_err());
+    assert!(parse_probe(br#"{"state":"dormant"}"#).is_err());
+    assert!(parse_probe(b"Welcome to the server\nabsent").is_err());
 }
 
 #[test]
-fn redraw_holds_the_size_lock_until_the_current_size_is_restored() {
-    let size = Mutex::new(PtySize {
-        rows: 24,
-        cols: 80,
-        pixel_width: 0,
-        pixel_height: 0,
-    });
-    let restored = Mutex::new(None);
-    let (redraw_entered, redraw_started) = std::sync::mpsc::sync_channel(0);
-    let (release_redraw, redraw_released) = std::sync::mpsc::sync_channel(0);
-
-    thread::scope(|scope| {
-        let size = &size;
-        let restored = &restored;
-        scope.spawn(move || {
-            redraw_locked(
-                size,
-                || {
-                    redraw_entered.send(()).unwrap();
-                    redraw_released.recv().unwrap();
-                },
-                |current| *restored.lock().unwrap() = Some(current),
-            );
-        });
-        redraw_started.recv().unwrap();
-        assert!(size.try_lock().is_err());
-        release_redraw.send(()).unwrap();
-    });
-
-    assert_eq!(*restored.lock().unwrap(), Some(*size.lock().unwrap()));
+fn a_dtach_less_directory_is_absent_without_any_command() {
+    let sandbox = Sandbox::new("legacy");
+    std::fs::create_dir_all(sandbox.dir(TERMINALS, "s")).unwrap();
+    std::fs::write(sandbox.dir(TERMINALS, "s").join("label"), "Ancien\n").unwrap();
+    // No `ps`, nor anything else: only shell builtins may answer.
+    let empty = sandbox.home.join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    for session_id in ["s", "never started"] {
+        let output = sandbox
+            .command(&probe_body(TERMINALS, session_id))
+            .env("PATH", &empty)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"absent");
+    }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
-fn create_keeps_the_clipboard_directory_granted_before_launch() {
-    let sandbox = Sandbox::new("create");
-    let output = sandbox.run(&clipboard_directory_script(TERMINALS, "s"), "/usr/bin:/bin");
-    assert!(output.status.success());
-    let clipboard = PathBuf::from(String::from_utf8(output.stdout).unwrap());
+fn a_started_run_is_attached_and_blocks_a_second_start_until_it_ends() {
+    use soreno_host::protocol::{Frame, Kind};
+    let sandbox = Sandbox::new("run");
+    let host = sandbox.host_path();
+    let granted = sandbox.run(&clipboard_directory_script(TERMINALS, "s"));
+    let clipboard = PathBuf::from(clipboard_directory(granted.stdout, TERMINALS, "s").unwrap());
     std::fs::write(clipboard.join("stale"), "old").unwrap();
-
-    let created = sandbox.run(
-        &create_script("dtach", "s", "Soreno", None, None, "true"),
-        &sandbox.with_dtach(),
-    );
-    assert!(created.status.success());
-    assert!(clipboard.is_dir());
-    assert!(!clipboard.join("stale").exists());
-    let mode = std::fs::metadata(&clipboard).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o700);
-}
-
-#[test]
-fn launches_run_the_shell_with_a_utf8_charset_under_a_posix_locale() {
-    for (case, lc_all) in [None, Some("C")].into_iter().enumerate() {
-        let sandbox = Sandbox::new(&format!("locale{case}"));
-        // Runs the wrapped command as the real dtach does: `dtach -c <socket> -E -z -r winch <command>`.
-        std::fs::write(
-            sandbox.bin.join("dtach"),
-            "#!/bin/sh\nshift 6\nexec \"$@\"\n",
-        )
-        .unwrap();
-        // Skips /etc/profile, which may set LANG and hide a missing fallback.
-        let shell = sandbox.bin.join("shell");
-        std::fs::write(
-            &shell,
-            "#!/bin/sh\nexec /bin/bash --noprofile --norc \"$@\"\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut command = sandbox.command(
-            &create_script(
-                "dtach",
-                "s",
-                "Soreno",
-                None,
-                None,
-                "locale charmap > \"$HOME/charmap\"",
-            ),
-            &sandbox.with_dtach(),
-        );
-        command.env("SHELL", &shell);
-        if let Some(lc_all) = lc_all {
-            command.env("LC_ALL", lc_all);
-        }
-        assert!(command.output().unwrap().status.success());
-        let charmap = std::fs::read_to_string(sandbox.home.join("charmap")).unwrap();
-        assert_eq!(charmap, "UTF-8\n", "LC_ALL={lc_all:?}");
-    }
-}
-
-#[test]
-fn launches_label_the_session_without_control_characters() {
-    let sandbox = Sandbox::new("label");
-    let label = sandbox.session_dir("s").join("label");
-    let created = sandbox.run(
-        &create_script(
-            "dtach",
+    let agent = "/home/u/.cache/soreno/agent.AbCd12345678";
+    let start = |state| {
+        terminal_script(
+            &host,
+            state,
             "s",
             "Soreno · \u{1b}[31mrevue\n",
+            Some(agent),
+            None,
+            r#"printf 'taille %s\n' "$(stty size)"; read -r line; exit 7"#,
+            (100, 30),
+        )
+        .unwrap()
+    };
+
+    let mut attach = sandbox
+        .command(&start(RemoteHost::Absent))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    use crate::agent_sessions::host_client::{handshake, read, HostInput};
+    let input = std::sync::Arc::new(HostInput::new(attach.stdin.take().unwrap()));
+    let mut stdout = attach.stdout.take().unwrap();
+    // The client side runs apart, so a silent host fails the test instead of hanging it.
+    let (sender, frames) = std::sync::mpsc::channel();
+    let (joined, attached) = std::sync::mpsc::channel();
+    let client = input.clone();
+    std::thread::spawn(move || {
+        let _ = joined.send(handshake(&client, &mut stdout, Some((100, 30)), |_| 0));
+        while let Ok(Some(frame)) = read(&mut stdout) {
+            let _ = sender.send(frame);
+        }
+    });
+    let attached = attached
+        .recv_timeout(Duration::from_secs(10))
+        .expect("no answer from soreno-host")
+        .unwrap()
+        .unwrap();
+    assert_eq!(attached.kind, Kind::Terminal);
+    let mut output = Vec::new();
+    let next = || frames.recv_timeout(Duration::from_secs(10)).unwrap();
+    while !String::from_utf8_lossy(&output).contains("taille 30 100") {
+        if let Frame::Output { bytes, .. } = next() {
+            output.extend(bytes);
+        }
+    }
+
+    let directory = sandbox.dir(TERMINALS, "s");
+    assert_eq!(
+        std::fs::read_to_string(directory.join("label")).unwrap(),
+        "Soreno · [31mrevue\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(directory.join("agent")).unwrap(),
+        format!("{agent}\n")
+    );
+    assert!(!clipboard.join("stale").exists());
+    assert_eq!(
+        std::fs::metadata(&clipboard).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(sandbox.probe(TERMINALS, "s"), (RemoteHost::Live, None));
+    // A second desktop, or the timer, never replaces the open run.
+    assert_eq!(
+        sandbox.run(&start(RemoteHost::Absent)).status.code(),
+        Some(75)
+    );
+    let scheduled = format!(
+        "h={}\n{}",
+        quote(&host),
+        scheduled_script("s", "Soreno", "true")
+    );
+    assert_eq!(sandbox.run(&scheduled).status.code(), Some(75));
+
+    input.input(b"fin\r").unwrap();
+    loop {
+        match next() {
+            Frame::Exit(code) => break assert_eq!(code, 7),
+            Frame::Error(message) => panic!("{message}"),
+            _ => {}
+        }
+    }
+    attach.wait().unwrap();
+    assert_eq!(sandbox.probe(TERMINALS, "s"), (RemoteHost::Absent, Some(7)));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn stop_kills_the_whole_run_and_removes_its_directory() {
+    let sandbox = Sandbox::new("stop");
+    let host = sandbox.host_path();
+    // A live run whose binary another installation's gc removed stops with any installed one.
+    let gone = sandbox.home.join(".cache/soreno/host").join("1".repeat(64));
+    std::fs::create_dir_all(&gone).unwrap();
+    std::fs::copy(&host, gone.join("soreno-host")).unwrap();
+    let scheduled = format!(
+        "h={}\n{}",
+        quote(gone.join("soreno-host").to_str().unwrap()),
+        scheduled_script(
+            "s",
+            "Soreno",
+            r#"sleep 60 & printf '%s' $! > "$HOME/child"; wait"#
+        )
+    );
+    let started = sandbox.run(&scheduled);
+    assert!(started.status.success(), "{started:?}");
+    assert_eq!(sandbox.probe(TERMINALS, "s"), (RemoteHost::Live, None));
+    let child = sandbox.home.join("child");
+    wait_until("child started", || {
+        std::fs::read_to_string(&child).is_ok_and(|pid| !pid.is_empty())
+    });
+    let child: libc::pid_t = std::fs::read_to_string(&child).unwrap().parse().unwrap();
+    std::fs::remove_dir_all(&gone).unwrap();
+
+    // A Chat run lives under its own root, and an ended run's binary may be gone.
+    sandbox.spawn(
+        &host,
+        "pipes",
+        CONVERSATIONS,
+        "chat",
+        "",
+        None,
+        "exec sleep 60",
+    );
+    let stale = sandbox.dir(TERMINALS, "stale");
+    std::fs::create_dir_all(&stale).unwrap();
+    std::fs::write(
+        stale.join("host"),
+        format!(
+            "1 terminal 0123456789abcdef0123456789abcdef {}/.cache/soreno/host/{}/soreno-host\n",
+            sandbox.home.display(),
+            "0".repeat(64)
+        ),
+    )
+    .unwrap();
+    std::fs::write(stale.join("code"), "0\n").unwrap();
+
+    let stopped = sandbox.run(&stop_script(&["s", "chat", "stale", "never started"]));
+    assert!(stopped.status.success(), "{stopped:?}");
+    for directory in [
+        sandbox.dir(TERMINALS, "s"),
+        sandbox.dir(CONVERSATIONS, "chat"),
+        stale,
+    ] {
+        assert!(!directory.exists(), "{directory:?} left behind");
+    }
+    // The program's own child went with its process group.
+    wait_until("child killed", || unsafe { libc::kill(child, 0) } != 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_ended_run_reports_its_code_once_its_binary_was_removed() {
+    let sandbox = Sandbox::new("gc-ended");
+    let stale = sandbox.dir(TERMINALS, "s");
+    std::fs::create_dir_all(&stale).unwrap();
+    std::fs::write(
+        stale.join("host"),
+        format!(
+            "1 terminal 0123456789abcdef0123456789abcdef {}/.cache/soreno/host/{}/soreno-host\n",
+            sandbox.home.display(),
+            "0".repeat(64)
+        ),
+    )
+    .unwrap();
+    std::fs::write(stale.join("code"), "3\n").unwrap();
+    assert_eq!(sandbox.probe(TERMINALS, "s"), (RemoteHost::Absent, None));
+    sandbox.host_path();
+    assert_eq!(sandbox.probe(TERMINALS, "s"), (RemoteHost::Absent, Some(3)));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_new_chat_session_has_no_label_and_no_agent_pointer() {
+    let sandbox = Sandbox::new("chat-label");
+    let host = sandbox.host_path();
+    let directory = sandbox.dir(CONVERSATIONS, "c");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("label"), "Ancien\n").unwrap();
+    std::fs::write(directory.join("agent"), "/stale\n").unwrap();
+    // Without a client the attach ends at once: only the started run matters here.
+    sandbox.run(&conversation_script(&host, RemoteHost::Absent, "c", None, "true").unwrap());
+    assert!(directory.join("host").exists());
+    assert!(!directory.join("label").exists());
+    assert!(!directory.join("agent").exists());
+}
+
+#[test]
+fn attaching_relabels_the_session_even_when_its_host_is_gone() {
+    let sandbox = Sandbox::new("relabel");
+    let directory = sandbox.dir(TERMINALS, "s");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("agent"), "/stale\n").unwrap();
+    let output = sandbox.run(
+        &terminal_script(
+            "h",
+            RemoteHost::Live,
+            "s",
+            "Renommée",
             None,
             None,
             "true",
-        ),
-        &sandbox.with_dtach(),
+            (80, 24),
+        )
+        .unwrap(),
     );
-    assert!(created.status.success());
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("soreno-host introuvable"));
     assert_eq!(
-        std::fs::read_to_string(&label).unwrap(),
-        "Soreno · [31mrevue\n"
+        std::fs::read_to_string(directory.join("label")).unwrap(),
+        "Renommée\n"
     );
-
-    let attached = sandbox.run(
-        &attach_script("dtach", "s", "Renommée", None, false),
-        &sandbox.with_dtach(),
-    );
-    assert!(attached.status.success());
-    assert_eq!(std::fs::read_to_string(&label).unwrap(), "Renommée\n");
+    assert!(!directory.join("agent").exists());
 }
 
 #[test]
 fn renaming_replaces_the_label_only_in_an_existing_session_directory() {
     let sandbox = Sandbox::new("rename");
-    let missing = sandbox.run(&label_script("s", "Soreno · revue"), "/usr/bin:/bin");
-    assert!(missing.status.success());
-    assert!(!sandbox.session_dir("s").exists());
+    assert!(sandbox
+        .run(&label_script("s", "Soreno · revue"))
+        .status
+        .success());
+    assert!(!sandbox.dir(TERMINALS, "s").exists());
 
-    let label = sandbox.session_dir("s").join("label");
-    std::fs::create_dir_all(sandbox.session_dir("s")).unwrap();
+    let label = sandbox.dir(TERMINALS, "s").join("label");
+    std::fs::create_dir_all(sandbox.dir(TERMINALS, "s")).unwrap();
     std::fs::write(&label, "Ancien\n").unwrap();
-    let renamed = sandbox.run(
-        &label_script("s", "Soreno · \u{1b}[31mrevue\n"),
-        "/usr/bin:/bin",
-    );
+    let renamed = sandbox.run(&label_script("s", "Soreno · \u{1b}[31mrevue\n"));
     assert!(renamed.status.success());
     assert_eq!(
         std::fs::read_to_string(&label).unwrap(),
@@ -378,138 +410,92 @@ fn renaming_replaces_the_label_only_in_an_existing_session_directory() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
-fn a_new_chat_session_has_no_label_and_no_agent_pointer() {
-    let sandbox = Sandbox::new("chat-label");
-    let directory = sandbox.root_dir(CONVERSATIONS, "c");
-    std::fs::create_dir_all(&directory).unwrap();
-    std::fs::write(directory.join("label"), "Ancien\n").unwrap();
-    std::fs::write(directory.join("agent"), "/stale\n").unwrap();
-    let created = sandbox.run(
-        &conversation_script("dtach", RemoteHost::Absent, "c", None, "true"),
-        &sandbox.with_dtach(),
-    );
-    assert!(created.status.success());
-    assert!(directory.exists());
-    assert!(!directory.join("label").exists());
-    assert!(!directory.join("agent").exists());
-}
-
-#[test]
-fn launches_link_the_session_to_its_agent_directory_only_with_an_integration() {
-    let sandbox = Sandbox::new("agent");
-    let agent = sandbox.session_dir("s").join("agent");
-    let directory = "/home/u/.cache/soreno/agent.AbCd12345678";
-    let created = sandbox.run(
-        &create_script("dtach", "s", "Soreno", Some(directory), None, "true"),
-        &sandbox.with_dtach(),
-    );
-    assert!(created.status.success());
-    assert_eq!(
-        std::fs::read_to_string(&agent).unwrap(),
-        format!("{directory}\n")
-    );
-
-    let relinked = "/home/u/.cache/soreno/agent.EfGh12345678";
-    let attached = sandbox.run(
-        &attach_script("dtach", "s", "Soreno", Some(relinked), false),
-        &sandbox.with_dtach(),
-    );
-    assert!(attached.status.success());
-    assert_eq!(
-        std::fs::read_to_string(&agent).unwrap(),
-        format!("{relinked}\n")
-    );
-
-    let terminal = sandbox.run(
-        &attach_script("dtach", "s", "Terminal", None, true),
-        &sandbox.with_dtach(),
-    );
-    assert!(terminal.status.success());
-    assert!(!agent.exists());
+fn launches_run_the_shell_with_a_utf8_charset_under_a_posix_locale() {
+    for (case, lc_all) in [None, Some("C")].into_iter().enumerate() {
+        let sandbox = Sandbox::new(&format!("locale{case}"));
+        let host = sandbox.host_path();
+        std::fs::write(
+            &sandbox.shell,
+            "#!/bin/sh\nexec /bin/bash --noprofile --norc \"$@\"\n",
+        )
+        .unwrap();
+        let mut command = sandbox.command(&spawn_lines(
+            &quote(&host),
+            "terminal",
+            TERMINALS,
+            "s",
+            "",
+            None,
+            "locale charmap > \"$HOME/charmap\"",
+            DETACHED_SIZE,
+        ));
+        if let Some(lc_all) = lc_all {
+            command.env("LC_ALL", lc_all);
+        }
+        assert!(command.output().unwrap().status.success());
+        sandbox.wait_ended(TERMINALS, "s");
+        let charmap = std::fs::read_to_string(sandbox.home.join("charmap")).unwrap();
+        assert_eq!(charmap, "UTF-8\n", "LC_ALL={lc_all:?}");
+    }
 }
 
 fn prompt_directory(sandbox: &Sandbox) -> PathBuf {
-    let output = sandbox.run(
-        "umask 077; mktemp -d /tmp/soreno-agent-XXXXXXXXXX",
-        "/usr/bin:/bin",
-    );
+    let output = sandbox.run("umask 077; mktemp -d /tmp/soreno-agent-XXXXXXXXXX");
     assert!(output.status.success());
     let directory = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim_end());
     std::fs::write(directory.join("issue.md"), "# Issue").unwrap();
     directory
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_run_removes_its_prompt_directory_when_it_ends_even_unattached() {
-    for (case, layout) in [&TERMINAL, &CONVERSATION].into_iter().enumerate() {
-        let sandbox = Sandbox::new(&format!("prompt{case}"));
-        // `dtach -c <socket> <4 options> <command>` runs the wrapper in place; the client tail
-        // never touches the prompt directory, so only the run itself can remove it.
-        std::fs::write(
-            sandbox.bin.join("dtach"),
-            "#!/bin/sh\nshift 6\nexec \"$@\"\n",
-        )
-        .unwrap();
-        let shell = sandbox.bin.join("shell");
-        std::fs::write(&shell, "#!/bin/sh\nshift\nexec /bin/sh -c \"$1\"\n").unwrap();
-        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for (kind, root) in [("terminal", TERMINALS), ("pipes", CONVERSATIONS)] {
+        let sandbox = Sandbox::new(kind);
+        let host = sandbox.host_path();
         let prompt = prompt_directory(&sandbox);
         let path = prompt.to_str().unwrap();
         let inner = format!("test -f {}/issue.md && : > \"$HOME/seen\"", quote(path));
-        let mut command = sandbox.command(
-            &spawn_script("dtach", layout, "s", "", Some(path), &inner),
-            &sandbox.with_dtach(),
-        );
-        command.env("SHELL", &shell);
-        assert!(command.output().unwrap().status.success());
+        sandbox.spawn(&host, kind, root, "s", "", Some(path), &inner);
+        assert_eq!(sandbox.wait_ended(root, "s"), Some(0));
+        assert!(!prompt.exists(), "{path} left behind");
         assert!(
             sandbox.home.join("seen").exists(),
             "run saw no prompt files"
         );
-        assert!(!prompt.exists(), "{path} left behind");
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn stopping_or_relaunching_removes_a_killed_run_prompt_directory_only() {
     let sandbox = Sandbox::new("prompt-stale");
+    let host = sandbox.host_path();
     let record = |path: &Path| {
-        std::fs::create_dir_all(sandbox.session_dir("s")).unwrap();
+        std::fs::create_dir_all(sandbox.dir(TERMINALS, "s")).unwrap();
         std::fs::write(
-            sandbox.session_dir("s").join("prompt"),
+            sandbox.dir(TERMINALS, "s").join("prompt"),
             format!("{}\n", path.display()),
         )
         .unwrap();
     };
     let stopped = prompt_directory(&sandbox);
     record(&stopped);
-    assert!(sandbox
-        .run(&stop_script(&["s"]), &sandbox.with_dtach())
-        .status
-        .success());
+    assert!(sandbox.run(&stop_script(&["s"])).status.success());
     assert!(!stopped.exists());
 
     let killed = prompt_directory(&sandbox);
     record(&killed);
-    // The fake dtach exits at once: no run, so nothing records or removes a new directory.
-    assert!(sandbox
-        .run(
-            &create_script("dtach", "s", "Soreno", None, None, "true"),
-            &sandbox.with_dtach()
-        )
-        .status
-        .success());
+    sandbox.spawn(&host, "terminal", TERMINALS, "s", "", None, "true");
     assert!(!killed.exists());
 
-    // Only a directory named like `remote_clipboard_directory_script`'s is ever removed.
+    // Only a directory named like `upload_prompt_files`' is ever removed.
     let foreign = sandbox.home.join("soreno-agent-AbCd123456");
     std::fs::create_dir_all(&foreign).unwrap();
     record(&foreign);
-    assert!(sandbox
-        .run(&stop_script(&["s"]), &sandbox.with_dtach())
-        .status
-        .success());
+    assert!(sandbox.run(&stop_script(&["s"])).status.success());
     assert!(foreign.exists());
 }
 
@@ -546,131 +532,187 @@ fn clipboard_directory_must_belong_to_the_session() {
     );
     let other = format!("/home/u/.cache/soreno/sessions/{}/clipboard", key("t"));
     assert!(clipboard_directory(other.into_bytes(), TERMINALS, "s").is_err());
-    assert!(clipboard_directory(expected[1..].as_bytes().to_vec(), TERMINALS, "s").is_err());
+    let chat = format!("/home/u/.cache/soreno/conversations/{}/clipboard", key("s"));
+    assert!(clipboard_directory(chat.into_bytes(), TERMINALS, "s").is_err());
+    assert!(clipboard_directory(expected.as_bytes()[1..].to_vec(), TERMINALS, "s").is_err());
     let control = format!("/home/u\n/.cache/soreno/sessions/{}/clipboard", key("s"));
     assert!(clipboard_directory(control.into_bytes(), TERMINALS, "s").is_err());
 }
 
-/// A fake `systemctl` that logs its calls and reports `$HOME/state` for `is-active`.
-#[cfg(target_os = "linux")]
-fn fake_systemctl(sandbox: &Sandbox) -> PathBuf {
-    let log = sandbox.home.join("systemctl.log");
-    let systemctl = sandbox.bin.join("systemctl");
-    std::fs::write(
-        &systemctl,
-        format!(
-            "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$*\" in *is-active*) cat \"$HOME/state\" ;; esac\n",
-            log.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&systemctl, std::fs::Permissions::from_mode(0o755)).unwrap();
-    log
+#[test]
+fn the_clipboard_directory_is_never_created_through_a_link() {
+    let sandbox = Sandbox::new("clipboard");
+    let directory = sandbox.dir(TERMINALS, "s");
+    std::fs::create_dir_all(&directory).unwrap();
+    let elsewhere = sandbox.home.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, directory.join("clipboard")).unwrap();
+    assert!(!sandbox
+        .run(&clipboard_directory_script(TERMINALS, "s"))
+        .status
+        .success());
 }
 
-/// Starts `script` as a standalone `soreno-remote` recorded in `$base/pid`.
-#[cfg(target_os = "linux")]
-fn standalone_service(base: &Path, script: &str) -> Child {
-    let binary = base.join("0123abcd/soreno-remote");
-    std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
-    std::fs::copy("/bin/sh", &binary).unwrap();
-    let service = Command::new(&binary)
-        .args(["-c", script])
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    std::fs::write(base.join("pid"), format!("{}\n", service.id())).unwrap();
-    service
+const ATTACH_HELPER: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/agent_sessions/remote_attach.sh"
+);
+
+#[test]
+fn soreno_attach_needs_a_terminal() {
+    let sandbox = Sandbox::new("attach-notty");
+    for args in [&[][..], &[key("s").as_str()]] {
+        let output = sandbox
+            .command("exec /bin/sh \"$0\" \"$@\"")
+            .arg(ATTACH_HELPER)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            "soreno-attach : un terminal est nécessaire (ssh -t).\n"
+        );
+    }
+}
+
+/// `soreno-attach` in a terminal, as `ssh -t` runs it.
+struct Terminal {
+    child: Box<dyn portable_pty::Child + Send + Sync>,
+    writer: Box<dyn std::io::Write + Send>,
+    screen: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+}
+impl Terminal {
+    fn new(sandbox: &Sandbox, args: &[&str], own: Option<&Path>) -> Self {
+        use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+        let pair = native_pty_system()
+            .openpty(PtySize {
+                rows: 24,
+                cols: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
+        let mut command = CommandBuilder::new("/bin/sh");
+        command.arg(ATTACH_HELPER);
+        command.args(args);
+        command.env_clear();
+        command.env("HOME", &sandbox.home);
+        command.env("PATH", "/usr/bin:/bin");
+        if let Some(own) = own {
+            command.env("SORENO_HOST_SESSION", own);
+        }
+        let child = pair.slave.spawn_command(command).unwrap();
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        let writer = pair.master.take_writer().unwrap();
+        let screen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let shared = screen.clone();
+        let master = pair.master;
+        std::thread::spawn(move || {
+            // Keeps the terminal open until its last output is read.
+            let _master = master;
+            let mut chunk = [0; 4096];
+            while let Ok(count @ 1..) = std::io::Read::read(&mut reader, &mut chunk) {
+                shared.lock().unwrap().extend_from_slice(&chunk[..count]);
+            }
+        });
+        Self {
+            child,
+            writer,
+            screen,
+        }
+    }
+    fn screen(&self) -> String {
+        String::from_utf8_lossy(&self.screen.lock().unwrap()).into_owned()
+    }
+    fn shows(&self, text: &str) {
+        wait_until(&format!("{text:?} in {:?}", self.screen()), || {
+            self.screen().contains(text)
+        });
+    }
+    fn send(&mut self, bytes: &[u8]) {
+        self.writer.write_all(bytes).unwrap();
+        self.writer.flush().unwrap();
+    }
+    fn exit_code(&mut self) -> u32 {
+        let mut status = None;
+        wait_until("soreno-attach exited", || {
+            status = self.child.try_wait().unwrap();
+            status.is_some()
+        });
+        status.unwrap().exit_code()
+    }
+}
+
+#[test]
+fn soreno_attach_refuses_an_invalid_session_key() {
+    let sandbox = Sandbox::new("attach-key");
+    let upper = key("s").to_uppercase();
+    for argument in ["../../etc", "0123", upper.as_str()] {
+        let mut terminal = Terminal::new(&sandbox, &[argument], None);
+        terminal.shows("soreno-attach : session invalide.");
+        assert_eq!(terminal.exit_code(), 1);
+    }
+    let mut terminal = Terminal::new(&sandbox, &[&key("s")], None);
+    terminal.shows("soreno-attach : session introuvable ou arrêtée.");
+    assert_eq!(terminal.exit_code(), 1);
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn probe_removes_the_withdrawn_mobile_service() {
-    use std::os::unix::process::ExitStatusExt;
-    let sandbox = Sandbox::new("mobile");
-    let log = fake_systemctl(&sandbox);
-    let unit = sandbox
-        .home
-        .join(".config/systemd/user/soreno-remote.service");
-    std::fs::create_dir_all(unit.parent().unwrap()).unwrap();
-    std::fs::write(
-        &unit,
-        "[Service]\nExecStart=%h/.cache/soreno/remote/0123abcd/soreno-remote serve --listen 127.0.0.1:8765\n",
-    )
-    .unwrap();
-    let base = sandbox.home.join(".cache/soreno/remote");
-    let mut service = standalone_service(&base, "read line");
+fn soreno_attach_lists_live_runs_but_its_own_and_attaches_the_chosen_one() {
+    let sandbox = Sandbox::new("attach-menu");
+    let host = sandbox.host_path();
+    let mut terminal = Terminal::new(&sandbox, &[], None);
+    terminal.shows("soreno-attach : aucune session Soreno active sur ce serveur.");
+    assert_eq!(terminal.exit_code(), 1);
 
-    // A unit still stopping keeps every file, and the session still starts.
-    std::fs::write(sandbox.home.join("state"), "deactivating\n").unwrap();
-    assert_eq!(probe_output(&sandbox, "s", &sandbox.with_dtach()), "absent");
-    let calls = std::fs::read_to_string(&log).unwrap();
+    sandbox.spawn(
+        &host,
+        "terminal",
+        TERMINALS,
+        "s",
+        &listing_lines("Revue", None),
+        None,
+        "printf 'prêt\\n'; exec cat",
+    );
+    sandbox.spawn(
+        &host,
+        "terminal",
+        TERMINALS,
+        "own",
+        &listing_lines("Ici", None),
+        None,
+        "exec cat",
+    );
+    sandbox.spawn(
+        &host,
+        "terminal",
+        TERMINALS,
+        "ended",
+        &listing_lines("Finie", None),
+        None,
+        "true",
+    );
+    sandbox.wait_ended(TERMINALS, "ended");
+    // Chat runs are not listed: nothing a terminal can show.
+    sandbox.spawn(&host, "pipes", CONVERSATIONS, "chat", "", None, "exec cat");
+
+    let own = sandbox.dir(TERMINALS, "own");
+    let mut terminal = Terminal::new(&sandbox, &[], Some(&own));
+    terminal.shows("Session à rattacher (1-1, q pour quitter) : ");
+    let screen = terminal.screen();
+    assert!(screen.contains(" 1  Revue\r\n"), "{screen}");
     assert!(
-        calls.contains("--user disable --now --no-block soreno-remote.service\n"),
-        "{calls}"
+        !screen.contains("Ici") && !screen.contains("Finie"),
+        "{screen}"
     );
-    assert!(unit.exists() && base.exists());
-
-    std::fs::write(sandbox.home.join("state"), "inactive\n").unwrap();
-    assert_eq!(probe_output(&sandbox, "s", &sandbox.with_dtach()), "absent");
-    assert!(!unit.exists() && !base.exists());
-    assert_eq!(service.wait().unwrap().signal(), Some(libc::SIGTERM));
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn probe_leaves_a_foreign_unit_behind_the_service_name_alone() {
-    let sandbox = Sandbox::new("foreign-unit");
-    let log = fake_systemctl(&sandbox);
-    std::fs::write(sandbox.home.join("state"), "inactive\n").unwrap();
-    let units = sandbox.home.join(".config/systemd/user");
-    std::fs::create_dir_all(&units).unwrap();
-    let target = units.join("backup.service");
-    std::fs::write(&target, "[Service]\nExecStart=/usr/bin/backup\n").unwrap();
-    let unit = units.join("soreno-remote.service");
-    std::os::unix::fs::symlink(&target, &unit).unwrap();
-
-    assert_eq!(probe_output(&sandbox, "s", &sandbox.with_dtach()), "absent");
-    let calls = std::fs::read_to_string(&log).unwrap_or_default();
-    assert!(!calls.contains("disable"), "{calls}");
-    assert!(unit.symlink_metadata().is_ok() && target.exists());
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn probe_never_deletes_a_remote_directory_reached_through_a_symlink() {
-    let sandbox = Sandbox::new("foreign-dir");
-    let elsewhere = sandbox.home.parent().unwrap().join("work");
-    let file = elsewhere.join("remote/notes.txt");
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, "keep\n").unwrap();
-    std::fs::create_dir_all(sandbox.home.join(".cache")).unwrap();
-    std::os::unix::fs::symlink(&elsewhere, sandbox.home.join(".cache/soreno")).unwrap();
-
-    assert_eq!(probe_output(&sandbox, "s", &sandbox.with_dtach()), "absent");
-    assert!(file.exists());
-    // Even a directory looking like the service's, when reached through the symlink.
-    std::fs::write(elsewhere.join("remote/identity.json"), "{}\n").unwrap();
-    assert_eq!(probe_output(&sandbox, "s", &sandbox.with_dtach()), "absent");
-    assert!(file.exists());
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn probe_waits_for_the_standalone_service_last_state_before_deleting() {
-    let sandbox = Sandbox::new("standalone");
-    fake_systemctl(&sandbox);
-    let base = sandbox.home.join(".cache/soreno/remote");
-    // Like the real service, its SIGTERM handler writes state.json, recreating the directory.
-    let mut service = standalone_service(
-        &base,
-        &format!(
-            "trap 'sleep 0.3; mkdir -p {0}; echo {{}} > {0}/state.json; exit 0' TERM; while :; do sleep 0.1; done",
-            base.display()
-        ),
-    );
-
-    assert_eq!(probe_output(&sandbox, "s", &sandbox.with_dtach()), "absent");
-    assert!(service.wait().unwrap().success());
-    assert!(!base.exists());
+    terminal.send(b"1\r");
+    terminal.shows("Ctrl+\\ pour se détacher sans arrêter la session.");
+    terminal.shows("prêt");
+    terminal.send(b"\x1c");
+    assert_eq!(terminal.exit_code(), 0);
+    assert_eq!(sandbox.probe(TERMINALS, "s"), (RemoteHost::Live, None));
 }

@@ -256,7 +256,7 @@ pub(super) fn cleanup_attachment_directory(directory: &Path) -> Result<()> {
 pub(super) struct RemoteClipboardState {
     pub(super) connection: SshConnection,
     pub(super) directory: Option<String>,
-    /// The dtach session whose directory holds the files, under its root.
+    /// The persistent SSH session whose directory holds the files, under its root.
     persistent: Option<(&'static str, String)>,
     pub(super) prompt_directory: Option<String>,
     pub(super) closed: bool,
@@ -283,11 +283,11 @@ impl RemoteClipboard {
         lock(&self.state)?.connection = connection;
         Ok(())
     }
-    /// Runs `action` in the session's directory once a dtach launch has recreated it.
+    /// Runs `action` in the session's directory once its launch has recreated it.
     fn run_in_directory(&self, action: &str, stdin: Option<&[u8]>) -> Result<()> {
         let mut state = lock(&self.state)?;
         let directory = Self::directory(&mut state)?;
-        // A dtach launch recreates its directory before creating its socket.
+        // A launch recreates its directory before `soreno-host` creates its socket.
         // shortcut: a socket left by a SIGKILLed master can pass this test before the new launch purges the directory, losing the first mirror; check a per-launch marker if agents miss frames after a crash.
         let launched = if state.persistent.is_some() {
             "test -S ../socket; "
@@ -395,7 +395,7 @@ impl RemoteClipboard {
         if state.closed {
             return Err("Cette session est terminée.".into());
         }
-        // Launching a dtach session recreates its persistent directory, so these files get their own.
+        // Launching a persistent session recreates its directory, so these files get their own.
         let directory = remote_clipboard_directory(crate::ssh::run(
             &state.connection,
             remote_clipboard_directory_script(),
@@ -413,11 +413,11 @@ impl RemoteClipboard {
         }
         Ok(directory)
     }
-    /// The prompt directory a dtach launch script records for its run.
+    /// The prompt directory a launch script records for its run.
     pub(super) fn prompt_directory(&self) -> Result<Option<String>> {
         Ok(lock(&self.state)?.prompt_directory.clone())
     }
-    /// Once launched, the dtach run removes its prompt directory when it ends, even unattached.
+    /// Once launched, the run removes its prompt directory when it ends, even unattached.
     // shortcut: a local ssh client that starts but never reaches the server (new auth refused while
     // the relay still works) leaves this directory in /tmp; confirm the remote spawn if it recurs.
     pub(super) fn hand_over_prompt_directory(&self) {
@@ -451,7 +451,7 @@ impl RemoteClipboard {
             }
             state.closed = true;
             let directory = state.directory.take();
-            // A persistent directory belongs to the remote dtach session, which removes it.
+            // A persistent directory belongs to the remote session, which removes it.
             let owned = directory.filter(|_| state.persistent.is_none());
             let prompt_directory = state.prompt_directory.take();
             (

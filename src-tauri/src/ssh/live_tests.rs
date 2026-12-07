@@ -32,6 +32,29 @@ fn wait_exit(sessions: &AgentSessions, id: &str) {
         thread::sleep(Duration::from_millis(50));
     }
 }
+fn status(sessions: &AgentSessions, id: &str) -> crate::agent_sessions::AgentSessionStatus {
+    sessions
+        .statuses()
+        .unwrap()
+        .into_iter()
+        .find(|status| status.session_id == id)
+        .unwrap()
+}
+fn wait_status(
+    sessions: &AgentSessions,
+    id: &str,
+    expected: impl Fn(&crate::agent_sessions::AgentSessionStatus) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let current = status(sessions, id);
+        if expected(&current) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "unexpected status: {current:?}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
 fn wait_remote_missing(connection: &SshConnection, path: &str) {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
@@ -51,7 +74,7 @@ fn wait_remote_missing(connection: &SshConnection, path: &str) {
 fn remote_project_end_to_end() {
     let connection = SshConnection {
         host: "127.0.0.1".into(),
-        user: Some("soreno".into()),
+        user: Some(std::env::var("SORENO_SSH_TEST_USER").unwrap_or_else(|_| "soreno".into())),
         port: Some(
             std::env::var("SORENO_SSH_TEST_PORT")
                 .expect("fixture port")
@@ -92,9 +115,15 @@ fn remote_project_end_to_end() {
         run(&connection, "printf verified", None, 100).unwrap(),
         b"verified"
     );
+    // A local OpenSSH server can stand in for the fixture with its own user and home.
+    let user_home = std::env::var("SORENO_SSH_TEST_HOME").unwrap_or_else(|_| "/home/soreno".into());
+    let user_home = user_home.as_str();
     let home = browse(&connection, None).unwrap();
-    assert_eq!(home.path, "/home/soreno");
-    let path = "/home/soreno/project ' ; $literal";
+    assert_eq!(home.path, user_home);
+    let path = &format!("{user_home}/project ' ; $literal");
+    let path = path.as_str();
+    let trailing = &format!("{user_home}/trailing\n");
+    let trailing = trailing.as_str();
     run(
         &connection,
         &format!(
@@ -102,7 +131,7 @@ fn remote_project_end_to_end() {
             quote(path),
             quote(&format!("{path}/.hidden")),
             quote(&format!("{path}/nested folder")),
-            quote("/home/soreno/trailing\n")
+            quote(trailing)
         ),
         None,
         100,
@@ -117,12 +146,7 @@ fn remote_project_end_to_end() {
             .collect::<Vec<_>>(),
         [".hidden", "nested folder"]
     );
-    assert_eq!(
-        browse(&connection, Some("/home/soreno/trailing\n"))
-            .unwrap()
-            .path,
-        "/home/soreno/trailing\n"
-    );
+    assert_eq!(browse(&connection, Some(trailing)).unwrap().path, trailing);
     assert!(browse(&connection, Some("/missing-project")).is_err());
     let project = AgentProject {
         id: "remote-project".into(),
@@ -146,6 +170,8 @@ fn remote_project_end_to_end() {
     drop(sessions);
     let sessions = AgentSessions::open(&data).unwrap();
     assert_eq!(sessions.workspace().unwrap().projects[0].path, path);
+    // A reopened SSH project stays dormant until connected.
+    sessions.set_project_connected(&project.id, true).unwrap();
     let repo = git::repository(&project).unwrap();
     assert_eq!(repo.availability, "notRepository");
     git::init(&sessions, &project.id, &repo.version).unwrap();
@@ -324,7 +350,7 @@ fn remote_project_end_to_end() {
             id: "do-not-overwrite".into(),
             name: "Duplicate".into(),
             environment: project.environment.clone(),
-            parent_path: "/home/soreno".into(),
+            parent_path: user_home.into(),
             folder_name: "clone ' folder".into(),
             color: None,
             url: path.into()
@@ -368,7 +394,8 @@ fn remote_project_end_to_end() {
     );
     let repo = git::repository(&project).unwrap();
     git::switch_branch(&sessions, &project.id, "main".into(), false, &repo.version).unwrap();
-    run(&connection, &format!("git init --bare --initial-branch=main /home/soreno/upstream.git && git -C {} remote add origin /home/soreno/upstream.git", quote(path)), None, 1024).unwrap();
+    let upstream = quote(&format!("{user_home}/upstream.git"));
+    run(&connection, &format!("git init --bare --initial-branch=main {upstream} && git -C {} remote add origin {upstream}", quote(path)), None, 1024).unwrap();
     let remote = git::remotes(&project).unwrap().remove(0);
     let repo = git::repository(&project).unwrap();
     git::push(
@@ -404,7 +431,7 @@ fn remote_project_end_to_end() {
     // probes may silently read the similarly named file without that newline.
     let newline_project = AgentProject {
         id: "newline-project".into(),
-        path: "/home/soreno/trailing\n".into(),
+        path: trailing.into(),
         ..project.clone()
     };
     sessions.save_project(newline_project.clone()).unwrap();
@@ -476,7 +503,7 @@ fn remote_project_end_to_end() {
         .unwrap();
     let remote_directory = remote_image.rsplit_once("/image-").unwrap().0;
     assert!(
-        remote_directory.starts_with("/home/soreno/.cache/soreno/sessions/")
+        remote_directory.starts_with(&format!("{user_home}/.cache/soreno/sessions/"))
             && remote_directory.ends_with("/clipboard"),
         "{remote_directory}"
     );
@@ -504,7 +531,7 @@ fn remote_project_end_to_end() {
     sessions.write(&terminal.id, "exit\r").unwrap();
     wait_exit(&sessions, &terminal.id);
     wait_remote_missing(&connection, naturally_cleaned_directory);
-    let no_remote_sessions = "test -z \"$(ls -A \"$HOME/.cache/soreno/sessions\" 2>/dev/null)\"";
+    let no_remote_sessions = "! ls \"$HOME\"/.cache/soreno/sessions/*/socket >/dev/null 2>&1";
 
     sessions.start(&terminal.id, 100, 30, None).unwrap();
     sessions
@@ -539,14 +566,14 @@ while :; do sleep 1 & wait $!; done
     drop(sessions);
     thread::sleep(Duration::from_secs(3));
     let sessions = AgentSessions::open(&data).unwrap();
-    sessions.start(&terminal.id, 100, 30, None).unwrap();
-    wait_output(&sessions, &terminal.id, "resized:30 100");
+    // The last attached client sets the size.
+    sessions.start(&terminal.id, 110, 32, None).unwrap();
+    wait_output(&sessions, &terminal.id, "resized:32 110");
     // The server replays what the previous client saw and what nobody saw.
     let reattached = terminal_output(&sessions, &terminal.id).unwrap();
     let history = String::from_utf8_lossy(&reattached.bytes[..reattached.restored_end as usize]);
     assert!(history.contains("set:persisted"), "{history}");
     assert!(history.contains("while:detached"), "{history}");
-    assert!(!history.contains("dtach-history"), "{history}");
     sessions.write(&terminal.id, "\x03").unwrap();
     sessions
         .write(&terminal.id, "printf 'kept:%s\\n' \"$SORENO_MARK\"\r")
@@ -626,6 +653,107 @@ while :; do sleep 1 & wait $!; done
             after.conversation.unwrap().session_id
         );
     }
+
+    // Over 2 MiB after the program reported its state: the reattached terminal still knows it.
+    let busy = AgentSession {
+        id: "ssh-busy".into(),
+        ..terminal.clone()
+    };
+    sessions.save_session(busy.clone()).unwrap();
+    sessions.start(&busy.id, 100, 30, None).unwrap();
+    sessions
+        .write(
+            &busy.id,
+            "printf '\\033]7501;state=working\\033\\\\'; head -c 3000000 /dev/zero | tr '\\0' x; printf '\\nflood:%s\\n' done\r",
+        )
+        .unwrap();
+    wait_output(&sessions, &busy.id, "flood:done");
+    sessions.shutdown();
+    drop(sessions);
+    let sessions = AgentSessions::open(&data).unwrap();
+    sessions.start(&busy.id, 100, 30, None).unwrap();
+    wait_output(&sessions, &busy.id, "flood:done");
+    assert_eq!(status(&sessions, &busy.id).working, Some(true));
+    sessions.stop(&busy.id).unwrap();
+    wait_exit(&sessions, &busy.id);
+
+    // A Chat run keeps going while detached; its pending dialog and last turn come back once.
+    let chat = AgentSession {
+        id: "ssh-chat".into(),
+        kind: "conversation".into(),
+        executable: "omp-conversation".into(),
+        ..terminal.clone()
+    };
+    sessions.save_session(chat.clone()).unwrap();
+    sessions
+        .start(&chat.id, 100, 30, Some("flood ask"))
+        .unwrap();
+    wait_status(&sessions, &chat.id, |status| status.awaiting);
+    sessions.shutdown();
+    drop(sessions);
+    let sessions = AgentSessions::open(&data).unwrap();
+    sessions.start(&chat.id, 100, 30, None).unwrap();
+    let reattached = status(&sessions, &chat.id);
+    assert!(reattached.awaiting, "{reattached:?}");
+    assert_eq!(reattached.working, Some(true));
+    sessions
+        .conversation_send(
+            &chat.id,
+            &serde_json::json!({ "type": "extension_ui_response", "id": "dialog-1", "value": "oui" }),
+        )
+        .unwrap();
+    wait_status(&sessions, &chat.id, |status| {
+        status.working == Some(false) && status.last_message.as_deref() == Some("done:flood ask")
+    });
+    sessions.shutdown();
+    drop(sessions);
+    let sessions = AgentSessions::open(&data).unwrap();
+    sessions.start(&chat.id, 100, 30, None).unwrap();
+    let idle = status(&sessions, &chat.id);
+    assert!(!idle.awaiting, "{idle:?}");
+    assert_eq!(idle.working, Some(false));
+    assert_eq!(idle.last_message.as_deref(), Some("done:flood ask"));
+    sessions.stop(&chat.id).unwrap();
+    wait_status(&sessions, &chat.id, |status| status.state == "exited");
+
+    // A scheduled run reports its real exit code once it ended.
+    let scheduled = AgentSession {
+        id: "ssh-automation".into(),
+        executable: "pi".into(),
+        ..terminal.clone()
+    };
+    sessions.save_session(scheduled.clone()).unwrap();
+    let fire = sessions
+        .install_unscheduled_automation(crate::agent_sessions::AgentAutomationInput {
+            session_id: scheduled.id.clone(),
+            prompt: "exit=3".into(),
+            frequency: "daily".into(),
+            weekday: 1,
+            time: "09:00".into(),
+            time_zone: "UTC".into(),
+            enabled: true,
+        })
+        .unwrap();
+    run(&connection, &fire, None, 100).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let last = loop {
+        let automations = sessions.refresh_automations(&project.id).unwrap();
+        let last = automations
+            .into_iter()
+            .find(|automation| automation.input.session_id == scheduled.id)
+            .and_then(|automation| automation.last_run)
+            .unwrap();
+        if !last.running && last.exit_code.is_some() {
+            break last;
+        }
+        assert!(Instant::now() < deadline, "automation run did not end");
+        thread::sleep(Duration::from_millis(200));
+    };
+    assert_eq!(
+        (last.outcome.as_str(), last.exit_code),
+        ("started", Some(3))
+    );
+
     sessions.shutdown();
     drop(sessions);
     std::fs::remove_dir_all(data).unwrap();

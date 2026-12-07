@@ -1,6 +1,6 @@
 use super::{
-    conversations, dtach_history, grid::GridWaker, keyframes, program_status, AgentSessionStatus,
-    Runtime, BUFFER_LIMIT, KEYFRAME_LIMIT,
+    conversations, grid::GridWaker, program_status, remote_legacy::HistoryFraming,
+    AgentSessionStatus, Runtime, BUFFER_LIMIT, KEYFRAME_LIMIT,
 };
 use program_status::ProgramState;
 use std::{
@@ -20,8 +20,10 @@ pub(super) struct Output {
     pub(super) exit_code: Option<u32>,
     /// The user typed into the program since their last Enter: a message line would join it.
     pub(super) draft: bool,
-    /// End of the output dtach replayed from before this client attached.
+    /// End of the output replayed from before this client attached.
     pub(super) restored_end: u64,
+    /// Attached to an SSH run that was already going.
+    pub(super) reattached: bool,
     /// Root record of the Program Status Protocol, once the program reports one.
     pub(super) program_state: Option<ProgramState>,
     /// The `msg` of a `blocked` or `error` root state.
@@ -30,7 +32,7 @@ pub(super) struct Output {
     pub(super) reports_program_status: bool,
     /// Start of the latest retained full redraw; bytes before it may be evicted.
     pub(super) keyframe: Option<u64>,
-    pub(super) keyframe_scan: keyframes::KeyframeScan,
+    pub(super) keyframe_scan: soreno_host::keyframes::KeyframeScan,
     pub(super) grid_waker: Option<GridWaker>,
     /// PTY resizes the grid engine has not taken yet: `(offset, cols, rows)`, bytes before
     /// the offset were drawn for the old size.
@@ -70,6 +72,7 @@ impl Output {
             self.keyframe = Some(keyframe);
         }
         let base = self.end - self.bytes.len() as u64;
+        // shortcut: bytes evicted before the keyframe take the modes they set (bracketed paste, mouse) from grids subscribed later; carry them like soreno-host's prelude if reported.
         let mut keep = self.end.saturating_sub(BUFFER_LIMIT as u64);
         if let Some(keyframe) = self.keyframe {
             if keyframe < base || self.end - keyframe > KEYFRAME_LIMIT as u64 {
@@ -152,9 +155,6 @@ impl Output {
             }
             _ => {}
         }
-        // shortcut: an SSH reattach only sees the root state still in dtach's 1 MiB replay, so a
-        // state followed by more output reads as unknown and outdated until the next report;
-        // keep the state beside dtach's restored modes if long silent turns hit this.
         status.outdated_cli = hooks && !self.reports_program_status && reported.working.is_some();
     }
     pub(super) fn status(&self, session_id: &str) -> AgentSessionStatus {
@@ -170,6 +170,7 @@ impl Output {
             issue_summary: None,
             last_message: None,
             missing_executable: false,
+            reattached: self.reattached,
             outdated_cli: false,
             awaiting_message: None,
             awaiting_kind: None,
@@ -184,10 +185,18 @@ impl Output {
         }
     }
 }
-/// Turns PTY bytes into terminal output: dtach history first, then private metadata frames;
-/// program status reports pass through to the terminal.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Segment {
+    Live(Vec<u8>),
+    /// Output produced before this client attached, already seen by nobody or a previous client.
+    History(Vec<u8>),
+}
+
+/// Turns program output into terminal output: replayed history apart, then private metadata
+/// frames; program status reports pass through to the terminal.
 pub(super) struct OutputPipeline {
-    pub(super) history: Option<dtach_history::HistoryFraming>,
+    /// Frames the replay of a legacy dtach run.
+    pub(super) history: Option<HistoryFraming>,
     pub(super) metadata: Option<conversations::RemoteMetadataParser>,
     pub(super) program_status: program_status::ProgramStatusScan,
     /// An interactive shell, which outlives the programs it runs.
@@ -197,7 +206,7 @@ impl OutputPipeline {
     pub(super) fn push(&mut self, bytes: &[u8], runtime: &Arc<Runtime>) {
         let segments = match self.history.as_mut() {
             Some(history) => history.push(bytes),
-            None => vec![dtach_history::Segment::Live(bytes.to_vec())],
+            None => vec![Segment::Live(bytes.to_vec())],
         };
         self.deliver(segments, runtime);
     }
@@ -205,7 +214,7 @@ impl OutputPipeline {
         let segments = self
             .history
             .as_mut()
-            .map(dtach_history::HistoryFraming::finish)
+            .map(HistoryFraming::finish)
             .unwrap_or_default();
         self.deliver(segments, runtime);
         let rest = self
@@ -217,8 +226,7 @@ impl OutputPipeline {
             output.append(&rest);
         }
     }
-    fn deliver(&mut self, segments: Vec<dtach_history::Segment>, runtime: &Arc<Runtime>) {
-        use dtach_history::Segment;
+    pub(super) fn deliver(&mut self, segments: Vec<Segment>, runtime: &Arc<Runtime>) {
         // Metadata frames update files: parse before taking the output lock.
         let segments: Vec<Segment> = segments
             .into_iter()

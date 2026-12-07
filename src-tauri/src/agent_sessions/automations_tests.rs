@@ -229,11 +229,52 @@ fn a_group_overview_agent_is_scheduled_with_the_group_repositories() {
     assert!(scheduled_session(db, &member, &agent).unwrap().is_none());
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn states_report_the_run_code_from_soreno_host_or_a_legacy_status() {
+    let output = [
+        "live\t{\"state\":\"live\",\"kind\":\"terminal\",\"run\":\"r\",\"clients\":0}\t\t100 started\t",
+        "ended\t{\"state\":\"exited\",\"kind\":\"terminal\",\"run\":\"r\",\"code\":3}\t\t101 started\t",
+        "legacy\tabsent\t4\t102 started\tdtach",
+        "running-legacy\tlegacy\t\t103 started\tdtach",
+        "failed\tabsent\t\t104 failed 127\t",
+        "skipped\t{\"state\":\"live\",\"kind\":\"terminal\",\"run\":\"r\",\"clients\":1}\t\t105 skipped\t",
+        "never\tabsent\t\t\t",
+        "never-legacy\tabsent\t\t\tdtach",
+        "garbled\tabsent\t\t106 exploded\t",
+    ]
+    .join("\n");
+    let run = |at, outcome: &str, exit_code, running| {
+        Some(AgentAutomationRun {
+            at,
+            outcome: outcome.into(),
+            exit_code,
+            running,
+        })
+    };
+    assert_eq!(
+        parse_state(output.as_bytes()),
+        vec![
+            ("live".into(), run(100, "started", None, true), false),
+            ("ended".into(), run(101, "started", Some(3), false), false),
+            ("legacy".into(), run(102, "started", Some(4), false), true),
+            (
+                "running-legacy".into(),
+                run(103, "started", None, true),
+                true
+            ),
+            ("failed".into(), run(104, "failed", Some(127), false), false),
+            ("skipped".into(), run(105, "skipped", None, false), false),
+            ("never".into(), None, false),
+            ("never-legacy".into(), None, true),
+            ("garbled".into(), None, false),
+        ]
+    );
+}
+
+#[cfg(target_os = "linux")]
 mod server {
     use super::*;
     use std::{
-        os::unix::fs::PermissionsExt,
         path::{Path, PathBuf},
         process::Command,
         time::Instant,
@@ -241,24 +282,18 @@ mod server {
 
     struct Server {
         home: PathBuf,
+        host: String,
     }
     impl Server {
         fn new() -> Self {
-            // Sockets must fit in sun_path: a short root, not temp_dir().
             let root = Path::new("/tmp").join(format!("soreno-au-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             let home = root.join("home");
             let automations = home.join(".config/soreno/automations");
             std::fs::create_dir_all(&automations).unwrap();
-            let dtach = root.join("dtach");
-            std::fs::copy(
-                concat!(env!("CARGO_MANIFEST_DIR"), "/dtach/bin/linux-x86_64/dtach"),
-                &dtach,
-            )
-            .unwrap();
-            std::fs::set_permissions(&dtach, std::fs::Permissions::from_mode(0o700)).unwrap();
-            std::fs::write(automations.join("dtach"), format!("{}\n", dtach.display())).unwrap();
-            Self { home }
+            let host = remote_host::tests::install_host(&home);
+            std::fs::write(automations.join("host"), format!("{host}\n")).unwrap();
+            Self { home, host }
         }
         fn sh(&self, script: &str) -> Vec<u8> {
             let output = Command::new("/bin/sh")
@@ -287,6 +322,7 @@ mod server {
                 .pop()
                 .unwrap()
                 .1
+                .unwrap()
         }
         fn wait_for(&self, session_id: &str, check: impl Fn(&AgentAutomationRun) -> bool) {
             let deadline = Instant::now() + Duration::from_secs(10);
@@ -299,20 +335,25 @@ mod server {
                 std::thread::sleep(Duration::from_millis(50));
             }
         }
-        fn kill(&self, session_id: &str) {
-            let pid = std::fs::read_to_string(
-                self.home
-                    .join(".cache/soreno/sessions")
-                    .join(remote_host::key(session_id))
-                    .join("pid"),
-            )
-            .unwrap();
-            let master = pid.split_whitespace().next().unwrap();
-            Command::new("kill").args(["-9", master]).status().unwrap();
+        fn stop(&self, session_id: &str) {
+            self.sh(&format!(
+                "{} stop \"$HOME/.cache/soreno/sessions/{}\"",
+                quote(&self.host),
+                remote_host::key(session_id)
+            ));
         }
     }
     impl Drop for Server {
         fn drop(&mut self) {
+            // A failed test must not leave its runs behind.
+            let _ = Command::new("/bin/sh")
+                .args([
+                    "-c",
+                    "for d in \"$HOME\"/.cache/soreno/sessions/*; do \"$0\" stop \"$d\"; done",
+                    &self.host,
+                ])
+                .env("HOME", &self.home)
+                .status();
             let _ = std::fs::remove_dir_all(self.home.parent().unwrap());
         }
     }
@@ -330,11 +371,42 @@ mod server {
         let skipped = server.state("agent");
         assert_eq!(skipped.outcome, "skipped");
         assert!(!skipped.running);
-        server.kill("agent");
+        // Stopped from Soreno, the next run reports the signal that ended it.
+        server.stop("agent");
+        server.wait_for("agent", |run| !run.running);
+        server.fire(&agent);
+        server.wait_for("agent", |run| run.outcome == "started" && run.running);
+        server.stop("agent");
+        server.wait_for("agent", |run| !run.running && run.exit_code == Some(143));
 
         let missing = session("missing", "soreno-missing-agent", &[]);
         server.fire(&missing);
         server.wait_for("missing", |run| run.exit_code == Some(209));
         assert_eq!(server.state("missing").outcome, "started");
+
+        // Timers installed before soreno-host are flagged for their rewrite, even never run.
+        for (session_id, last) in [("old", Some("100 started\n")), ("unrun", None)] {
+            let old = server
+                .home
+                .join(".config/soreno/automations")
+                .join(remote_host::key(session_id));
+            std::fs::create_dir_all(&old).unwrap();
+            std::fs::write(
+                old.join("run"),
+                "d=$(cat \"$HOME/.config/soreno/automations/dtach\")\n",
+            )
+            .unwrap();
+            if let Some(last) = last {
+                std::fs::write(old.join("last"), last).unwrap();
+            }
+        }
+        let states = parse_state(&server.sh(&state_script(&["old", "unrun", "agent"])));
+        assert_eq!(
+            states
+                .iter()
+                .map(|(_, _, dtach)| *dtach)
+                .collect::<Vec<_>>(),
+            [true, true, false]
+        );
     }
 }

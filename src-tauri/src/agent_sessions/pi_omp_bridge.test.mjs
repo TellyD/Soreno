@@ -278,6 +278,19 @@ describe.each(["pi", "omp"])("%s conversation bridge", (provider) => {
     expect(run.read().working).toBe(true);
   });
 
+  it("writes the private OSC metadata to the terminal Soreno names, past the CLI's stdout", () => {
+    const write = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const terminal = join(directory, "terminal");
+    vi.stubEnv("SORENO_CONVERSATION_OUTPUT", terminal);
+    const run = bridge(provider, { remote: true });
+    run.emit("session_start");
+    vi.advanceTimersByTime(250);
+    const match = readFileSync(terminal, "utf8").match(/^\x1b\]777;soreno;private-run;([^\x07]+)\x07$/);
+    expect(JSON.parse(Buffer.from(match[1], "base64").toString("utf8"))).toEqual(run.read());
+    expect(write).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+  });
+
   it("does not write private OSC metadata for local runs", () => {
     const write = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
     const run = bridge(provider);

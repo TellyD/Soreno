@@ -17,14 +17,15 @@ name = "soreno_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [workspace]
-members = ["crates/soreno-terminal-grid"]
-default-members = [".", "crates/soreno-terminal-grid"]
+members = ["crates/soreno-terminal-grid", "crates/soreno-host"]
+default-members = [".", "crates/soreno-terminal-grid", "crates/soreno-host"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
 soreno-terminal-grid = { path = "crates/soreno-terminal-grid" }
+soreno-host = { path = "crates/soreno-host" }
 # Already pulled by the clipboard plugin, which exposes no file list.
 arboard = { version = "3.6", default-features = false, features = ["wayland-data-control"] }
 base64 = "0.22.1"

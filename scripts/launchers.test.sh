@@ -2,7 +2,6 @@
 set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 sh -n scripts/build-windows-portable.sh
-sh -n src-tauri/dtach/build.sh
 bash -n scripts/tauri-wsl.sh
 node --input-type=module <<'NODE'
 import assert from 'node:assert/strict';
@@ -110,26 +109,16 @@ const conptyFiles = [
   'x86/conpty.dll', 'x86/OpenConsole.exe',
   'LICENSE', 'SOURCE.md',
 ];
-const dtachResourceFiles = ['LICENSE', 'SOURCE.md', 'source/dtach-0.9.tar.gz', 'build.sh', 'soreno-history.patch', 'soreno-input.patch'];
-const dtachFiles = [
-  'bin/linux-x86_64/dtach', 'bin/linux-aarch64/dtach',
-  'bin/macos-x86_64/dtach', 'bin/macos-arm64/dtach',
-  ...dtachResourceFiles,
-];
 for (const file of conptyFiles) assert.ok(existsSync(resolve('src-tauri/conpty', file)), file);
-for (const file of dtachFiles) assert.ok(existsSync(resolve('src-tauri/dtach', file)), file);
 const portableBody = build.slice(build.indexOf('if [ ! -f "$source_exe" ]'));
 const fixtureRoot = mkdtempSync(resolve(tmpdir(), 'soreno launchers '));
 const sourceRoot = resolve(fixtureRoot, 'build with spaces');
 const sourceConpty = resolve(sourceRoot, 'conpty');
-const sourceDtach = resolve(sourceRoot, 'dtach');
 mkdirSync(sourceConpty, { recursive: true });
 writeFileSync(resolve(sourceRoot, 'soreno.exe'), 'Soreno');
-for (const [directory, files] of [[sourceConpty, conptyFiles], [sourceDtach, dtachResourceFiles]]) {
-  for (const file of files) {
-    mkdirSync(resolve(directory, file, '..'), { recursive: true });
-    writeFileSync(resolve(directory, file), file);
-  }
+for (const file of conptyFiles) {
+  mkdirSync(resolve(sourceConpty, file, '..'), { recursive: true });
+  writeFileSync(resolve(sourceConpty, file), file);
 }
 
 function runPortableCopy({ failures = 0, mode = 'exe', source = sourceRoot, destinationName = 'portable with spaces' } = {}) {
@@ -138,7 +127,6 @@ function runPortableCopy({ failures = 0, mode = 'exe', source = sourceRoot, dest
   const result = spawnSync('sh', ['-eu', '-c', `
     source_exe="$SOURCE/soreno.exe"
     source_conpty="$SOURCE/conpty"
-    source_dtach="$SOURCE/dtach"
     destination="$DESTINATION"
     destination_exe="$destination/soreno.exe"
     calls=0
@@ -148,9 +136,8 @@ function runPortableCopy({ failures = 0, mode = 'exe', source = sourceRoot, dest
         calls=$((calls + 1))
         [ "$calls" -le "$FAILURES" ] && return 1
       fi
-      if [ "$MODE" = resource ] && [ "$#" -eq 4 ] \
-        && [ "$1" = -R ] && [ "$2" = "$staging_dir/conpty" ] \
-        && [ "$3" = "$staging_dir/dtach" ] && [ "$4" = "$destination/" ]; then
+      if [ "$MODE" = resource ] && [ "$#" -eq 3 ] \
+        && [ "$1" = -R ] && [ "$2" = "$staging_dir/conpty" ] && [ "$3" = "$destination/" ]; then
         return 1
       fi
       command cp "$@"
@@ -158,17 +145,15 @@ function runPortableCopy({ failures = 0, mode = 'exe', source = sourceRoot, dest
     sleep() { :; }
     decode() { printf '%s' "$1" | base64 -d; }
     mock_powershell() {
-      [ "$#" -eq 8 ] && [ "$1" = -NoProfile ] && [ "$2" = -NonInteractive ] && [ "$3" = -Command ] || exit 99
+      [ "$#" -eq 7 ] && [ "$1" = -NoProfile ] && [ "$2" = -NonInteractive ] && [ "$3" = -Command ] || exit 99
       [ "$MODE" = archive ] && return 1
       exe=$(decode "$5")
       conpty=$(decode "$6")
-      dtach=$(decode "$7")
-      output=$(decode "$8")
-      [ "$exe" = "$destination_exe" ] && [ "$conpty" = "$destination/conpty" ] \
-        && [ "$dtach" = "$destination/dtach" ] || exit 99
+      output=$(decode "$7")
+      [ "$exe" = "$destination_exe" ] && [ "$conpty" = "$destination/conpty" ] || exit 99
       {
         printf 'soreno.exe\n'
-        (cd "$destination" && find conpty dtach -type f | sort)
+        (cd "$destination" && find conpty -type f | sort)
       } > "$output"
     }
     powershell_exe=mock_powershell
@@ -215,11 +200,9 @@ try {
     } else {
       assert.equal(readFileSync(resolve(run.destinationPath, 'soreno.exe'), 'utf8'), 'Soreno');
       for (const file of conptyFiles) assert.ok(existsSync(resolve(run.destinationPath, 'conpty', file)), file);
-      for (const file of dtachResourceFiles) assert.ok(existsSync(resolve(run.destinationPath, 'dtach', file)), file);
       const archiveManifest = readFileSync(resolve(run.destinationPath, 'soreno.zip'), 'utf8');
       assert.match(archiveManifest, /^soreno\.exe$/m);
       for (const file of conptyFiles) assert.match(archiveManifest, new RegExp('^conpty/' + file.replaceAll('.', '\\.') + '$', 'm'), file);
-      for (const file of dtachResourceFiles) assert.match(archiveManifest, new RegExp('^dtach/' + file.replaceAll('.', '\\.') + '$', 'm'), file);
       assert.ok(run.result.stdout.includes('installed: C:\\portable with spaces'));
     }
   }

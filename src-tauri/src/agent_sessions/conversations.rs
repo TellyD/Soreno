@@ -165,7 +165,7 @@ impl ConversationFields {
 }
 
 /// A finished turn and its final assistant message, which may carry an issue summary; `id` is unique per turn.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct AgentTurn {
     pub id: String,
@@ -806,6 +806,22 @@ pub(super) fn prepare_launch(
     };
     reconcile(db, session, project, false)?;
     let mut fields = fields(db, session)?;
+    // Claude Code writes its transcript with the first message: resuming a conversation left
+    // without one fails, so it starts afresh instead.
+    if provider.uses_hooks() {
+        if let Some(transcript) = fields
+            .conversation
+            .as_ref()
+            .and_then(|conversation| conversation.session_file.as_deref())
+        {
+            if !history_exists(project, transcript)? {
+                let record = get(db, &session.id)?
+                    .ok_or("Métadonnées de conversation internes absentes.")?;
+                reset_unmaterialized(db, &session.id, record, false)?;
+                fields = self::fields(db, session)?;
+            }
+        }
+    }
     if provider.requires_history() {
         if let Some(conversation) = &fields.conversation {
             let session_file = conversation.session_file.as_deref().unwrap();
@@ -1011,10 +1027,15 @@ pub(super) fn prepare_launch(
     } else {
         integration_args.extend(["-e".into(), execution_bridge_path]);
         // Soreno reads every report: Pi then needs no reply to its probe, which ConPTY may drop.
-        match provider {
+        let mut environment = match provider {
             Provider::Pi => vec![("PI_PROGRAM_STATUS".into(), "1".into())],
             _ => Vec::new(),
+        };
+        // Names the run's terminal, which the bridge writes its private frames to.
+        if remote {
+            environment.push(("SORENO_CONVERSATION_REMOTE".into(), "1".into()));
         }
+        environment
     };
     if windows_local && provider.uses_hooks() {
         environment.push((WINDOWS_HOOK_SCRIPT_VARIABLE.into(), windows_hook_script()));

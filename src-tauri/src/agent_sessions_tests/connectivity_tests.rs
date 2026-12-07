@@ -245,72 +245,65 @@ fn a_launched_dtach_run_owns_its_prompt_directory() {
         .is_ok());
 }
 #[test]
-fn ssh_command_attaches_or_creates_with_the_deployed_dtach() {
+fn ssh_command_attaches_or_creates_with_the_deployed_host() {
     let project = ssh_project("remote");
+    let connection = project.environment.ssh.clone().unwrap();
     let terminal = session();
-    let dtach = "/home/user/.cache/Soreno dtach";
-    let script = |terminal, remote_host| {
-        local_command_with_environment(
+    let host = "/home/user/.cache/soreno/host/Soreno host/soreno-host";
+    let script = |state, binary| {
+        host_terminal_command(
             &project,
-            terminal,
+            &terminal,
             &[],
-            Some(remote_host),
-            Some(dtach),
+            &connection,
+            state,
+            binary,
             None,
             None,
-            false,
+            size(80, 24).unwrap(),
         )
-        .unwrap()
-        .get_argv()
-        .last()
-        .unwrap()
-        .to_string_lossy()
-        .into_owned()
+        .map(|command| {
+            command
+                .get_args()
+                .last()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
     };
 
+    // A live run is attached with its own master's binary, whatever the deployed one.
+    let attach = script(RemoteHost::Live, Some(host)).unwrap();
+    assert!(!attach.contains("Soreno host"), "{attach}");
+    assert!(attach.contains("attach"), "{attach}");
+    assert!(!attach.contains("cd --"), "{attach}");
+    let create = script(RemoteHost::Absent, Some(host)).unwrap();
+    assert!(create.contains("Soreno host"), "{create}");
+    assert!(create.contains(" spawn "), "{create}");
+    assert!(create.contains("/.cache/soreno/sessions/"), "{create}");
+    assert!(create.contains("cd --"), "{create}");
+    assert!(script(RemoteHost::Absent, None).is_err());
+    assert!(script(RemoteHost::Legacy, Some(host)).is_err());
+
+    // A dtach run from before soreno-host is only ever attached, through a remote terminal.
+    let legacy = |terminal: &AgentSession| {
+        local_command_with_environment(&project, terminal, &[], None, false)
+            .unwrap()
+            .get_argv()
+            .last()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    };
     let mut default_terminal = terminal.clone();
     default_terminal.executable.clear();
-    let default_attach = script(&default_terminal, RemoteHost::Live);
+    let default_attach = legacy(&default_terminal);
     assert!(!default_attach.contains("stty rows"), "{default_attach}");
     assert!(default_attach.contains("-r ctrl_l"), "{default_attach}");
-    let attach = script(&terminal, RemoteHost::Live);
-    assert!(
-        attach.contains("/home/user/.cache/Soreno dtach"),
-        "{attach}"
-    );
-    assert!(attach.contains(" -a "), "{attach}");
-    assert!(attach.contains("stty rows"), "{attach}");
+    let attach = legacy(&terminal);
+    assert!(attach.contains("\"$dtach\" -a "), "{attach}");
+    assert!(!attach.contains("\"$dtach\" -c"), "{attach}");
     assert!(attach.contains("-r winch"), "{attach}");
-    assert!(!attach.contains("cd --"), "{attach}");
-    let create = script(&terminal, RemoteHost::Absent);
-    assert!(
-        create.contains("/home/user/.cache/Soreno dtach"),
-        "{create}"
-    );
-    assert!(create.contains(" -c "), "{create}");
-    assert!(create.contains("/.cache/soreno/sessions/"), "{create}");
-    assert!(local_command_with_environment(
-        &project,
-        &terminal,
-        &[],
-        None,
-        Some(dtach),
-        None,
-        None,
-        false
-    )
-    .is_err());
-    assert!(local_command_with_environment(
-        &project,
-        &terminal,
-        &[],
-        Some(RemoteHost::Absent),
-        None,
-        None,
-        None,
-        false,
-    )
-    .is_err());
 }
 #[test]
 fn disconnected_group_migration_runs_once_and_reconnects_the_group() {
