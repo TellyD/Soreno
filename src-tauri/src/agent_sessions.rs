@@ -85,7 +85,9 @@ pub(crate) use kanban_issue_sessions::{transfer_incomplete, SessionEnd, Transfer
 pub use kanban_issue_sessions::{AgentIssueSummary, AgentSessionKanbanIssue};
 pub use linear_links::AgentProjectLinearLink;
 pub use messages::{AgentSessionMessage, MessageDelivery};
-use output::{Output, OutputPipeline};
+#[cfg(test)]
+use output::repaints_after_replay;
+use output::{read_host, read_pty, Output, OutputPipeline};
 use session_status::{
     forget_codex_update_run, idle, message_preview, process_may_be_active, runtime_status,
     session_status,
@@ -3083,139 +3085,6 @@ fn spawn_host_attach(
         return Err("Flux de ssh indisponibles.".into());
     };
     Ok((child, owner, stdin, stdout, stderr))
-}
-fn read_pty(
-    mut reader: Box<dyn Read + Send>,
-    pipeline: &mut OutputPipeline,
-    runtime: &Arc<Runtime>,
-) {
-    let mut chunk = [0; 8192];
-    loop {
-        match reader.read(&mut chunk) {
-            Ok(0) => {
-                pipeline.finish(runtime);
-                break;
-            }
-            Ok(count) => pipeline.push(&chunk[..count], runtime),
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => {
-                pipeline.finish(runtime);
-                if let Ok(mut output) = runtime.output.lock() {
-                    if !output.exited {
-                        output.append(format!("\r\n[Erreur terminal : {error}]\r\n").as_bytes());
-                    }
-                }
-                break;
-            }
-        }
-    }
-}
-/// A replay the host cut short without a full frame has lost the screen's start; only a
-/// redraw restores it (dtach's `-r winch` did this).
-fn repaints_after_replay(spawned: bool, start: u64, keyframe: Option<u64>) -> bool {
-    !spawned && start > 0 && keyframe.is_none()
-}
-/// Joins the run, then turns its frames into output: what precedes the attach is history.
-fn read_host(
-    mut stream: std::process::ChildStdout,
-    mut errors: std::process::ChildStderr,
-    input: &host_client::HostInput,
-    size: (u16, u16),
-    spawned: bool,
-    pipeline: &mut OutputPipeline,
-    runtime: &Arc<Runtime>,
-) {
-    use output::Segment;
-    use soreno_host::protocol::Frame;
-    // ssh's own messages: kept for a failed attach, shown as the terminal used to. Read off a
-    // channel with a deadline: a ProxyCommand descendant outliving ssh can keep stderr open.
-    let (ssh_errors, received) = std::sync::mpsc::channel();
-    thread::spawn(move || {
-        let mut text = Vec::new();
-        let _ = (&mut errors).take(64 * 1024).read_to_end(&mut text);
-        let _ = ssh_errors.send(text);
-    });
-    let ssh_errors = |wait: u64| {
-        received
-            .recv_timeout(Duration::from_secs(wait))
-            .unwrap_or_default()
-    };
-    let show = |text: &str| {
-        if let Ok(mut output) = runtime.output.lock() {
-            output.append(format!("\r\n[{text}]\r\n").as_bytes());
-        }
-    };
-    let attached = match host_client::handshake(input, &mut stream, Some(size), |_| 0) {
-        // Startup queries and reports may come before the attach: no earlier client saw them.
-        Ok(Some(attached)) if spawned => host_client::Attached {
-            end: attached.start,
-            ..attached
-        },
-        Ok(Some(attached)) => attached,
-        // The host waits for an attach that will not come: closing its input ends ssh.
-        Err(error) => {
-            input.close();
-            show(&error);
-            return;
-        }
-        Ok(None) => {
-            show(&crate::ssh::failure_message(&ssh_errors(5)));
-            return;
-        }
-    };
-    // shortcut: the replay is drawn at the size `Attached` reports, not applied to the grid, so a
-    // replay drawn at another width shows at the new one until the program redraws; replay at that
-    // size then resize at the boundary if shifted screens are reported.
-    pipeline.deliver(vec![Segment::History(attached.prelude)], runtime);
-    let mut replaying = true;
-    let mut replayed = |at: u64| {
-        if !replaying || at < attached.end {
-            return;
-        }
-        replaying = false;
-        let keyframe = runtime
-            .output
-            .lock()
-            .ok()
-            .and_then(|output| output.keyframe);
-        if repaints_after_replay(spawned, attached.start, keyframe) {
-            Arc::clone(runtime).repaint();
-        }
-    };
-    replayed(attached.start);
-    loop {
-        match host_client::read(&mut stream) {
-            Ok(Some(Frame::Output { offset, bytes })) => {
-                let history = attached.end.saturating_sub(offset).min(bytes.len() as u64) as usize;
-                let (old, new) = bytes.split_at(history);
-                let segments = [Segment::History(old.to_vec()), Segment::Live(new.to_vec())]
-                    .into_iter()
-                    .filter(|segment| !matches!(segment, Segment::History(b) | Segment::Live(b) if b.is_empty()))
-                    .collect();
-                pipeline.deliver(segments, runtime);
-                replayed(offset.saturating_add(bytes.len() as u64));
-            }
-            Ok(Some(Frame::Exit(code))) => {
-                if let Ok(mut output) = runtime.output.lock() {
-                    output.exit_code = Some(code as u32);
-                }
-            }
-            Ok(Some(Frame::Error(message))) => show(&message),
-            Ok(Some(_)) => {}
-            Ok(None) => break,
-            Err(error) => {
-                show(&error);
-                break;
-            }
-        }
-    }
-    pipeline.finish(runtime);
-    let ssh = ssh_errors(1);
-    let ssh = String::from_utf8_lossy(&ssh);
-    let ssh = ssh.trim();
-    if !ssh.is_empty() {
-        show(ssh);
-    }
 }
 fn local_command_with_environment(
     project: &AgentProject,
