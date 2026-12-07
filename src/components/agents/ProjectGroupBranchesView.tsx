@@ -1,5 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
 import {
+  ArrowDown,
   Check,
   ChevronRight,
   FolderGit2,
@@ -23,6 +24,7 @@ import {
   type GitBranch as GitBranchValue,
   type GitGroupBranch,
   type GitMutationResult,
+  type GitRepository,
 } from "../../domain/projectGit";
 import { useStoredPreference } from "../../hooks/useStoredPreference";
 import { useNotification } from "../../notifications";
@@ -56,19 +58,19 @@ export function ProjectGroupBranchesView({
   active,
   members,
   versions,
-  currentBranches,
+  repos,
   readCache,
   busy,
   blocked,
   onMutate,
+  onSync,
   onSelectProject,
 }: {
   active: boolean;
   /** Connected members whose repository is ready. */
   members: AgentProject[];
   versions: Record<string, string>;
-  /** Checked-out branch per member, null when HEAD is detached. */
-  currentBranches: Record<string, string | null>;
+  repos: Record<string, GitRepository | undefined>;
   readCache: GitReadCache;
   busy: boolean;
   blocked: (projectId: string) => boolean;
@@ -76,6 +78,10 @@ export function ProjectGroupBranchesView({
     operation: "branch" | "switch",
     refs: GroupBranchRef[],
   ) => Promise<PromiseSettledResult<GitMutationResult>[] | null>;
+  onSync: (
+    operation: "fetch" | "pull",
+    projectIds: string[],
+  ) => Promise<unknown>;
   onSelectProject: (projectId: string) => void;
 }) {
   const s = useGitStrings();
@@ -251,6 +257,43 @@ export function ProjectGroupBranchesView({
     await onMutate("switch", request.refs);
     void refresh();
   }
+
+  async function fetchAll() {
+    await onSync(
+      "fetch",
+      members
+        .filter((member) => !blocked(member.id))
+        .map((member) => member.id),
+    );
+    void refresh(true);
+  }
+
+  async function pull(projectIds: string[]) {
+    await onSync("pull", projectIds);
+    void refresh(true);
+  }
+
+  // Group pulls fast-forward only: a diverged branch needs its own panel to rebase.
+  function pullState(member: AgentProject) {
+    const repo = repos[member.id];
+    if (!repo?.branch || !repo.upstream || !repo.trackingKnown || !repo.behind)
+      return null;
+    return {
+      ahead: repo.ahead,
+      behind: repo.behind,
+      reason: blocked(member.id)
+        ? s.actionUnavailable
+        : repo.files.some((file) => file.conflict)
+          ? s.pullConflicts
+          : repo.ahead
+            ? s.groupPullDiverged
+            : undefined,
+    };
+  }
+  const pullable = loaded.filter((member) => {
+    const state = pullState(member);
+    return state && !state.reason;
+  });
 
   function branchRow(row: GitGroupBranch, shared: boolean) {
     const present = loaded.filter((member) => row.refs[member.id]);
@@ -439,12 +482,15 @@ export function ProjectGroupBranchesView({
         <strong>{s.branches}</strong>
         <IconButton
           size="small"
-          aria-label={s.refreshBranches}
-          title={s.refreshBranches}
-          disabled={loading}
-          onClick={() => void refresh(true)}
+          aria-label={s.groupFetch}
+          title={s.groupFetch}
+          disabled={loading || busy}
+          onClick={() => void fetchAll()}
         >
-          <RefreshCw className={loading ? "app-loading-spinner" : undefined} />
+          {/* The panel header already spins during a group action. */}
+          <RefreshCw
+            className={loading && !busy ? "app-loading-spinner" : undefined}
+          />
         </IconButton>
       </div>
       <form
@@ -490,38 +536,72 @@ export function ProjectGroupBranchesView({
           <section className="git-branch-section git-worktree-section">
             <header className="git-branch-section-heading">
               {sectionToggle("active", s.groupActiveBranches)}
-              <span className="git-branch-count">{loaded.length}</span>
+              <span className="git-branch-section-actions">
+                {pullable.length ? (
+                  <Button
+                    size="small"
+                    aria-label={s.groupPullAll(pullable.length)}
+                    title={s.groupPullAll(pullable.length)}
+                    startIcon={<ArrowDown />}
+                    onClick={() =>
+                      void pull(pullable.map((member) => member.id))
+                    }
+                  >
+                    {s.pull}
+                  </Button>
+                ) : null}
+                <span className="git-branch-count">{loaded.length}</span>
+              </span>
             </header>
             {closed.has("active") ? null : (
               <ul>
-                {loaded.map((member) => (
-                  <li className="git-branch-row" key={member.id}>
-                    <button
-                      type="button"
-                      className="git-branch-main"
-                      title={a.openGroupMember(member.name)}
-                      onClick={() => onSelectProject(member.id)}
-                    >
-                      <span className="git-branch-icon">
-                        <FolderGit2 size={14} aria-hidden="true" />
+                {loaded.map((member) => {
+                  const pullInfo = pullState(member);
+                  return (
+                    <li className="git-branch-row" key={member.id}>
+                      <button
+                        type="button"
+                        className="git-branch-main"
+                        title={a.openGroupMember(member.name)}
+                        onClick={() => onSelectProject(member.id)}
+                      >
+                        <span className="git-branch-icon">
+                          <FolderGit2 size={14} aria-hidden="true" />
+                        </span>
+                        <span className="git-branch-copy">
+                          <strong>{member.name}</strong>
+                          {/* shortcut: an orphan branch in a repository with other branches shows as detached, read HEAD with the branch list if that matters. */}
+                          <small>
+                            {branches[member.id].length
+                              ? (branches[member.id].find(
+                                  (branch) => branch.current,
+                                )?.name ?? s.detachedHead)
+                              : (repos[member.id]?.branch ?? s.detachedHead)}
+                          </small>
+                        </span>
+                      </button>
+                      <span className="git-branch-actions">
+                        {pullInfo ? (
+                          <Button
+                            size="small"
+                            disabled={!!pullInfo.reason}
+                            aria-label={`${s.pull} · ${member.name}`}
+                            aria-description={pullInfo.reason}
+                            title={
+                              pullInfo.reason ??
+                              s.trackingStatus(pullInfo.ahead, pullInfo.behind)
+                            }
+                            startIcon={<ArrowDown />}
+                            onClick={() => void pull([member.id])}
+                          >
+                            {pullInfo.behind}
+                          </Button>
+                        ) : null}
+                        {switchMenu(member)}
                       </span>
-                      <span className="git-branch-copy">
-                        <strong>{member.name}</strong>
-                        {/* shortcut: an orphan branch in a repository with other branches shows as detached, read HEAD with the branch list if that matters. */}
-                        <small>
-                          {branches[member.id].length
-                            ? (branches[member.id].find(
-                                (branch) => branch.current,
-                              )?.name ?? s.detachedHead)
-                            : (currentBranches[member.id] ?? s.detachedHead)}
-                        </small>
-                      </span>
-                    </button>
-                    <span className="git-branch-actions">
-                      {switchMenu(member)}
-                    </span>
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </section>

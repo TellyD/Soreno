@@ -70,6 +70,7 @@ import {
   useGitFileTreePreference,
   useGitFilesVisiblePreference,
 } from "./GitChangesWorkspace";
+import { defaultGitRemote } from "./GitRemoteActions";
 import { GitForgeView } from "./GitForgeView";
 import {
   ProjectGroupBranchesView,
@@ -80,7 +81,10 @@ import type { GitDiffCommentTarget } from "./GitDiffLineComment";
 import { LoadingState } from "../ui/LoadingState";
 import { useAgentStrings } from "./agentStrings";
 import { useGitStrings } from "./gitStrings";
-import { formatOperationError } from "./operationError";
+import {
+  formatOperationError,
+  LocalizedOperationError,
+} from "./operationError";
 import "./GitPanel.css";
 import "./ProjectGroupPanel.css";
 
@@ -761,7 +765,9 @@ export function ProjectGroupPanel({
       | "restore"
       | "resolve"
       | "branch"
-      | "switch",
+      | "switch"
+      | "fetch"
+      | "pull",
     targets: T[],
     mutate: (target: T) => Promise<GitMutationResult>,
   ) {
@@ -794,12 +800,16 @@ export function ProjectGroupPanel({
         const target = targets[index];
         if (result.status === "rejected")
           notifyError(
-            `${target.name}: ${formatOperationError(s, {
-              message: gitErrorMessage(result.reason),
-              warning: gitErrorUncertain(result.reason)
-                ? g.uncertain
-                : undefined,
-            })}`,
+            `${target.name}: ${
+              result.reason instanceof LocalizedOperationError
+                ? result.reason.message
+                : formatOperationError(s, {
+                    message: gitErrorMessage(result.reason),
+                    warning: gitErrorUncertain(result.reason)
+                      ? g.uncertain
+                      : undefined,
+                  })
+            }`,
             {
               key: `group-git:${operation}:${target.projectId}`,
               action: {
@@ -855,6 +865,51 @@ export function ProjectGroupPanel({
         // shortcut: a member retargeted between creation and this read switches the new target, still under Git's overwrite refusal; carry the original identity if retargets mid-batch show up.
         const created = await api.readGitRepository(projectId);
         return api.switchGitBranch(projectId, ref.name, false, created.version);
+      },
+    );
+
+  // shortcut: two members in the same working copy are synced twice and the second reports a stale version; dedupe targets by repository if monorepo groups show up.
+  const syncMembers = (operation: "fetch" | "pull", projectIds: string[]) =>
+    mutateProjects(
+      operation,
+      connected.flatMap((member) => {
+        const repo = reads[member.id]?.repo;
+        return repo && projectIds.includes(member.id)
+          ? [
+              {
+                projectId: member.id,
+                name: member.name,
+                scope: gitReadScope(member),
+                version: repo.version,
+                upstream: repo.upstream,
+              },
+            ]
+          : [];
+      }),
+      async ({ projectId, version, upstream }) => {
+        const remotes = await api.readGitRemotes(projectId);
+        // A local-only repository has nothing to fetch.
+        if (operation === "fetch" && !remotes.length)
+          return { oid: null, message: "", warning: null };
+        const name =
+          defaultGitRemote(remotes, upstream) ||
+          (operation === "fetch" ? defaultGitRemote(remotes, null) : "");
+        const remote = remotes.find((current) => current.name === name);
+        if (!remote)
+          throw new LocalizedOperationError(
+            remotes.length ? g.chooseRemote : g.noRemotes,
+          );
+        if (remote.ambiguous)
+          throw new LocalizedOperationError(g.ambiguousRemote);
+        return operation === "fetch"
+          ? api.fetchGitRemote(projectId, remote.name, remote.url, version)
+          : api.pullGitRemote(
+              projectId,
+              remote.name,
+              remote.url,
+              version,
+              false,
+            );
       },
     );
 
@@ -1082,10 +1137,10 @@ export function ProjectGroupPanel({
                     reads[member.id]?.repo?.version ?? "",
                   ]),
                 )}
-                currentBranches={Object.fromEntries(
+                repos={Object.fromEntries(
                   connected.map((member) => [
                     member.id,
-                    reads[member.id]?.repo?.branch ?? null,
+                    reads[member.id]?.repo,
                   ]),
                 )}
                 readCache={groupReadCache}
@@ -1095,6 +1150,7 @@ export function ProjectGroupPanel({
                   !!reads[projectId]?.repo?.operation
                 }
                 onMutate={mutateBranches}
+                onSync={syncMembers}
                 onSelectProject={onSelectProject}
               />
             )}

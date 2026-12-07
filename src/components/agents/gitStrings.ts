@@ -358,6 +358,11 @@ const en = {
   groupSharedBranches: "Shared",
   groupBranchesByRepository: "By repository",
   groupActiveBranches: "Current branches",
+  groupFetch: "Fetch all repositories",
+  groupPullAll: (count: number) =>
+    `Pull ${count} ${count === 1 ? "repository" : "repositories"} behind their upstream`,
+  groupPullDiverged:
+    "The branch has diverged from its upstream. Open the repository to pull with rebase.",
   changeBranch: "Change branch",
   resolve: "Mark resolved…",
   resolveAll: "Mark all resolved…",
@@ -747,6 +752,11 @@ const fr: typeof en = {
   groupSharedBranches: "Communes",
   groupBranchesByRepository: "Par dépôt",
   groupActiveBranches: "Branches actives",
+  groupFetch: "Fetch de tous les dépôts",
+  groupPullAll: (count: number) =>
+    `Pull ${count === 1 ? "du dépôt" : `des ${count} dépôts`} en retard sur leur branche amont`,
+  groupPullDiverged:
+    "La branche a divergé de sa branche amont. Ouvrez le dépôt pour un pull avec rebase.",
   changeBranch: "Changer de branche",
   resolve: "Marquer résolu…",
   resolveAll: "Tout marquer résolu…",

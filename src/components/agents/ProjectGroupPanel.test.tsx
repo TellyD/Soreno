@@ -68,6 +68,9 @@ vi.mock("../../data/projectGitApi", () => ({
   readGitBranches: vi.fn(),
   createGitBranch: vi.fn(),
   switchGitBranch: vi.fn(),
+  readGitRemotes: vi.fn(),
+  fetchGitRemote: vi.fn(),
+  pullGitRemote: vi.fn(),
   stageGitFiles: vi.fn(),
   unstageGitFiles: vi.fn(),
   restoreGitFiles: vi.fn(),
@@ -590,6 +593,58 @@ it("shows the branch of a repository without commits", async () => {
     expect(host.querySelector(".git-branch-groups")?.textContent).toContain(
       "APImain",
     ),
+  );
+});
+
+it("fetches every member and fast-forwards only the ones behind", async () => {
+  vi.mocked(api.readGitRepository).mockImplementation(async (projectId) =>
+    repository({
+      trackingKnown: true,
+      behind: projectId === "www" ? 0 : 2,
+      ahead: projectId === "docs" ? 1 : 0,
+    }),
+  );
+  vi.mocked(api.readGitBranches).mockResolvedValue([]);
+  const origin = { name: "origin", url: "git@host:repo.git" };
+  const forks = [
+    { name: "alice", url: "git@host:alice.git" },
+    { name: "bob", url: "git@host:bob.git" },
+  ];
+  vi.mocked(api.readGitRemotes).mockImplementation(async (projectId) =>
+    projectId === "www" ? [] : projectId === "docs" ? forks : [origin],
+  );
+  const done = { oid: null, message: "Done", warning: null };
+  vi.mocked(api.fetchGitRemote).mockResolvedValue(done);
+  vi.mocked(api.pullGitRemote).mockResolvedValue(done);
+  await render(undefined, [], []);
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>(".git-panel-view-tab")]
+      .find((item) => item.textContent === "Branches")!
+      .click(),
+  );
+  await vi.waitFor(() => expect(getButton("Pull · API")).not.toBeNull());
+
+  await act(async () => getButton("Fetch de tous les dépôts").click());
+  // A member without remotes is skipped, not reported; one without a usable remote is.
+  expect(vi.mocked(api.fetchGitRemote).mock.calls).toEqual([
+    ["api", "origin", origin.url, "v1"],
+  ]);
+  expect(getNotifications().map((item) => item.message)).toEqual([
+    "Docs: Choisir un remote",
+  ]);
+
+  // A diverged member needs a rebase from its own panel.
+  expect(getButton("Pull · Docs").disabled).toBe(true);
+  expect(getButton("Pull · Site")).toBeNull();
+  await act(async () =>
+    getButton("Pull du dépôt en retard sur leur branche amont").click(),
+  );
+  expect(api.pullGitRemote).toHaveBeenCalledExactlyOnceWith(
+    "api",
+    "origin",
+    origin.url,
+    "v1",
+    false,
   );
 });
 
