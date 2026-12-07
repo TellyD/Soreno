@@ -53,13 +53,11 @@ import type { useProjectGit } from "../../hooks/useProjectGit";
 import { useI18n } from "../../i18n";
 import { notifyError } from "../../notifications";
 import { Button } from "../ui/Button";
-import { ConfirmationDialog } from "../ui/ConfirmationDialog";
 import { EmptyState } from "../ui/EmptyState";
 import { IconButton } from "../ui/IconButton";
 import { MenuItem, MenuSurface } from "../ui/Menu";
 import { Input } from "../ui/Input";
 import { LoadingState } from "../ui/LoadingState";
-import { SegmentedControl, SegmentedControlItem } from "../ui/SegmentedControl";
 import { Select } from "../ui/Select";
 import { useAgentStrings } from "./agentStrings";
 import { GitFileSummary } from "./GitChangeList";
@@ -74,6 +72,7 @@ import {
   worktreePayload,
   type WorktreeRequest,
 } from "./GitWorktreeDialog";
+import { GitForgeMergeDialog } from "./GitForgeMergeDialog";
 import { ForgeRequestHeader } from "./GitForgeRequestHeader";
 import { ForgeRequestOverview } from "./GitForgeRequestOverview";
 import { ForgeRequestRow } from "./GitForgeRequestRow";
@@ -1465,57 +1464,20 @@ export function GitForgeView({
       )}
       {activeMerge && active && shownDetail?.number === activeMerge.number
         ? createPortal(
-            <ConfirmationDialog
-              title={s.forgeMergeTitle(activeMerge.number)}
-              confirmVariant="primary"
-              description={s.forgeMergeDescription(
-                shownDetail.sourceBranch,
-                shownDetail.targetBranch,
-                shownDetail.deleteSourceBranch,
-              )}
-              cancelLabel={s.cancel}
-              closeLabel={s.cancel}
-              confirmLabel={
-                unverifiedChecks ? s.forgeMergeUnverifiedConfirm : s.forgeMerge
-              }
-              confirmPending={acting}
-              cancelDisabled={acting}
-              // shortcut: a dialog left open while the request turns draft/conflicting/closed (same head) stays confirmable; the forge refuses that merge. Reapply mergeBlockers here if users hit it.
-              confirmDisabled={
-                acting ||
-                !detailFresh ||
-                shownDetail.headOid !== activeMerge.headOid
+            <GitForgeMergeDialog
+              merge={activeMerge}
+              detail={shownDetail}
+              fresh={detailFresh}
+              acting={acting}
+              unverifiedChecks={unverifiedChecks}
+              onMethodChange={(method) =>
+                setMergeRequest({ ...activeMerge, method })
               }
               onCancel={() => {
                 if (!acting) setMergeRequest(null);
               }}
               onConfirm={() => void confirmMerge()}
-            >
-              {unverifiedChecks ? (
-                <div className="git-forge-merge-warning" role="note">
-                  <AlertTriangle size={14} aria-hidden="true" />
-                  <span>{s.forgeMergeUnverified(unverifiedChecks)}</span>
-                </div>
-              ) : null}
-              {shownDetail.mergeMethods.length > 1 ? (
-                <SegmentedControl
-                  className="git-forge-merge-methods"
-                  aria-label={s.forgeMergeMethod}
-                >
-                  {shownDetail.mergeMethods.map((method) => (
-                    <SegmentedControlItem
-                      key={method}
-                      selected={activeMerge.method === method}
-                      onClick={() =>
-                        setMergeRequest({ ...activeMerge, method })
-                      }
-                    >
-                      {s.forgeMergeMethods[method]}
-                    </SegmentedControlItem>
-                  ))}
-                </SegmentedControl>
-              ) : null}
-            </ConfirmationDialog>,
+            />,
             document.body,
           )
         : null}
