@@ -193,9 +193,27 @@ export function useWorkspaceServices({
   usePersistedValue(serviceViewsKey, serviceViews);
 
   const viewKey = available ? key : undefined;
+  function toggleOpen() {
+    if (!viewKey) return;
+    if (
+      open &&
+      document
+        .getElementById("agent-services-dock")
+        ?.contains(document.activeElement)
+    )
+      toggleRef.current?.focus();
+    setServiceViews((current) => ({
+      ...current,
+      [viewKey]: {
+        ...(current[viewKey] ?? { open: false }),
+        open: !open,
+      },
+    }));
+  }
+  const toggleOpenRef = useRef(toggleOpen);
+  toggleOpenRef.current = toggleOpen;
   useEffect(() => {
     if (hidden || boardSelected || !viewKey) return;
-    const toggledKey = viewKey;
     // Capture phase: a focused terminal would otherwise send the chord as input.
     function toggleServices(event: KeyboardEvent) {
       if (
@@ -205,24 +223,11 @@ export function useWorkspaceServices({
         return;
       event.preventDefault();
       event.stopPropagation();
-      if (
-        open &&
-        document
-          .getElementById("agent-services-dock")
-          ?.contains(document.activeElement)
-      )
-        toggleRef.current?.focus();
-      setServiceViews((current) => ({
-        ...current,
-        [toggledKey]: {
-          ...(current[toggledKey] ?? { open: false }),
-          open: !open,
-        },
-      }));
+      toggleOpenRef.current();
     }
     document.addEventListener("keydown", toggleServices, true);
     return () => document.removeEventListener("keydown", toggleServices, true);
-  }, [hidden, boardSelected, viewKey, open]);
+  }, [hidden, boardSelected, viewKey]);
 
   function setView(changes: Partial<ServiceView>) {
     if (!key) return;
@@ -311,6 +316,7 @@ export function useWorkspaceServices({
     selectedStatus,
     toggleRef,
     setView,
+    toggleOpen,
     requestStart,
     trustRequest,
     trustPending,

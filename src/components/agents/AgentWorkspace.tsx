@@ -1,9 +1,17 @@
 import {
+  ArrowLeft,
+  ArrowRight,
+  BellDot,
+  FileSearch,
   Folder,
   GitBranch,
   LoaderCircle,
+  Server,
   TerminalSquare,
+  TextSearch,
+  Ticket,
   Unplug,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -38,6 +46,7 @@ import {
   type AgentSession,
   type AgentSessionStatus,
   type SshProjectLink,
+  visibleAgentPresets,
 } from "../../domain/agentSessions";
 import { groupMentionRoots } from "../../domain/agentConversationMentions";
 import {
@@ -81,9 +90,12 @@ import { useAgentTabReorder } from "../../hooks/useAgentTabReorder";
 import { usePersistedValue } from "../../hooks/usePersistedValue";
 import { KanbanControllerProvider } from "../../hooks/useKanbanController";
 import { useRemoteSessionLabels } from "../../hooks/useRemoteSessionLabels";
+import { useI18n } from "../../i18n";
 import { notifyWarning, useNotification } from "../../notifications";
 import { useAppSettings } from "../../settings";
 import { AutomationsBoard } from "../automations/AutomationsBoard";
+import type { PaletteCommand } from "../CommandPalette";
+import { isMacOS } from "../shortcutKeys";
 import { KanbanBoard } from "../kanban/KanbanBoard";
 import { KanbanIssuePanel } from "../kanban/KanbanIssuePanel";
 import { Button } from "../ui/Button";
@@ -215,6 +227,8 @@ type AgentWorkspaceProps = {
   projectLinkRequest?: AgentProjectLinkRequest;
   /** Register only for application close, not for vault changes. */
   registerTransitionGuard?: (guard: AgentTransitionGuard) => () => void;
+  /** The workspace's command palette entries, read when the palette opens. */
+  registerCommands?: (getCommands: () => PaletteCommand[]) => () => void;
 };
 type Form = (
   | {
@@ -247,8 +261,10 @@ export function AgentWorkspace({
   sidebarContainer,
   statusBarContainer,
   registerTransitionGuard,
+  registerCommands,
 }: AgentWorkspaceProps) {
   const s = useAgentStrings();
+  const { t } = useI18n();
   const { settings } = useAppSettings();
   const gitStrings = useGitStrings();
   const selectedProjectIdRef = useRef<string | null>(null);
@@ -645,6 +661,15 @@ export function AgentWorkspace({
   const selectedProjectLaunchBlocked =
     selectedProjectDisconnected && !selectedProjectDormant;
   const railSelectedProjectId = boardSelected ? undefined : selectedProject?.id;
+  function openProjectSearch() {
+    const selection = window.getSelection()?.toString() ?? "";
+    setProjectSearch({
+      selectionQuery:
+        selection && selection.length <= 200 && !/[\r\n]/.test(selection)
+          ? selection
+          : null,
+    });
+  }
 
   useEffect(() => {
     if (
@@ -675,13 +700,7 @@ export function AgentWorkspace({
       } else if (key === "f" && event.shiftKey) {
         event.preventDefault();
         event.stopPropagation();
-        const selection = window.getSelection()?.toString() ?? "";
-        setProjectSearch({
-          selectionQuery:
-            selection && selection.length <= 200 && !/[\r\n]/.test(selection)
-              ? selection
-              : null,
-        });
+        openProjectSearch();
       }
     }
 
@@ -1072,6 +1091,8 @@ export function AgentWorkspace({
     designPanelButtonRef,
     gitPanelButtonRef,
     toggleIssuePanel,
+    issuePanelAvailable,
+    toggleIssuePanelKeepingFocus,
     closeIssuePanel,
     showGitInsteadOfIssue,
     toggleDesignPanel,
@@ -1092,6 +1113,135 @@ export function AgentWorkspace({
     onGitPanelExpandedChange,
     onIssueOpen: () => setKanbanOpened(true),
   });
+  const paletteCommands = useRef<() => PaletteCommand[]>(() => []);
+  paletteCommands.current = () => {
+    const tools = !hidden && !boardSelected;
+    const searchProject = tools && !selectedProjectDisconnected;
+    const launchProject =
+      tools && !selectedProjectLaunchBlocked && !disabled
+        ? selectedProject
+        : undefined;
+    const attentionId = nextAgentAttentionSession(
+      attention,
+      displayedSessionIds,
+    );
+    const closable =
+      tools &&
+      !disabled &&
+      selectedSession &&
+      !pinnedSessionIds.has(selectedSession.id);
+    return [
+      ...(issuePanelAvailable
+        ? [
+            {
+              id: "panel.issue",
+              label: t(
+                issueShown
+                  ? "commandPalette.hideSessionIssue"
+                  : "commandPalette.showSessionIssue",
+              ),
+              group: "display" as const,
+              icon: Ticket,
+              chord: "mod+alt+K",
+              run: toggleIssuePanelKeepingFocus,
+            },
+          ]
+        : []),
+      ...(tools && services.available
+        ? [
+            {
+              id: "panel.services",
+              label: t(
+                services.open
+                  ? "commandPalette.hideServices"
+                  : "commandPalette.showServices",
+              ),
+              group: "display" as const,
+              icon: Server,
+              chord: "mod+alt+J",
+              run: services.toggleOpen,
+            },
+          ]
+        : []),
+      ...(launchProject
+        ? visibleAgentPresets(settings.hiddenAgentPresets).map((preset) => ({
+            id: `session.new.${preset.executable}`,
+            label: t("commandPalette.newSession", { name: preset.name }),
+            group: "sessions" as const,
+            icon: TerminalSquare,
+            run: () => void createSession(launchProject, preset),
+          }))
+        : []),
+      ...(tools && !navigationDisabled && selectedProjectSessions.length > 1
+        ? [
+            {
+              id: "session.next",
+              label: t("settings.shortcuts.nextSession"),
+              group: "sessions" as const,
+              icon: ArrowRight,
+              chord: "ctrl+Tab",
+              run: () => void showAdjacentSession.current(1),
+            },
+            {
+              id: "session.previous",
+              label: t("settings.shortcuts.previousSession"),
+              group: "sessions" as const,
+              icon: ArrowLeft,
+              chord: "ctrl+shift+Tab",
+              run: () => void showAdjacentSession.current(-1),
+            },
+          ]
+        : []),
+      ...(attentionId
+        ? [
+            {
+              id: "session.attention",
+              label: t("settings.shortcuts.attentionSession"),
+              group: "sessions" as const,
+              icon: BellDot,
+              chord: "mod+shift+U",
+              run: () => showAttentionSession(attentionId),
+            },
+          ]
+        : []),
+      ...(closable
+        ? [
+            {
+              id: "session.close",
+              label: t("settings.shortcuts.closeTab"),
+              group: "sessions" as const,
+              icon: X,
+              chord: isMacOS ? "mod+W" : "ctrl+shift+W",
+              run: () => void closeActiveTab.current(),
+            },
+          ]
+        : []),
+      ...(searchProject && selectedProject
+        ? [
+            {
+              id: "search.file",
+              label: t("settings.shortcuts.openFile"),
+              group: "search" as const,
+              icon: FileSearch,
+              chord: "mod+P",
+              run: () => setQuickOpen(true),
+            },
+            {
+              id: "search.project",
+              label: t("settings.shortcuts.searchProject"),
+              group: "search" as const,
+              icon: TextSearch,
+              chord: "mod+shift+F",
+              run: openProjectSearch,
+            },
+          ]
+        : []),
+    ];
+  };
+  useEffect(
+    () => registerCommands?.(() => paletteCommands.current()),
+    [registerCommands],
+  );
   function openDesignBoard(boardSessionId: string) {
     setDesignSessionRequest((request) => ({
       sessionId: boardSessionId,

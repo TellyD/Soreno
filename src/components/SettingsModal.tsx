@@ -67,6 +67,7 @@ type SettingsModalProps = {
   >;
   onClose: () => void;
   onResetLayout: () => void;
+  initialSection?: SettingsSection;
 };
 
 const languagePreferenceLabels: Record<LanguagePreference, TranslationKey> = {
@@ -90,7 +91,8 @@ const terminalThemePreferenceLabels: Record<
   light: "theme.light",
 };
 
-type SettingsSection = "general" | "notes" | "agents" | "codex" | "shortcuts";
+export type SettingsSection =
+  "general" | "notes" | "agents" | "codex" | "shortcuts";
 
 const settingsNavItems: {
   id: SettingsSection;
@@ -113,6 +115,7 @@ export function SettingsModal({
   noteEncryption,
   onClose,
   onResetLayout,
+  initialSection = "general",
 }: SettingsModalProps) {
   const { t } = useI18n();
   const { settings, updateSettings } = useAppSettings();
@@ -125,8 +128,7 @@ export function SettingsModal({
     terminalThemePreference,
     themePreference,
   } = settings;
-  const [activeSection, setActiveSection] =
-    useState<SettingsSection>("general");
+  const [activeSection, setActiveSection] = useState(initialSection);
   const [resetStatus, setResetStatus] = useState<
     "idle" | "pending" | "success"
   >("idle");
