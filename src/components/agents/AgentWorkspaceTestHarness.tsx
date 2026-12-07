@@ -874,7 +874,7 @@ async function nextAnimationFrame() {
   );
 }
 async function addProject(action: "Ajouter un projet" | "Cloner un dépôt") {
-  await click("Ajouter un projet");
+  await click("Créer");
   await click(action, document.querySelector('[role="menu"]')!);
 }
 async function newAgent(name: string, projectName = "Soreno") {

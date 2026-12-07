@@ -691,7 +691,7 @@ it("customizes the sidebar icon from the row menu: reset to the folder, then cat
   );
   await click("Lancement", popover()!);
   // Neither the workspace nor the popover goes busy while the pick is saved.
-  expect(button("Ajouter un projet").disabled).toBe(false);
+  expect(button("Créer").disabled).toBe(false);
   expect(button("Objectif", popover()!).disabled).toBe(false);
   await click("Objectif", popover()!);
   await click("Réussite", popover()!);
@@ -1273,9 +1273,9 @@ it("closes directly with running agents and unlocks launches when another guard 
     expect(await guard.prepare()).toBe(true);
   });
   expect(dialog()).toBeNull();
-  expect(button("Ajouter un projet").disabled).toBe(true);
+  expect(button("Créer").disabled).toBe(true);
   await act(async () => guard.cancel?.());
-  expect(button("Ajouter un projet").disabled).toBe(false);
+  expect(button("Créer").disabled).toBe(false);
   expect(api.stopAgentSession).not.toHaveBeenCalled();
 });
 

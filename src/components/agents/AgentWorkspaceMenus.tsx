@@ -331,8 +331,8 @@ export function NewProjectMenu({
         render={
           <IconButton
             className="agent-add-project"
-            aria-label={s.addProject}
-            title={s.addProject}
+            aria-label={s.create}
+            title={s.create}
             disabled={disabled}
           >
             <Plus strokeWidth={1.6} />

@@ -640,7 +640,7 @@ it("creates, edits, collapses, restores, and deletes project groups", async () =
   );
   await render();
 
-  await click("Ajouter un projet");
+  await click("Créer");
   await click("Créer un groupe", document.querySelector('[role="menu"]')!);
   await input("Nom du groupe", "x".repeat(101));
   await click("Enregistrer", dialog());
@@ -1817,7 +1817,7 @@ it("lists one machine at a time in the group dialog and saves only its projects"
     },
   });
   await render();
-  await click("Ajouter un projet");
+  await click("Créer");
   await click("Créer un groupe", document.querySelector('[role="menu"]')!);
 
   const names = () =>

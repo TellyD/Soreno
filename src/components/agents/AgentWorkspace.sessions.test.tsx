@@ -788,13 +788,13 @@ it("keeps a delayed retry transparent without hiding projects or the selected te
   expect(
     container.querySelector(".agent-project-list")?.getAttribute("aria-busy"),
   ).toBe("true");
-  expect(button("Ajouter un projet").disabled).toBe(true);
+  expect(button("Créer").disabled).toBe(true);
   expect(button("Nouvelle session · Soreno").disabled).toBe(true);
   expect(container.querySelector('[data-terminal="s1"]')).toBe(terminal);
   expect(terminal?.hasAttribute("hidden")).toBe(false);
   expect(button("Pi notes").getAttribute("aria-current")).toBe("page");
   await act(async () => finish(structuredClone(data)));
-  expect(button("Ajouter un projet").disabled).toBe(false);
+  expect(button("Créer").disabled).toBe(false);
   expect(
     container.querySelector(".agent-rail-header .app-loading-spinner"),
   ).toBeNull();
