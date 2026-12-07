@@ -36,6 +36,10 @@ const validStoredId = (id: unknown): id is string =>
   id.length <= 256 &&
   !/[\u0000-\u001f\u007f-\u009f]/.test(id);
 
+const uniqueStoredIds = (ids: unknown[]) => [
+  ...new Set(ids.slice(0, 1024).filter(validStoredId)),
+];
+
 export function readTabOrder(): Record<string, string[]> {
   try {
     const value: unknown = JSON.parse(
@@ -46,10 +50,7 @@ export function readTabOrder(): Record<string, string[]> {
       Object.entries(value)
         .slice(0, 1024)
         .filter(([id, ids]) => validStoredId(id) && Array.isArray(ids))
-        .map(([id, ids]) => [
-          id,
-          [...new Set((ids as unknown[]).slice(0, 1024).filter(validStoredId))],
-        ]),
+        .map(([id, ids]) => [id, uniqueStoredIds(ids as unknown[])]),
     );
   } catch {
     return {};
@@ -59,9 +60,7 @@ export function readTabOrder(): Record<string, string[]> {
 function readStoredIds(key: string): string[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
-    return Array.isArray(value)
-      ? [...new Set(value.slice(0, 1024).filter(validStoredId))]
-      : [];
+    return Array.isArray(value) ? uniqueStoredIds(value) : [];
   } catch {
     return [];
   }
@@ -95,11 +94,7 @@ export function readLegacyProjectGroups(): AgentProjectGroup[] | null {
       )
         return [];
       ids.add(entry.id);
-      const projectIds = [
-        ...new Set(
-          (entry.projectIds as unknown[]).slice(0, 1024).filter(validStoredId),
-        ),
-      ].filter((id) => {
+      const projectIds = uniqueStoredIds(entry.projectIds).filter((id) => {
         if (assigned.has(id)) return false;
         assigned.add(id);
         return true;
