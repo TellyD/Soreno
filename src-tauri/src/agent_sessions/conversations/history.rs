@@ -189,6 +189,69 @@ pub(super) fn history_exists(project: &AgentProject, path: &str) -> Result<bool>
     }
 }
 
+/// Removes a conversation as OMP's own picker does: its file, its artifacts directory, then
+/// its stale `<file>.*.bak` backups.
+pub(in crate::agent_sessions) fn delete_history(project: &AgentProject, path: &str) -> Result<()> {
+    let artifacts = path
+        .strip_suffix(".jsonl")
+        .ok_or("Seul un historique OMP .jsonl peut être supprimé.")?;
+    if project.environment.kind == "ssh" {
+        crate::ssh::validate_path(path)?;
+        crate::ssh::run(
+            project.environment.ssh_connection()?,
+            &delete_history_script(path, artifacts),
+            None,
+            1,
+        )?;
+        return Ok(());
+    }
+    if project.environment.kind == "wsl" {
+        crate::ssh::validate_path(path)?;
+        #[cfg(windows)]
+        return probe_output(wsl_command(
+            project.environment.distribution.as_deref().unwrap(),
+            "sh",
+            &["-c", &delete_history_script(path, artifacts)],
+        ))
+        .map(|_| ());
+        #[cfg(not(windows))]
+        return Err("WSL est disponible uniquement sous Windows.".into());
+    }
+    let failed =
+        |error: std::io::Error| format!("Impossible de supprimer la conversation OMP : {error}");
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(failed(error)),
+        _ => {}
+    }
+    // Like `rm -rf`, a symbolic link is not followed.
+    if std::fs::symlink_metadata(artifacts).is_ok_and(|metadata| metadata.is_dir()) {
+        std::fs::remove_dir_all(artifacts).map_err(failed)?;
+    }
+    let path = Path::new(path);
+    if let (Some(directory), Some(name)) = (path.parent(), path.file_name()) {
+        let prefix = format!("{}.", name.to_string_lossy());
+        for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+            let entry_name = entry.file_name();
+            // shortcut: a non-UTF-8 name is compared lossily, so another backup differing only by invalid bytes matches; compare raw bytes if OMP ever writes such names.
+            let entry_name = entry_name.to_string_lossy();
+            if entry_name.starts_with(&prefix) && entry_name.ends_with(".bak") {
+                // A backup left behind costs nothing: OMP only logs this failure too.
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn delete_history_script(path: &str, artifacts: &str) -> String {
+    let path = crate::ssh::quote(path);
+    // A backup left behind does not fail the deletion, as with OMP.
+    format!(
+        "rm -f -- {path} && rm -rf -- {} && {{ rm -f -- {path}.*.bak; :; }}",
+        crate::ssh::quote(artifacts)
+    )
+}
+
 fn history_prefix(project: &AgentProject, path: &str) -> Result<Vec<u8>> {
     if project.environment.kind == "ssh" {
         crate::ssh::validate_path(path)?;

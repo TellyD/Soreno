@@ -260,6 +260,8 @@ export type AgentConversationHistoryEntry = {
   modified: number;
   /** The conversation OMP holds. */
   current: boolean;
+  /** The other Soreno session that holds or links it, by name: it cannot be deleted. */
+  usedBy?: string;
 };
 
 /** One page of the resume picker; mirrors `ConversationHistoryPage` in Rust. */

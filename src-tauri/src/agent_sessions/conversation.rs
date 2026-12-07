@@ -9,7 +9,7 @@ mod state;
 
 use super::{
     attachments::{cleanup_attachment_directory, write_local_prompt_attachments},
-    conversations::{history_files, AgentTurn, HistoryFile},
+    conversations::{delete_history, history_files, AgentTurn, HistoryFile},
     host_client::{self, HostInput, InputWriter},
     host_install, idle, lock, message_preview,
     remote_host::{self, RemoteHost},
@@ -18,7 +18,7 @@ use super::{
 };
 use crate::process_owner::ProcessOwner;
 use chunks::{reassemble, Chunks};
-use history::{history_entry, validate_switch};
+use history::{history_entry, validate_history_path};
 #[cfg(windows)]
 use launch_scripts::omp_script;
 use launch_scripts::{detachable_script, launch_script};
@@ -238,6 +238,19 @@ pub(super) fn reconcile(
         }
         _ => Ok(saved),
     }
+}
+
+/// The other Soreno session that links `path` and resumes it later: OMP chats and Pi/OMP terminals.
+pub(super) fn history_user(db: &Connection, except: &str, path: &str) -> Result<Option<String>> {
+    db.query_row(
+        "SELECT session_id FROM agent_omp_conversations WHERE session_id<>?2 AND json_extract(data, '$.sessionFile')=?1
+        UNION ALL SELECT session_id FROM agent_conversations WHERE session_id<>?2 AND json_extract(data, '$.conversation.sessionFile')=?1
+        LIMIT 1",
+        [path, except],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(|error| error.to_string())
 }
 
 /// Under the state's lock, so no line is applied between the snapshot and its write.
@@ -653,19 +666,22 @@ fn start_detachable(
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ConversationHistoryEntry {
-    path: String,
+    pub(super) path: String,
     /// Its title slot, else its first user message; `None` when neither is in the first bytes.
     title: Option<String>,
     /// Milliseconds since the Unix epoch.
     modified: u64,
     /// The conversation OMP holds.
-    current: bool,
+    pub(super) current: bool,
+    /// The other Soreno session that holds or links it, by name: deleting it would break that one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) used_by: Option<String>,
 }
 
 /// One page of the resume picker.
 #[derive(Debug, Default, Serialize, PartialEq)]
 pub struct ConversationHistoryPage {
-    entries: Vec<ConversationHistoryEntry>,
+    pub(super) entries: Vec<ConversationHistoryEntry>,
     /// Older conversations remain past this page.
     more: bool,
 }
@@ -1374,8 +1390,8 @@ impl ConversationProcess {
             return Err("Identifiant de requête réservé à Soreno.".into());
         }
         if kind == "switch_session" {
-            validate_switch(record, self.session_file()?.as_deref())?;
             let path = record.get("sessionPath").and_then(Value::as_str);
+            validate_history_path(path, self.session_file()?.as_deref())?;
             lock(&self.state)?.resume(path.unwrap_or_default());
         }
         let line = serde_json::to_string(record).map_err(|error| error.to_string())?;
@@ -1400,7 +1416,7 @@ impl ConversationProcess {
         }
     }
 
-    fn session_file(&self) -> Result<Option<String>> {
+    pub(super) fn session_file(&self) -> Result<Option<String>> {
         Ok(lock(&self.state)?
             .conversation
             .as_ref()
@@ -1440,6 +1456,17 @@ impl ConversationProcess {
                 .filter_map(|entry| Some((entry.path.clone(), entry.title.clone()?))),
         );
         Ok(ConversationHistoryPage { entries, more })
+    }
+
+    /// Deletes one of the conversations `history` lists, never the one OMP holds.
+    pub(super) fn delete_history(&self, project: &AgentProject, path: &str) -> Result<()> {
+        let current = self.session_file()?;
+        validate_history_path(Some(path), current.as_deref())?;
+        // shortcut: raw-string match, so a case-only variant or a Windows 8.3 alias (`LONGHI~1`) of a name passes and can reach another conversation's file or artifacts; compare file identities if the renderer stops being trusted.
+        if current.as_deref() == Some(path) {
+            return Err("La conversation ouverte ne peut pas être supprimée.".into());
+        }
+        delete_history(project, path)
     }
 
     /// Queues `message` after the current run, or starts one when the agent is idle, and waits

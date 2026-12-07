@@ -58,6 +58,14 @@ export function readAgentConversationHistory(
   return invoke("agent_conversation_history", { sessionId, offset, limit });
 }
 
+/** Deletes one of the conversations listed by `readAgentConversationHistory`. */
+export function deleteAgentConversationHistory(
+  sessionId: string,
+  path: string,
+): Promise<void> {
+  return invoke("agent_conversation_delete_history", { sessionId, path });
+}
+
 // shortcut: checked once per project per app run; recheck periodically if releases get missed.
 const ompUpdates = new Map<string, Promise<string | null>>();
 

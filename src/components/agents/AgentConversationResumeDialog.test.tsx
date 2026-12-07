@@ -10,6 +10,7 @@ import { agentStringsForLocale } from "./agentStrings";
 vi.mock("../../i18n", () => ({ useI18n: () => ({ locale: "fr-FR" }) }));
 vi.mock("../../data/agentConversationApi", () => ({
   readAgentConversationHistory: vi.fn(),
+  deleteAgentConversationHistory: vi.fn(),
 }));
 
 const s = agentStringsForLocale("fr-FR").conversation;
@@ -44,10 +45,11 @@ async function render(onClose = vi.fn(), onSelect = vi.fn()) {
   return document.querySelector<HTMLInputElement>('[role="combobox"]')!;
 }
 
-function key(input: HTMLInputElement, name: string) {
+function key(input: HTMLInputElement, name: string, shiftKey = false) {
   input.dispatchEvent(
     new KeyboardEvent("keydown", {
       key: name,
+      shiftKey,
       bubbles: true,
       cancelable: true,
     }),
@@ -170,4 +172,71 @@ it("loads the next page from its option, including when the search finds nothing
   expect(options()).toEqual([expect.stringContaining("Oldest")]);
   await act(async () => key(input, "Enter"));
   expect(onSelect).toHaveBeenCalledWith("/s/1.jsonl");
+});
+
+it("deletes a conversation after confirmation and keeps paging in place", async () => {
+  const read = vi.mocked(api.readAgentConversationHistory);
+  read.mockResolvedValueOnce({
+    entries: [
+      { path: "/s/4.jsonl", title: "Recent", modified: 4, current: true },
+      {
+        path: "/s/3.jsonl",
+        title: "Shared",
+        modified: 3,
+        current: false,
+        usedBy: "Other chat",
+      },
+      { path: "/s/2.jsonl", title: "Older", modified: 2, current: false },
+    ],
+    more: true,
+  });
+  read.mockResolvedValueOnce({ entries: [], more: false });
+  const remove = vi.mocked(api.deleteAgentConversationHistory);
+  remove.mockRejectedValueOnce("Connexion SSH perdue.");
+  remove.mockResolvedValueOnce();
+  const input = await render();
+  const options = () =>
+    [...document.querySelectorAll('[role="option"]')].map(
+      (option) => option.textContent,
+    );
+  const confirm = () =>
+    act(async () =>
+      [...document.querySelectorAll("button")]
+        .find((button) => button.textContent === s.resumeDeleteConfirm)!
+        .click(),
+    );
+  const deletable = () =>
+    [...document.querySelectorAll('[role="option"]')].map((option) =>
+      Boolean(option.querySelector(`[aria-label="${s.resumeDelete}"]`)),
+    );
+
+  expect(options()[1]).toContain(s.resumeInOtherSession);
+  expect(deletable()).toEqual([false, false, true, false]);
+  // Neither the current conversation nor one another session uses can be deleted.
+  for (let step = 0; step < 2; step++) {
+    await act(async () => key(input, "Delete", true));
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    await act(async () => key(input, "ArrowDown"));
+  }
+
+  await act(async () => key(input, "Delete", true));
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+    "Older",
+  );
+  await confirm();
+  expect(remove).toHaveBeenLastCalledWith("s1", "/s/2.jsonl");
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    "Connexion SSH perdue.",
+  );
+  expect(options()).toHaveLength(4);
+
+  await confirm();
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(options()).toEqual([
+    expect.stringContaining("Recent"),
+    expect.stringContaining("Shared"),
+    s.resumeMore,
+  ]);
+  await act(async () => key(input, "Enter"));
+  expect(read).toHaveBeenLastCalledWith("s1", 19, 20);
 });

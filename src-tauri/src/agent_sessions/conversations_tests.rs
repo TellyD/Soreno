@@ -2784,3 +2784,51 @@ fn remote_history_script_pages_newest_first() {
     assert!(files.is_empty() && !more);
     std::fs::remove_dir_all(Path::new(directory).parent().unwrap()).unwrap();
 }
+
+#[test]
+fn deleting_a_history_removes_its_artifacts_and_backups_only() {
+    let project_root = root("history-delete-project");
+    let (_, project, _) = fixture(&project_root, "omp");
+    let populated = |label: &str| {
+        let directory = root(label);
+        for name in ["a", "ab"] {
+            std::fs::create_dir_all(directory.join(name).join("nested")).unwrap();
+            std::fs::write(directory.join(name).join("nested/out.txt"), "x").unwrap();
+            std::fs::write(directory.join(format!("{name}.jsonl")), "{}").unwrap();
+            std::fs::write(directory.join(format!("{name}.jsonl.1.bak")), "{}").unwrap();
+        }
+        directory
+    };
+    let remaining = |directory: &Path| {
+        let mut names: Vec<_> = std::fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["ab", "ab.jsonl", "ab.jsonl.1.bak"]);
+        std::fs::remove_dir_all(directory).unwrap();
+    };
+    let local = populated("history-delete-local");
+    let path = local.join("a.jsonl");
+    delete_history(&project, path.to_str().unwrap()).unwrap();
+    // A conversation already gone is not an error.
+    delete_history(&project, path.to_str().unwrap()).unwrap();
+    remaining(&local);
+    #[cfg(unix)]
+    {
+        let remote = populated("history-delete-remote");
+        let path = format!("{}/a.jsonl", remote.display());
+        for _ in 0..2 {
+            let status = std::process::Command::new("/bin/sh")
+                .args([
+                    "-c",
+                    &delete_history_script(&path, path.strip_suffix(".jsonl").unwrap()),
+                ])
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        remaining(&remote);
+    }
+    std::fs::remove_dir_all(project_root).unwrap();
+}

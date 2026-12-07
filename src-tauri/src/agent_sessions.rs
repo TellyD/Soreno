@@ -2346,7 +2346,31 @@ impl AgentSessions {
             require_project_connected(&store, &session.project_id)?
         };
         // Outside the store lock: an SSH listing may take seconds.
-        runtime.history(&project, offset, limit)
+        let mut page = runtime.history(&project, offset, limit)?;
+        let store = lock(&self.store)?;
+        for entry in page.entries.iter_mut().filter(|entry| !entry.current) {
+            entry.used_by = history_user(&store, session_id, &entry.path)?;
+        }
+        Ok(page)
+    }
+    pub fn conversation_delete_history(&self, session_id: &str, path: &str) -> Result<()> {
+        let runtime = self.conversation_runtime(session_id)?;
+        let project = {
+            let store = lock(&self.store)?;
+            let session = require_session(&store, session_id)?;
+            let project = require_project_connected(&store, &session.project_id)?;
+            // Persists this chat's live conversation first: its next start must not resume `path`.
+            conversation::reconcile(&store.db, session_id, Some(runtime.as_ref()))?;
+            // shortcut: an omp outside Soreno, a terminal's link not yet reconciled from its sidecar, or another chat's switch still awaiting OMP's reply is not detected; reserve paths or ask `omp session lease` if that bites.
+            if let Some(name) = history_user(&store, session_id, path)? {
+                return Err(format!(
+                    "La session « {name} » utilise cette conversation : supprimez d’abord cette session."
+                ));
+            }
+            project
+        };
+        // Outside the store lock, as the listing.
+        runtime.delete_history(&project, path)
     }
     fn session_operation(&self, session_id: &str) -> Result<Arc<Mutex<()>>> {
         let mut store = lock(&self.store)?;
@@ -2992,6 +3016,21 @@ fn require_project_connected(store: &Store, project_id: &str) -> Result<AgentPro
 }
 fn require_session(store: &Store, session_id: &str) -> Result<AgentSession> {
     get(&store.db, "agent_sessions", session_id)?.ok_or("Session introuvable.".into())
+}
+/// The name of the Soreno session, other than `except`, whose OMP run holds `path` or that links it.
+fn history_user(store: &Store, except: &str, path: &str) -> Result<Option<String>> {
+    let held = store.omp_conversations.iter().find(|(id, omp)| {
+        id.as_str() != except
+            && omp
+                .session_file()
+                .is_ok_and(|file| file.as_deref() == Some(path))
+    });
+    let user = match held {
+        Some((id, _)) => Some(id.clone()),
+        None => conversation::history_user(&store.db, except, path)?,
+    };
+    user.map(|id| require_session(store, &id).map(|session| session.display_name().to_owned()))
+        .transpose()
 }
 fn same_project_target(previous: &AgentProject, next: &AgentProject) -> bool {
     if previous.path != next.path {

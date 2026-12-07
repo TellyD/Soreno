@@ -493,6 +493,7 @@ fn history_entries_take_the_title_slot_else_the_first_user_message() {
             title: Some("Named".into()),
             modified: 7,
             current: true,
+            used_by: None,
         })
     );
     let untitled =
@@ -505,25 +506,35 @@ fn history_entries_take_the_title_slot_else_the_first_user_message() {
 
 #[test]
 fn switching_is_limited_to_the_project_histories() {
-    let switch = |path: Value| json!({ "type": "switch_session", "sessionPath": path });
     let current = Some("/home/u/.omp/agent/sessions/-p/1.jsonl");
-    assert!(validate_switch(
-        &switch(json!("/home/u/.omp/agent/sessions/-p/2.jsonl")),
-        current
-    )
-    .is_ok());
+    assert!(validate_history_path(Some("/home/u/.omp/agent/sessions/-p/2.jsonl"), current).is_ok());
     for refused in [
-        json!("/home/u/.omp/agent/sessions/-q/2.jsonl"),
-        json!("/home/u/.omp/agent/sessions/-p/../-q/2.jsonl"),
-        json!("/home/u/.omp/agent/sessions/-p/sub/2.jsonl"),
-        json!("/home/u/.omp/agent/sessions/-p/2.txt"),
-        json!("/etc/passwd"),
-        json!("2.jsonl"),
-        json!(null),
+        Some("/home/u/.omp/agent/sessions/-q/2.jsonl"),
+        Some("/home/u/.omp/agent/sessions/-p/../-q/2.jsonl"),
+        Some("/home/u/.omp/agent/sessions/-p/sub/2.jsonl"),
+        Some("/home/u/.omp/agent/sessions/-p/2.txt"),
+        Some("/home/u/.omp/agent/sessions/-p/..jsonl"),
+        Some("/home/u/.omp/agent/sessions/-p/...jsonl"),
+        Some("/home/u/.omp/agent/sessions/-p/./2.jsonl"),
+        Some("/home/u/.omp/agent/sessions/-p//2.jsonl"),
+        Some("/home/u/.omp/agent/sessions/-p/.jsonl"),
+        Some("/home/u/.omp/agent/sessions/-p\\2.jsonl"),
+        Some("/home/u/.omp/agent/sessions/-p/2..jsonl"),
+        Some("/home/u/.omp/agent/sessions/-p/2 .jsonl"),
+        Some("/etc/passwd"),
+        Some("2.jsonl"),
+        None,
     ] {
-        assert!(validate_switch(&switch(refused), current).is_err());
+        assert!(validate_history_path(refused, current).is_err());
     }
-    assert!(validate_switch(&switch(json!("/s/2.jsonl")), None).is_err());
+    assert!(validate_history_path(Some("/s/2.jsonl"), None).is_err());
+    // `Path::parent` splits on `\` only on Windows.
+    #[cfg(windows)]
+    {
+        let current = Some("C:\\o\\-p\\1.jsonl");
+        assert!(validate_history_path(Some("C:\\o\\-p\\2.jsonl"), current).is_ok());
+        assert!(validate_history_path(Some("C:\\o\\-p/2.jsonl"), current).is_err());
+    }
     let mut state = State::default();
     assert!(
         handle(
@@ -532,6 +543,56 @@ fn switching_is_limited_to_the_project_histories() {
         )
         .refresh
     );
+}
+
+#[test]
+fn histories_linked_to_a_soreno_session_are_detected() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(
+        "CREATE TABLE agent_sessions (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+        INSERT INTO agent_sessions VALUES ('chat', '{}'), ('terminal', '{}');",
+    )
+    .unwrap();
+    initialize(&db).unwrap();
+    super::super::conversations::initialize(&db).unwrap();
+    let chat = Conversation {
+        session_id: "1".into(),
+        session_file: Some("/s/1.jsonl".into()),
+        name: None,
+    };
+    let terminal = json!({
+        "provider": "omp",
+        "conversation": AgentConversation {
+            provider: "omp".into(),
+            session_id: "2".into(),
+            session_file: Some("/s/2.jsonl".into()),
+            name: None,
+        },
+        "resume": "linked",
+    });
+    db.execute(
+        "INSERT INTO agent_omp_conversations VALUES ('chat', ?1)",
+        [serde_json::to_string(&chat).unwrap()],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO agent_conversations VALUES ('terminal', ?1)",
+        [terminal.to_string()],
+    )
+    .unwrap();
+    for (except, path, user) in [
+        ("other", "/s/1.jsonl", Some("chat")),
+        ("other", "/s/2.jsonl", Some("terminal")),
+        ("other", "/s/3.jsonl", None),
+        // The asking chat's own link is not another user.
+        ("chat", "/s/1.jsonl", None),
+    ] {
+        assert_eq!(
+            history_user(&db, except, path).unwrap().as_deref(),
+            user,
+            "{path}"
+        );
+    }
 }
 
 #[test]

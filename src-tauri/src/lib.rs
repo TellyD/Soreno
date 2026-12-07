@@ -240,6 +240,7 @@ pub fn run() {
             commands::agents::agent_conversation_subscribe,
             commands::agents::agent_conversation_send,
             commands::agents::agent_conversation_history,
+            commands::agents::agent_conversation_delete_history,
             commands::agents::agent_statuses,
             commands::agents::agent_branches,
             commands::agents::agent_service_branches,

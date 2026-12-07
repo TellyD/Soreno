@@ -8,10 +8,10 @@ mod retention;
 mod sidecar;
 pub(super) use arguments::validate_group_args;
 pub(super) use codex_restart::{codex_requested_restart, forget_codex_update_run};
-use history::{history_exists, verify_history};
-pub(super) use history::{history_files, HistoryFile};
+pub(super) use history::{delete_history, history_files, HistoryFile};
 #[cfg(all(test, unix))]
-use history::{history_files_script, parse_history_files};
+use history::{delete_history_script, history_files_script, parse_history_files};
+use history::{history_exists, verify_history};
 #[cfg(test)]
 use history::{HISTORY_HEAD, HISTORY_PAGE_LIMIT};
 pub(super) use remote_metadata::RemoteMetadataParser;

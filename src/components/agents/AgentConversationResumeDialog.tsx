@@ -1,12 +1,23 @@
-import { History, LoaderCircle, MessagesSquare, Search } from "lucide-react";
-import { useEffect, useId, useState } from "react";
-import { readAgentConversationHistory } from "../../data/agentConversationApi";
+import {
+  History,
+  LoaderCircle,
+  MessagesSquare,
+  Search,
+  Trash2,
+} from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import {
+  deleteAgentConversationHistory,
+  readAgentConversationHistory,
+} from "../../data/agentConversationApi";
 import type { AgentConversationHistoryEntry } from "../../domain/agentConversation";
 import { formatCompactDate, formatShortDateTime } from "../../domain/dateTime";
 import { errorMessage } from "../../domain/errors";
 import { isImeComposing, listNavigation } from "../../domain/keyboard";
 import { useI18n } from "../../i18n";
+import { ConfirmationDialog } from "../ui/ConfirmationDialog";
 import { DialogOverlay, DialogSurface } from "../ui/Dialog";
+import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { useDismissibleLayer } from "../ui/useDismissibleLayer";
 import type { AgentStrings } from "./agentStrings";
@@ -41,6 +52,12 @@ export function AgentConversationResumeDialog({
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [deletion, setDeletion] = useState<{
+    entry: AgentConversationHistoryEntry;
+    pending: boolean;
+    error: string | null;
+  } | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const surfaceRef = useDismissibleLayer<HTMLElement>(true, onClose);
 
   useEffect(() => {
@@ -104,6 +121,30 @@ export function AgentConversationResumeDialog({
     if (!entry.current) onSelect(entry.path);
   }
 
+  // shortcut: a deletion during a pending "load older" page can skip one conversation, and Tab while the confirmation is pending can reach the picker; serialize them if this bothers.
+  function deleteEntry(entry: AgentConversationHistoryEntry) {
+    setDeletion({ entry, pending: true, error: null });
+    deleteAgentConversationHistory(sessionId, entry.path).then(
+      () => {
+        setDeletion(null);
+        setHistory(
+          (previous) =>
+            previous && {
+              entries: previous.entries.filter((known) => known !== entry),
+              more: previous.more,
+              // The backend pages by file: each older one moves up one place.
+              next: previous.next - 1,
+            },
+        );
+        setActiveIndex((index) =>
+          Math.min(index, Math.max(0, optionCount - 2)),
+        );
+      },
+      (reason: unknown) =>
+        setDeletion({ entry, pending: false, error: errorMessage(reason) }),
+    );
+  }
+
   return (
     <DialogOverlay className="quick-open-overlay">
       <DialogSurface
@@ -124,6 +165,7 @@ export function AgentConversationResumeDialog({
           autoFocus
           className="quick-open-input"
           placeholder={s.resumeSearch}
+          ref={inputRef}
           role="combobox"
           spellCheck={false}
           startIcon={<Search aria-hidden="true" />}
@@ -144,6 +186,12 @@ export function AgentConversationResumeDialog({
             } else if (event.key === "Enter") {
               event.preventDefault();
               choose(activeIndex);
+            } else if (event.key === "Delete" && event.shiftKey) {
+              const entry = shown[activeIndex];
+              if (entry && !entry.current && !entry.usedBy) {
+                event.preventDefault();
+                setDeletion({ entry, pending: false, error: null });
+              }
             }
           }}
         />
@@ -189,7 +237,30 @@ export function AgentConversationResumeDialog({
                       <span className="quick-open-recent">
                         {s.resumeCurrent}
                       </span>
-                    ) : null}
+                    ) : entry.usedBy ? (
+                      <span
+                        className="quick-open-recent"
+                        title={s.resumeUsedBy(entry.usedBy)}
+                      >
+                        {s.resumeInOtherSession}
+                      </span>
+                    ) : (
+                      <IconButton
+                        aria-keyshortcuts="Shift+Delete"
+                        aria-label={s.resumeDelete}
+                        className="quick-open-delete"
+                        size="small"
+                        tabIndex={-1}
+                        title={s.resumeDelete}
+                        tone="danger"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setDeletion({ entry, pending: false, error: null });
+                        }}
+                      >
+                        <Trash2 />
+                      </IconButton>
+                    )}
                   </li>
                 );
               })}
@@ -219,6 +290,25 @@ export function AgentConversationResumeDialog({
           )}
         </div>
       </DialogSurface>
+      {deletion ? (
+        <ConfirmationDialog
+          cancelDisabled={deletion.pending}
+          cancelLabel={s.resumeDeleteCancel}
+          closeLabel={s.resumeDeleteCancel}
+          confirmDisabled={deletion.pending}
+          confirmLabel={s.resumeDeleteConfirm}
+          confirmPending={deletion.pending}
+          description={s.resumeDeleteDescription(
+            deletion.entry.title ?? s.resumeUntitled,
+          )}
+          returnFocusRef={inputRef}
+          title={s.resumeDeleteTitle}
+          onCancel={() => setDeletion(null)}
+          onConfirm={() => deleteEntry(deletion.entry)}
+        >
+          {deletion.error ? <p role="alert">{deletion.error}</p> : null}
+        </ConfirmationDialog>
+      ) : null}
     </DialogOverlay>
   );
 }

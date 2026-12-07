@@ -4,7 +4,7 @@ use super::{
     ConversationHistoryEntry, HistoryFile, Result,
 };
 use serde_json::Value;
-use std::path::{Component, Path};
+use std::path::Path;
 
 /// `None` for a file without an OMP session header.
 pub(super) fn history_entry(
@@ -45,28 +45,31 @@ pub(super) fn history_entry(
         path: file.path,
         title,
         modified: file.modified,
+        used_by: None,
     })
 }
 
-/// OMP keeps every conversation of a directory in one folder: the view may only switch to a
-/// history beside the one OMP holds, never open an arbitrary file.
-pub(super) fn validate_switch(record: &Value, current: Option<&str>) -> Result<()> {
-    let directory = current
-        .and_then(|file| Path::new(file).parent())
+/// OMP keeps every conversation of a directory in one folder: the view may only switch to or
+/// delete a history beside the one OMP holds, never touch an arbitrary file.
+pub(super) fn validate_history_path(path: Option<&str>, current: Option<&str>) -> Result<()> {
+    let (current, directory) = current
+        .and_then(|file| Some((file, Path::new(file).parent()?.to_str()?)))
+        .filter(|(_, directory)| !directory.is_empty())
         .ok_or("La conversation OMP n’est pas encore identifiée.")?;
-    let path = Path::new(
-        record
-            .get("sessionPath")
-            .and_then(Value::as_str)
-            .ok_or("Chemin de conversation OMP manquant.")?,
-    );
-    let inside = path.parent() == Some(directory)
-        && path
-            .extension()
-            .is_some_and(|extension| extension == "jsonl")
-        && !path
-            .components()
-            .any(|component| component == Component::ParentDir);
+    // `directory` is a prefix slice of `current`: the listing joins entries with this same separator.
+    let separator = current[directory.len()..]
+        .chars()
+        .next()
+        .filter(|c| matches!(c, '/' | '\\'));
+    let path = path.ok_or("Chemin de conversation OMP manquant.")?;
+    // String match, not `Path` equality: `Path` normalizes `.`/`//`, and callers compare raw strings.
+    let inside = path
+        .strip_prefix(directory)
+        .and_then(|rest| rest.strip_prefix(separator?))
+        .filter(|name| !name.contains(['/', '\\']))
+        .and_then(|name| name.strip_suffix(".jsonl"))
+        // Windows trims a trailing `.`/space, so `x.` would name `x`'s artifacts dir (covers `.`, `..`).
+        .is_some_and(|stem| !stem.is_empty() && !stem.ends_with(['.', ' ']));
     if inside {
         Ok(())
     } else {

@@ -76,7 +76,17 @@
 
 .quick-open-option > .quick-open-recent {
   grid-column: 4;
+  max-width: 220px;
   font-size: 10px;
+}
+
+.quick-open-option > .quick-open-delete {
+  grid-column: 4;
+  margin-block: -2px;
+}
+
+.quick-open-option[aria-selected="false"] > .quick-open-delete {
+  visibility: hidden;
 }
 
 .quick-open-status {

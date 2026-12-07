@@ -258,6 +258,15 @@ export const agentConversationStringsEn = {
   resumeUntitled: "Untitled conversation",
   resumeCurrent: "Current",
   resumeMore: "Load older conversations",
+  resumeDelete: "Delete conversation",
+  resumeDeleteTitle: "Delete this conversation?",
+  resumeDeleteDescription: (title: string) =>
+    `“${title}” and its files will be permanently deleted from OMP.`,
+  resumeDeleteConfirm: "Delete",
+  resumeDeleteCancel: "Cancel",
+  resumeInOtherSession: "Open in another session",
+  resumeUsedBy: (name: string) =>
+    `Session “${name}” uses this conversation: it cannot be deleted.`,
   resumeCancelled:
     "OMP did not open this conversation: it was started in another folder.",
 };
@@ -516,6 +525,15 @@ export const agentConversationStringsFr: typeof agentConversationStringsEn = {
   resumeUntitled: "Conversation sans titre",
   resumeCurrent: "Actuelle",
   resumeMore: "Charger les conversations plus anciennes",
+  resumeDelete: "Supprimer la conversation",
+  resumeDeleteTitle: "Supprimer cette conversation ?",
+  resumeDeleteDescription: (title: string) =>
+    `« ${title} » et ses fichiers seront définitivement supprimés d’OMP.`,
+  resumeDeleteConfirm: "Supprimer",
+  resumeDeleteCancel: "Annuler",
+  resumeInOtherSession: "Ouverte dans une autre session",
+  resumeUsedBy: (name: string) =>
+    `La session « ${name} » utilise cette conversation : elle ne peut pas être supprimée.`,
   resumeCancelled:
     "OMP n’a pas ouvert cette conversation : elle a été commencée dans un autre dossier.",
 };

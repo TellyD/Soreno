@@ -651,6 +651,17 @@ pub(crate) async fn agent_conversation_history(
     .await
 }
 #[tauri::command]
+pub(crate) async fn agent_conversation_delete_history(
+    app: AppHandle,
+    session_id: String,
+    path: String,
+) -> Result<(), String> {
+    blocking(app, move |state| {
+        state.conversation_delete_history(&session_id, &path)
+    })
+    .await
+}
+#[tauri::command]
 pub(crate) async fn agent_statuses(app: AppHandle) -> Result<Vec<AgentSessionStatus>, String> {
     blocking(app, AgentSessions::statuses).await
 }
