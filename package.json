@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "build:exe": "sh ./scripts/build-windows-portable.sh",
+    "build:host": "node ./scripts/build-host.mjs",
     "build:linux": "tauri build --bundles appimage,deb,rpm",
     "build:mac": "tauri build --target universal-apple-darwin --bundles app,dmg",
     "build:windows": "sh ./scripts/tauri-wsl.sh build",

@@ -13,7 +13,8 @@ commits, security): [AGENTS.md](AGENTS.md).
   `fr.ts`.
 - `src-tauri/src/`: `lib.rs` wires up Tauri, `app_state.rs` initializes state,
   `commands/` adapts IPC; the other modules hold business logic and persistence.
-- `src-tauri/crates/`: terminal grid emulator.
+- `src-tauri/crates/`: terminal grid emulator and `soreno-host`, the session
+  host Soreno installs on SSH servers (embedded binaries in `src-tauri/host/bin/`).
 - `scripts/`: WSL launchers, Windows portable build, release and their tests.
 - `docs/`: feature notes, [WSL development](docs/development-wsl.md),
   [release](docs/release.md) and changelogs (`docs/changelog/X.Y.Z.{en,fr}.md`).
@@ -36,3 +37,8 @@ cd src-tauri && cargo test && cargo fmt --check
 ```
 
 Pick according to scope (see [AGENTS.md](AGENTS.md#checks)).
+
+After changing `src-tauri/crates/soreno-host`, rebuild its embedded binaries with
+`npm run build:host` from any host, with the tools CI pins: Rust 1.98.1, Zig
+0.14.1 and cargo-zigbuild 0.24.1 (macOS targets). Commit them with the change;
+CI checks that they match the sources.

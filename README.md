@@ -102,6 +102,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 ## License
 
 Soreno's code is released under the [MIT](LICENSE) license. Third-party
-components keep their own: dtach (GPL-2.0 or later, sources and patch in
-`src-tauri/dtach/`), ConPTY (MIT, `src-tauri/conpty/`) and those listed in
+components keep their own: ConPTY (MIT, `src-tauri/conpty/`) and those listed in
 [`public/third-party-notices.txt`](public/third-party-notices.txt).

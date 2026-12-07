@@ -123,17 +123,20 @@ fn working_follows_runs_until_the_session_settles() {
 }
 
 #[test]
-fn a_replay_restores_what_still_holds_and_nothing_else() {
+fn backlog_records_update_the_state_but_reach_neither_the_view_nor_omp() {
     let dialog = |id: &str| json!({ "type": "extension_ui_request", "id": id, "method": "confirm", "title": "?" });
     let mut state = State::default();
     for record in [
-        dialog("answered"),
-        json!({ "type": "response", "id": "soreno-host-answered-answered", "command": "get_state", "success": true }),
+        dialog("cancelled"),
+        json!({ "type": "extension_ui_request", "id": "c", "method": "cancel", "targetId": "cancelled" }),
         json!({ "type": "response", "id": "soreno-host-state-1", "command": "get_state", "success": true,
             "data": { "sessionId": "old", "sessionFile": "/tmp/old.jsonl", "isSettled": true } }),
+        json!({ "type": "notice", "source": "session-model-restore", "message": "Modèle absent." }),
         json!({ "type": "agent_start" }),
         dialog("pending"),
-        json!({ "type": "message_start", "message": { "role": "user", "content": "Ancien" } }),
+        dialog("pending"),
+        json!({ "type": "session_info_update" }),
+        json!({ "type": "agent_end", "messages": [{ "role": "assistant", "content": "Fait." }] }),
     ] {
         assert_eq!(
             state.handle(&record, &record.to_string(), true),
@@ -144,17 +147,12 @@ fn a_replay_restores_what_still_holds_and_nothing_else() {
             }
         );
     }
-    assert_eq!(
-        state
-            .dialogs
-            .iter()
-            .map(|(id, _)| id.as_str())
-            .collect::<Vec<_>>(),
-        ["pending"]
-    );
+    let ids: Vec<&str> = state.dialogs.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["pending"]);
     assert!(state.working);
-    assert!(state.conversation.is_none());
-    assert!(state.first_message.is_none());
+    assert_eq!(state.conversation.unwrap().session_id, "old");
+    assert_eq!(state.model_restore.as_deref(), Some("Modèle absent."));
+    assert_eq!(state.last_message.as_deref(), Some("Fait."));
 }
 
 #[test]
@@ -229,7 +227,7 @@ fn a_yielded_agent_end_gives_the_last_assistant_text() {
 }
 
 #[test]
-fn a_turn_keeps_its_id_when_a_new_client_replays_it() {
+fn a_turn_keeps_its_id_when_a_reattached_client_reads_it_again() {
     let end = |timestamp: u64| {
         json!({ "type": "agent_end", "messages": [{
             "role": "assistant",
@@ -244,7 +242,6 @@ fn a_turn_keeps_its_id_when_a_new_client_replays_it() {
         turn.message.as_deref(),
         Some("Fait.\n<soreno-summary>Ajouté.</soreno-summary>")
     );
-    // A reattached dtach run replays the records the previous client already saw.
     let mut reattached = State::default();
     reattached.handle(&end(1), &end(1).to_string(), true);
     assert_eq!(reattached.turn, Some(turn.clone()));
@@ -886,80 +883,369 @@ read line"#,
         );
     }
 
+    const RUN: &str = "0123456789abcdef0123456789abcdef";
+
+    fn bare(gate: Gate) -> Arc<ConversationProcess> {
+        Arc::new(ConversationProcess {
+            stdin: Mutex::new(None),
+            process: Mutex::new(None),
+            state: Mutex::new(State {
+                gate,
+                ..State::default()
+            }),
+            run_token: String::new(),
+            remote: None,
+            persistent: true,
+            reattached: true,
+            local_files: Mutex::new(None),
+            remote_files: OnceLock::new(),
+        })
+    }
+
+    #[derive(Clone, Default)]
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+    impl Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn frames(frames: &[Frame]) -> Vec<u8> {
+        frames
+            .iter()
+            .flat_map(soreno_host::protocol::encode)
+            .collect()
+    }
+
+    fn hello(run: &str) -> Frame {
+        Frame::Hello {
+            version: soreno_host::protocol::VERSION,
+            kind: Kind::Pipes,
+            run: run.into(),
+        }
+    }
+
+    fn attached(start: u64, end: u64) -> Frame {
+        Frame::Attached {
+            start,
+            end,
+            cols: 0,
+            rows: 0,
+            prelude: Vec::new(),
+        }
+    }
+
+    fn output(offset: usize, bytes: &[u8]) -> Frame {
+        Frame::Output {
+            offset: offset as u64,
+            bytes: bytes.to_vec(),
+        }
+    }
+
+    /// Has `process` read what its soreno-host sends; returns the offset it asked to resume at.
+    fn read_host(
+        process: &Arc<ConversationProcess>,
+        host: &[Frame],
+        snapshot: Option<Snapshot>,
+    ) -> u64 {
+        read_spawned(process, host, false, snapshot)
+    }
+
+    fn read_spawned(
+        process: &Arc<ConversationProcess>,
+        host: &[Frame],
+        spawned: bool,
+        snapshot: Option<Snapshot>,
+    ) -> u64 {
+        let sink = Sink::default();
+        process.read_host(
+            frames(host).as_slice(),
+            &HostInput::new(sink.clone()),
+            spawned,
+            snapshot,
+        );
+        let sent = sink.0.lock().unwrap().clone();
+        match soreno_host::protocol::read_frame(&mut sent.as_slice()).unwrap() {
+            Some(Frame::Attach { offset, .. }) => offset,
+            frame => panic!("{frame:?}"),
+        }
+    }
+
+    fn dialog(id: &str) -> Value {
+        json!({ "type": "extension_ui_request", "id": id, "method": "confirm", "title": "?" })
+    }
+
     #[test]
-    fn a_reattached_run_takes_input_once_replayed_and_keeps_its_text_as_stderr() {
-        let dialog = json!({ "type": "extension_ui_request", "id": "d1", "method": "confirm", "title": "?" });
-        let text = dialog.to_string();
-        let (start, rest) = text.split_at(20);
-        let process = ConversationProcess::launch(
-            script(&format!(
-                r#"printf '\033[H\033[J\033]5379;dtach-history-begin\007'
-printf '%s\n%s\033]5379;dtach-history-end\007' '{{"type":"agent_start"}}' '{start}'
-read line
-printf '%s\n' '{rest}'
-read line
-case "$line" in *negotiate_protocol*) first=true;; *) first=false;; esac
-read line; read line; read line
-printf '{{"type":"notice","first":%s}}\n' "$first"
-read line
-printf '\033[31mboom\033[0m\r\n\033[999H\r\n[EOF - dtach terminating]\r\n'
-exit 3"#
-            )),
-            format!("soreno-omp-dtach-{}", std::process::id()),
-            (),
-            Transport::Dtach { live: true },
+    fn a_backlog_updates_the_state_unseen_then_records_go_to_the_view() {
+        let backlog = format!("{}\n{}\n", json!({ "type": "agent_start" }), dialog("d1"));
+        let live = format!("{}\n", json!({ "type": "notice" }));
+        let process = bare(Gate::Replay);
+        let records = subscribe(&process);
+        // A frame boundary inside a line: the line's end offset decides.
+        let (head, tail) = backlog.split_at(10);
+        let offset = read_host(
+            &process,
+            &[
+                hello(RUN),
+                attached(0, backlog.len() as u64),
+                output(0, head.as_bytes()),
+                output(10, format!("{tail}{live}").as_bytes()),
+                Frame::Stderr(b"tail\n".to_vec()),
+                Frame::Exit(3),
+            ],
+            None,
+        );
+        assert_eq!(offset, 0);
+        assert_eq!(*records.lock().unwrap(), [json!({ "type": "notice" })]);
+        let state = process.state.lock().unwrap();
+        assert_eq!(state.gate, Gate::Opening);
+        assert!(state.working);
+        assert_eq!(state.dialogs, [("d1".into(), dialog("d1").to_string())]);
+        assert_eq!(state.offset, (backlog.len() + live.len()) as u64);
+        assert_eq!(state.run_exit, Some(3));
+        assert_eq!(state.stderr, "tail\n");
+    }
+
+    #[test]
+    fn a_run_this_attach_started_has_no_backlog() {
+        let early = format!("{}\n", json!({ "type": "notice" }));
+        let process = bare(Gate::Open);
+        let records = subscribe(&process);
+        read_spawned(
+            &process,
+            &[
+                hello(RUN),
+                attached(0, early.len() as u64),
+                output(0, early.as_bytes()),
+                Frame::Exit(0),
+            ],
+            true,
+            None,
+        );
+        assert_eq!(*records.lock().unwrap(), [json!({ "type": "notice" })]);
+    }
+
+    #[test]
+    fn a_record_behind_the_login_shell_title_still_opens_the_run() {
+        let line = format!("\x1b]0;titre\x07{}\n", json!({ "type": "ready" }));
+        let process = bare(Gate::Ready);
+        read_spawned(
+            &process,
+            &[hello(RUN), attached(0, 0), output(0, line.as_bytes())],
+            true,
+            None,
+        );
+        let state = process.state.lock().unwrap();
+        assert_eq!(state.gate, Gate::Opening);
+        assert_eq!(state.offset, line.len() as u64);
+    }
+
+    #[test]
+    fn a_long_backlog_still_opens_while_it_progresses() {
+        let process = bare(Gate::Replay);
+        let host = Arc::clone(&process);
+        // 25 steps of 50 ms each: longer than the timeout, but none outlasts it.
+        let reader = thread::spawn(move || {
+            for _ in 0..25 {
+                thread::sleep(Duration::from_millis(50));
+                host.state.lock().unwrap().offset += 1;
+            }
+            host.state.lock().unwrap().gate = Gate::Open;
+        });
+        assert!(process.wait_open(Duration::from_secs(1)));
+        reader.join().unwrap();
+        assert!(!bare(Gate::Replay).wait_open(Duration::from_millis(100)));
+    }
+
+    fn database() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE agent_sessions (id TEXT PRIMARY KEY); INSERT INTO agent_sessions VALUES ('s');",
         )
         .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let wait = |done: &dyn Fn() -> bool| {
-            while !done() {
-                assert!(Instant::now() < deadline);
-                thread::sleep(POLL);
-            }
-        };
-        // The dialog's first half came with the end of the replay: it would miss the subscription.
-        wait(&|| process.run_status("s").unwrap().working == Some(true));
-        assert_eq!(process.state.lock().unwrap().gate, Gate::Replay);
-        process.write_raw("go").unwrap();
-        wait(&|| process.state.lock().unwrap().gate == Gate::Opening);
-        let records = subscribe(&process);
-        let opener = Arc::clone(&process);
-        thread::spawn(move || opener.open(&HANDSHAKE.map(String::from)));
-        assert!(process.wait_open(Duration::from_secs(10)));
-        wait(&|| records.lock().unwrap().len() == 2);
-        let status = process.run_status("s").unwrap();
-        assert_eq!((status.working, status.awaiting), (Some(true), true));
+        initialize(&db).unwrap();
+        db
+    }
 
-        process.send(&json!({ "type": "abort" })).unwrap();
-        assert!(process.wait_exit(Duration::from_secs(10)));
+    #[test]
+    fn a_streamed_reply_survives_a_reattach_before_its_agent_end() {
+        let db = database();
+        let message_end = format!(
+            "{}\n",
+            json!({ "type": "message_end", "message": { "role": "assistant", "content": [{ "type": "text", "text": "Streamé" }] } })
+        );
+        let process = bare(Gate::Replay);
+        read_host(
+            &process,
+            &[
+                hello(RUN),
+                attached(0, 0),
+                output(0, message_end.as_bytes()),
+            ],
+            None,
+        );
+        reconcile(&db, "s", Some(&process)).unwrap();
+
+        let start = message_end.len();
+        let agent_end = format!("{}\n", json!({ "type": "agent_end", "messages": [] }));
+        let process = bare(Gate::Replay);
+        let offset = read_host(
+            &process,
+            &[
+                hello(RUN),
+                attached(start as u64, start as u64),
+                output(start, agent_end.as_bytes()),
+            ],
+            snapshot(&db, "s").unwrap(),
+        );
+        assert_eq!(offset, start as u64);
+        let status = process.run_status("s").unwrap();
+        assert_eq!(status.last_message.as_deref(), Some("Streamé"));
+    }
+
+    #[test]
+    fn a_snapshot_resumes_only_its_own_run_and_restores_its_dialogs() {
+        let db = database();
+        let saved = Snapshot {
+            run: RUN.into(),
+            offset: 40,
+            dialogs: vec![("d1".into(), dialog("d1").to_string())],
+            turn: None,
+            last_message: Some("Fait.".into()),
+            working: true,
+            last_assistant: None,
+        };
+        db.execute(
+            "INSERT INTO agent_omp_remote_runs(session_id, data) VALUES ('s', ?1)",
+            [serde_json::to_string(&saved).unwrap()],
+        )
+        .unwrap();
+
+        let process = bare(Gate::Replay);
+        let offset = read_host(
+            &process,
+            &[hello(RUN), attached(40, 40)],
+            snapshot(&db, "s").unwrap(),
+        );
+        assert_eq!(offset, 40);
+        let status = process.run_status("s").unwrap();
+        assert!(status.awaiting);
+        assert_eq!(status.working, Some(true));
+        assert_eq!(status.last_message.as_deref(), Some("Fait."));
+        assert_eq!(process.state.lock().unwrap().gate, Gate::Opening);
+
+        // The session's next run starts from its beginning, and its snapshot replaces the stale one.
+        let other = "f".repeat(32);
+        let process = bare(Gate::Ready);
+        let offset = read_host(
+            &process,
+            &[hello(&other), attached(0, 0)],
+            snapshot(&db, "s").unwrap(),
+        );
+        assert_eq!(offset, 0);
+        let status = process.run_status("s").unwrap();
+        assert!(!status.awaiting);
+        assert_eq!(status.last_message, None);
+        assert_eq!(process.state.lock().unwrap().gate, Gate::Ready);
+        reconcile(&db, "s", Some(&process)).unwrap();
         assert_eq!(
-            *records.lock().unwrap(),
-            [
-                dialog,
-                json!({ "type": "notice", "first": true }),
-                json!({ "type": "soreno_exited", "exitCode": 3, "stderr": "boom\n" }),
-            ]
+            snapshot(&db, "s").unwrap(),
+            Some(Snapshot {
+                run: other,
+                ..Snapshot::default()
+            })
         );
     }
 
     #[test]
-    fn a_new_run_opens_once_ready_even_behind_the_shell_title() {
+    fn a_host_run_reports_its_own_exit_code_not_the_connection_one() {
+        let root = temporary("exit");
+        let host = root.join("frames");
+        std::fs::write(&host, frames(&[hello(RUN), attached(0, 0), Frame::Exit(3)])).unwrap();
+        // Takes Soreno's `Attach` frame, then ends as `soreno-host attach` does: with 0.
         let process = ConversationProcess::launch(
-            script(
-                r#"printf '\033]5379;dtach-history-begin\007\033]5379;dtach-history-end\007'
-printf '\033]0;x\007{"type":"ready"}\n'
-read line"#,
-            ),
-            format!("soreno-omp-ready-{}", std::process::id()),
+            script(&format!(
+                "cat {}; head -c 19 >/dev/null",
+                crate::ssh::quote(host.to_str().unwrap())
+            )),
+            format!("soreno-omp-exit-{}", std::process::id()),
             (),
-            Transport::Dtach { live: false },
+            Transport::Host {
+                live: false,
+                snapshot: None,
+            },
         )
         .unwrap();
-        let opener = Arc::clone(&process);
-        thread::spawn(move || opener.open(&[]));
-        assert!(process.wait_open(Duration::from_secs(10)));
-        assert_eq!(process.state.lock().unwrap().gate, Gate::Open);
-        process.stop().unwrap();
+        assert!(process.wait_exit(Duration::from_secs(10)));
+        assert_eq!(process.run_status("s").unwrap().exit_code, Some(3));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_client_that_ends_keeps_the_host_run_working() {
+        let db = database();
+        let root = temporary("working");
+        let host = root.join("frames");
+        let start = format!("{}\n", json!({ "type": "agent_start" }));
+        std::fs::write(
+            &host,
+            frames(&[hello(RUN), attached(0, 0), output(0, start.as_bytes())]),
+        )
+        .unwrap();
+        // Ends after Soreno's `Attach` frame without the run's `Exit`, as a lost connection does.
+        let process = ConversationProcess::launch(
+            script(&format!(
+                "cat {}; head -c 19 >/dev/null",
+                crate::ssh::quote(host.to_str().unwrap())
+            )),
+            format!("soreno-omp-working-{}", std::process::id()),
+            (),
+            Transport::Host {
+                live: false,
+                snapshot: None,
+            },
+        )
+        .unwrap();
+        assert!(process.wait_exit(Duration::from_secs(10)));
+        reconcile(&db, "s", Some(&process)).unwrap();
+        assert!(snapshot(&db, "s").unwrap().unwrap().working);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_legacy_reattach_applies_the_dtach_replay_as_backlog_and_keeps_its_text_as_stderr() {
+        let process = bare(Gate::Replay);
+        let records = subscribe(&process);
+        let terminal = [
+            "\x1b[H\x1b[J\x1b]5379;dtach-history-begin\x07",
+            // The replay's first line, cut by dtach's 1 MiB window.
+            "ype\":\"agent_start\"}\n",
+            "{\"type\":\"agent_start\"}\n",
+            "{\"type\":\"agent_end\",\"messages\":[{\"role\":\"assistant\",\"content\":\"Fait.\"}]}\n",
+            "{\"type\":\"extension_ui_req",
+            "\x1b]5379;dtach-history-end\x07",
+            "uest\",\"id\":\"d0\",\"method\":\"confirm\"}\n",
+            "{\"type\":\"notice\"}\n",
+            "\x1b[31mboom\x1b[0m\r\n[EOF - dtach terminating]\r\n",
+        ]
+        .concat();
+        process.read_legacy(terminal.as_bytes());
+        assert_eq!(*records.lock().unwrap(), [json!({ "type": "notice" })]);
+        let state = process.state.lock().unwrap();
+        assert_eq!(state.gate, Gate::Opening);
+        assert!(state.working);
+        assert_eq!(state.last_message.as_deref(), Some("Fait."));
+        assert_eq!(
+            state.turn.as_ref().unwrap().message.as_deref(),
+            Some("Fait.")
+        );
+        let dialogs: Vec<&str> = state.dialogs.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(dialogs, ["d0"]);
+        assert_eq!(state.stderr, "boom\n");
     }
 
     #[test]

@@ -254,7 +254,7 @@ fn openssh_path(path: &Path) -> Result<String> {
     Ok(format!("\"{path}\""))
 }
 
-fn arguments(connection: &SshConnection) -> Result<Vec<String>> {
+pub(crate) fn arguments(connection: &SshConnection) -> Result<Vec<String>> {
     validate(connection)?;
     let mut args = Vec::new();
     for option in [
@@ -318,41 +318,6 @@ pub(crate) fn command(connection: &SshConnection, script: &str) -> Result<Comman
         &connection.host,
         &format!("sh -c {}", quote(script)),
     ]);
-    Ok(command)
-}
-/// `command` with a remote terminal for piped local I/O, which dtach requires; no escape
-/// character, so no input sequence can act on the connection.
-pub(crate) fn tty_command(connection: &SshConnection, script: &str) -> Result<Command> {
-    if script.contains('\0') {
-        return Err("Commande SSH contenant un caractère nul.".into());
-    }
-    let mut command = Command::new("ssh");
-    command.args(arguments(connection)?).args([
-        "-tt",
-        "-e",
-        "none",
-        "--",
-        &connection.host,
-        &format!("sh -c {}", quote(script)),
-    ]);
-    Ok(command)
-}
-pub(crate) fn terminal_command(
-    connection: &SshConnection,
-    script: &str,
-) -> Result<portable_pty::CommandBuilder> {
-    if script.contains('\0') {
-        return Err("Commande SSH contenant un caractère nul.".into());
-    }
-    let mut command = portable_pty::CommandBuilder::new("ssh");
-    command.args(arguments(connection)?);
-    command.args([
-        "-tt",
-        "--",
-        &connection.host,
-        &format!("sh -c {}", quote(script)),
-    ]);
-    command.env("TERM", "xterm-256color");
     Ok(command)
 }
 #[derive(Debug)]
@@ -515,7 +480,7 @@ fn output(
     checked_output(process_output(command, input, limit, timeout)?)
 }
 
-fn openssh_unavailable(error: std::io::Error) -> String {
+pub(crate) fn openssh_unavailable(error: std::io::Error) -> String {
     format!("OpenSSH indisponible : {error}. Installez le client OpenSSH et vérifiez le PATH.")
 }
 

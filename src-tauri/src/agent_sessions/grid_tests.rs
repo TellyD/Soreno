@@ -241,19 +241,20 @@ fn a_hidden_engine_answers_queries_and_paints_in_full_once_visible() {
 
 #[test]
 fn the_pipeline_answers_live_queries_first_and_ends_waits_at_a_shell_prompt() {
-    use crate::agent_sessions::{dtach_history::HistoryFraming, program_status, OutputPipeline};
+    use crate::agent_sessions::{program_status, OutputPipeline};
     let replies = Arc::new(Mutex::new(Vec::new()));
     let runtime = runtime(20, 5, replies.clone());
     subscribe(&runtime, None);
     let mut pipeline = OutputPipeline {
-        history: Some(HistoryFraming::new(true)),
+        history: None,
         metadata: None,
         program_status: Default::default(),
         shell: true,
     };
-    pipeline.push(
-        b"\x1b]5379;dtach-history-begin\x07\x1b]7501;?\x07\x1b]7501;state=blocked\x07\
-          \x1b]5379;dtach-history-end\x07",
+    pipeline.deliver(
+        vec![crate::agent_sessions::output::Segment::History(
+            b"\x1b]7501;?\x07\x1b]7501;state=blocked\x07".to_vec(),
+        )],
         &runtime,
     );
     assert_eq!(

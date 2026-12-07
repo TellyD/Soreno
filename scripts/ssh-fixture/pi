@@ -1,10 +1,65 @@
 #!/usr/bin/env node
-// Test double for Pi/OMP's public extension lifecycle, not an installed coding agent.
+// Test double for Pi/OMP's public extension lifecycle and OMP's RPC mode, not an installed coding agent.
 const fs = require('node:fs');
 const crypto = require('node:crypto');
+const readline = require('node:readline');
 const args = process.argv.slice(2);
-(async () => {
+
+// shortcut: the flood's `message_update` records are not shaped like OMP's deltas and the live test
+// has no view subscribed, so it checks state and the last turn, not their delivery to the view;
+// subscribe a channel there if replayed records ever reach the view twice.
+// `omp --mode rpc-ui`: a prompt containing `flood` streams over 1 MiB of deltas, then `ask`
+// waits for a dialog answer before the turn ends with `done:<prompt>`.
+function rpc() {
+  const resumeIndex = args.indexOf('--resume');
+  const file = resumeIndex < 0 ? `${process.env.HOME}/omp-${crypto.randomUUID()}.jsonl` : args[resumeIndex + 1];
+  const id = resumeIndex < 0 ? crypto.randomUUID() : JSON.parse(fs.readFileSync(file, 'utf8').split('\n')[0]).id;
+  if (resumeIndex < 0) fs.writeFileSync(file, JSON.stringify({type: 'session', id}) + '\n');
+  const send = record => process.stdout.write(JSON.stringify(record) + '\n');
+  let settled = true;
+  let answer = null;
+  send({type: 'ready'});
+  const turn = async message => {
+    settled = false;
+    send({type: 'agent_start'});
+    send({type: 'message_start', message: {role: 'user', content: message}});
+    if (message.includes('flood')) {
+      const delta = 'x'.repeat(1000);
+      for (let i = 0; i < 1500; i++) send({type: 'message_update', delta});
+    }
+    if (message.includes('ask')) {
+      await new Promise(resolve => {
+        answer = resolve;
+        send({type: 'extension_ui_request', id: 'dialog-1', method: 'select', title: 'Continuer ?', options: ['oui']});
+      });
+    }
+    const reply = {role: 'assistant', content: `done:${message}`, timestamp: Date.now()};
+    send({type: 'message_end', message: reply});
+    send({type: 'agent_end', messages: [reply]});
+    settled = true;
+    send({type: 'session_settled'});
+  };
+  readline.createInterface({input: process.stdin}).on('line', line => {
+    const command = JSON.parse(line);
+    const respond = data => send({id: command.id, type: 'response', command: command.type, success: true, data});
+    if (command.type === 'get_state') respond({sessionId: id, sessionFile: file, sessionName: 'SSH fixture chat', isSettled: settled});
+    else if (command.type === 'prompt') {
+      respond({});
+      turn(command.message);
+    } else if (command.type === 'extension_ui_response' && answer) {
+      answer();
+      answer = null;
+    } else respond({});
+  });
+}
+
+if (args.includes('rpc-ui')) rpc();
+else (async () => {
+  // An automation's prompt may ask for its exit code.
+  const code = Number(/exit=(\d+)/.exec(args.join(' '))?.[1] ?? 0);
   const extensionIndex = args.findIndex(arg => arg === '-e' || arg === '--extension');
+  // Scheduled runs start the agent without Soreno's bridge.
+  if (extensionIndex < 0 && args.some(arg => arg.startsWith('exit='))) process.exit(code);
   if (extensionIndex < 0) throw new Error('Missing Soreno bridge');
   const resumeIndex = args.findIndex(arg => arg === '--session' || arg === '--resume');
   const file = resumeIndex < 0 ? `${process.env.HOME}/history-${crypto.randomUUID()}.jsonl` : args[resumeIndex + 1];
@@ -22,5 +77,5 @@ const args = process.argv.slice(2);
   const context = {hasUI:true, mode:'tui', sessionManager:{getSessionId:()=>id, getSessionFile:()=>file, getSessionName:()=> 'SSH fixture conversation'}, ui:{notify: console.error}, shutdown:()=>process.exit(1)};
   events.get('session_start')?.({}, context);
   console.log(`SORENO_AGENT_READY ${id} cwd=${process.cwd()}`);
-  setTimeout(() => { events.get('session_shutdown')?.({}, context); process.exit(0); }, 1200);
+  setTimeout(() => { events.get('session_shutdown')?.({}, context); process.exit(code); }, 1200);
 })().catch(error => { console.error(error); process.exit(1); });

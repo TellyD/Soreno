@@ -312,6 +312,94 @@ describe("observeAgentInbox", () => {
     });
   });
 
+  it("continues the turn a lost SSH connection cut once its run is reattached", () => {
+    const running = (
+      sessionId: string,
+      reattached: boolean,
+      working = true,
+    ) => ({
+      sessionId,
+      state: "running" as const,
+      exitCode: null,
+      working,
+      reattached,
+    });
+    const exited = (sessionId: string) => ({
+      sessionId,
+      state: "exited" as const,
+      exitCode: 255,
+    });
+    const ids = new Set(["reattached", "restarted", "finished"]);
+    let state = {
+      records: {} as AgentInboxRecords,
+      tracking: emptyAgentInboxTracking,
+    };
+    for (const [now, step] of [
+      [
+        1_000,
+        {
+          reattached: running("reattached", false, false),
+          restarted: running("restarted", false, false),
+          finished: running("finished", false, false),
+        },
+      ],
+      [
+        1_500,
+        {
+          reattached: running("reattached", false, false),
+          restarted: running("restarted", false, false),
+          finished: running("finished", false),
+        },
+      ],
+      [
+        2_000,
+        {
+          reattached: running("reattached", false),
+          restarted: running("restarted", false),
+          finished: running("finished", false, false),
+        },
+      ],
+      [
+        3_000,
+        {
+          reattached: exited("reattached"),
+          restarted: exited("restarted"),
+          finished: exited("finished"),
+        },
+      ],
+      [
+        4_000,
+        {
+          reattached: running("reattached", true),
+          restarted: running("restarted", false),
+          finished: running("finished", true),
+        },
+      ],
+    ] as const)
+      state = observeAgentInbox(
+        state.records,
+        state.tracking,
+        new Map<string, AgentSessionStatus>(Object.entries(step)),
+        ids,
+        now,
+      );
+
+    expect(state.records.reattached).toEqual({
+      turnStartedAt: new Date(2_000).toISOString(),
+    });
+    expect(state.tracking.turnStarts.get("reattached")).toBe(2_000);
+    expect(state.records.restarted).toEqual({
+      turnStartedAt: new Date(4_000).toISOString(),
+      turnEndedAt: new Date(3_000).toISOString(),
+    });
+    // A turn that ended before the cut is not resumed by one started meanwhile.
+    expect(state.records.finished).toEqual({
+      turnStartedAt: new Date(4_000).toISOString(),
+      turnEndedAt: new Date(2_000).toISOString(),
+    });
+    expect(state.tracking.turnStarts.get("finished")).toBe(4_000);
+  });
+
   it("drops records of removed sessions", () => {
     const { records } = observeAll([[0, { kept: "waiting" }]], {
       kept: { settledAt: "2026-01-01T00:00:00.000Z" },

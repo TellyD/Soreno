@@ -1,9 +1,8 @@
 //! Agent runs scheduled on an SSH server by a systemd user timer; the desktop attaches later.
 use super::{
-    closed_sessions, conversations, environment_dormant, get, groups, id, list, lock,
-    posix_command_in_with_environment, project_disconnected, remote_dtach, remote_host,
-    require_project, require_session, wake_project, AgentProject, AgentSession, AgentSessions,
-    Result,
+    closed_sessions, conversations, environment_dormant, get, groups, host_install, id, list, lock,
+    posix_command_in_with_environment, project_disconnected, remote_host, require_project,
+    require_session, wake_project, AgentProject, AgentSession, AgentSessions, Result, Store,
 };
 use crate::ssh::{quote, SshConnection};
 use rusqlite::{params, Connection};
@@ -220,11 +219,11 @@ units="$HOME/.config/systemd/user"
 (umask 077 && mkdir -p -- "$base" "$units") || exit 32
 "#;
 
-/// The dtach the desktop last ensured: scheduled runs follow its updates.
-fn dtach_line(dtach: &str) -> String {
+/// The `soreno-host` the desktop last ensured: scheduled runs follow its updates.
+fn host_line(host: &str) -> String {
     format!(
-        "printf '%s\\n' {} > \"$base/dtach.tmp\" && mv -f -- \"$base/dtach.tmp\" \"$base/dtach\" || exit 32\n",
-        quote(dtach)
+        "printf '%s\\n' {} > \"$base/host.tmp\" && mv -f -- \"$base/host.tmp\" \"$base/host\" || exit 32\n",
+        quote(host)
     )
 }
 
@@ -236,10 +235,9 @@ fn run_script(project: &AgentProject, session: &AgentSession, prompt: &str) -> R
         r#"#!/bin/sh
 a="$HOME/.config/soreno/automations/{key}"
 now=$(date +%s)
-dtach=
-IFS= read -r dtach 2>/dev/null < "$HOME/.config/soreno/automations/dtach"
-if [ ! -x "$dtach" ]; then printf '%s failed 127\n' "$now" > "$a/last"; exit 1; fi
-export TERM=xterm-256color
+h=
+IFS= read -r h 2>/dev/null < "$HOME/.config/soreno/automations/host"
+if [ ! -x "$h" ]; then printf '%s failed 127\n' "$now" > "$a/last"; exit 1; fi
 ( {} )
 code=$?
 case "$code" in
@@ -257,7 +255,7 @@ fn install_script(
     project: &AgentProject,
     session: &AgentSession,
     input: &AgentAutomationInput,
-    dtach: &str,
+    host: &str,
 ) -> Result<String> {
     let (unit, key) = names(&session.id);
     let description = unit_text(&format!("Soreno · {}", label(project, session)));
@@ -278,6 +276,7 @@ fn install_script(
 {SYSTEMD}a="$base/{key}"
 (umask 077 && mkdir -p -- "$a") || exit 32
 {}printf '%s' {} > "$a/run.tmp" && chmod 700 "$a/run.tmp" && mv -f -- "$a/run.tmp" "$a/run" || exit 32
+grep -l 'automations/dtach' "$base"/*/run >/dev/null 2>&1 || rm -f -- "$base/dtach"
 printf '%s' {} > "$units/{unit}.service" || exit 32
 printf '%s' {} > "$units/{unit}.timer" || exit 32
 if [ "$(loginctl show-user "$(id -u)" -p Linger 2>/dev/null)" != Linger=yes ]; then
@@ -286,7 +285,7 @@ fi
 systemctl --user daemon-reload >/dev/null 2>&1 || exit 34
 {activation}
 "#,
-        dtach_line(dtach),
+        host_line(host),
         quote(&run_script(project, session, &input.prompt)?),
         quote(&service),
         quote(&timer),
@@ -308,18 +307,19 @@ exit 0
     )
 }
 
-fn run_now_script(session_id: &str, dtach: &str) -> String {
+fn run_now_script(session_id: &str, host: &str) -> String {
     let (unit, _) = names(session_id);
     format!(
         r#"set -u
 {SYSTEMD}[ -f "$units/{unit}.service" ] || exit 35
 {}systemctl --user start {unit}.service >/dev/null 2>&1 || exit 34
 "#,
-        dtach_line(dtach)
+        host_line(host)
     )
 }
 
-/// One line per session: key, probe, the ended run's status, the `last` record.
+/// One line per session: key, probe, a legacy dtach run's status, the `last` record, and
+/// `dtach` while its `run` script still launches dtach.
 fn state_script(session_ids: &[&str]) -> String {
     let mut script = String::new();
     for session_id in session_ids {
@@ -328,7 +328,8 @@ fn state_script(session_ids: &[&str]) -> String {
             r#"printf '%s\t%s\t' {key} "$( ( {} ) )"
 s=; IFS= read -r s 2>/dev/null < "$HOME/.cache/soreno/sessions/{key}/status"
 l=; IFS= read -r l 2>/dev/null < "$HOME/.config/soreno/automations/{key}/last"
-printf '%s\t%s\n' "$s" "$l"
+m=; grep -q 'automations/dtach' "$HOME/.config/soreno/automations/{key}/run" 2>/dev/null && m=dtach
+printf '%s\t%s\t%s\n' "$s" "$l" "$m"
 "#,
             remote_host::probe_body(remote_host::TERMINALS, session_id)
         ));
@@ -336,37 +337,54 @@ printf '%s\t%s\n' "$s" "$l"
     script
 }
 
-// shortcut: an attached run that ends has its directory, status included, removed by the attach `TAIL`,
-// so it reads `finished` whatever its code; keep the code beside `last` if failures seen live must show.
-fn parse_state(output: &[u8]) -> Vec<(String, AgentAutomationRun)> {
+/// The last run of each session, if any, and whether its timer still launches dtach.
+fn parse_state(output: &[u8]) -> Vec<(String, Option<AgentAutomationRun>, bool)> {
     String::from_utf8_lossy(output)
         .lines()
         .filter_map(|line| {
             let mut fields = line.split('\t');
             let key = fields.next()?.to_owned();
-            // shortcut: `inspection_error` (no usable `ps`) reads as not live, so a run shows finished; keep
-            // the last state on that answer if servers without `ps` show up — sessions cannot start there either.
-            let live = fields.next()? == "live";
-            let status = fields.next()?.trim().parse::<i32>().ok();
-            let mut last = fields.next()?.split_whitespace();
-            let at = last.next()?.parse::<u64>().ok()?;
-            let outcome = last.next()?;
-            if !matches!(outcome, "started" | "skipped" | "failed") {
-                return None;
-            }
-            let failure = last.next().and_then(|code| code.parse::<i32>().ok());
-            let started = outcome == "started";
-            Some((
-                key,
-                AgentAutomationRun {
-                    at,
-                    outcome: outcome.into(),
-                    exit_code: if started && !live { status } else { failure },
-                    running: started && live,
-                },
-            ))
+            let probe = fields.next()?;
+            let legacy_status = fields.next()?;
+            let last = fields.next()?;
+            let launches_dtach = fields.next() == Some("dtach");
+            Some((key, last_run(probe, legacy_status, last), launches_dtach))
         })
         .collect()
+}
+
+fn last_run(probe: &str, legacy_status: &str, last: &str) -> Option<AgentAutomationRun> {
+    let mut last = last.split_whitespace();
+    let at = last.next()?.parse::<u64>().ok()?;
+    let outcome = last.next()?;
+    if !matches!(outcome, "started" | "skipped" | "failed") {
+        return None;
+    }
+    let failure = last.next().and_then(|code| code.parse::<i32>().ok());
+    // shortcut: `inspection_error` (a legacy dtach run without usable `ps`) reads as not live, so the
+    // run shows finished; keep the last state on that answer if such servers show up.
+    let (host, code) = remote_host::parse_probe(probe.as_bytes())
+        .unwrap_or((remote_host::RemoteHost::Absent, None));
+    let live = host.running();
+    let status = code.or(legacy_status.trim().parse::<i32>().ok());
+    let started = outcome == "started";
+    Some(AgentAutomationRun {
+        at,
+        outcome: outcome.into(),
+        exit_code: if started && !live { status } else { failure },
+        running: started && live,
+    })
+}
+
+/// The automated sessions of the projects `include` accepts.
+pub(super) fn session_ids(store: &Store, include: impl Fn(&str) -> bool) -> Result<Vec<String>> {
+    Ok(list::<AgentAutomation>(&store.db, "agent_automations")?
+        .into_iter()
+        .map(|automation| automation.input.session_id)
+        .filter(|session_id| {
+            require_session(store, session_id).is_ok_and(|session| include(&session.project_id))
+        })
+        .collect())
 }
 
 fn failure(status: u8, stderr: &[u8]) -> String {
@@ -436,14 +454,7 @@ impl AgentSessions {
         {
             return Err("Une automatisation lance un agent intégré (Claude Code, Codex, Pi ou OMP) dans un terminal.".into());
         }
-        let dtach = remote_dtach::ensure(&target.connection)?;
-        let group_session =
-            scheduled_session(&lock(&self.store)?.db, &target.project, &target.session)?;
-        if group_session.is_some() {
-            groups::create_group_directory(&target.project.environment, &target.project.path)?;
-        }
-        let launch = group_session.as_ref().unwrap_or(&target.session);
-        let script = install_script(&target.project, launch, &input, &dtach)?;
+        let script = self.install_script(&target, &input)?;
         let (automation, created) = {
             let store = lock(&self.store)?;
             let previous =
@@ -477,6 +488,17 @@ impl AgentSessions {
             put(&lock(&self.store)?.db, &automation)?;
         }
         Ok(automation)
+    }
+
+    fn install_script(&self, target: &Target, input: &AgentAutomationInput) -> Result<String> {
+        let host = host_install::ensure(&target.connection)?;
+        let group_session =
+            scheduled_session(&lock(&self.store)?.db, &target.project, &target.session)?;
+        if group_session.is_some() {
+            groups::create_group_directory(&target.project.environment, &target.project.path)?;
+        }
+        let launch = group_session.as_ref().unwrap_or(&target.session);
+        install_script(&target.project, launch, input, &host)
     }
 
     /// Keeps the row, so the timer stays deletable from Soreno, unless its removal succeeded.
@@ -520,8 +542,10 @@ impl AgentSessions {
         let _connection_change = lock(&self.connection_changes)?;
         require(&lock(&self.store)?.db, session_id)?;
         let target = self.automation_target(session_id)?;
-        let dtach = remote_dtach::ensure(&target.connection)?;
-        run(&target.connection, &run_now_script(session_id, &dtach))?;
+        // A timer still launching dtach moves to soreno-host before it fires.
+        self.read_states(&target.connection, &[session_id])?;
+        let host = host_install::ensure(&target.connection)?;
+        run(&target.connection, &run_now_script(session_id, &host))?;
         self.read_states(&target.connection, &[session_id])?;
         require(&lock(&self.store)?.db, session_id)
     }
@@ -537,14 +561,7 @@ impl AgentSessions {
                 project.environment.kind == "ssh"
                     && !environment_dormant(&store, &project.environment)
             });
-            let session_ids = list::<AgentAutomation>(&store.db, "agent_automations")?
-                .into_iter()
-                .map(|automation| automation.input.session_id)
-                .filter(|session_id| {
-                    require_session(&store, session_id)
-                        .is_ok_and(|session| session.project_id == project_id)
-                })
-                .collect::<Vec<_>>();
+            let session_ids = session_ids(&store, |found| found == project_id)?;
             let connection = match connection {
                 Some(connection) if !project_disconnected(&store.db, project_id)? => {
                     Some(connection)
@@ -560,21 +577,40 @@ impl AgentSessions {
         self.automations()
     }
 
-    fn read_states(&self, connection: &SshConnection, session_ids: &[&str]) -> Result<()> {
+    /// Also moves the timers that still launch dtach to soreno-host.
+    pub(super) fn read_states(
+        &self,
+        connection: &SshConnection,
+        session_ids: &[&str],
+    ) -> Result<()> {
         let states = parse_state(&run(connection, &state_script(session_ids))?);
-        let store = lock(&self.store)?;
-        for session_id in session_ids {
-            let key = remote_host::key(session_id);
-            let Some((_, run)) = states.iter().find(|(found, _)| *found == key) else {
-                continue;
-            };
-            let Some(mut automation) =
-                get::<AgentAutomation>(&store.db, "agent_automations", session_id)?
-            else {
-                continue;
-            };
-            automation.last_run = Some(run.clone());
-            put(&store.db, &automation)?;
+        let mut migrations = Vec::new();
+        {
+            let store = lock(&self.store)?;
+            for session_id in session_ids {
+                let key = remote_host::key(session_id);
+                let Some((_, run, launches_dtach)) =
+                    states.iter().find(|(found, _, _)| *found == key)
+                else {
+                    continue;
+                };
+                let Some(mut automation) =
+                    get::<AgentAutomation>(&store.db, "agent_automations", session_id)?
+                else {
+                    continue;
+                };
+                if let Some(run) = run {
+                    automation.last_run = Some(run.clone());
+                    put(&store.db, &automation)?;
+                }
+                if *launches_dtach {
+                    migrations.push(automation.input);
+                }
+            }
+        }
+        for input in migrations {
+            let target = self.automation_target(&input.session_id)?;
+            run(&target.connection, &self.install_script(&target, &input)?)?;
         }
         Ok(())
     }
@@ -586,6 +622,35 @@ impl AgentSessions {
         automation.seen_run_at = automation.last_run.as_ref().map(|run| run.at);
         put(&store.db, &automation)?;
         Ok(automation)
+    }
+}
+
+#[cfg(test)]
+impl AgentSessions {
+    /// The SSH fixture has no systemd: installs the run script alone and returns the command
+    /// that fires it as the timer would.
+    pub(crate) fn install_unscheduled_automation(
+        &self,
+        input: AgentAutomationInput,
+    ) -> Result<String> {
+        let target = self.automation_target(&input.session_id)?;
+        let host = host_install::ensure(&target.connection)?;
+        let (_, key) = names(&input.session_id);
+        let script = format!(
+            "set -u\nbase=\"$HOME/.config/soreno/automations\"\na=\"$base/{key}\"\n(umask 077 && mkdir -p -- \"$a\") || exit 32\n{}printf '%s' {} > \"$a/run\" || exit 32",
+            host_line(&host),
+            quote(&run_script(&target.project, &target.session, &input.prompt)?)
+        );
+        run(&target.connection, &script)?;
+        put(
+            &lock(&self.store)?.db,
+            &AgentAutomation {
+                input,
+                last_run: None,
+                seen_run_at: None,
+            },
+        )?;
+        Ok(format!("sh \"$HOME/.config/soreno/automations/{key}/run\""))
     }
 }
 

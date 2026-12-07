@@ -110,7 +110,7 @@ fn remote_purge_spares_referenced_live_and_active_directories() {
     assert!(Path::new(created.trim_end()).is_dir(), "{created}");
     assert!(!directory("o").exists(), "idle orphan");
     assert!(directory("r").exists(), "latest run of a session");
-    assert!(directory("l").exists(), "live dtach session");
+    assert!(directory("l").exists(), "live session");
     assert!(directory("a").exists(), "recent file");
     assert!(directory("n").exists(), "recent directory");
 

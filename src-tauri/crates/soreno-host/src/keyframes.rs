@@ -15,7 +15,7 @@ enum Erase {
 }
 
 #[derive(Default)]
-pub(super) struct KeyframeScan {
+pub struct KeyframeScan {
     start: usize,
     end: usize,
     screen: usize,
@@ -37,7 +37,7 @@ fn advance(matched: usize, marker: &[u8], byte: u8) -> usize {
 
 impl KeyframeScan {
     /// Start offset of the last full redraw seen in `bytes`, which begin at `offset`.
-    pub(super) fn scan(&mut self, bytes: &[u8], offset: u64) -> Option<u64> {
+    pub fn scan(&mut self, bytes: &[u8], offset: u64) -> Option<u64> {
         let mut found = None;
         for (index, &byte) in bytes.iter().enumerate() {
             self.start = advance(self.start, FRAME_START, byte);

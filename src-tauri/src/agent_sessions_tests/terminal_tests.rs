@@ -13,7 +13,7 @@ fn buffer_evicts_bytes_beyond_the_limit() {
 #[test]
 fn reattached_history_keeps_its_mode_prefix_through_the_following_redraw() {
     let mut output = Output::default();
-    let preamble = b"ssh and dtach preamble\r\n";
+    let preamble = b"ssh preamble\r\n";
     let prefix = b"\x1b[?2004h";
     let mut history = prefix.to_vec();
     history.extend(vec![b'h'; 1024 * 1024]);
@@ -62,6 +62,14 @@ fn full_redraw_beyond_the_keyframe_limit_is_evicted() {
     output.append(&vec![b'd'; KEYFRAME_LIMIT]);
     assert_eq!(output.bytes.len(), BUFFER_LIMIT);
     assert_eq!(output.keyframe, None);
+}
+
+#[test]
+fn only_a_truncated_replay_without_keyframe_repaints() {
+    assert!(repaints_after_replay(false, 10, None));
+    assert!(!repaints_after_replay(false, 10, Some(0)));
+    assert!(!repaints_after_replay(false, 0, None));
+    assert!(!repaints_after_replay(true, 10, None));
 }
 
 #[test]
@@ -456,11 +464,23 @@ fn commands_use_and_validate_the_session_working_directory() {
     let mut remote = ssh_project("remote");
     remote.path = "/srv/project".into();
     service.working_directory = Some("/srv/service dir's".into());
-    let remote_command = local_command(&remote, &service).unwrap();
-    let remote_argv = remote_command
-        .get_argv()
-        .iter()
-        .map(|arg| arg.to_string_lossy())
+    let remote_command = |service: &AgentSession| {
+        host_terminal_command(
+            &remote,
+            service,
+            &[],
+            remote.environment.ssh.as_ref().unwrap(),
+            RemoteHost::Absent,
+            Some("/home/u/.cache/soreno/host/0/soreno-host"),
+            None,
+            None,
+            size(80, 24).unwrap(),
+        )
+    };
+    let remote_argv = remote_command(&service)
+        .unwrap()
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
         .collect::<Vec<_>>();
     assert!(
         remote_argv
@@ -469,7 +489,7 @@ fn commands_use_and_validate_the_session_working_directory() {
         "{remote_argv:?}"
     );
     service.working_directory = Some("relative".into());
-    assert!(local_command(&remote, &service).is_err());
+    assert!(remote_command(&service).is_err());
     std::fs::remove_dir_all(root).unwrap();
 }
 

@@ -1,4 +1,5 @@
-//! Local, explicitly started terminals. Metadata survives app exit; processes do not.
+//! Local, explicitly started terminals; metadata survives app exit, processes do not. SSH
+//! sessions run under `soreno-host` on the server, where they outlive the app.
 mod appearance;
 #[cfg(test)]
 use appearance::{PNG_DATA_URL_PREFIX, PROJECT_ICON_DATA_URL_LIMIT};
@@ -15,24 +16,24 @@ mod design;
 pub use design::{
     DesignBoard, DesignBoardSession, DesignFrame, DesignFrameSelection, DesignLaunch,
 };
-mod dtach_history;
 mod environment;
 pub(crate) mod grid;
 mod grid_log;
+mod host_client;
+mod host_install;
 pub(crate) use grid_log::{
     append as append_grid_log, enabled as grid_log_enabled, set_enabled as set_grid_log_enabled,
 };
 mod groups;
 mod issue_requests;
 mod kanban_issue_sessions;
-mod keyframes;
 mod linear_links;
 mod messages;
 mod omp_update;
 mod output;
 mod program_status;
-mod remote_dtach;
 mod remote_host;
+mod remote_legacy;
 #[cfg(unix)]
 mod shell_history;
 mod terminal_history;
@@ -107,12 +108,8 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 type Result<T> = std::result::Result<T, String>;
-/// Twice dtach's 1 MiB replay, so a reattached history survives the redraw that follows it.
-const BUFFER_LIMIT: usize = 2 * 1024 * 1024;
-/// A Pi/OMP full redraw repaints the whole transcript (about 2 MB after a few hours): the
-/// buffer keeps the latest one and what follows so a new grid engine starts from a full screen.
-const KEYFRAME_LIMIT: usize = 32 * 1024 * 1024;
-/// A TUI must read the grown size before the restore, as dtach's FORCE_REDRAW does.
+use soreno_host::{BUFFER_LIMIT, KEYFRAME_LIMIT};
+/// A TUI must read the grown size before the restore.
 const REPAINT_SETTLE: Duration = Duration::from_millis(300);
 /// Time a shell gets to save its history and exit after SIGHUP, before the run is killed.
 #[cfg(unix)]
@@ -300,6 +297,9 @@ pub struct AgentSessionStatus {
     pub last_message: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub missing_executable: bool,
+    /// Attached to an SSH run that was already going: an ongoing turn began before this attach.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reattached: bool,
     /// Claude Code or Codex too old to report its activity through OSC 7501.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outdated_cli: bool,
@@ -359,12 +359,27 @@ impl Drop for StagedAttachmentDirectory {
         }
     }
 }
+/// Resizes the program's terminal: a local PTY, or the one `soreno-host` keeps on the server.
+trait Resize: Send {
+    fn resize(&self, size: PtySize) -> Result<()>;
+}
+impl Resize for Box<dyn MasterPty + Send> {
+    fn resize(&self, size: PtySize) -> Result<()> {
+        MasterPty::resize(&**self, size).map_err(|error| error.to_string())
+    }
+}
+impl Resize for Arc<host_client::HostInput> {
+    fn resize(&self, size: PtySize) -> Result<()> {
+        host_client::HostInput::resize(self, size.cols, size.rows)
+            .map_err(|error| error.to_string())
+    }
+}
 struct Runtime {
     output: Mutex<Output>,
     grid: Mutex<Option<grid::GridHandle>>,
     writer: Mutex<Option<Box<dyn Write + Send>>>,
     size: Mutex<PtySize>,
-    master: Mutex<Option<Box<dyn MasterPty + Send>>>,
+    master: Mutex<Option<Box<dyn Resize>>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     remote_clipboard: Option<RemoteClipboard>,
     local_attachment_directory: Mutex<Option<PathBuf>>,
@@ -397,22 +412,14 @@ impl Runtime {
                 let size = lock(&self.size)?;
                 {
                     let master = lock(&self.master)?;
-                    master
-                        .as_ref()
-                        .ok_or("Session arrêtée.")?
-                        .resize(PtySize {
-                            rows: size.rows.saturating_add(1),
-                            ..*size
-                        })
-                        .map_err(|error| error.to_string())?;
+                    master.as_ref().ok_or("Session arrêtée.")?.resize(PtySize {
+                        rows: size.rows.saturating_add(1),
+                        ..*size
+                    })?;
                 }
                 thread::sleep(REPAINT_SETTLE);
                 let master = lock(&self.master)?;
-                master
-                    .as_ref()
-                    .ok_or("Session arrêtée.")?
-                    .resize(*size)
-                    .map_err(|error| error.to_string())
+                master.as_ref().ok_or("Session arrêtée.")?.resize(*size)
             })();
         });
     }
@@ -423,7 +430,7 @@ impl Runtime {
         lock(&self.output)?.resize_grid(size.cols, size.rows);
         *current = size;
         if let Some(master) = lock(&self.master)?.as_ref() {
-            master.resize(size).map_err(|e| e.to_string())?;
+            master.resize(size)?;
         }
         Ok(())
     }
@@ -1398,6 +1405,17 @@ impl AgentSessions {
                 return Err(error);
             }
             store.dormant_ssh.remove(&connection);
+            // Moves the timers still launching dtach to soreno-host; a failure must not undo the
+            // connection, the Automations board's next read retries it.
+            // shortcut: a dormant project woken by a session launch alone is migrated only once its
+            // board is shown; migrate in `wake_project` too if old timers fire meanwhile.
+            let automated = automations::session_ids(&store, |found| project_ids.contains(found))
+                .unwrap_or_default();
+            drop(store);
+            if !automated.is_empty() {
+                let ids = automated.iter().map(String::as_str).collect::<Vec<_>>();
+                let _ = self.read_states(&connection, &ids);
+            }
             return Ok(());
         }
 
@@ -1445,7 +1463,7 @@ impl AgentSessions {
 
         let mut errors = Vec::new();
         // A conversation holds the connection open against `ssh::block` until it exits; it goes
-        // first, as a run under dtach ended before its client would report a crash.
+        // first, as a run on the server ended before its client would report a crash.
         thread::scope(|scope| {
             let stops = conversations
                 .iter()
@@ -1533,7 +1551,7 @@ impl AgentSessions {
                     } else {
                         remote_host::TERMINALS
                     };
-                    if remote_host::probe(&connection, root, &session.id)? == RemoteHost::Live {
+                    if remote_host::probe(&connection, root, &session.id)?.running() {
                         return Err("Cette session tourne encore sur le serveur SSH. Ouvrez-la puis arrêtez-la avant de modifier son lancement.".into());
                     }
                 }
@@ -1716,7 +1734,7 @@ impl AgentSessions {
                 .then(|| attachment_directory(&store.attachment_instance_directory, session_id));
             (project, session, local_attachment_directory)
         };
-        let (remote_host, remote_dtach) = prepare_remote(
+        let (remote_host, remote_binary) = prepare_remote(
             &prepared_project.environment.kind,
             prepared_project.environment.ssh.as_ref(),
             session_id,
@@ -1729,12 +1747,11 @@ impl AgentSessions {
         let remote_clipboard = prepared_project.environment.ssh.clone().map(|connection| {
             RemoteClipboard::new(
                 connection,
-                matches!(remote_host, Some(RemoteHost::Absent | RemoteHost::Live))
-                    .then(|| (remote_host::TERMINALS, session_id.to_owned())),
+                remote_host.map(|_| (remote_host::TERMINALS, session_id.to_owned())),
             )
         });
         let agent_provider = (prepared_session.kind != "service"
-            && remote_host != Some(RemoteHost::Live))
+            && !remote_host.is_some_and(RemoteHost::running))
         .then(|| conversations::provider(&prepared_session.executable))
         .flatten();
         // Every agent may ask for Kanban issues through files in this directory.
@@ -1828,9 +1845,10 @@ impl AgentSessions {
         let group = groups::group_by_group_project(&store.db, &project.id)?;
         #[cfg(windows)]
         conpty::ensure_loaded()?;
-        let ssh = project.environment.ssh.as_ref();
         let group_launch = match &group {
-            Some(group) if remote_host != Some(RemoteHost::Live) && session.kind != "service" => {
+            Some(group)
+                if !remote_host.is_some_and(RemoteHost::running) && session.kind != "service" =>
+            {
                 groups::create_group_directory(&project.environment, &project.path)?;
                 let members = groups::group_members(&store.db, group)?;
                 groups::link_members(&project.environment, &project.path, &members);
@@ -1844,10 +1862,10 @@ impl AgentSessions {
             }
             _ => None,
         };
-        if remote_host != Some(RemoteHost::Live) {
+        if !remote_host.is_some_and(RemoteHost::running) {
             forget_codex_update_run(&store, &session)?;
         }
-        let mut launch_session = if remote_host == Some(RemoteHost::Live) {
+        let mut launch_session = if remote_host.is_some_and(RemoteHost::running) {
             let generation = store
                 .runtimes
                 .get(session_id)
@@ -1904,79 +1922,125 @@ impl AgentSessions {
         #[cfg(unix)]
         let run_token =
             run_token(&store.db).or_else(|error| launch_session.rollback(&store.db, error))?;
-        #[cfg(unix)]
-        let command = {
-            let mut environment = launch_session.environment.clone();
-            if launch_session.executable.is_empty() && project.environment.kind == "local" {
-                environment.extend(shell_history::environment(
-                    &shell_history::root(&store.links_dir),
-                    &project.id,
-                    &local_shell(),
-                ));
-            }
-            let mut command = local_command_with_environment(
-                &project,
-                &launch_session,
-                &environment,
-                remote_host,
-                remote_dtach.as_deref(),
-                launch_session.remote_directory(),
-                remote_prompt.as_deref(),
-                restored_output.is_some(),
-            )
-            .or_else(|error| launch_session.rollback(&store.db, error))?;
-            command.env("SORENO_AGENT_RUN", &run_token);
-            command
+        let host_command = match (remote_host, &project.environment.ssh) {
+            (Some(host @ (RemoteHost::Absent | RemoteHost::Live)), Some(connection)) => Some(
+                host_terminal_command(
+                    &project,
+                    &launch_session,
+                    &launch_session.environment,
+                    connection,
+                    host,
+                    remote_binary.as_deref(),
+                    launch_session.remote_directory(),
+                    remote_prompt.as_deref(),
+                    size,
+                )
+                .or_else(|error| launch_session.rollback(&store.db, error))?,
+            ),
+            _ => None,
         };
-        #[cfg(windows)]
-        let command = if let Some(wsl) = &wsl {
-            wsl.command(
-                &project,
-                &launch_session,
-                &launch_session.environment,
-                restored_output.is_some(),
-            )
-        } else {
-            local_command_with_environment(
-                &project,
-                &launch_session,
-                &launch_session.environment,
-                remote_host,
-                remote_dtach.as_deref(),
-                launch_session.remote_directory(),
-                remote_prompt.as_deref(),
-                restored_output.is_some(),
-            )
-            .or_else(|error| launch_session.rollback(&store.db, error))?
-        };
-        #[cfg(windows)]
-        ensure_windows_command_line(&command, group.is_some())
-            .or_else(|error| launch_session.rollback(&store.db, error))?;
         let metadata_parser = launch_session.take_metadata_parser();
         let remote_sidecar_generation = launch_session.remote_sidecar_generation();
         let remote_sidecar_sync = launch_session.take_remote_sidecar_sync();
-        let pair = native_pty_system()
-            .openpty(size)
-            .map_err(|e| format!("Impossible d’ouvrir le terminal : {e}"))
-            .or_else(|error| launch_session.rollback(&store.db, error))?;
-        let mut reader = pair
-            .master
-            .try_clone_reader()
-            .map_err(|e| e.to_string())
-            .or_else(|error| launch_session.rollback(&store.db, error))?;
-        let writer = pair
-            .master
-            .take_writer()
-            .map_err(|e| e.to_string())
-            .or_else(|error| launch_session.rollback(&store.db, error))?;
-        let mut child = pair
-            .slave
-            .spawn_command(command)
-            .map_err(|e| {
-                format!("Lancement impossible : {e}. Vérifiez le shell et l’exécutable installé.")
-            })
-            .or_else(|error| launch_session.rollback(&store.db, error))?;
-        drop(pair.slave);
+        let (reader, writer, master, mut child, owner): TerminalIo =
+            if let Some(command) = host_command {
+                #[cfg(unix)]
+                let command = {
+                    let mut command = command;
+                    command.env("SORENO_AGENT_RUN", &run_token);
+                    command
+                };
+                let (child, owner, stdin, stdout, stderr) = spawn_host_attach(command)
+                    .or_else(|error| launch_session.rollback(&store.db, error))?;
+                let input = Arc::new(host_client::HostInput::new(stdin));
+                (
+                    Reader::Host {
+                        output: stdout,
+                        errors: stderr,
+                        input: Arc::clone(&input),
+                        size: (size.cols, size.rows),
+                        spawned: remote_host == Some(RemoteHost::Absent),
+                    },
+                    Box::new(host_client::InputWriter(Arc::clone(&input))),
+                    Box::new(input),
+                    Box::new(child),
+                    Some(owner),
+                )
+            } else {
+                #[cfg(unix)]
+                let command = {
+                    let mut environment = launch_session.environment.clone();
+                    if launch_session.executable.is_empty() && project.environment.kind == "local" {
+                        environment.extend(shell_history::environment(
+                            &shell_history::root(&store.links_dir),
+                            &project.id,
+                            &local_shell(),
+                        ));
+                    }
+                    let mut command = local_command_with_environment(
+                        &project,
+                        &launch_session,
+                        &environment,
+                        launch_session.remote_directory(),
+                        restored_output.is_some(),
+                    )
+                    .or_else(|error| launch_session.rollback(&store.db, error))?;
+                    command.env("SORENO_AGENT_RUN", &run_token);
+                    command
+                };
+                #[cfg(windows)]
+                let command = if let Some(wsl) = &wsl {
+                    wsl.command(
+                        &project,
+                        &launch_session,
+                        &launch_session.environment,
+                        restored_output.is_some(),
+                    )
+                } else {
+                    local_command_with_environment(
+                        &project,
+                        &launch_session,
+                        &launch_session.environment,
+                        launch_session.remote_directory(),
+                        restored_output.is_some(),
+                    )
+                    .or_else(|error| launch_session.rollback(&store.db, error))?
+                };
+                #[cfg(windows)]
+                ensure_windows_command_line(&command, group.is_some())
+                    .or_else(|error| launch_session.rollback(&store.db, error))?;
+                let pair = native_pty_system()
+                    .openpty(size)
+                    .map_err(|e| format!("Impossible d’ouvrir le terminal : {e}"))
+                    .or_else(|error| launch_session.rollback(&store.db, error))?;
+                let reader = pair
+                    .master
+                    .try_clone_reader()
+                    .map_err(|e| e.to_string())
+                    .or_else(|error| launch_session.rollback(&store.db, error))?;
+                let writer = pair
+                    .master
+                    .take_writer()
+                    .map_err(|e| e.to_string())
+                    .or_else(|error| launch_session.rollback(&store.db, error))?;
+                let child = pair
+                    .slave
+                    .spawn_command(command)
+                    .map_err(|e| {
+                        format!(
+                        "Lancement impossible : {e}. Vérifiez le shell et l’exécutable installé."
+                    )
+                    })
+                    .or_else(|error| launch_session.rollback(&store.db, error))?;
+                drop(pair.slave);
+                (
+                    Reader::Pty(reader),
+                    writer,
+                    Box::new(pair.master),
+                    child,
+                    None,
+                )
+            };
         if let Some(clipboard) = &remote_clipboard {
             clipboard.hand_over_prompt_directory();
         }
@@ -1989,6 +2053,7 @@ impl AgentSessions {
             directory: keeps_history
                 .then(|| launch_session.session.working_directory.clone())
                 .flatten(),
+            reattached: remote_host.is_some_and(RemoteHost::running),
             ..Output::default()
         };
         if let Some(history) = &restored_output {
@@ -1999,7 +2064,7 @@ impl AgentSessions {
             grid: Mutex::new(None),
             writer: Mutex::new(Some(writer)),
             size: Mutex::new(size),
-            master: Mutex::new(Some(pair.master)),
+            master: Mutex::new(Some(master)),
             killer: Mutex::new(child.clone_killer()),
             remote_clipboard,
             local_attachment_directory: Mutex::new(staged_attachment_directory.0.take()),
@@ -2014,7 +2079,6 @@ impl AgentSessions {
             #[cfg(unix)]
             shell_pid: keeps_history.then(|| child.process_id()).flatten(),
         });
-        remote_host::schedule_redraw(Arc::downgrade(&runtime), ssh, remote_host, session_id);
         if let Some(sync) = remote_sidecar_sync {
             let watching = Arc::downgrade(&runtime);
             thread::spawn(move || loop {
@@ -2025,45 +2089,42 @@ impl AgentSessions {
                 if runtime.output.lock().map_or(true, |output| output.exited) {
                     break;
                 }
-                // dtach may miss a private OSC frame; the remote sidecar remains canonical.
+                // A replay never applies the private frames it carries: the remote sidecar stays canonical.
                 let _ = sync.refresh_if_working();
             });
         }
         let reading = Arc::clone(&runtime);
         let mut pipeline = OutputPipeline {
-            // Only SSH sessions run under Soreno's dtach, which frames its replay.
-            history: remote_host
-                .map(|host| dtach_history::HistoryFraming::new(host == RemoteHost::Live)),
+            history: (remote_host == Some(RemoteHost::Legacy))
+                .then(remote_legacy::HistoryFraming::new),
             metadata: metadata_parser,
             program_status: Default::default(),
             shell: prepared_session.executable.is_empty(),
         };
-        thread::spawn(move || {
-            let mut chunk = [0; 8192];
-            loop {
-                match reader.read(&mut chunk) {
-                    Ok(0) => {
-                        pipeline.finish(&reading);
-                        break;
-                    }
-                    Ok(count) => pipeline.push(&chunk[..count], &reading),
-                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(error) => {
-                        pipeline.finish(&reading);
-                        if let Ok(mut output) = reading.output.lock() {
-                            if !output.exited {
-                                output.append(
-                                    format!("\r\n[Erreur terminal : {error}]\r\n").as_bytes(),
-                                );
-                            }
-                        }
-                        break;
-                    }
-                }
-            }
+        let host_reader = matches!(reader, Reader::Host { .. });
+        let reader = thread::spawn(move || match reader {
+            Reader::Pty(reader) => read_pty(reader, &mut pipeline, &reading),
+            Reader::Host {
+                output,
+                errors,
+                input,
+                size,
+                spawned,
+            } => read_host(
+                output,
+                errors,
+                &input,
+                size,
+                spawned,
+                &mut pipeline,
+                &reading,
+            ),
         });
+        // An attach reports its run's exit code in its output, before the connection closes.
+        let mut reader = host_reader.then_some(reader);
         let waiting = Arc::clone(&runtime);
         thread::spawn(move || {
+            let _owner = owner;
             // Polling under the killer lock keeps stop and process reaping atomic
             // without holding any lock through a blocking child.wait().
             loop {
@@ -2071,6 +2132,9 @@ impl AgentSessions {
                     match child.try_wait() {
                         Ok(None) => {}
                         result => {
+                            if let Some(reader) = reader.take() {
+                                let _ = reader.join();
+                            }
                             #[cfg(unix)]
                             if let Err(error) = stop_unix_run(&waiting.run_token) {
                                 if let Ok(mut output) = waiting.output.lock() {
@@ -2114,7 +2178,9 @@ impl AgentSessions {
                             }
                             if let Ok(mut output) = waiting.output.lock() {
                                 match result {
-                                    Ok(Some(exit)) => output.exit_code = Some(exit.exit_code()),
+                                    Ok(Some(exit)) => {
+                                        output.exit_code.get_or_insert(exit.exit_code());
+                                    }
                                     Err(error) => output.append(
                                         format!("\r\n[Erreur processus : {error}]\r\n").as_bytes(),
                                     ),
@@ -2146,7 +2212,7 @@ impl AgentSessions {
         initial_prompt: Option<&str>,
         attachments: &[PromptAttachment],
     ) -> Result<()> {
-        let (project, resumed, launch_args, token, local_files, _starting) = {
+        let (project, resumed, snapshot, launch_args, token, local_files, _starting) = {
             let mut store = lock(&self.store)?;
             if store.closing {
                 return Err("L’application est en cours de fermeture.".into());
@@ -2184,6 +2250,7 @@ impl AgentSessions {
             // The run being replaced may hold a conversation not yet persisted.
             let previous = store.omp_conversations.get(session_id).map(Arc::as_ref);
             let resumed = conversation::reconcile(&store.db, session_id, previous)?;
+            let snapshot = conversation::snapshot(&store.db, session_id)?;
             let local_files = (project.environment.kind != "ssh")
                 .then(|| attachment_directory(&store.attachment_instance_directory, session_id));
             let token = run_token(&store.db)?;
@@ -2191,6 +2258,7 @@ impl AgentSessions {
             (
                 project,
                 resumed,
+                snapshot,
                 launch_args,
                 token,
                 local_files,
@@ -2209,6 +2277,7 @@ impl AgentSessions {
             &project,
             session_id,
             resumed,
+            snapshot,
             initial_prompt,
             attachments,
             &launch_args,
@@ -2232,7 +2301,7 @@ impl AgentSessions {
         if let Err(error) = published {
             drop(store);
             let _ = runtime.stop();
-            // Closing Soreno leaves an SSH run under dtach going; nothing else should.
+            // Closing Soreno leaves an SSH run under soreno-host going; nothing else should.
             if let Some(connection) = project.environment.ssh.as_ref().filter(|_| !closing) {
                 let _ = remote_host::stop(connection, &[session_id]);
             }
@@ -2323,7 +2392,7 @@ impl AgentSessions {
                 store.omp_conversations.get(session_id).cloned(),
             )
         };
-        // First: a conversation under dtach whose run ends before its client would report a crash.
+        // First: a conversation under soreno-host whose run ends before its client would report a crash.
         let omp_result = omp.map_or(Ok(()), |omp| {
             let stopped = omp.stop();
             let store = lock(&self.store)?;
@@ -2359,7 +2428,7 @@ impl AgentSessions {
             .and_then(|_| writer.flush())
             .map_err(|e| e.to_string())?;
         // Updated under the writer lock: a message line checks it there before typing.
-        // shortcut: the phone writes to dtach directly, so its Enter leaves a desktop draft
+        // shortcut: another client (`soreno-attach`) writes to the host directly, so its Enter leaves a desktop draft
         // holding messages until the next desktop Enter; report remote submits if that annoys.
         let mut output = lock(&runtime.output)?;
         output.draft = messages::holds_draft(output.draft, data);
@@ -2514,6 +2583,12 @@ impl AgentSessions {
                 });
             }
         });
+        // Their readers are done: the next attach resumes after the last line they applied.
+        if let Ok(store) = self.store.lock() {
+            for (session_id, omp) in &store.omp_conversations {
+                let _ = conversation::reconcile(&store.db, session_id, Some(omp.as_ref()));
+            }
+        }
         for runtime in runtimes {
             if let Err(error) = runtime.stop() {
                 eprintln!("Arrêt agent : {error}");
@@ -2633,6 +2708,7 @@ fn idle(session_id: &str) -> AgentSessionStatus {
         issue_summary: None,
         last_message: None,
         missing_executable: false,
+        reattached: false,
         outdated_cli: false,
         awaiting_message: None,
         awaiting_kind: None,
@@ -3027,34 +3103,246 @@ fn posix_command_in_with_environment(
 fn posix_command_in(directory: &str, session: &AgentSession) -> String {
     posix_command_in_with_environment(directory, session, &[], false)
 }
+fn terminal_label(project: &AgentProject, session: &AgentSession) -> String {
+    format!("{} · {}", project.name, session.display_name())
+}
+/// The SSH attach of a terminal run under `soreno-host`, which starts it when `host` is absent.
+#[allow(clippy::too_many_arguments)]
+fn host_terminal_command(
+    project: &AgentProject,
+    session: &AgentSession,
+    environment: &[(String, String)],
+    connection: &SshConnection,
+    host: RemoteHost,
+    binary: Option<&str>,
+    remote_agent: Option<&str>,
+    remote_prompt: Option<&str>,
+    size: PtySize,
+) -> Result<std::process::Command> {
+    let directory = session
+        .working_directory
+        .as_deref()
+        .unwrap_or(&project.path);
+    crate::ssh::validate_path(directory)?;
+    let script = remote_host::terminal_script(
+        binary.ok_or("Chemin soreno-host distant inconnu.")?,
+        host,
+        &session.id,
+        &terminal_label(project, session),
+        remote_agent,
+        remote_prompt,
+        &posix_command_in_with_environment(directory, session, environment, false),
+        (size.cols, size.rows),
+    )?;
+    crate::ssh::command(connection, &script)
+}
+/// A started run's output, input, size, process, and the owner of a local `ssh`.
+type TerminalIo = (
+    Reader,
+    Box<dyn Write + Send>,
+    Box<dyn Resize>,
+    Box<dyn portable_pty::Child + Send + Sync>,
+    Option<crate::process_owner::ProcessOwner>,
+);
+/// How a terminal run's output arrives.
+enum Reader {
+    Pty(Box<dyn Read + Send>),
+    /// The frames of a `soreno-host` attach, with the attach's own errors.
+    Host {
+        output: std::process::ChildStdout,
+        errors: std::process::ChildStderr,
+        input: Arc<host_client::HostInput>,
+        size: (u16, u16),
+        /// This attach started the run, whose output is all live.
+        spawned: bool,
+    },
+}
+fn spawn_host_attach(
+    mut command: std::process::Command,
+) -> Result<(
+    std::process::Child,
+    crate::process_owner::ProcessOwner,
+    std::process::ChildStdin,
+    std::process::ChildStdout,
+    std::process::ChildStderr,
+)> {
+    use std::process::Stdio;
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    crate::process_owner::ProcessOwner::configure(&mut command);
+    let mut child = command.spawn().map_err(crate::ssh::openssh_unavailable)?;
+    let owner = match crate::process_owner::ProcessOwner::new(&child) {
+        Ok(owner) => owner,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("Impossible de surveiller ssh : {error}"));
+        }
+    };
+    let (Some(stdin), Some(stdout), Some(stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("Flux de ssh indisponibles.".into());
+    };
+    Ok((child, owner, stdin, stdout, stderr))
+}
+fn read_pty(
+    mut reader: Box<dyn Read + Send>,
+    pipeline: &mut OutputPipeline,
+    runtime: &Arc<Runtime>,
+) {
+    let mut chunk = [0; 8192];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => {
+                pipeline.finish(runtime);
+                break;
+            }
+            Ok(count) => pipeline.push(&chunk[..count], runtime),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => {
+                pipeline.finish(runtime);
+                if let Ok(mut output) = runtime.output.lock() {
+                    if !output.exited {
+                        output.append(format!("\r\n[Erreur terminal : {error}]\r\n").as_bytes());
+                    }
+                }
+                break;
+            }
+        }
+    }
+}
+/// A replay the host cut short without a full frame has lost the screen's start; only a
+/// redraw restores it (dtach's `-r winch` did this).
+fn repaints_after_replay(spawned: bool, start: u64, keyframe: Option<u64>) -> bool {
+    !spawned && start > 0 && keyframe.is_none()
+}
+/// Joins the run, then turns its frames into output: what precedes the attach is history.
+fn read_host(
+    mut stream: std::process::ChildStdout,
+    mut errors: std::process::ChildStderr,
+    input: &host_client::HostInput,
+    size: (u16, u16),
+    spawned: bool,
+    pipeline: &mut OutputPipeline,
+    runtime: &Arc<Runtime>,
+) {
+    use output::Segment;
+    use soreno_host::protocol::Frame;
+    // ssh's own messages: kept for a failed attach, shown as the terminal used to. Read off a
+    // channel with a deadline: a ProxyCommand descendant outliving ssh can keep stderr open.
+    let (ssh_errors, received) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let mut text = Vec::new();
+        let _ = (&mut errors).take(64 * 1024).read_to_end(&mut text);
+        let _ = ssh_errors.send(text);
+    });
+    let ssh_errors = |wait: u64| {
+        received
+            .recv_timeout(Duration::from_secs(wait))
+            .unwrap_or_default()
+    };
+    let show = |text: &str| {
+        if let Ok(mut output) = runtime.output.lock() {
+            output.append(format!("\r\n[{text}]\r\n").as_bytes());
+        }
+    };
+    let attached = match host_client::handshake(input, &mut stream, Some(size), |_| 0) {
+        // Startup queries and reports may come before the attach: no earlier client saw them.
+        Ok(Some(attached)) if spawned => host_client::Attached {
+            end: attached.start,
+            ..attached
+        },
+        Ok(Some(attached)) => attached,
+        // The host waits for an attach that will not come: closing its input ends ssh.
+        Err(error) => {
+            input.close();
+            show(&error);
+            return;
+        }
+        Ok(None) => {
+            show(&crate::ssh::failure_message(&ssh_errors(5)));
+            return;
+        }
+    };
+    // shortcut: the replay is drawn at the size `Attached` reports, not applied to the grid, so a
+    // replay drawn at another width shows at the new one until the program redraws; replay at that
+    // size then resize at the boundary if shifted screens are reported.
+    pipeline.deliver(vec![Segment::History(attached.prelude)], runtime);
+    let mut replaying = true;
+    let mut replayed = |at: u64| {
+        if !replaying || at < attached.end {
+            return;
+        }
+        replaying = false;
+        let keyframe = runtime
+            .output
+            .lock()
+            .ok()
+            .and_then(|output| output.keyframe);
+        if repaints_after_replay(spawned, attached.start, keyframe) {
+            Arc::clone(runtime).repaint();
+        }
+    };
+    replayed(attached.start);
+    loop {
+        match host_client::read(&mut stream) {
+            Ok(Some(Frame::Output { offset, bytes })) => {
+                let history = attached.end.saturating_sub(offset).min(bytes.len() as u64) as usize;
+                let (old, new) = bytes.split_at(history);
+                let segments = [Segment::History(old.to_vec()), Segment::Live(new.to_vec())]
+                    .into_iter()
+                    .filter(|segment| !matches!(segment, Segment::History(b) | Segment::Live(b) if b.is_empty()))
+                    .collect();
+                pipeline.deliver(segments, runtime);
+                replayed(offset.saturating_add(bytes.len() as u64));
+            }
+            Ok(Some(Frame::Exit(code))) => {
+                if let Ok(mut output) = runtime.output.lock() {
+                    output.exit_code = Some(code as u32);
+                }
+            }
+            Ok(Some(Frame::Error(message))) => show(&message),
+            Ok(Some(_)) => {}
+            Ok(None) => break,
+            Err(error) => {
+                show(&error);
+                break;
+            }
+        }
+    }
+    pipeline.finish(runtime);
+    let ssh = ssh_errors(1);
+    let ssh = String::from_utf8_lossy(&ssh);
+    let ssh = ssh.trim();
+    if !ssh.is_empty() {
+        show(ssh);
+    }
+}
 fn local_command_with_environment(
     project: &AgentProject,
     session: &AgentSession,
     environment: &[(String, String)],
-    remote_host: Option<RemoteHost>,
-    remote_dtach: Option<&str>,
     remote_agent: Option<&str>,
-    remote_prompt: Option<&str>,
     keep_screen: bool,
 ) -> Result<CommandBuilder> {
     let directory = session
         .working_directory
         .as_deref()
         .unwrap_or(&project.path);
+    // A live dtach run started before soreno-host: attached through a remote terminal.
     if project.environment.kind == "ssh" {
-        crate::ssh::validate_path(directory)?;
         let connection = project.environment.ssh_connection()?;
-        let script = remote_host::session_script(
-            remote_dtach,
-            remote_host,
+        return remote_legacy::terminal_command(
+            connection,
             &session.id,
-            &format!("{} · {}", project.name, session.display_name()),
-            remote_agent,
-            remote_prompt,
-            &posix_command_in_with_environment(directory, session, environment, false),
+            &remote_host::listing_lines(&terminal_label(project, session), remote_agent),
             session.executable.is_empty(),
-        )?;
-        return crate::ssh::terminal_command(connection, &script);
+        );
     }
     validate_local_directory(directory)?;
     #[cfg(unix)]
@@ -3088,16 +3376,7 @@ fn local_shell() -> std::ffi::OsString {
 }
 #[cfg(all(test, unix))]
 fn local_command(project: &AgentProject, session: &AgentSession) -> Result<CommandBuilder> {
-    local_command_with_environment(
-        project,
-        session,
-        &[],
-        Some(RemoteHost::Absent),
-        Some("/tmp/dtach"),
-        None,
-        None,
-        false,
-    )
+    local_command_with_environment(project, session, &[], None, false)
 }
 
 /// After `exec env [VAR=value…]`: records the run's pid in the control directory `$1`, then

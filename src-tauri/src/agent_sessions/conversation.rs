@@ -10,11 +10,11 @@ mod state;
 use super::{
     attachments::{cleanup_attachment_directory, write_local_prompt_attachments},
     conversations::{history_files, AgentTurn, HistoryFile},
-    dtach_history::{HistoryFraming, Segment},
-    idle, lock, message_preview, remote_dtach,
+    host_client::{self, HostInput, InputWriter},
+    host_install, idle, lock, message_preview,
     remote_host::{self, RemoteHost},
-    AgentConversation, AgentEnvironment, AgentProject, AgentSessionStatus, PromptAttachment,
-    RemoteClipboard, Result, MISSING_EXECUTABLE_EXIT_CODE,
+    remote_legacy, AgentConversation, AgentEnvironment, AgentProject, AgentSessionStatus,
+    PromptAttachment, RemoteClipboard, Result, MISSING_EXECUTABLE_EXIT_CODE,
 };
 use crate::process_owner::ProcessOwner;
 use chunks::{reassemble, Chunks};
@@ -26,11 +26,12 @@ use remote_group::{stop_group_script, GroupScan, GROUP_MARKER};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use soreno_host::protocol::{Frame, Kind};
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{mpsc, Arc, Mutex, OnceLock, TryLockError},
     thread,
     time::{Duration, Instant},
@@ -53,19 +54,14 @@ pub(super) const DELIVERY_LIMIT: usize = 512 * 1024;
 const GRACEFUL_EXIT: Duration = Duration::from_secs(3);
 const KILL_TIMEOUT: Duration = Duration::from_secs(2);
 const REMOTE_STOP_TIMEOUT: Duration = Duration::from_secs(5);
-/// A reattached run replays its recent output before taking input.
+/// A reattached run's backlog is read before it takes input.
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(30);
-/// What dtach prints when its session ends; OMP's own stderr shares that terminal.
-const DTACH_EOF: &str = "[EOF - dtach terminating]";
 const POLL: Duration = Duration::from_millis(25);
 /// Ids of the requests Soreno sends itself: the view may not use them, their responses stay here.
 const HOST_PREFIX: &str = "soreno-host-";
 const STATE_PREFIX: &str = "soreno-host-state-";
 const DELIVERY_PREFIX: &str = "soreno-host-deliver-";
 const TITLE_PREFIX: &str = "soreno-host-title-";
-/// Follows each dialog answer to a run under dtach, which echoes no input: its response tells a
-/// reattached host that the dialog is no longer pending.
-const ANSWERED_PREFIX: &str = "soreno-host-answered-";
 const HANDSHAKE: [&str; 4] = [
     r#"{"id":"soreno-host-protocol","type":"negotiate_protocol","protocolVersion":2}"#,
     r#"{"id":"soreno-host-ask","type":"set_ask_dialog","enabled":true}"#,
@@ -107,7 +103,8 @@ const HIDDEN_UI: &[&str] = &["setStatus", "setWidget", "setTitle", "set_editor_t
 
 pub(super) fn initialize(db: &Connection) -> Result<()> {
     db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS agent_omp_conversations (session_id TEXT PRIMARY KEY REFERENCES agent_sessions(id) ON DELETE CASCADE, data TEXT NOT NULL);",
+        "CREATE TABLE IF NOT EXISTS agent_omp_conversations (session_id TEXT PRIMARY KEY REFERENCES agent_sessions(id) ON DELETE CASCADE, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS agent_omp_remote_runs (session_id TEXT PRIMARY KEY REFERENCES agent_sessions(id) ON DELETE CASCADE, data TEXT NOT NULL);",
     )
     .map_err(|error| error.to_string())
 }
@@ -118,8 +115,46 @@ pub(super) fn forget(db: &Connection, session_id: &str) -> Result<()> {
         "DELETE FROM agent_omp_conversations WHERE session_id=?1",
         [session_id],
     )
+    .and_then(|_| {
+        db.execute(
+            "DELETE FROM agent_omp_remote_runs WHERE session_id=?1",
+            [session_id],
+        )
+    })
     .map(|_| ())
     .map_err(|error| error.to_string())
+}
+
+/// Where Soreno left an SSH run under soreno-host: it resumes there when it attaches that run
+/// again, without seeing a record twice.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub(super) struct Snapshot {
+    run: String,
+    /// End of the last line applied to the state.
+    offset: u64,
+    /// Pending dialog requests, by id.
+    dialogs: Vec<(String, String)>,
+    turn: Option<AgentTurn>,
+    last_message: Option<String>,
+    /// A turn in progress: shown at once, before OMP answers the reattach's `get_state`.
+    #[serde(default)]
+    working: bool,
+    /// The reply an `agent_end` without its messages falls back to.
+    #[serde(default)]
+    last_assistant: Option<(String, Value)>,
+}
+
+pub(super) fn snapshot(db: &Connection, session_id: &str) -> Result<Option<Snapshot>> {
+    let data = db
+        .query_row(
+            "SELECT data FROM agent_omp_remote_runs WHERE session_id=?1",
+            [session_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    // An unreadable snapshot only costs an exact resume.
+    Ok(data.and_then(|data| serde_json::from_str(&data).ok()))
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -172,7 +207,8 @@ fn stored(db: &Connection, session_id: &str) -> Result<Option<Conversation>> {
     .transpose()
 }
 
-/// Persists the conversation the live run reports, then returns the latest known one.
+/// Persists the conversation the live run reports, and where a run under soreno-host stands,
+/// then returns the latest known conversation.
 pub(super) fn reconcile(
     db: &Connection,
     session_id: &str,
@@ -180,7 +216,11 @@ pub(super) fn reconcile(
 ) -> Result<Option<Conversation>> {
     let saved = stored(db, session_id)?;
     let live = match runtime {
-        Some(runtime) => lock(&runtime.state)?.conversation.clone(),
+        Some(runtime) => {
+            let mut state = lock(&runtime.state)?;
+            save_snapshot(db, session_id, &mut state)?;
+            state.conversation.clone()
+        }
         None => None,
     };
     match live {
@@ -198,6 +238,33 @@ pub(super) fn reconcile(
         }
         _ => Ok(saved),
     }
+}
+
+/// Under the state's lock, so no line is applied between the snapshot and its write.
+fn save_snapshot(db: &Connection, session_id: &str, state: &mut State) -> Result<()> {
+    let Some(run) = state.host_run.clone().filter(|_| state.unsaved) else {
+        return Ok(());
+    };
+    let snapshot = Snapshot {
+        run,
+        offset: state.offset,
+        dialogs: state.dialogs.clone(),
+        turn: state.turn.clone(),
+        last_message: state.last_message.clone(),
+        working: state.working,
+        last_assistant: state.last_assistant.clone(),
+    };
+    db.execute(
+        "INSERT INTO agent_omp_remote_runs(session_id, data) VALUES (?1, ?2)
+        ON CONFLICT(session_id) DO UPDATE SET data=excluded.data",
+        params![
+            session_id,
+            serde_json::to_string(&snapshot).map_err(|error| error.to_string())?
+        ],
+    )
+    .map_err(|error| error.to_string())?;
+    state.unsaved = false;
+    Ok(())
 }
 
 pub(super) fn status(
@@ -271,7 +338,7 @@ fn with_instruction(
                 )
             })
             .and_then(|prompt| super::agent_local_path(environment, prompt)),
-        // Beside, not inside, the directory: a new dtach session recreates that one.
+        // Beside, not inside, the directory: a new run recreates that one.
         (None, Some(remote)) => remote.ensure_directory().and_then(|directory| {
             remote.upload_prompt_files(files(&directory).iter().chain(attachments))
         }),
@@ -311,12 +378,13 @@ pub(super) fn launch_model(model: &str) -> Result<String> {
 
 /// Starts `omp` in the project's environment, resuming `conversation` when it has a history.
 /// `local_files` receives the files attached by path to a local or WSL run. `attachments`
-/// accompany `initial_prompt`.
+/// accompany `initial_prompt`. `snapshot`: where Soreno left the session's SSH run.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn start(
     project: &AgentProject,
     session_id: &str,
     conversation: Option<Conversation>,
+    snapshot: Option<Snapshot>,
     initial_prompt: Option<&str>,
     attachments: &[PromptAttachment],
     launch_args: &[String],
@@ -340,15 +408,13 @@ pub(super) fn start(
             crate::ssh::validate_path(directory)?;
             let connection = project.environment.ssh_connection()?;
             // An unsupported server keeps a run that ends with the connection.
-            if let Some(dtach) = remote_dtach::ensure(connection)
-                .ok()
-                .filter(|dtach| remote_dtach::linux(dtach))
-            {
+            if let Ok(host) = host_install::ensure(connection) {
                 return start_detachable(
                     project,
                     session_id,
-                    &dtach,
+                    &host,
                     conversation,
+                    snapshot,
                     initial_prompt,
                     attachments,
                     launch_args,
@@ -480,13 +546,14 @@ pub(super) fn start(
     Ok(process)
 }
 
-/// Starts or reattaches an SSH run kept by dtach, which outlives Soreno and the connection.
+/// Starts or reattaches an SSH run under soreno-host, which outlives Soreno and the connection.
 #[allow(clippy::too_many_arguments)]
 fn start_detachable(
     project: &AgentProject,
     session_id: &str,
-    dtach: &str,
+    host: &str,
     conversation: Option<Conversation>,
+    snapshot: Option<Snapshot>,
     initial_prompt: Option<&str>,
     attachments: &[PromptAttachment],
     launch_args: &[String],
@@ -494,8 +561,8 @@ fn start_detachable(
 ) -> Result<Arc<ConversationProcess>> {
     let connection = project.environment.ssh_connection()?;
     let access = crate::ssh::begin_access(connection)?;
-    let host = remote_host::probe(connection, remote_host::CONVERSATIONS, session_id)?;
-    let live = host == RemoteHost::Live;
+    let state = remote_host::probe(connection, remote_host::CONVERSATIONS, session_id)?;
+    let live = state.running();
     let files = RemoteClipboard::new(
         connection.clone(),
         Some((remote_host::CONVERSATIONS, session_id.to_owned())),
@@ -529,18 +596,26 @@ fn start_detachable(
             initial_prompt,
         )
     };
-    let command = crate::ssh::tty_command(
-        connection,
-        &remote_host::conversation_script(
-            dtach,
+    let (command, transport) = if state == RemoteHost::Legacy {
+        (
+            remote_legacy::conversation_command(connection, session_id)?,
+            Transport::Legacy,
+        )
+    } else {
+        let script = remote_host::conversation_script(
             host,
+            state,
             session_id,
             files.prompt_directory()?.as_deref(),
             &inner,
-        ),
-    )?;
-    let process =
-        ConversationProcess::launch(command, run(run_token), access, Transport::Dtach { live })?;
+        )?;
+        // A new run ignores the snapshot, which names another run.
+        (
+            crate::ssh::command(connection, &script)?,
+            Transport::Host { live, snapshot },
+        )
+    };
+    let process = ConversationProcess::launch(command, run(run_token), access, transport)?;
     files.hand_over_prompt_directory();
     let _ = process.remote_files.set(files);
     let opening = {
@@ -566,7 +641,7 @@ fn start_detachable(
     };
     let opener = Arc::clone(&process);
     thread::spawn(move || opener.open(&opening));
-    // The view, once subscribed, must find the dialogs the replay restored.
+    // The view, once subscribed, must find the dialogs the backlog restored.
     if live && !process.wait_open(ATTACH_TIMEOUT) {
         let _ = process.stop();
         return Err("La conversation OMP du serveur SSH ne répond pas.".into());
@@ -618,10 +693,10 @@ enum Titling {
     Generated,
 }
 
-/// When a run takes input. A run under dtach has a terminal, raw only once OMP runs in it.
+/// When a run takes input.
 #[derive(Default, Debug, PartialEq)]
 enum Gate {
-    /// A reattached run: input waits for the end of the replay.
+    /// A reattached run: input waits until its backlog is read.
     Replay,
     /// A new run: input waits for OMP's `ready`.
     Ready,
@@ -640,8 +715,15 @@ struct State {
     /// Process group of the remote run, from its `GROUP_MARKER` line.
     remote_group: Option<u32>,
     gate: Gate,
-    /// Soreno ended its client: the run under dtach goes on, or `remote_host::stop` ends it.
+    /// Soreno ended its client: the run under soreno-host goes on, or `remote_host::stop` ends it.
     detached: bool,
+    /// The exit code soreno-host reported for its run.
+    run_exit: Option<u32>,
+    /// The soreno-host run attached, and the end of the last line applied from it.
+    host_run: Option<String>,
+    offset: u64,
+    /// The snapshot changed since `reconcile` last saved it.
+    unsaved: bool,
     /// Name of the conversation until OMP reports one.
     first_message: Option<String>,
     /// Titles of the listed histories, by path: OMP leaves a resumed conversation unnamed.
@@ -688,13 +770,22 @@ fn run(_token: String) -> Run {
 enum Transport {
     /// Its own stdout; an SSH run's connection and the nonce of its group marker.
     Pipes(Option<(crate::ssh::SshConnection, String)>),
-    /// The terminal of a dtach session, joined by a new client: `live` when it already ran.
-    Dtach { live: bool },
+    /// Frames of a soreno-host run: `live` when it already ran, resumed from `snapshot` when it
+    /// names that run.
+    Host {
+        live: bool,
+        snapshot: Option<Snapshot>,
+    },
+    /// The terminal of a dtach run started by Soreno 1.6 or older, joined by a new client.
+    // shortcut: dialogs pending before the update are lost on that reattach; removed with
+    // `remote_legacy` in 1.9.
+    Legacy,
 }
 
 /// One running `omp --mode rpc-ui`.
 pub(super) struct ConversationProcess {
-    stdin: Mutex<Option<ChildStdin>>,
+    /// The run's stdin, or the `Input` frames of a soreno-host run.
+    stdin: Mutex<Option<Box<dyn Write + Send>>>,
     /// `None` when the run never started.
     process: Mutex<Option<(Child, ProcessOwner)>>,
     state: Mutex<State>,
@@ -705,8 +796,10 @@ pub(super) struct ConversationProcess {
     wsl: Mutex<Run>,
     /// The SSH connection of a remote run, to kill it on the server.
     remote: Option<crate::ssh::SshConnection>,
-    /// Run under dtach: stopping it here only ends this client.
+    /// Run under soreno-host (or legacy dtach): stopping it here only ends this client.
     persistent: bool,
+    /// Attached to a run that was already going.
+    reattached: bool,
     /// Where files attached by path go, until the run exits: a local or WSL run's directory,
     /// an SSH run's uploads.
     pub(super) local_files: Mutex<Option<PathBuf>>,
@@ -732,12 +825,16 @@ impl ConversationProcess {
         access: impl Send + 'static,
         transport: Transport,
     ) -> Result<Arc<Self>> {
-        let (remote, mut scan, dtach) = match transport {
+        let (remote, mut scan) = match &transport {
             Transport::Pipes(Some((connection, nonce))) => {
-                (Some(connection), Some(GroupScan::new(&nonce)), None)
+                (Some(connection.clone()), Some(GroupScan::new(nonce)))
             }
-            Transport::Pipes(None) => (None, None, None),
-            Transport::Dtach { live } => (None, None, Some(live)),
+            _ => (None, None),
+        };
+        let (gate, reattached) = match &transport {
+            Transport::Pipes(_) => (Gate::Open, false),
+            Transport::Host { live: false, .. } => (Gate::Ready, false),
+            Transport::Host { live: true, .. } | Transport::Legacy => (Gate::Replay, true),
         };
         command
             .stdin(Stdio::piped())
@@ -758,18 +855,21 @@ impl ConversationProcess {
                 return Err(format!("Impossible de surveiller omp : {error}"));
             }
         };
-        let stdin = child.stdin.take();
+        let stdin = child.stdin.take().ok_or("Entrée d’omp indisponible.")?;
         let stdout = child.stdout.take().ok_or("Sortie d’omp indisponible.")?;
         let mut stderr = child.stderr.take().ok_or("Erreurs d’omp indisponibles.")?;
+        let (stdin, input): (Box<dyn Write + Send>, _) =
+            if matches!(transport, Transport::Host { .. }) {
+                let input = Arc::new(HostInput::new(stdin));
+                (Box::new(InputWriter(Arc::clone(&input))), Some(input))
+            } else {
+                (Box::new(stdin), None)
+            };
         let process = Arc::new(Self {
-            stdin: Mutex::new(stdin),
+            stdin: Mutex::new(Some(stdin)),
             process: Mutex::new(Some((child, owner))),
             state: Mutex::new(State {
-                gate: match dtach {
-                    Some(true) => Gate::Replay,
-                    Some(false) => Gate::Ready,
-                    None => Gate::Open,
-                },
+                gate,
                 ..State::default()
             }),
             #[cfg(unix)]
@@ -777,33 +877,18 @@ impl ConversationProcess {
             #[cfg(windows)]
             wsl: Mutex::new(run),
             remote,
-            persistent: dtach.is_some(),
+            persistent: !matches!(transport, Transport::Pipes(_)),
+            reattached,
             local_files: Mutex::new(None),
             remote_files: OnceLock::new(),
         });
         let reading = Arc::clone(&process);
-        let reader = thread::spawn(move || {
-            if let Some(live) = dtach {
-                return reading.read_dtach(stdout, live);
+        let reader = thread::spawn(move || match (transport, input) {
+            (Transport::Host { live, snapshot }, Some(input)) => {
+                reading.read_host(stdout, &input, !live, snapshot)
             }
-            let mut stdout = BufReader::new(stdout);
-            let mut line = Vec::new();
-            let mut chunks = None;
-            loop {
-                line.clear();
-                match stdout.read_until(b'\n', &mut line) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        if let Ok(text) = std::str::from_utf8(&line) {
-                            reading.receive(
-                                &mut chunks,
-                                text.trim_end_matches(['\n', '\r']),
-                                false,
-                            );
-                        }
-                    }
-                }
-            }
+            (Transport::Legacy, _) => reading.read_legacy(stdout),
+            _ => reading.read_pipes(stdout),
         });
         let logging = Arc::clone(&process);
         let stderr_reader = thread::spawn(move || {
@@ -869,10 +954,17 @@ impl ConversationProcess {
                     state.append_stderr(&error);
                 }
                 state.exited = true;
-                // A detached client is no crash, whatever its exit.
-                state.exit_code = if state.detached { Some(0) } else { exit_code };
-                state.working = false;
-                state.dialogs.clear();
+                // The run's own exit when soreno-host reported it; a detached client is no
+                // crash, whatever its exit. Pending dialogs stay in the snapshot of a run that
+                // goes on.
+                state.exit_code =
+                    state
+                        .run_exit
+                        .or(if state.detached { Some(0) } else { exit_code });
+                // A soreno-host run goes on without this client unless it reported its end.
+                if state.run_exit.is_some() || state.host_run.is_none() {
+                    state.working = false;
+                }
                 state.acknowledgements.clear();
                 let record = state.exit_record();
                 state.forward(record);
@@ -892,24 +984,30 @@ impl ConversationProcess {
     }
 
     /// Handles one stdout line and tells whether it was a record; other lines (shell banners)
-    /// are dropped.
-    fn receive(self: &Arc<Self>, chunks: &mut Option<Chunks>, line: &str, replayed: bool) -> bool {
+    /// are dropped. `backlog`: produced while no Soreno client read the run, it only updates the
+    /// state. `end`: the line's end offset in a soreno-host run, recorded once applied.
+    fn receive(
+        self: &Arc<Self>,
+        chunks: &mut Option<Chunks>,
+        line: &str,
+        backlog: bool,
+        end: Option<u64>,
+    ) -> bool {
         let Ok(record) = serde_json::from_str::<Value>(line) else {
             return false;
         };
         if !record.is_object() {
             return false;
         }
-        // The replay may begin inside a chunk sequence.
         let log = |error: &str| {
-            if !replayed {
+            if !backlog {
                 self.log(error);
             }
         };
         if record.get("type").and_then(Value::as_str) == Some("rpc_chunk") {
             match reassemble(chunks, &record) {
                 Ok(Some(text)) => {
-                    self.receive(chunks, &text, replayed);
+                    self.receive(chunks, &text, backlog, end);
                 }
                 Ok(None) => {}
                 Err(error) => log(&error),
@@ -922,7 +1020,11 @@ impl ConversationProcess {
         let Ok(mut state) = self.state.lock() else {
             return true;
         };
-        let handling = state.handle(&record, line, replayed);
+        let handling = state.handle(&record, line, backlog);
+        if let Some(end) = end {
+            state.offset = end;
+            state.unsaved = true;
+        }
         if handling.forward {
             state.forward(line.to_owned());
         }
@@ -942,89 +1044,168 @@ impl ConversationProcess {
         true
     }
 
-    /// Reads a dtach client's terminal: what it printed before the replay, the replay, then the
-    /// run's output, where OMP's stderr shares the terminal with its records.
-    fn read_dtach(self: &Arc<Self>, mut stdout: ChildStdout, live: bool) {
-        let mut framing = HistoryFraming::new(true);
-        // The client's screen clearing, or why it could not attach.
-        let mut preamble = Some(Vec::new());
+    fn read_pipes(self: &Arc<Self>, stdout: impl Read) {
+        let mut stdout = BufReader::new(stdout);
         let mut line = Vec::new();
-        let mut line_replayed = false;
         let mut chunks = None;
-        let mut buffer = vec![0; 64 * 1024];
-        // Returns whether a replayed line is still incomplete.
-        let mut take = |segment: Segment, chunks: &mut Option<Chunks>| {
-            let (bytes, replayed) = match segment {
-                Segment::Live(bytes) => match preamble.as_mut() {
-                    Some(preamble) => {
-                        preamble.extend(bytes);
-                        return false;
-                    }
-                    None => (bytes, false),
-                },
-                // Without a previous client, the replay is this run's first output.
-                Segment::History(bytes) => {
-                    preamble = None;
-                    (bytes, live)
-                }
-            };
-            for piece in bytes.split_inclusive(|byte| *byte == b'\n') {
-                if line.is_empty() {
-                    line_replayed = replayed;
-                }
-                line.extend_from_slice(piece);
-                if piece.ends_with(b"\n") {
-                    self.take_line(chunks, &std::mem::take(&mut line), line_replayed);
-                }
-            }
-            line_replayed && !line.is_empty()
-        };
-        let mut pending = false;
         loop {
-            let count = match stdout.read(&mut buffer) {
+            line.clear();
+            match stdout.read_until(b'\n', &mut line) {
                 Ok(0) | Err(_) => break,
-                Ok(count) => count,
-            };
-            for segment in framing.push(&buffer[..count]) {
-                pending = take(segment, &mut chunks);
-            }
-            // A dialog finishing after the opening would miss the subscriber's replay.
-            if framing.replayed() && !pending {
-                if let Ok(mut state) = self.state.lock() {
-                    if state.gate == Gate::Replay {
-                        state.gate = Gate::Opening;
+                Ok(_) => {
+                    if let Ok(text) = std::str::from_utf8(&line) {
+                        self.receive(
+                            &mut chunks,
+                            text.trim_end_matches(['\n', '\r']),
+                            false,
+                            None,
+                        );
                     }
                 }
             }
         }
-        for segment in framing.finish() {
-            take(segment, &mut chunks);
+    }
+
+    /// Attaches a soreno-host run where `snapshot` left it when it names that run, else from
+    /// its start; what the run wrote before this attach updates the state unseen, then its
+    /// records go to the view.
+    fn read_host(
+        self: &Arc<Self>,
+        mut output: impl Read,
+        input: &HostInput,
+        spawned: bool,
+        snapshot: Option<Snapshot>,
+    ) {
+        let attached = host_client::handshake(input, &mut output, None, |run| {
+            snapshot
+                .as_ref()
+                .filter(|snapshot| snapshot.run == run)
+                .map_or(0, |snapshot| snapshot.offset)
+        });
+        let attached = match attached {
+            // What the run wrote before this attach started it was seen by no one else.
+            Ok(Some(attached)) if attached.kind == Kind::Pipes && spawned => {
+                host_client::Attached {
+                    end: attached.start,
+                    ..attached
+                }
+            }
+            Ok(Some(attached)) if attached.kind == Kind::Pipes => attached,
+            // Closing its input ends the attach, so the run's exit reports the refusal.
+            Ok(Some(_)) => {
+                input.close();
+                return self.log("Cette session SSH n’est pas une conversation OMP.");
+            }
+            // The connection failed: ssh's stderr tells why.
+            Ok(None) => return,
+            Err(error) => {
+                input.close();
+                return self.log(&error);
+            }
+        };
+        if let Ok(mut state) = self.state.lock() {
+            match snapshot.filter(|snapshot| snapshot.run == attached.run) {
+                Some(snapshot) => {
+                    state.dialogs = snapshot.dialogs;
+                    state.turn = snapshot.turn;
+                    state.last_message = snapshot.last_message;
+                    state.working = snapshot.working;
+                    state.last_assistant = snapshot.last_assistant;
+                }
+                // Replaces the snapshot of another run.
+                None => state.unsaved = true,
+            }
+            state.host_run = Some(attached.run);
+            state.offset = attached.start;
         }
-        if !line.is_empty() {
-            self.take_line(&mut chunks, &line, line_replayed);
+        if attached.end <= attached.start {
+            self.caught_up();
         }
-        if let Some(preamble) = preamble {
-            self.take_text(&String::from_utf8_lossy(&preamble));
+        let mut line = Vec::new();
+        let mut chunks = None;
+        let mut ended = false;
+        loop {
+            match host_client::read(&mut output) {
+                Ok(Some(Frame::Output { offset, bytes })) => {
+                    let mut position = offset;
+                    for piece in bytes.split_inclusive(|byte| *byte == b'\n') {
+                        position += piece.len() as u64;
+                        line.extend_from_slice(piece);
+                        if piece.ends_with(b"\n") {
+                            self.receive_host_line(
+                                &mut chunks,
+                                &line,
+                                position <= attached.end,
+                                Some(position),
+                            );
+                            line.clear();
+                        }
+                    }
+                    if position >= attached.end {
+                        self.caught_up();
+                    }
+                }
+                Ok(Some(Frame::Stderr(bytes))) => {
+                    if let Ok(mut state) = self.state.lock() {
+                        state.append_stderr(&String::from_utf8_lossy(&bytes));
+                    }
+                }
+                Ok(Some(Frame::Exit(code))) => {
+                    ended = true;
+                    if let Ok(mut state) = self.state.lock() {
+                        state.run_exit = Some(code as u32);
+                    }
+                }
+                Ok(Some(Frame::Error(message))) => self.log(&message),
+                Ok(Some(_)) => {}
+                Ok(None) => break,
+                Err(error) => {
+                    self.log(&error);
+                    break;
+                }
+            }
+        }
+        // A run that goes on may still complete its last line, read again on the next attach.
+        if ended {
+            self.receive_host_line(&mut chunks, &line, false, None);
         }
     }
 
-    fn take_line(self: &Arc<Self>, chunks: &mut Option<Chunks>, line: &[u8], replayed: bool) {
-        let text = String::from_utf8_lossy(line);
+    /// A live line the login shell prefixed with escape sequences (a window title) is retried
+    /// without them; `end` stays the end of the original bytes.
+    fn receive_host_line(
+        self: &Arc<Self>,
+        chunks: &mut Option<Chunks>,
+        line: &[u8],
+        backlog: bool,
+        end: Option<u64>,
+    ) {
+        let Ok(text) = std::str::from_utf8(line) else {
+            return;
+        };
         let text = text.trim_end_matches(['\n', '\r']);
-        let received = self.receive(chunks, text, replayed)
-            // The login shell's output without newline can prefix OMP's first record.
-            || (!replayed && self.receive(chunks, &crate::skills::strip_ansi(text), false));
-        if !received && !replayed {
-            self.take_text(text);
+        if !self.receive(chunks, text, backlog, end) && !backlog && text.contains('\u{1b}') {
+            self.receive(chunks, &crate::skills::strip_ansi(text), false, end);
         }
     }
 
-    /// Keeps terminal text for the exit report, as stderr.
-    fn take_text(&self, text: &str) {
-        for line in crate::skills::strip_ansi(text).lines() {
-            let line = line.trim();
-            if !line.is_empty() && line != DTACH_EOF {
-                self.log(line);
+    fn read_legacy(self: &Arc<Self>, terminal: impl Read) {
+        // shortcut: a dialog an older Soreno answered (`soreno-host-answered-` marker) comes back from the replay until `session_settled`; honor the marker if legacy runs outlive 1.8.
+        let mut chunks = None;
+        remote_legacy::read_conversation(
+            terminal,
+            |line, backlog| self.receive(&mut chunks, line, backlog, None),
+            || self.caught_up(),
+            |text| self.log(text),
+        );
+    }
+
+    /// The backlog is read: the opening records may go. A dialog finishing after the opening
+    /// would miss the subscriber's replay.
+    fn caught_up(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            if state.gate == Gate::Replay {
+                state.gate = Gate::Opening;
             }
         }
     }
@@ -1087,6 +1268,7 @@ impl ConversationProcess {
     pub(super) fn run_status(&self, session_id: &str) -> Result<AgentSessionStatus> {
         let state = lock(&self.state)?;
         let mut status = idle(session_id);
+        status.reattached = self.reattached;
         status.state = if state.exited { "exited" } else { "running" }.into();
         status.exit_code = state.exit_code;
         status.missing_executable =
@@ -1099,12 +1281,14 @@ impl ConversationProcess {
         Ok(status)
     }
 
-    /// Replaces the previous view's channel; pending dialogs and a past exit are replayed first.
+    /// Replaces the previous view's channel; pending dialogs, or a past exit, are replayed first.
     pub(super) fn subscribe(&self, channel: Channel<String>) -> Result<()> {
         let mut state = lock(&self.state)?;
-        let mut replay: Vec<String> = state.dialogs.iter().map(|(_, line)| line.clone()).collect();
+        let mut replay: Vec<String> = Vec::new();
         if state.exited {
             replay.push(state.exit_record());
+        } else {
+            replay.extend(state.dialogs.iter().map(|(_, line)| line.clone()));
         }
         for line in replay {
             channel.send(line).map_err(|error| error.to_string())?;
@@ -1142,13 +1326,23 @@ impl ConversationProcess {
         }
     }
 
-    /// Whether the opening records went, or the run exited, within `timeout`.
+    /// Whether the opening records went, or the run exited, before `timeout` passed without the
+    /// backlog catch-up progressing.
     fn wait_open(&self, timeout: Duration) -> bool {
-        let deadline = Instant::now() + timeout;
+        let mut deadline = Instant::now() + timeout;
+        let mut offset = None;
         loop {
-            if lock(&self.state).map_or(true, |state| state.exited || state.gate == Gate::Open) {
+            let Ok(state) = lock(&self.state) else {
+                return true;
+            };
+            if state.exited || state.gate == Gate::Open {
                 return true;
             }
+            if offset.is_some_and(|offset| offset != state.offset) {
+                deadline = Instant::now() + timeout;
+            }
+            offset = Some(state.offset);
+            drop(state);
             if Instant::now() >= deadline {
                 return false;
             }
@@ -1159,9 +1353,12 @@ impl ConversationProcess {
     fn write_raw(&self, line: &str) -> Result<()> {
         let mut stdin = lock(&self.stdin)?;
         let stdin = stdin.as_mut().ok_or(STOPPED)?;
+        // One write: one `Input` frame call for a soreno-host run.
+        let mut bytes = Vec::with_capacity(line.len() + 1);
+        bytes.extend_from_slice(line.as_bytes());
+        bytes.push(b'\n');
         stdin
-            .write_all(line.as_bytes())
-            .and_then(|()| stdin.write_all(b"\n"))
+            .write_all(&bytes)
             .and_then(|()| stdin.flush())
             .map_err(|_| STOPPED.to_string())
     }
@@ -1192,21 +1389,15 @@ impl ConversationProcess {
             let mut state = lock(&self.state)?;
             if let (Some(id), "extension_ui_response") = (id, kind) {
                 state.dialogs.retain(|(dialog, _)| dialog != id);
+                state.unsaved = true;
             }
             state.sent(kind, record.get("message").and_then(Value::as_str));
         }
         match self.write_line(&line) {
             // The run ended meanwhile: its exit record, not one error per command, reports it.
-            Err(error) if error == STOPPED => return Ok(()),
-            result => result?,
+            Err(error) if error == STOPPED => Ok(()),
+            result => result,
         }
-        if let (Some(id), "extension_ui_response", true) = (id, kind, self.persistent) {
-            self.write_line(
-                &serde_json::json!({ "id": format!("{ANSWERED_PREFIX}{id}"), "type": "get_state" })
-                    .to_string(),
-            )?;
-        }
-        Ok(())
     }
 
     fn session_file(&self) -> Result<Option<String>> {
@@ -1291,8 +1482,8 @@ impl ConversationProcess {
         true
     }
 
-    /// Closing stdin lets OMP flush its history; a hung run is killed. A run under dtach only
-    /// loses this client: no EOF crosses its terminal, and `remote_host::stop` ends it.
+    /// Closing stdin lets OMP flush its history; a hung run is killed. A run under soreno-host
+    /// only loses this client: its stdin stays open, and `remote_host::stop` ends it.
     pub(super) fn stop(&self) -> Result<()> {
         if self.persistent {
             lock(&self.state)?.detached = true;

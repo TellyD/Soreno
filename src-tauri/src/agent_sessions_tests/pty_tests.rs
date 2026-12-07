@@ -662,16 +662,6 @@ fn real_pty_lifecycle_resize_write_stop_and_delete_guards() {
     state.resize("session", 120, 40).unwrap();
     let runtime = state.runtime("session").unwrap().unwrap();
     assert_eq!(*lock(&runtime.size).unwrap(), size(120, 40).unwrap());
-    assert_eq!(
-        lock(&runtime.master)
-            .unwrap()
-            .as_ref()
-            .unwrap()
-            .get_size()
-            .unwrap()
-            .cols,
-        120
-    );
     wait_for(|| {
         terminal(&state, "session")
             .unwrap()
@@ -736,16 +726,8 @@ fn real_pty_serializes_repaint_with_concurrent_resize() {
     wait_for(|| text().contains("ready"));
     let runtime = state.runtime("session").unwrap().unwrap();
     Arc::clone(&runtime).repaint();
-    wait_for(|| {
-        lock(&runtime.master)
-            .unwrap()
-            .as_ref()
-            .unwrap()
-            .get_size()
-            .unwrap()
-            == size(80, 25).unwrap()
-            && runtime.size.try_lock().is_err()
-    });
+    // The program reports each size its terminal takes.
+    wait_for(|| text().contains("25 80") && runtime.size.try_lock().is_err());
     let (sent, received) = std::sync::mpsc::channel();
     thread::scope(|scope| {
         scope.spawn(|| sent.send(state.resize("session", 120, 40)).unwrap());
@@ -759,15 +741,7 @@ fn real_pty_serializes_repaint_with_concurrent_resize() {
             .unwrap();
     });
     assert_eq!(*lock(&runtime.size).unwrap(), size(120, 40).unwrap());
-    assert_eq!(
-        lock(&runtime.master)
-            .unwrap()
-            .as_ref()
-            .unwrap()
-            .get_size()
-            .unwrap(),
-        size(120, 40).unwrap()
-    );
+    wait_for(|| text().contains("40 120"));
     state.stop("session").unwrap();
     wait_for(|| state.statuses().unwrap()[0].state == "exited");
 }

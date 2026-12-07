@@ -4292,6 +4292,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2",
+ "soreno-host",
  "soreno-terminal-grid",
  "sysinfo",
  "tauri",
@@ -4307,6 +4308,14 @@ dependencies = [
  "windows",
  "windows-sys 0.61.2",
  "zbus 5.16.0",
+]
+
+[[package]]
+name = "soreno-host"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "portable-pty",
 ]
 
 [[package]]

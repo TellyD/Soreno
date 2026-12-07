@@ -59,12 +59,15 @@ export type AgentInboxTracking = {
   holds: ReadonlyMap<string, number>;
   /** Start of the turn under way; unknown when it began before the app saw it. */
   turnStarts: ReadonlyMap<string, number>;
+  /** Sessions stopped mid-turn, until their next transition: a reattach resumes that turn. */
+  cut: ReadonlySet<string>;
 };
 
 export const emptyAgentInboxTracking: AgentInboxTracking = {
   activities: new Map(),
   holds: new Map(),
   turnStarts: new Map(),
+  cut: new Set(),
 };
 
 /** A wait belongs to the turn it interrupts. */
@@ -168,6 +171,7 @@ export function observeAgentInbox(
   const activities = new Map<string, AgentSessionActivity>();
   const holds = new Map<string, number>();
   const turnStarts = new Map<string, number>();
+  const cut = new Set<string>();
   let next: Record<string, AgentInboxRecord> | null = null;
   const update = (
     id: string,
@@ -193,24 +197,36 @@ export function observeAgentInbox(
     // An unknown first activity leaves the session untracked so its next known one is a first observation.
     if (previous === undefined && activity === "running") continue;
     activities.set(id, activity);
+    // A reattached SSH run goes on with the turn its lost connection cut off.
+    // shortcut: a run that ends while detached and a scheduled run that replaces it before the reattach read as that turn going on; compare the host's run id if automations hit it.
+    // shortcut: a turn first seen under way keeps an unknown start in tracking, yet resuming it after a cut takes the record's older turnStartedAt; carry the tracked start in `cut` if durations look wrong.
+    const resumed =
+      previous === "stopped" &&
+      tracking.cut.has(id) &&
+      status?.reattached === true &&
+      ongoingTurn(activity);
     const turnStart = ongoingTurn(activity)
       ? previous === undefined
         ? knownTurnStart(records[id])
-        : ongoingTurn(previous)
-          ? tracking.turnStarts.get(id)
-          : now
+        : resumed
+          ? inboxTime(records[id]?.turnStartedAt) || undefined
+          : ongoingTurn(previous)
+            ? tracking.turnStarts.get(id)
+            : now
       : undefined;
     if (turnStart !== undefined) turnStarts.set(id, turnStart);
     const hold = tracking.holds.get(id);
     // shortcut: a turn that starts and fails between two polls leaves the activity unchanged, so it neither dates the turn nor wakes a snooze; compare turnEnd too if instant failures show up.
     if (previous === undefined || previous === activity) {
       if (hold !== undefined && hold > now) holds.set(id, hold);
+      if (tracking.cut.has(id)) cut.add(id);
       continue;
     }
     const ongoing = ongoingTurn(previous);
+    if (ongoing && activity === "stopped") cut.add(id);
     // Answering a wait resumes the same turn; a wait seen before any work starts one.
-    // shortcut: reattaching a live SSH session mid-turn reads stopped → working as a new turn (duration restarts, snooze or settlement cleared); tell attachment from a turn start once remote statuses report it.
-    if (!ongoing && ongoingTurn(activity))
+    if (resumed) update(id, ({ turnEndedAt: _ended, ...record }) => record);
+    else if (!ongoing && ongoingTurn(activity))
       update(id, ({ settledAt, ...record }) => ({
         ...awake(record, at, now),
         turnStartedAt: at,
@@ -227,7 +243,7 @@ export function observeAgentInbox(
   }
   return {
     records: next ?? records,
-    tracking: { activities, holds, turnStarts },
+    tracking: { activities, holds, turnStarts, cut },
   };
 }
 
