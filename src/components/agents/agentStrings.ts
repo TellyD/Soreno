@@ -154,7 +154,6 @@ const en = {
   prioritySections: {
     pinned: "Pinned",
     active: "Active",
-    working: "Working",
     snoozed: "Snoozed",
     settled: "Settled",
   },
@@ -699,7 +698,6 @@ const fr: typeof en = {
   prioritySections: {
     pinned: "Épinglées",
     active: "Actives",
-    working: "En cours",
     snoozed: "En pause",
     settled: "Terminées",
   },

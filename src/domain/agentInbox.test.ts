@@ -10,9 +10,7 @@ import {
   observeAgentInbox,
   seeAgentInbox,
   resolveAgentCustomSnooze,
-  WORKING_EXIT_GRACE_MS,
   type AgentInboxRecords,
-  type AgentInboxTracking,
 } from "./agentInbox";
 import type { AgentSession, AgentSessionStatus } from "./agentSessions";
 import { agentPrioritySections } from "./agentWorkspaceView";
@@ -64,64 +62,37 @@ function observeAll(
 }
 
 describe("observeAgentInbox", () => {
-  it("brings a session back on top of Active once its turn ends and the grace passes", () => {
+  it("brings a session on top of Active when its turn starts and keeps it there", () => {
     const start = Date.parse("2026-01-02T00:00:00Z");
     const sessions = [
-      session("finished"),
+      session("resumed"),
       session("newer", { createdAt: "2026-01-01T12:00:00.000Z" }),
     ];
-    const { records, tracking } = observeAll([
-      [start, { finished: "waiting", newer: "waiting" }],
-      [start + 1_000, { finished: "working", newer: "waiting" }],
-      [start + 2_000, { finished: "waiting", newer: "waiting" }],
-    ]);
-    const place = (now: number, held: AgentInboxTracking) =>
-      agentPrioritySections(sessions, {
+    const steps: [number, Record<string, Activity>][] = [
+      [start, { resumed: "waiting", newer: "waiting" }],
+      [start + 1_000, { resumed: "working", newer: "waiting" }],
+      [start + 2_000, { resumed: "waiting", newer: "waiting" }],
+    ];
+    const activeAfter = (count: number) => {
+      const { records } = observeAll(steps.slice(0, count));
+      return {
         records,
-        pinnedIds: new Set(),
-        isWorking: (id) => (held.holds.get(id) ?? 0) > now,
-        now,
-      });
+        active: agentPrioritySections(sessions, {
+          records,
+          pinnedIds: new Set(),
+          now: start + count * 1_000,
+        }).active.map(({ id }) => id),
+      };
+    };
 
-    expect(records.finished).toEqual({
+    expect(activeAfter(1).active).toEqual(["newer", "resumed"]);
+    expect(activeAfter(2).active).toEqual(["resumed", "newer"]);
+    const ended = activeAfter(3);
+    expect(ended.active).toEqual(["resumed", "newer"]);
+    expect(ended.records.resumed).toEqual({
       turnStartedAt: new Date(start + 1_000).toISOString(),
       turnEndedAt: new Date(start + 2_000).toISOString(),
     });
-    expect(place(start + 2_500, tracking).working.map(({ id }) => id)).toEqual([
-      "finished",
-    ]);
-    const after = start + 2_000 + WORKING_EXIT_GRACE_MS;
-    expect(place(after, tracking).active.map(({ id }) => id)).toEqual([
-      "finished",
-      "newer",
-    ]);
-  });
-
-  it("skips the grace when the turn waits for the user or fails", () => {
-    const { tracking } = observeAll([
-      [
-        0,
-        {
-          waits: "working",
-          fails: "working",
-          ends: "working",
-          answerFails: "awaiting",
-          answerEnds: "awaiting",
-        },
-      ],
-      [
-        1,
-        {
-          waits: "awaiting",
-          fails: "failed",
-          ends: "waiting",
-          answerFails: "failed",
-          answerEnds: "waiting",
-        },
-      ],
-    ]);
-
-    expect([...tracking.holds.keys()]).toEqual(["ends"]);
   });
 
   it("keeps a turn through unknown activity", () => {

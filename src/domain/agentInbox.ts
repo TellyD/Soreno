@@ -55,8 +55,6 @@ export type AgentInbox = {
 /** In-memory only: turns are dated from the transitions seen while the app runs. */
 export type AgentInboxTracking = {
   activities: ReadonlyMap<string, AgentSessionActivity>;
-  /** Sessions kept in Working after their turn ends, until this time. */
-  holds: ReadonlyMap<string, number>;
   /** Start of the turn under way; unknown when it began before the app saw it. */
   turnStarts: ReadonlyMap<string, number>;
   /** Sessions stopped mid-turn, until their next transition: a reattach resumes that turn. */
@@ -65,7 +63,6 @@ export type AgentInboxTracking = {
 
 export const emptyAgentInboxTracking: AgentInboxTracking = {
   activities: new Map(),
-  holds: new Map(),
   turnStarts: new Map(),
   cut: new Set(),
 };
@@ -80,8 +77,6 @@ const knownTurnStart = (record: AgentInboxRecord | undefined) => {
   return start > inboxTime(record?.turnEndedAt) ? start : undefined;
 };
 
-/** A turn can end moments before its continuation starts: the row waits this long before leaving Working. */
-export const WORKING_EXIT_GRACE_MS = 2_000;
 export const AUTO_SETTLE_INACTIVE_MS = 7 * 24 * 60 * 60_000;
 export const SETTLED_INITIAL_COUNT = 10;
 export const SETTLED_PAGE_COUNT = 25;
@@ -169,7 +164,6 @@ export function observeAgentInbox(
 ): { records: AgentInboxRecords; tracking: AgentInboxTracking } {
   const at = new Date(now).toISOString();
   const activities = new Map<string, AgentSessionActivity>();
-  const holds = new Map<string, number>();
   const turnStarts = new Map<string, number>();
   const cut = new Set<string>();
   let next: Record<string, AgentInboxRecord> | null = null;
@@ -215,10 +209,8 @@ export function observeAgentInbox(
             : now
       : undefined;
     if (turnStart !== undefined) turnStarts.set(id, turnStart);
-    const hold = tracking.holds.get(id);
     // shortcut: a turn that starts and fails between two polls leaves the activity unchanged, so it neither dates the turn nor wakes a snooze; compare turnEnd too if instant failures show up.
     if (previous === undefined || previous === activity) {
-      if (hold !== undefined && hold > now) holds.set(id, hold);
       if (tracking.cut.has(id)) cut.add(id);
       continue;
     }
@@ -233,17 +225,14 @@ export function observeAgentInbox(
         ...(settledAt ? { unsettledAt: at } : {}),
       }));
     if (activity === "working") continue;
-    // A wait belongs to its turn; only a working turn gets the grace.
+    // A wait belongs to its turn.
     if (activity === "awaiting" || (ongoing && status?.turnEnd === "failed"))
       update(id, (record) => ({ ...awake(record, at, now), turnEndedAt: at }));
-    else if (ongoing) {
-      update(id, (record) => ({ ...record, turnEndedAt: at }));
-      if (previous === "working") holds.set(id, now + WORKING_EXIT_GRACE_MS);
-    } else if (hold !== undefined && hold > now) holds.set(id, hold);
+    else if (ongoing) update(id, (record) => ({ ...record, turnEndedAt: at }));
   }
   return {
     records: next ?? records,
-    tracking: { activities, holds, turnStarts, cut },
+    tracking: { activities, turnStarts, cut },
   };
 }
 

@@ -46,8 +46,6 @@ type AgentInboxOptions = {
 export type AgentInboxControls = {
   records: AgentInboxRecords;
   now: number;
-  /** Placed in Working: last known activity is working, or its grace after a turn still runs. */
-  isWorking: (id: string) => boolean;
   /** Start of the turn under way, when the app saw it begin. */
   turnStartedAt: (id: string) => number | undefined;
   offerUndo: (message: string, revert: () => void) => void;
@@ -172,15 +170,12 @@ export function useAgentInbox(options: AgentInboxOptions): AgentInboxControls {
     setNow(at);
   }, [ready, sessions, statuses]);
 
-  // Re-places rows when a grace ends or a snooze wakes; an hourly check covers far wakes.
+  // Re-places rows when a snooze wakes; an hourly check covers far wakes.
   useEffect(() => {
     const next = Math.min(
-      ...[
-        ...tracking.current.holds.values(),
-        ...Object.values(inbox.records).map(({ snoozedUntil }) =>
-          inboxTime(snoozedUntil),
-        ),
-      ].filter((deadline) => deadline > now),
+      ...Object.values(inbox.records)
+        .map(({ snoozedUntil }) => inboxTime(snoozedUntil))
+        .filter((deadline) => deadline > now),
     );
     if (next === Infinity) return;
     const timer = window.setTimeout(
@@ -301,9 +296,6 @@ export function useAgentInbox(options: AgentInboxOptions): AgentInboxControls {
   return {
     records: inbox.records,
     now,
-    isWorking: (id: string) =>
-      tracking.current.activities.get(id) === "working" ||
-      (tracking.current.holds.get(id) ?? 0) > now,
     turnStartedAt: (id: string) => tracking.current.turnStarts.get(id),
     offerUndo,
     settle: (ids: readonly string[], message: string) =>

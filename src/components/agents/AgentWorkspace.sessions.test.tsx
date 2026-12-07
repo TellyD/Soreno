@@ -120,7 +120,7 @@ it("filters projects without agents from the view menu and keeps the filter visi
   expect(container.querySelector(".agent-rail-filter-notice")).toBeNull();
 });
 
-it("groups sessions by status, brings a finished turn back on top of Active and remembers both", async () => {
+it("groups sessions by status, brings a session on top of Active when its turn starts and remembers both", async () => {
   vi.useFakeTimers();
   data.sessions.push({ ...session, id: "s3", name: "Stopped" });
   data.statuses.push({ sessionId: "s3", state: "exited", exitCode: 0 });
@@ -142,12 +142,9 @@ it("groups sessions by status, brings a finished turn back on top of Active and 
   await poll();
   await poll();
   expect(prioritySections()).toEqual([
-    ["Actives", ["Pi notes", "Stopped"]],
-    ["En cours · 1", []],
+    ["Actives", ["Codex tests", "Pi notes", "Stopped"]],
     ["Terminées · 0", []],
   ]);
-  await toggleShelf("En cours");
-  expect(prioritySections()[1]).toEqual(["En cours · 1", ["Codex tests"]]);
   // With its duration, the spinner stands for the word.
   expect(container.querySelector('[data-pill="working"]')?.textContent).toMatch(
     /^\d+ s$/,
@@ -155,18 +152,13 @@ it("groups sessions by status, brings a finished turn back on top of Active and 
   // An unknown activity for a poll keeps the working row in place.
   data.statuses[1] = { ...data.statuses[1], working: null };
   await poll();
-  expect(prioritySections()[1]).toEqual(["En cours · 1", ["Codex tests"]]);
-  data.statuses[1] = { ...data.statuses[1], working: true };
-  await poll();
-  expect(prioritySections()[1]).toEqual(["En cours · 1", ["Codex tests"]]);
+  expect(prioritySections()[0]).toEqual([
+    "Actives",
+    ["Codex tests", "Pi notes", "Stopped"],
+  ]);
   data.statuses[1] = { ...data.statuses[1], working: false };
   await poll();
-  // The grace keeps the finished row in place in case the next turn starts right away.
-  expect(prioritySections()[1]).toEqual(["En cours · 1", ["Codex tests"]]);
   expect(container.querySelector("[data-pill]")?.textContent).toBe("Terminé");
-  await poll();
-  await poll();
-  await poll();
   expect(prioritySections()).toEqual([
     ["Actives", ["Codex tests", "Pi notes", "Stopped"]],
     ["Terminées · 0", []],
@@ -296,17 +288,6 @@ it("settles a dragged range, undoes it with mod+z and keeps a settled session af
   expect(prioritySections()).toEqual([
     ["Actives", ["Codex tests", "Pi notes", "Stopped"]],
     ["Terminées · 0", []],
-  ]);
-
-  // A row that leaves the section during the range is skipped, not a limit.
-  await pressAndDrag("Codex tests", "Stopped");
-  data.statuses[0] = { ...data.statuses[0], state: "running", working: true };
-  await poll();
-  await poll();
-  await release("Codex tests");
-  expect(prioritySections()).toEqual([
-    ["En cours · 1", ["Pi notes"]],
-    ["Terminées · 2", ["Codex tests", "Stopped"]],
   ]);
 });
 

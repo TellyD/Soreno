@@ -112,27 +112,23 @@ export function visibleAgentSessions({
 
 /**
  * Rail priority view, after T3 Code's thread list: snoozed, then settled, then pinned in
- * manual order, then working by last turn start; the rest is active, last returned first.
+ * manual order; the rest is active, last returned first, so a new turn brings it on top.
  */
 export function agentPrioritySections(
   sessions: readonly AgentSession[],
   {
     records,
     pinnedIds,
-    isWorking,
     now,
   }: {
     records: AgentInboxRecords;
     /** In manual order. */
     pinnedIds: ReadonlySet<string>;
-    /** Includes the exit grace. */
-    isWorking: (id: string) => boolean;
     now: number;
   },
 ) {
   const pinned: AgentSession[] = [];
   const active: AgentSession[] = [];
-  const working: AgentSession[] = [];
   const snoozed: AgentSession[] = [];
   const settled: AgentSession[] = [];
   for (const session of sessions) {
@@ -140,7 +136,6 @@ export function agentPrioritySections(
     if (agentSnoozed(record, now)) snoozed.push(session);
     else if (record?.settledAt) settled.push(session);
     else if (pinnedIds.has(session.id)) pinned.push(session);
-    else if (isWorking(session.id)) working.push(session);
     else active.push(session);
   }
   const newestFirst =
@@ -152,14 +147,6 @@ export function agentPrioritySections(
     pinned: pinned.sort((a, b) => pinOrder.get(a.id)! - pinOrder.get(b.id)!),
     active: active.sort(
       newestFirst((session) => agentReturnAt(session, records[session.id])),
-    ),
-    working: working.sort(
-      newestFirst((session) =>
-        Math.max(
-          inboxTime(session.createdAt),
-          inboxTime(records[session.id]?.turnStartedAt),
-        ),
-      ),
     ),
     snoozed: snoozed.sort(
       (a, b) =>

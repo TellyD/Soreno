@@ -94,7 +94,7 @@ import {
 } from "./agentWorkspaceStorage";
 import type { AgentInboxControls } from "./useAgentInbox";
 
-type PrioritySection = "pinned" | "active" | "working" | "snoozed" | "settled";
+type PrioritySection = "pinned" | "active" | "snoozed" | "settled";
 
 /** Settle, reopen or wake over a contiguous range of one section's rows, dragged from a row's button. */
 type RangeGesture = {
@@ -306,7 +306,6 @@ export function AgentProjectRail({
   const priority = agentPrioritySections(visibleSessions, {
     records: inbox.records,
     pinnedIds: pinnedSessionIds,
-    isWorking: (id) => busy(id) || inbox.isWorking(id),
     now: inbox.now,
   });
   const [settledShown, setSettledShown] = useState(SETTLED_INITIAL_COUNT);
@@ -1516,10 +1515,10 @@ export function AgentProjectRail({
     setExpandedShelves(next);
     writeExpandedPriorityShelves(next);
   };
-  // After T3 Code: Pinned and Active are untitled until a drag; Working, Snoozed and Settled are collapsible shelves.
+  // After T3 Code: Pinned and Active are untitled until a drag; Snoozed and Settled are collapsible shelves.
   const sectionList = (id: PrioritySection, sessions: AgentSession[]) => {
-    const shelf = id === "working" || id === "snoozed" || id === "settled";
-    const droppable = dragged !== null && id !== "working" && id !== "snoozed";
+    const shelf = id === "snoozed" || id === "settled";
+    const droppable = dragged !== null && id !== "snoozed";
     if (sessions.length === 0 && id !== "settled" && !droppable) return null;
     const expanded = expandedShelves.has(id);
     // The open session stays listed beyond the settled page and in a collapsed shelf.
@@ -1627,7 +1626,6 @@ export function AgentProjectRail({
   const sessionCount =
     priority.pinned.length +
     priority.active.length +
-    priority.working.length +
     priority.snoozed.length +
     priority.settled.length;
   // While dragging, the empty Pinned and Active sections must stay as drop targets.
@@ -1651,7 +1649,6 @@ export function AgentProjectRail({
       )}
       {sessionCount > 0 ? (
         <div className="agent-priority-shelves">
-          {sectionList("working", priority.working)}
           {sectionList("snoozed", priority.snoozed)}
           {sectionList("settled", priority.settled)}
         </div>

@@ -124,7 +124,7 @@ it("orders tabs per project with pins first", () => {
   ).toEqual(["b1", "a2", "a3", "a1"]);
 });
 
-it("places snoozed, settled, pinned then working sessions, active ones last returned first", () => {
+it("places snoozed, settled then pinned sessions, active ones last returned first", () => {
   const now = Date.parse("2026-01-10T12:00:00Z");
   const ago = (minutes: number) =>
     new Date(now - minutes * 60_000).toISOString();
@@ -138,7 +138,7 @@ it("places snoozed, settled, pinned then working sessions, active ones last retu
       session("pinnedSettled", "a"),
       session("settledSnoozed", "a"),
       session("snoozeEnded", "a", { createdAt: ago(500) }),
-      session("working", "a"),
+      session("restarted", "a"),
       session("workingPinned", "a"),
       session("settledOld", "a"),
       session("settledNew", "a"),
@@ -147,6 +147,7 @@ it("places snoozed, settled, pinned then working sessions, active ones last retu
     {
       records: {
         returned: { turnEndedAt: ago(10) },
+        restarted: { turnStartedAt: ago(1) },
         pinnedSettled: { settledAt: ago(5) },
         settledSnoozed: { settledAt: ago(5), snoozedUntil: ago(-60) },
         snoozeEnded: { snoozedUntil: ago(1) },
@@ -155,7 +156,6 @@ it("places snoozed, settled, pinned then working sessions, active ones last retu
         wakesLater: { snoozedUntil: ago(-120) },
       },
       pinnedIds: new Set(["pinA", "pinB", "pinnedSettled", "workingPinned"]),
-      isWorking: (id) => id.startsWith("working"),
       now,
     },
   );
@@ -163,12 +163,12 @@ it("places snoozed, settled, pinned then working sessions, active ones last retu
 
   expect(ids(sections.pinned)).toEqual(["pinA", "pinB", "workingPinned"]);
   expect(ids(sections.active)).toEqual([
+    "restarted",
     "returned",
     "new",
     "old",
     "snoozeEnded",
   ]);
-  expect(ids(sections.working)).toEqual(["working"]);
   expect(ids(sections.snoozed)).toEqual(["settledSnoozed", "wakesLater"]);
   expect(ids(sections.settled)).toEqual([
     "pinnedSettled",
