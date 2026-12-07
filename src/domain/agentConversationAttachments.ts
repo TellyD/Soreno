@@ -1,5 +1,6 @@
 /** Files and images attached to a conversation message, and how they travel in OMP's prompt. */
 import type { AgentConversationImage } from "./agentConversation";
+import { isObject, text } from "./agentConversationRecords";
 
 /** Text files are inlined in the prompt: OMP may run on another machine than the file. */
 export type AgentConversationFile = { name: string; content: string };
@@ -168,4 +169,38 @@ export function insertAgentConversationToken(
   const space = !after || /^[\p{L}\p{N}]/u.test(after) ? " " : "";
   const head = `${before}${/\S$/.test(before) ? " " : ""}${token}${space}`;
   return { text: head + after, caret: head.length };
+}
+
+export function contentImages(content: unknown): AgentConversationImage[] {
+  if (!Array.isArray(content)) return [];
+  return content
+    .filter(isObject)
+    .flatMap((part) =>
+      part.type === "image" &&
+      typeof part.data === "string" &&
+      typeof part.mimeType === "string"
+        ? [{ data: part.data, mimeType: part.mimeType }]
+        : [],
+    );
+}
+
+/** The messages `abort_and_restore_queue` took back, oldest first, and whether OMP dropped some. */
+export function agentConversationRestoredQueue(data: unknown): {
+  messages: { text: string; images: AgentConversationImage[] }[];
+  incomplete: boolean;
+} {
+  if (!isObject(data)) return { messages: [], incomplete: false };
+  const messages = [data.steering, data.followUp].flatMap((queue) =>
+    (Array.isArray(queue) ? queue : []).filter(isObject).map((item) => {
+      const images = contentImages(item.images);
+      // OMP names a message without text after its image.
+      const message =
+        images.length && item.text === "[Image]" ? "" : text(item.text);
+      return { text: message, images };
+    }),
+  );
+  return {
+    messages,
+    incomplete: data.imagesDropped === true || data.truncated === true,
+  };
 }

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import * as api from "../data/agentConversationApi";
 import {
-  agentConversationRestoredQueue,
   applyAgentConversationRecord,
   initialAgentConversationState,
   type AgentConversationDialog,
@@ -12,6 +11,7 @@ import {
   type AgentConversationRecord,
   type AgentConversationState,
 } from "../domain/agentConversation";
+import { agentConversationRestoredQueue } from "../domain/agentConversationAttachments";
 import {
   agentConversationBtwRequest,
   agentConversationGoalRequest,
