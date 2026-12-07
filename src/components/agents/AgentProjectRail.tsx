@@ -291,12 +291,10 @@ export function AgentProjectRail({
       )
     : allVisibleSessions;
   const busy = (id: string) => startingSessionId === id || isWorking(id);
-  const railLayout = agentRailLayout({
-    projects,
-    groups,
-    worktreeGroups,
-    sectionOrder,
-  });
+  // Members, not the rows left by the "only projects with agents" filter.
+  const groupProjectCount = (group: AgentProjectGroup) =>
+    railProjects.filter((project) => group.projectIds.includes(project.id))
+      .length;
   const pillOf = (id: string) =>
     agentStatusPill(
       statusOf(id),
@@ -1034,16 +1032,11 @@ export function AgentProjectRail({
     group.projectIds.length === 0 ||
     (!!group.groupProjectId &&
       sessionLaunchBlocked(workspace, group.groupProjectId));
-  const renderGroup = ({
-    group,
-    count,
-    actions,
-  }: AgentProjectGroupRenderProps) => {
+  const renderGroup = ({ group, actions }: AgentProjectGroupRenderProps) => {
     const groupProject = workspace.projects.find(
       (project) => project.id === group.groupProjectId,
     );
-    const hasOverview =
-      !!groupProject || group.projectIds.length > 0 || count > 0;
+    const hasOverview = !!groupProject || group.projectIds.length > 0;
     const anchor =
       groupProject ??
       workspace.projects.find((project) => project.id === group.projectIds[0]);
@@ -1077,7 +1070,7 @@ export function AgentProjectRail({
     const details = [
       summary && hasOverview ? s.groupOverview : null,
       hiddenDetails.has("host") ? null : environment,
-      summary ? s.groupProjectCount(count) : null,
+      summary ? s.groupProjectCount(groupProjectCount(group)) : null,
       summary && activeAgents > 0 ? s.groupActiveAgents(activeAgents) : null,
     ]
       .filter(Boolean)
@@ -1195,11 +1188,7 @@ export function AgentProjectRail({
             : agentEnvironmentLabel(project.environment, s.local)
           : null,
         groupSummary && overviewGroup
-          ? s.groupProjectCount(
-              railLayout.groupedRailProjects.find(
-                (item) => item.group.id === overviewGroup.id,
-              )?.projects.length ?? 0,
-            )
+          ? s.groupProjectCount(groupProjectCount(overviewGroup))
           : null,
       ]
         .filter(Boolean)

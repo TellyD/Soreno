@@ -35,7 +35,6 @@ export type AgentProjectRenderProps = {
 
 export type AgentProjectGroupRenderProps = {
   group: AgentProjectGroup;
-  count: number;
   actions: ReactNode;
 };
 
@@ -297,8 +296,6 @@ export function AgentProjectList({
   }
 
   function projectGroupHeader(group: AgentProjectGroup, sectionId: string) {
-    const count = groupedRailProjects.find((item) => item.group.id === group.id)
-      ?.projects.length;
     const sectionIndex = railSections.findIndex(
       (section) => section.id === sectionId,
     );
@@ -326,7 +323,6 @@ export function AgentProjectList({
       >
         {renderGroup({
           group,
-          count: count ?? 0,
           actions: (
             <>
               <ContextMenu.Item
