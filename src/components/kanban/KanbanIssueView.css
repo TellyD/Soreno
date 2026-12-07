@@ -651,8 +651,9 @@
   margin-top: 6px;
 }
 
+/* The status keeps its width; only a long one stops at 60% and truncates. */
 .kanban-issue-agent-activity {
-  flex: 0 1 auto;
+  flex: none;
   min-width: 0;
   max-width: 60%;
   margin-left: auto;
@@ -665,7 +666,6 @@
 
 /* The end date is short: the project and branch label gives way instead. */
 .kanban-issue-agent-detail > .kanban-issue-agent-activity {
-  flex: none;
   max-width: none;
 }
 
