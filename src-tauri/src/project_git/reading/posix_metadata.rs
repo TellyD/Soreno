@@ -1,7 +1,10 @@
 use super::{memo, posix_read, FileStamp, GitError, FILE_LIMIT, HASH_PATHS_INPUT_LIMIT};
 use crate::{
     agent_sessions::AgentProject,
-    project_git::{command_builder::posix_git_environment, validate_oid, validate_relative_path},
+    project_git::{
+        command_builder::posix_git_environment, validate_oid, validate_relative_path,
+        validate_ssh_path,
+    },
 };
 
 const POSIX_METADATA_BATCH: usize = 1024;
@@ -211,7 +214,7 @@ pub(super) fn posix_metadata(
     paths: &[&[u8]],
     known: &[Option<&str>],
 ) -> Result<Vec<RemoteMetadata>, GitError> {
-    crate::ssh::validate_path(root).map_err(|message| GitError::new("invalidPath", message))?;
+    validate_ssh_path(root)?;
     let hash_all_regular_files = project.environment.kind == "wsl";
     let script = posix_metadata_script(root, hash_all_regular_files);
     let mut result = Vec::with_capacity(paths.len());

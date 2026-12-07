@@ -3,8 +3,8 @@ use super::super::{
     command_builder::posix_git_environment,
     execute,
     object_hash::{blob_oid, snapshot_version, ObjectFormat},
-    oid_output, validate_oid, validate_relative_path, GitContent, GitError, GitIdentity,
-    GitOperation,
+    oid_output, validate_oid, validate_relative_path, validate_ssh_path, GitContent, GitError,
+    GitIdentity, GitOperation,
 };
 use super::{
     content_format::{content_from_bytes, empty_content, unreadable_content},
@@ -584,7 +584,7 @@ pub(super) fn parse_remote_file(bytes: Vec<u8>) -> Result<RemoteFile, GitError> 
 }
 
 fn remote_file_script(root: &str, path: &str) -> Result<String, GitError> {
-    crate::ssh::validate_path(root).map_err(|message| GitError::new("invalidPath", message))?;
+    validate_ssh_path(root)?;
     validate_relative_path(path)?;
     Ok(format!(
         "root={}; relative={}; canonical_root=$(cd -P -- \"$root\" 2>/dev/null && pwd -P && printf .) || exit 1; \
@@ -638,8 +638,7 @@ fn remote_object_contents(
     project: &AgentProject,
     objects: &[(String, String)],
 ) -> Result<Vec<GitContent>, GitError> {
-    crate::ssh::validate_path(&project.path)
-        .map_err(|message| GitError::new("invalidPath", message))?;
+    validate_ssh_path(&project.path)?;
     let mut script = String::new();
     for (mode, oid) in objects {
         validate_object_mode(mode)?;

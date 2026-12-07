@@ -1,4 +1,4 @@
-use super::super::{GitError, GitIdentity};
+use super::super::{validate_ssh_path, GitError, GitIdentity};
 use super::{file_error, filesystem_root, remote_read, FILE_LIMIT};
 use crate::agent_sessions::AgentProject;
 use std::{
@@ -46,7 +46,7 @@ fn remote_operation_state(
     identity: &GitIdentity,
 ) -> Result<(Option<String>, Option<String>), GitError> {
     for path in [&identity.git_dir, &identity.common_dir] {
-        crate::ssh::validate_path(path).map_err(|message| GitError::new("invalidPath", message))?;
+        validate_ssh_path(path)?;
     }
     let script = format!(
         "git={}; common={}; operation=; \

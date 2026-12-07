@@ -948,6 +948,7 @@ use ssh_transport::ssh_git_execute;
 #[cfg(test)]
 use ssh_transport::ssh_transport_error_code;
 pub(super) use validation::remote_path_is_directory;
+use validation::validate_ssh_path;
 pub(crate) use validation::{oid_output, validate_oid, validate_ref_name, validate_relative_path};
 
 #[cfg(test)]
