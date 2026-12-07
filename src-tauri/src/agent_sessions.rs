@@ -2390,14 +2390,6 @@ impl AgentSessions {
     pub fn stop(&self, session_id: &str) -> Result<()> {
         self.stop_using(session_id, remote_host::stop)
     }
-    #[cfg(test)]
-    fn stop_with(
-        &self,
-        session_id: &str,
-        stop_remote: impl FnOnce(&SshConnection, &[&str]) -> Result<()>,
-    ) -> Result<()> {
-        self.stop_using(session_id, stop_remote)
-    }
     fn stop_using(
         &self,
         session_id: &str,
@@ -3122,10 +3114,6 @@ fn posix_command_with_environment(
         }
     )
 }
-#[cfg(test)]
-fn posix_command(session: &AgentSession) -> String {
-    posix_command_with_environment(session, &[], false)
-}
 fn posix_command_in_with_environment(
     directory: &str,
     session: &AgentSession,
@@ -3137,10 +3125,6 @@ fn posix_command_in_with_environment(
         crate::ssh::quote(directory),
         posix_command_with_environment(session, environment, keep_screen)
     )
-}
-#[cfg(all(test, unix))]
-fn posix_command_in(directory: &str, session: &AgentSession) -> String {
-    posix_command_in_with_environment(directory, session, &[], false)
 }
 fn terminal_label(project: &AgentProject, session: &AgentSession) -> String {
     format!("{} · {}", project.name, session.display_name())
@@ -3412,10 +3396,6 @@ fn local_shell() -> std::ffi::OsString {
         .get_env("SHELL")
         .unwrap_or_else(|| std::ffi::OsStr::new("/bin/bash"))
         .to_owned()
-}
-#[cfg(all(test, unix))]
-fn local_command(project: &AgentProject, session: &AgentSession) -> Result<CommandBuilder> {
-    local_command_with_environment(project, session, &[], None, false)
 }
 
 /// After `exec env [VAR=value…]`: records the run's pid in the control directory `$1`, then
