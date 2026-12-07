@@ -663,6 +663,12 @@
   white-space: nowrap;
 }
 
+/* The end date is short: the project and branch label gives way instead. */
+.kanban-issue-agent-detail > .kanban-issue-agent-activity {
+  flex: none;
+  max-width: none;
+}
+
 @container kanban-issue (max-width: 720px) {
   /* The main column's children join the body, so the properties come right under the title. */
   .kanban-issue-body {
