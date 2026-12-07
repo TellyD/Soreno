@@ -1209,8 +1209,9 @@ export function AgentProjectRail({
             ? s.wake
             : s.settle;
       // The pinned section is untitled: the pin explains why the row sits above newer ones.
+      // 12px, not 11: the pin's detail turns to mush off the pixel grid, unlike the simpler 11px status icons.
       const pin =
-        section === "pinned" ? <Pin size={11} aria-hidden="true" /> : null;
+        section === "pinned" ? <Pin size={12} aria-hidden="true" /> : null;
       const corner = (
         <>
           {slim ? null : (
