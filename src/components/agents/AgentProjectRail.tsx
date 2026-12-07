@@ -60,6 +60,7 @@ import {
   SETTLED_PAGE_COUNT,
 } from "../../domain/agentInbox";
 import { agentPrioritySections } from "../../domain/agentWorkspaceView";
+import { projectNameWithoutBranch } from "../../domain/projectGit";
 import { NavItem } from "../SidebarNav";
 import { IconButton } from "../ui/IconButton";
 import { MenuItem, MenuSurface } from "../ui/Menu";
@@ -1173,6 +1174,8 @@ export function AgentProjectRail({
         ? null
         : branches[session.projectId];
       const shownProject = hiddenDetails.has("project") ? undefined : project;
+      const projectName =
+        shownProject && projectNameWithoutBranch(shownProject.name, branch);
       const slim = section === "snoozed" || section === "settled";
       const projectIcon =
         project && !hiddenDetails.has("projectIcon") ? (
@@ -1447,7 +1450,7 @@ export function AgentProjectRail({
               <span className="sr-only">
                 {[
                   sessionName(session),
-                  shownProject?.name,
+                  projectName,
                   context,
                   branch,
                   startingSessionId === session.id
@@ -1484,7 +1487,7 @@ export function AgentProjectRail({
                   <span className="agent-priority-top">
                     <span className="agent-priority-project" aria-hidden="true">
                       {projectIcon}
-                      <span>{shownProject.name}</span>
+                      <span>{projectName}</span>
                     </span>
                     {corner}
                   </span>
