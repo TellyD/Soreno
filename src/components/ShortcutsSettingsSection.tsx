@@ -33,6 +33,8 @@ const shortcutGroups: {
         label: "settings.shortcuts.commandPalette",
         chords: ["mod+shift+P"],
       },
+      { label: "navigation.back", chords: ["mod+["] },
+      { label: "navigation.forward", chords: ["mod+]"] },
       { label: "settings.shortcuts.toggleSidebar", chords: ["mod+B"] },
       { label: "settings.shortcuts.toggleGitPanel", chords: ["mod+alt+B"] },
       {

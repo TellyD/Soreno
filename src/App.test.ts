@@ -773,6 +773,58 @@ it("returns from the Tasks tab to the last notes view", async () => {
   }
 });
 
+it("steps back and forward through the views shown with Ctrl+[, Ctrl+] and the mouse buttons", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(0);
+  state.activeView = "archive";
+  state.reactiveView = true;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const press = (key: string, code?: string) =>
+    act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key,
+          code,
+          ctrlKey: true,
+          cancelable: true,
+        }),
+      );
+    });
+  try {
+    await act(async () => root.render(createElement(App)));
+    vi.setSystemTime(1000);
+    act(() =>
+      container
+        .querySelector<HTMLButtonElement>('[aria-label="views.tasks"]')!
+        .click(),
+    );
+    vi.setSystemTime(2000);
+    await press("[");
+    vi.setSystemTime(3000);
+    // AZERTY: the physical "]" key types "$".
+    await press("$", "BracketRight");
+    await press("]");
+    vi.setSystemTime(4000);
+    const mouseBack = new MouseEvent("mouseup", {
+      button: 3,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => void document.dispatchEvent(mouseBack));
+    expect(mouseBack.defaultPrevented).toBe(true);
+    expect(state.selectView.mock.calls.map(([view]) => view)).toEqual([
+      "tasks",
+      "archive",
+      "tasks",
+      "archive",
+    ]);
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+  }
+});
+
 it("restores a saved activity tab order and persists a dragged one", async () => {
   localStorage.setItem("soreno:activity-tab-order", "tasks,bogus,tasks");
   state.activeView = "all";

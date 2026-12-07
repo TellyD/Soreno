@@ -437,6 +437,8 @@ export const fr = {
   "kanban.tabs.backlog": "Backlog",
   "kanban.tabs.label": "Filtrer les issues",
   "kanban.updated": "Mise à jour le {date}",
+  "navigation.back": "Revenir en arrière",
+  "navigation.forward": "Avancer",
   "note.fallbackTitle": "Sans titre",
   "note.encryptedTitle": "Note chiffrée",
   "appearance.color": "Couleur",

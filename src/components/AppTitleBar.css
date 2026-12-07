@@ -1,6 +1,6 @@
 .app-title-bar {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
   align-items: center;
   min-width: 0;
   border-bottom: 1px solid var(--border-subtle);
@@ -10,11 +10,16 @@
 }
 
 .app-title-bar-macos {
-  grid-template-columns: 78px minmax(0, 1fr);
+  grid-template-columns: 78px auto minmax(0, 1fr);
 }
 
 .app-title-macos-controls-space {
   align-self: stretch;
+}
+
+.app-title-navigation {
+  display: flex;
+  gap: 2px;
 }
 
 .app-title-bar-brand {

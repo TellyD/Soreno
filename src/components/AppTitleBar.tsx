@@ -2,10 +2,13 @@ import "./AppTitleBar.css";
 
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow, type Window } from "@tauri-apps/api/window";
-import { Minus, Square, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Minus, Square, X } from "lucide-react";
 import appIcon from "../../src-tauri/icons/32x32.png";
+import type { NavigationControls } from "../hooks/useNavigationHistory";
 import { useI18n } from "../i18n";
 import { notifyError } from "../notifications";
+import { chordKeys } from "./shortcutKeys";
+import { IconButton } from "./ui/IconButton";
 
 const appName = "Soreno";
 const isMacOS = import.meta.env.TAURI_ENV_PLATFORM === "darwin";
@@ -19,7 +22,17 @@ function runWindowCommand(command: WindowCommand, errorMessage: string) {
   void command(getCurrentWindow()).catch(() => notifyError(errorMessage));
 }
 
-export function AppTitleBar() {
+const navigationButtons = [
+  [-1, ArrowLeft, "navigation.back", "mod+["],
+  [1, ArrowRight, "navigation.forward", "mod+]"],
+] as const;
+
+// The crash screen has no navigation.
+export function AppTitleBar({
+  navigation,
+}: {
+  navigation?: NavigationControls;
+}) {
   const { t } = useI18n();
 
   const handleMaximize = () => {
@@ -59,6 +72,23 @@ export function AppTitleBar() {
           <span className="app-title-name">{appName}</span>
         </div>
       )}
+      <div className="app-title-navigation">
+        {navigation &&
+          navigationButtons.map(([step, Icon, label, chord]) => (
+            <IconButton
+              key={step}
+              aria-label={t(label)}
+              disabled={
+                step < 0 ? !navigation.canGoBack : !navigation.canGoForward
+              }
+              onClick={() => navigation.go(step)}
+              size="small"
+              title={`${t(label)} (${chordKeys(chord, t).label})`}
+            >
+              <Icon aria-hidden="true" />
+            </IconButton>
+          ))}
+      </div>
       <div className="app-title-drag-region" data-tauri-drag-region />
 
       {isMacOS ? null : (

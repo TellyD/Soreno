@@ -40,6 +40,8 @@ import { AppTitleBar } from "./components/AppTitleBar";
 import type {
   AgentBoard,
   AgentBoardRequest,
+  AgentLocation,
+  AgentLocationRequest,
   AgentProjectLinkRequest,
   AgentSessionRequest,
   AgentTransitionGuard,
@@ -86,6 +88,8 @@ import { useI18n } from "./i18n";
 import { useKanbanIssueRequestNotifications } from "./hooks/useKanbanIssueRequests";
 import { useNotesController } from "./hooks/useNotesController";
 import { useTasksController } from "./hooks/useTasksController";
+import type { NavigationResult } from "./domain/navigationHistory";
+import { useNavigationHistory } from "./hooks/useNavigationHistory";
 import { useSynchronizedSpinners } from "./hooks/useSynchronizedSpinners";
 import {
   parseFlagDefaultFalse,
@@ -109,6 +113,13 @@ const activityTabs = [
   "notes",
 ] as const;
 type ActivityTab = (typeof activityTabs)[number];
+type AppLocation = {
+  view: LibraryView;
+  board?: AgentBoard | null;
+  projectId?: string | null;
+  sessionId?: string | null;
+  noteId?: string | null;
+};
 // Keeps known tabs once, in saved order, then appends any tab missing from older saves.
 const parseActivityTabOrder = (stored: string | null): ActivityTab[] => [
   ...new Set([
@@ -231,6 +242,8 @@ function App() {
   const [agentBoard, setAgentBoard] = useState<AgentBoard | null>(() =>
     readKanbanSelected() ? "kanban" : null,
   );
+  // Undefined until the agent workspace has loaded its sessions.
+  const [agentLocation, setAgentLocation] = useState<AgentLocation>();
   // A panel expanded over the previous board would hide the requested session.
   const changeAgentBoard = useCallback(
     (board: AgentBoard | null) => {
@@ -244,6 +257,8 @@ function App() {
     useState<AgentBoardRequest>();
   const [agentSessionRequest, setAgentSessionRequest] =
     useState<AgentSessionRequest>();
+  const [agentLocationRequest, setAgentLocationRequest] =
+    useState<AgentLocationRequest>();
   const [agentProjectLinkRequest, setAgentProjectLinkRequest] =
     useState<AgentProjectLinkRequest>();
   useEffect(() => {
@@ -315,6 +330,22 @@ function App() {
       lastNotesView.current = activeView;
     if (!isAgentNavigationPending) agentNavigationIntent.current = null;
   }, [activeView, isAgentNavigationPending]);
+  // A location still loading is left out: it is about to change.
+  const navigation = useNavigationHistory<AppLocation>(
+    notes.isLoading || isChangingVault
+      ? null
+      : !isAgentsView
+        ? {
+            view: activeView,
+            noteId: isNoteView ? (notes.selectedNote?.id ?? null) : null,
+          }
+        : agentBoard !== null
+          ? { view: activeView, board: agentBoard }
+          : agentLocation === undefined
+            ? null
+            : { view: activeView, ...agentLocation },
+    navigateTo,
+  );
   const taskEditorNote =
     !isChangingVault &&
     isTaskView &&
@@ -600,6 +631,39 @@ function App() {
       id: (request?.id ?? 0) + 1,
     }));
   };
+
+  async function navigateTo({
+    view,
+    board = null,
+    projectId = null,
+    sessionId = null,
+    noteId = null,
+  }: AppLocation): Promise<NavigationResult> {
+    if (view !== "agents") {
+      const note = notes.notes.find((note) => note.id === noteId);
+      if (noteId !== null && !note) return "missing";
+      handleShowLibraryView(normalizeLibraryView(view, notes.noteTypes));
+      return !note ||
+        note.id === notes.selectedNote?.id ||
+        (await notes.handleSelectNote(note))
+        ? "shown"
+        : "refused";
+    }
+    if (board) {
+      // shortcut: a board selection refused by a guard is not reported; wire it if a step lands on the wrong board.
+      handleShowAgentWorkspace(board);
+      return "shown";
+    }
+    showAgentsView();
+    return new Promise((onSettled) =>
+      setAgentLocationRequest((request) => ({
+        projectId,
+        sessionId,
+        id: (request?.id ?? 0) + 1,
+        onSettled,
+      })),
+    );
+  }
   const showAgentsViewRef = useRef(showAgentsView);
   showAgentsViewRef.current = showAgentsView;
   useEffect(() => {
@@ -864,7 +928,7 @@ function App() {
   if (notes.isBootstrapping) {
     return (
       <main className="app-shell app-shell-loading" aria-busy="true">
-        <AppTitleBar />
+        <AppTitleBar navigation={navigation} />
         <div className="app-loading" role="status" aria-live="polite">
           <LoaderCircle
             size={22}
@@ -879,7 +943,7 @@ function App() {
 
   return (
     <main className="app-shell">
-      <AppTitleBar />
+      <AppTitleBar navigation={navigation} />
 
       <div
         className="workspace-stage"
@@ -1099,6 +1163,7 @@ function App() {
                     onGitPanelExpandedChange={setIsAgentGitPanelExpanded}
                     onGitPanelVisibleChange={setIsAgentGitPanelOpen}
                     onBoardChange={changeAgentBoard}
+                    onLocationChange={setAgentLocation}
                     onBoardIssuePanelChange={setIsAgentBoardIssueOpen}
                     boardIssuePanelHidden={isAgentBoardIssueHidden}
                     onBoardIssuePanelHiddenChange={setIsAgentBoardIssueHidden}
@@ -1107,6 +1172,7 @@ function App() {
                     }
                     onShowWorkspace={handleShowAgentWorkspace}
                     sessionRequest={agentSessionRequest}
+                    locationRequest={agentLocationRequest}
                     projectLinkRequest={agentProjectLinkRequest}
                     sidebarContainer={agentSidebarContainer}
                     registerTransitionGuard={registerAgentTransitionGuard}

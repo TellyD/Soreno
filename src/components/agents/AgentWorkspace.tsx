@@ -49,6 +49,7 @@ import {
   visibleAgentPresets,
 } from "../../domain/agentSessions";
 import { groupMentionRoots } from "../../domain/agentConversationMentions";
+import type { NavigationResult } from "../../domain/navigationHistory";
 import {
   nextAgentAttentionSession,
   type AgentSessionAttention,
@@ -202,6 +203,16 @@ export type AgentBoardRequest = {
 };
 /** Session of a clicked notification, selected once the workspace has loaded. */
 export type AgentSessionRequest = { sessionId: string; id: number };
+/** The project and session on screen; a null session is the project's welcome. */
+export type AgentLocation = {
+  projectId: string | null;
+  sessionId: string | null;
+};
+/** A location to show again from the navigation history, once the workspace has loaded. */
+export type AgentLocationRequest = AgentLocation & {
+  id: number;
+  onSettled: (result: NavigationResult) => void;
+};
 /** A `soreno://open` link, handled once the workspace has loaded. */
 export type AgentProjectLinkRequest = { link: SshProjectLink; id: number };
 type AgentWorkspaceProps = {
@@ -213,6 +224,8 @@ type AgentWorkspaceProps = {
   onGitPanelExpandedChange?: (expanded: boolean) => void;
   onGitPanelVisibleChange?: (visible: boolean) => void;
   onBoardChange?: (board: AgentBoard | null) => void;
+  /** The location shown in the rail, once the workspace has loaded. */
+  onLocationChange?: (location: AgentLocation) => void;
   // Whether the Kanban board has an issue open in the right panel.
   onBoardIssuePanelChange?: (open: boolean) => void;
   // That panel hidden by the panel shortcut, its issue staying open.
@@ -224,6 +237,7 @@ type AgentWorkspaceProps = {
   sidebarContainer?: HTMLElement | null;
   statusBarContainer?: HTMLElement | null;
   sessionRequest?: AgentSessionRequest;
+  locationRequest?: AgentLocationRequest;
   projectLinkRequest?: AgentProjectLinkRequest;
   /** Register only for application close, not for vault changes. */
   registerTransitionGuard?: (guard: AgentTransitionGuard) => () => void;
@@ -251,12 +265,14 @@ export function AgentWorkspace({
   onGitPanelExpandedChange,
   onGitPanelVisibleChange,
   onBoardChange,
+  onLocationChange,
   onBoardIssuePanelChange,
   boardIssuePanelHidden = false,
   onBoardIssuePanelHiddenChange,
   onProjectToolsAvailableChange,
   onShowWorkspace,
   sessionRequest,
+  locationRequest,
   projectLinkRequest,
   sidebarContainer,
   statusBarContainer,
@@ -967,6 +983,45 @@ export function AgentWorkspace({
     handledSessionRequest.current = sessionRequest.id;
     showAttentionSession(sessionRequest.sessionId);
   }, [sessionRequest, hasLoaded]);
+  async function showLocation({
+    projectId,
+    sessionId,
+  }: AgentLocation): Promise<NavigationResult> {
+    if (sessionId !== null) {
+      const session = visibleSessions.find(
+        (session) => session.id === sessionId,
+      );
+      if (!session) return "missing";
+      if (!(await selectSession(session))) return "refused";
+      if (gitPanelExpanded) onGitPanelExpandedChange?.(false);
+      return "shown";
+    }
+    // No project: the empty home, which cannot disappear.
+    // shortcut: once a project exists, the empty home falls back to the first project, so stepping back to it changes nothing visible; report it missing if users notice.
+    if (
+      projectId !== null &&
+      !orderedProjects.some((project) => project.id === projectId)
+    )
+      return "missing";
+    if (
+      closing.current ||
+      sshTransitionRef.current ||
+      (isBusy() && closingSessionId === null) ||
+      !(await prepareProjectNavigation(projectId)) ||
+      sshTransitionRef.current ||
+      (isBusy() && closingSessionId === null)
+    )
+      return "refused";
+    showProject(projectId);
+    return "shown";
+  }
+  const handledLocationRequest = useRef<number | null>(null);
+  useEffect(() => {
+    if (!locationRequest || !hasLoaded) return;
+    if (handledLocationRequest.current === locationRequest.id) return;
+    handledLocationRequest.current = locationRequest.id;
+    void showLocation(locationRequest).then(locationRequest.onSettled);
+  }, [locationRequest, hasLoaded]);
   // shortcut: a link opened during a save or SSH transition is dropped (selection refused, or the form closed by that save); queue it until idle if users hit it.
   const handledProjectLinkRequest = useRef<number | null>(null);
   useEffect(() => {
@@ -1782,6 +1837,14 @@ export function AgentWorkspace({
   }, [board, kanbanSelected, onBoardChange]);
 
   useEffect(() => {
+    if (hasLoaded)
+      onLocationChange?.({
+        projectId: selectedProject?.id ?? null,
+        sessionId: selectedSession?.id ?? null,
+      });
+  }, [hasLoaded, selectedProject?.id, selectedSession?.id, onLocationChange]);
+
+  useEffect(() => {
     onProjectToolsAvailableChange?.(projectToolsAvailable);
   }, [projectToolsAvailable, onProjectToolsAvailableChange]);
 
@@ -1924,7 +1987,7 @@ export function AgentWorkspace({
     else showProject(project.id);
     return true;
   }
-  function showProject(projectId: string) {
+  function showProject(projectId: string | null) {
     setBoard(null);
     setSelection({ projectId, sessionId: null });
   }
