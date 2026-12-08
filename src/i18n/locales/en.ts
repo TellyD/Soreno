@@ -665,7 +665,7 @@ export const en = {
     "Soreno does not install agents: each one must already be installed in the project environment, locally, in WSL or on the SSH host.",
   "settings.agents.settled.title": "Settled sessions",
   "settings.agents.settled.subtitle":
-    "Deletes the sessions left in the inbox’s Settled section for too long. Favorites, pinned sessions, sessions linked to an issue or an automation, and terminals still running are kept.",
+    "Permanently removes from Soreno the sessions left in the inbox’s Settled section longer than this. Idle agents are stopped first. The conversation stays in the agent’s own history (Claude, Codex…) and can be resumed from its CLI. Favorites, pinned sessions, sessions linked to an issue or an automation, and terminals still running are kept.",
   "settings.agents.settled.delay": "Delete after",
   "settings.agents.settled.days": "{count} days",
   "settings.agents.settled.never": "Never",
