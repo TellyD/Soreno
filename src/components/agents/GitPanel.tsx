@@ -738,6 +738,19 @@ export function GitPanel({
   else
     content = (
       <div className="git-panel-content" aria-busy={git.revalidating}>
+        {/* Local reads land before this could be read; it would only flash. */}
+        {project.environment.kind === "ssh" &&
+        git.revalidating &&
+        !git.hasFreshStatus ? (
+          <div className="git-panel-notice" role="status">
+            <LoaderCircle
+              size={14}
+              className="app-loading-spinner"
+              aria-hidden="true"
+            />
+            <span>{s.revalidating}</span>
+          </div>
+        ) : null}
         {git.autoRefreshPaused ? (
           <div className="git-panel-notice" role="status">
             <AlertTriangle size={14} aria-hidden="true" />
