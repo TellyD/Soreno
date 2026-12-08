@@ -797,6 +797,10 @@
   padding: 0;
   list-style: none;
 }
+/* Pinned and Active read as one list: keep the row gap across their seam. */
+.agent-priority-list > section + section {
+  margin-top: 2px;
+}
 /* While dragging, an empty Pinned, Active or Settled list still takes a drop. */
 .agent-priority-list[data-dragging] .agent-priority-sessions:empty {
   min-height: 24px;
