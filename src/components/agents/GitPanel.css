@@ -722,7 +722,9 @@
 .git-remote-toolbar > :first-child:not(.git-sync-branch, .git-sync-primary) {
   margin-left: auto;
 }
-.git-sync-primary > .app-button {
+.git-sync-primary > .app-button,
+.git-branch-section-actions > .app-button,
+.git-branch-actions > .app-button {
   --app-button-height: 24px;
   /* 12px keeps the arrow on whole pixels and as tall as the 11px capitals. */
   --app-button-icon-size: 12px;

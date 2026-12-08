@@ -681,6 +681,33 @@ it("keeps repeated status revalidation silent without inserting content or remou
   }
 });
 
+it("marks an unconfirmed SSH snapshot only while its first read runs", async () => {
+  const sshProject = {
+    ...project,
+    environment: {
+      kind: "ssh" as const,
+      distribution: null,
+      ssh: {
+        host: "remote.example",
+        user: "dev",
+        port: 22,
+        identityFile: null,
+        hostKey: "ssh-ed25519 pinned",
+      },
+    },
+  };
+  const notice = "Actualisation de l’état Git…";
+  for (const [state, shown] of [
+    [{ hasFreshStatus: false, loading: true, revalidating: true }, true],
+    [{ hasFreshStatus: false, loading: false, revalidating: false }, false],
+    [{ hasFreshStatus: true, loading: true, revalidating: true }, false],
+  ] as const) {
+    hook = { ...hook, ...state };
+    await render({ project: sshProject });
+    expect(container.textContent?.includes(notice)).toBe(shown);
+  }
+});
+
 it("keeps actionable mutation errors and uncertain recovery guidance dismissible", async () => {
   hook = {
     ...hook,
