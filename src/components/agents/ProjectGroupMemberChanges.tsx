@@ -1,5 +1,7 @@
 import { ChevronRight, GitBranch, SquareArrowOutUpRight } from "lucide-react";
-import type { Dispatch, SetStateAction } from "react";
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { gitReadScope } from "../../data/gitReadCache";
+import * as api from "../../data/projectGitApi";
 import type { AgentProject } from "../../domain/agentSessions";
 import { buildGitFileTree } from "../../domain/gitFileTree";
 import type {
@@ -16,7 +18,9 @@ import {
   GitFileTree,
 } from "./GitChangeList";
 import { useAgentStrings } from "./agentStrings";
+import type { GitDiffCommentTarget } from "./GitDiffLineComment";
 import { useGitStrings } from "./gitStrings";
+import { GitFileContextMenu } from "./ProjectPathMenu";
 
 type MemberSelection = { projectId: string; path: string; side: GitSide };
 
@@ -51,6 +55,9 @@ type ProjectGroupMemberChangesProps = {
     version: string,
   ) => void;
   onSelectProject: (projectId: string) => void;
+  agentTarget: GitDiffCommentTarget | null;
+  onAgentInput?: (sessionId: string) => void;
+  onOpenFile?: (projectId: string, path: string) => void;
 };
 
 export function ProjectGroupMemberChanges({
@@ -71,6 +78,9 @@ export function ProjectGroupMemberChanges({
   requestRestore,
   requestResolve,
   onSelectProject,
+  agentTarget,
+  onAgentInput,
+  onOpenFile,
 }: ProjectGroupMemberChangesProps) {
   const s = useAgentStrings();
   const g = useGitStrings();
@@ -92,6 +102,29 @@ export function ProjectGroupMemberChanges({
     });
   const listId = `project-group-files-${member.id}`;
   const version = repo?.availability === "ready" ? repo.version : "";
+  const prefixKey =
+    repo?.availability === "ready"
+      ? JSON.stringify([gitReadScope(member), repo.identity?.root ?? null])
+      : null;
+  const [prefix, setPrefix] = useState<{
+    key: string;
+    value: string | null;
+  } | null>(null);
+  useEffect(() => {
+    if (!prefixKey) return;
+    let current = true;
+    api
+      .readGitPathPrefix(member.id)
+      .then((value) => {
+        if (current) setPrefix({ key: prefixKey, value });
+      })
+      .catch(() => {
+        // shortcut: a failed read leaves the file menu on "outside project" until the repository root or scope changes; retry on refresh if users hit it.
+      });
+    return () => {
+      current = false;
+    };
+  }, [member.id, prefixKey]);
   const renderChange = (change: GitChange) => (
     <GitChangeRow
       key={`${change.file.path}:${change.side}`}
@@ -218,10 +251,21 @@ export function ProjectGroupMemberChanges({
           </span>
         ) : null}
       </p>
-      <div
-        id={listId}
-        className="project-group-member-files"
-        hidden={isCollapsed || !changes.length}
+      <GitFileContextMenu
+        menu={{
+          project: member,
+          prefix: prefix?.key === prefixKey ? prefix.value : null,
+          agentTarget,
+          onAgentInput,
+          onOpenFile: onOpenFile && ((path) => onOpenFile(member.id, path)),
+        }}
+        render={
+          <div
+            id={listId}
+            className="project-group-member-files"
+            hidden={isCollapsed || !changes.length}
+          />
+        }
       >
         {tree ? (
           groups.map((group) => (
@@ -244,7 +288,7 @@ export function ProjectGroupMemberChanges({
         ) : (
           <ul>{changes.map(renderChange)}</ul>
         )}
-      </div>
+      </GitFileContextMenu>
     </section>
   );
 }

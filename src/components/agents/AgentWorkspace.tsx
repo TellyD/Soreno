@@ -1626,6 +1626,15 @@ export function AgentWorkspace({
           target.sessionId === selectedSession?.id &&
           target.executable !== ompConversationExecutable,
       ) ?? null);
+  function focusAgentInput(sessionId: string) {
+    const session = workspace.sessions.find(
+      (candidate) => candidate.id === sessionId,
+    );
+    if (!session) return;
+    void selectSession(session).then((selected) => {
+      if (selected && gitPanelExpanded) onGitPanelExpandedChange?.(false);
+    });
+  }
   let selectedResumeMessage: string | null = null;
   if (
     selectedStatus?.state !== "running" &&
@@ -4080,16 +4089,7 @@ export function AgentWorkspace({
                 registerTransitionGuard={registerTransitionGuard}
                 commentTargets={commentTargets}
                 activeAgentTarget={activeAgentTarget}
-                onAgentInput={(sessionId) => {
-                  const session = workspace.sessions.find(
-                    (candidate) => candidate.id === sessionId,
-                  );
-                  if (!session) return;
-                  void selectSession(session).then((selected) => {
-                    if (selected && gitPanelExpanded)
-                      onGitPanelExpandedChange?.(false);
-                  });
-                }}
+                onAgentInput={focusAgentInput}
                 forgeLoginRevision={forgeLoginRevision}
                 onForgeLogin={startSelectedForgeLogin}
               />
@@ -4117,6 +4117,16 @@ export function AgentWorkspace({
                       target.projectId === selectedOverview.projectId ||
                       selectedOverview.memberIds.includes(target.projectId),
                   )}
+                  activeAgentTarget={activeAgentTarget}
+                  onAgentInput={focusAgentInput}
+                  onOpenFile={(projectId, path) =>
+                    void openFoundFile({
+                      projectId,
+                      path,
+                      // The reveal moves focus to the editor; the overview row that held it is gone.
+                      selection: { line: 1, start: 0, end: 0 },
+                    })
+                  }
                   visible={
                     !hidden &&
                     !boardSelected &&

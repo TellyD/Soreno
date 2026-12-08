@@ -121,6 +121,11 @@ type ProjectGroupPanelProps = {
   onSelectProject: (projectId: string) => void;
   /** Running agents of the group project and its members; each diff offers the group's and its repository's. */
   commentTargets?: readonly GitDiffCommentTarget[];
+  /** Agent of the active pane that file menus type paths into. */
+  activeAgentTarget?: GitDiffCommentTarget | null;
+  onAgentInput?: (sessionId: string) => void;
+  /** Opens a member's project-relative file in that member's Files. */
+  onOpenFile?: (projectId: string, path: string) => void;
   /** Opens a terminal signing the forge CLI in. */
   onForgeLogin?: (kind: ForgeKind) => void;
   /** Bumped when a forge sign-in succeeded: the requests tab reads again. */
@@ -161,6 +166,9 @@ export function ProjectGroupPanel({
   onBranchRead,
   onSelectProject,
   commentTargets,
+  activeAgentTarget = null,
+  onAgentInput,
+  onOpenFile,
   onForgeLogin,
   forgeLoginRevision,
 }: ProjectGroupPanelProps) {
@@ -1325,6 +1333,9 @@ export function ProjectGroupPanel({
                             requestRestore={requestRestore}
                             requestResolve={requestResolve}
                             onSelectProject={onSelectProject}
+                            agentTarget={activeAgentTarget}
+                            onAgentInput={onAgentInput}
+                            onOpenFile={onOpenFile}
                           />
                         ))}
                       </div>

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, type ReactElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { writeClipboardText } from "../../data/clipboard";
 import * as agentApi from "../../data/agentSessionsApi";
 import * as forgeApi from "../../data/forgeApi";
 import * as api from "../../data/projectGitApi";
@@ -23,6 +24,7 @@ import { useGitFilesRatioPreference } from "./GitChangesWorkspace";
 import { agentStringsForLocale } from "./agentStrings";
 import { ProjectGroupPanel } from "./ProjectGroupPanel";
 import { setInputValue } from "../ui/testInput";
+import { stubModalSelector } from "../ui/testTopLayer";
 
 vi.mock("../../i18n", () => ({ useI18n: () => ({ locale: "fr-FR" }) }));
 vi.mock("../../settings", () => ({
@@ -76,12 +78,15 @@ vi.mock("../../data/projectGitApi", () => ({
   restoreGitFiles: vi.fn(),
   resolveGitFiles: vi.fn(),
   quickCommitGitChanges: vi.fn(),
+  readGitPathPrefix: vi.fn(),
 }));
 vi.mock("../../data/agentSessionsApi", () => ({
   sendAgentSessionMessage: vi.fn(),
   listAgentSessionMessages: vi.fn(async () => []),
   listenAgentSessionMessages: vi.fn(async () => () => {}),
+  writeAgentTerminal: vi.fn(),
 }));
+vi.mock("../../data/clipboard", () => ({ writeClipboardText: vi.fn() }));
 vi.mock("../../data/forgeApi", () => ({
   readForgeRemote: vi.fn(),
   readForgeRequests: vi.fn(),
@@ -199,6 +204,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   vi.mocked(forgeApi.readForgeRemote).mockReturnValue(new Promise(() => {}));
+  vi.mocked(api.readGitPathPrefix).mockResolvedValue("");
   vi.mocked(api.readGitRepository).mockImplementation(async (projectId) =>
     projectId === "api"
       ? repository({
@@ -1934,4 +1940,74 @@ it("comments a member's merge request diff from the group overview for the group
   expect(body).toContain(
     "`git -C '/srv/mono repo' diff base-api head-api -- api/src/a.ts`",
   );
+});
+
+it("offers member file path actions, typing absolute paths into the group agent", async () => {
+  stubModalSelector();
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  onTestFinished(() => {
+    vi.mocked(Element.prototype.matches).mockRestore();
+    vi.unstubAllGlobals();
+  });
+  vi.mocked(agentApi.writeAgentTerminal).mockResolvedValue(undefined);
+  const onAgentInput = vi.fn();
+  const onOpenFile = vi.fn();
+  await act(async () => {
+    root.render(
+      <ProjectGroupPanel
+        groupName="Jinka"
+        members={[member("api", "API")]}
+        disconnectedProjectIds={[]}
+        workingSessions={[]}
+        visible
+        activeAgentTarget={{
+          sessionId: "group-agent",
+          projectId: "group",
+          name: "Group agent",
+          executable: "claude",
+        }}
+        onAgentInput={onAgentInput}
+        onOpenFile={onOpenFile}
+        onClose={onClose}
+        onSelectProject={onSelectProject}
+      />,
+    );
+  });
+  await act(async () =>
+    vi.waitFor(() => expect(api.readGitPathPrefix).toHaveBeenCalledWith("api")),
+  );
+  const menuItem = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>(".app-menu-item")].find(
+      (item) => item.textContent === label,
+    )!;
+  const openMenu = async () => {
+    const row = host.querySelector<HTMLElement>('[data-git-path="src/a.ts"]')!;
+    row.focus();
+    await act(async () =>
+      row.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "F10",
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+  };
+
+  await openMenu();
+  await act(async () => menuItem("Copier le chemin relatif").click());
+  expect(writeClipboardText).toHaveBeenLastCalledWith("src/a.ts");
+  await openMenu();
+  await act(async () =>
+    menuItem("Insérer le chemin dans l’agent actif").click(),
+  );
+  expect(agentApi.writeAgentTerminal).toHaveBeenCalledWith(
+    "group-agent",
+    "/srv/api/src/a.ts ",
+  );
+  expect(onAgentInput).toHaveBeenCalledWith("group-agent");
+  await openMenu();
+  await act(async () => menuItem("Ouvrir le fichier").click());
+  expect(onOpenFile).toHaveBeenCalledWith("api", "src/a.ts");
 });

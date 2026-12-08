@@ -95,6 +95,7 @@ export function ProjectPathMenuItems({
         <ContextMenu.Item
           nativeButton
           // Raw control characters would reach the agent PTY as keystrokes (Enter, Ctrl+C…).
+          // shortcut: only the relative path is checked, so a project folder whose name holds a control character still leaks it with the absolute path; check the inserted string if such folders show up.
           disabled={controlCharacter.test(path)}
           render={
             <MenuItem
@@ -103,7 +104,15 @@ export function ProjectPathMenuItems({
               }
             />
           }
-          onClick={() => void actions.insert(agentTarget, path)}
+          // An agent running in another folder (group overview) can't resolve a project-relative path.
+          onClick={() =>
+            void actions.insert(
+              agentTarget,
+              agentTarget.projectId === project.id
+                ? path
+                : absoluteProjectFilePath(project.path, path),
+            )
+          }
         >
           {s.insertPathInAgent}
         </ContextMenu.Item>
