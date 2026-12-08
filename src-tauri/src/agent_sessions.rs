@@ -28,6 +28,7 @@ mod groups;
 mod issue_requests;
 mod kanban_issue_sessions;
 mod linear_links;
+mod listening_ports;
 mod messages;
 mod omp_update;
 mod output;
@@ -1119,6 +1120,21 @@ impl AgentSessions {
         self.with_project_ssh_connection(project_id, |connection| {
             crate::ssh::forward_stop(connection);
             Ok(())
+        })
+    }
+    pub(crate) fn busy_service_sessions(
+        &self,
+        project_id: &str,
+        services: &[(String, u16)],
+    ) -> Result<Vec<String>> {
+        if services.len() > 64 {
+            return Err("Trop de ports de services à vérifier.".into());
+        }
+        for (session_id, _) in services {
+            id(session_id)?;
+        }
+        self.with_project_ssh_connection(project_id, |connection| {
+            listening_ports::remote(connection, services)
         })
     }
     pub(crate) fn omp_update_available(&self, project_id: &str) -> Result<Option<String>> {

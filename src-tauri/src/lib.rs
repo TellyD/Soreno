@@ -206,6 +206,7 @@ pub fn run() {
             commands::agents::agent_ssh_forward_list,
             commands::agents::agent_ssh_forward_start,
             commands::agents::agent_ssh_forward_stop,
+            commands::agents::agent_busy_service_sessions,
             commands::agents::agent_omp_update_available,
             commands::agents::agent_update_omp,
             commands::agents::agent_omp_models,

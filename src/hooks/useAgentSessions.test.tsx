@@ -21,6 +21,7 @@ vi.mock("../data/agentSessionsApi", () => ({
   listAgentBranches: vi.fn(),
   listAgentWorktrees: vi.fn(),
   deleteAgentProject: vi.fn(),
+  listBusyServiceSessions: vi.fn(),
   saveAgentSession: vi.fn(),
   startAgentSession: vi.fn(),
   stopAgentSession: vi.fn(),
@@ -802,6 +803,47 @@ it("leaves an already-running requested service untouched and starts only the id
   );
   expect(api.startAgentSession).toHaveBeenCalledExactlyOnceWith("web-session");
   expect(api.stopAgentSession).not.toHaveBeenCalled();
+});
+
+it("does not launch a service whose port already listens, starts the others and names the busy ones", async () => {
+  vi.mocked(api.listBusyServiceSessions).mockResolvedValue(["api-session"]);
+  data.sessions = [session("api-session", "api")];
+  await renderHook();
+
+  await act(async () => {
+    expect(
+      await hook.startServices("project", [
+        { ...service("api"), port: 3012 },
+        { ...service("web"), port: 3001 },
+        service("worker"),
+      ]),
+    ).toBe(false);
+  });
+  // The session id lets the backend exempt a port held by the service's own live remote run.
+  expect(api.listBusyServiceSessions).toHaveBeenCalledWith("project", [
+    ["api-session", 3012],
+    [expect.any(String), 3001],
+  ]);
+
+  expect(
+    vi
+      .mocked(api.saveAgentSession)
+      .mock.calls.map(([saved]) => saved.serviceId),
+  ).toEqual(["web", "worker"]);
+  expect(api.startAgentSession).toHaveBeenCalledTimes(2);
+  expect(hook.error).toMatchObject({
+    failure: "portInUse",
+    serviceLabel: "API (3012)",
+  });
+
+  vi.mocked(api.saveAgentSession).mockClear();
+  vi.mocked(api.startAgentSession).mockClear();
+  await act(async () => {
+    expect(
+      await hook.restartService("project", { ...service("api"), port: 3012 }),
+    ).toBe(false);
+  });
+  expect(api.startAgentSession).not.toHaveBeenCalled();
 });
 
 it("stops only matching service sessions, treats missing services as a no-op, and restarts from the latest definition", async () => {

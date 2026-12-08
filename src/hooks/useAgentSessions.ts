@@ -6,6 +6,7 @@ import {
   listAgentStatuses,
   listAgentWorktrees,
   loadAgentWorkspace,
+  listBusyServiceSessions,
   saveAgentSession,
   startAgentSession,
   stopAgentSession,
@@ -54,7 +55,7 @@ const incompleteTopologyRetryDelay = 500;
 /** Keeps the failing service identifiable so the UI can describe it in the active locale. */
 export class AgentServiceError extends Error {
   constructor(
-    readonly failure: "start" | "stopTimeout",
+    readonly failure: "start" | "stopTimeout" | "portInUse",
     readonly serviceLabel: string,
     cause?: unknown,
   ) {
@@ -63,6 +64,20 @@ export class AgentServiceError extends Error {
 }
 const values = <T>(value: T | readonly T[]): readonly T[] =>
   Array.isArray(value) ? value : [value as T];
+/** Services whose port already listens on the server outside their own live session: starting them would duplicate a run. */
+const busyServices = async <
+  T extends { service: ProjectService; session: AgentSession },
+>(
+  projectId: string,
+  services: readonly T[],
+) => {
+  const ports = services.flatMap(({ service, session }) =>
+    service.port ? [[session.id, service.port] as [string, number]] : [],
+  );
+  if (ports.length === 0) return [];
+  const busy = new Set(await listBusyServiceSessions(projectId, ports));
+  return services.filter(({ session }) => busy.has(session.id));
+};
 const serviceSession = (
   workspace: AgentWorkspace,
   projectId: string,
@@ -843,9 +858,6 @@ export function useAgentSessions(
         requested.map((service) => service.id),
         async () => {
           const snapshot = workspaceRef.current;
-          const sessions = requested.map((service) =>
-            serviceSession(snapshot, projectId, service),
-          );
           const statuses = await listAgentStatuses();
           updateStatuses(statuses);
           const runningIds = new Set(
@@ -853,9 +865,14 @@ export function useAgentSessions(
               .filter((status) => status.state === "running")
               .map((status) => status.sessionId),
           );
-          const launches = sessions.filter(
-            (session) => !runningIds.has(session.id),
-          );
+          const pending = requested.flatMap((service) => {
+            const session = serviceSession(snapshot, projectId, service);
+            return runningIds.has(session.id) ? [] : [{ service, session }];
+          });
+          const busy = await busyServices(projectId, pending);
+          const launches = pending
+            .filter((item) => !busy.includes(item))
+            .map(({ session }) => session);
           for (const session of launches) await saveServiceSession(session);
           for (const session of launches) {
             try {
@@ -864,6 +881,13 @@ export function useAgentSessions(
               throw new AgentServiceError("start", session.name, reason);
             }
           }
+          if (busy.length > 0)
+            throw new AgentServiceError(
+              "portInUse",
+              busy
+                .map(({ service }) => `${service.label} (${service.port})`)
+                .join(", "),
+            );
         },
       );
     },
@@ -929,6 +953,11 @@ export function useAgentSessions(
             await new Promise((resolve) => setTimeout(resolve, 100));
           } while (true);
         }
+        if ((await busyServices(projectId, [{ service, session }])).length > 0)
+          throw new AgentServiceError(
+            "portInUse",
+            `${service.label} (${service.port})`,
+          );
         await saveServiceSession(session);
         try {
           await startAgentSession(session.id);

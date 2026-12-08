@@ -1528,7 +1528,9 @@ export function AgentWorkspace({
     ? error instanceof AgentServiceError
       ? error.failure === "start"
         ? s.serviceStartError(error.serviceLabel)
-        : s.serviceStopTimeout(error.serviceLabel)
+        : error.failure === "portInUse"
+          ? s.servicePortInUse(error.serviceLabel)
+          : s.serviceStopTimeout(error.serviceLabel)
       : error instanceof LocalizedOperationError
         ? error.message
         : formatOperationError(s, { message: error.message })

@@ -103,6 +103,7 @@ vi.mock("../../data/agentSessionsApi", () => ({
   listAgentSshPortForwards: vi.fn(),
   startAgentSshPortForward: vi.fn(),
   stopAgentSshPortForward: vi.fn(),
+  listBusyServiceSessions: vi.fn(),
   saveAgentSession: vi.fn(),
   deleteAgentSession: vi.fn(),
   startAgentSession: vi.fn(),

@@ -176,6 +176,11 @@ export const startAgentSession = (
   });
 export const stopAgentSession = (sessionId: string) =>
   invoke<void>("agent_stop", { sessionId });
+/** Session ids of `[sessionId, port]` services whose port listens on the server outside their own live session. */
+export const listBusyServiceSessions = (
+  projectId: string,
+  services: [sessionId: string, port: number][],
+) => invoke<string[]>("agent_busy_service_sessions", { projectId, services });
 export const listAgentStatuses = () =>
   invoke<AgentSessionStatus[]>("agent_statuses");
 export const listAgentSessionMessages = (sessionId: string) =>

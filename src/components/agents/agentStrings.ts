@@ -241,6 +241,8 @@ const en = {
     `Unable to start the “${label}” service.`,
   serviceStopTimeout: (label: string) =>
     `The “${label}” service did not stop in time. Wait a moment, then retry.`,
+  servicePortInUse: (services: string) =>
+    `Port already in use, not started: ${services}. Stop what is listening on it first.`,
   trustServicesTitle: "Trust these service commands?",
   trustServicesDescription:
     "Soreno will run these commands on the selected SSH server. Review each working directory and argument before continuing.",
@@ -791,6 +793,8 @@ const fr: typeof en = {
     `Impossible de démarrer le service « ${label} ».`,
   serviceStopTimeout: (label: string) =>
     `Le service « ${label} » ne s’est pas arrêté à temps. Patientez puis réessayez.`,
+  servicePortInUse: (services: string) =>
+    `Port déjà utilisé, non démarré : ${services}. Arrêtez d’abord ce qui l’occupe.`,
   trustServicesTitle: "Faire confiance à ces commandes de services ?",
   trustServicesDescription:
     "Soreno exécutera ces commandes sur le serveur SSH sélectionné. Vérifiez chaque dossier de travail et argument avant de continuer.",

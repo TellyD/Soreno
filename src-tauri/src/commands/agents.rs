@@ -57,6 +57,17 @@ pub(crate) async fn agent_ssh_browse(
     super::run_blocking(move || crate::ssh::browse(&connection, path.as_deref())).await
 }
 #[tauri::command]
+pub(crate) async fn agent_busy_service_sessions(
+    app: AppHandle,
+    project_id: String,
+    services: Vec<(String, u16)>,
+) -> Result<Vec<String>, String> {
+    blocking(app, move |state| {
+        state.busy_service_sessions(&project_id, &services)
+    })
+    .await
+}
+#[tauri::command]
 pub(crate) async fn agent_ssh_forward_list(
     app: AppHandle,
     project_id: String,
