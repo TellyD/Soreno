@@ -4,7 +4,7 @@ import {
   BellDot,
   FileSearch,
   Folder,
-  GitBranch,
+  FolderDown,
   LoaderCircle,
   Server,
   TerminalSquare,
@@ -3779,7 +3779,7 @@ export function AgentWorkspace({
                         <>
                           <Button
                             disabled={disabled}
-                            startIcon={<GitBranch />}
+                            startIcon={<FolderDown />}
                             onClick={() => {
                               setCloneRecovery(null);
                               openForm({ kind: "clone" });

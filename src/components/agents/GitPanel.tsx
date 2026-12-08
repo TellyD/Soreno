@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   Folder,
+  FolderGit2,
   GitBranch,
   LoaderCircle,
   Unplug,
@@ -712,7 +713,7 @@ export function GitPanel({
         actions={
           <Button
             variant="primary"
-            startIcon={<GitBranch />}
+            startIcon={<FolderGit2 />}
             disabled={git.busy || !!git.error?.uncertain}
             onClick={() => {
               if (readScope !== undefined)
@@ -729,7 +730,7 @@ export function GitPanel({
         description={s.initDescription}
         fill
         headingLevel={3}
-        icon={<GitBranch />}
+        icon={<FolderGit2 />}
         title={s.notRepository}
       />
     );

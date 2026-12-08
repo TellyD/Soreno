@@ -7,6 +7,7 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Folder,
+  FolderDown,
   Folders,
   FolderPlus,
   GitBranch,
@@ -423,7 +424,7 @@ export function NewProjectMenu({
             </Menu.Item>
             <Menu.Item
               nativeButton
-              render={<MenuItem leading={<GitBranch />} />}
+              render={<MenuItem leading={<FolderDown />} />}
               onClick={onClone}
             >
               {s.cloneRepository}

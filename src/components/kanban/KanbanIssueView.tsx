@@ -1,6 +1,6 @@
 import {
+  Copy,
   ExternalLink,
-  GitBranch,
   Maximize2,
   Minimize2,
   Send,
@@ -271,7 +271,7 @@ export function KanbanIssueView({
             size="small"
             title={copyBranchLabel}
           >
-            <GitBranch size={14} />
+            <Copy size={14} />
           </IconButton>
         ) : null}
         {detail?.url ? (
