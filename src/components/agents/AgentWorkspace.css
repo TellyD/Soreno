@@ -1041,10 +1041,14 @@
   filter: grayscale(1);
   transition: opacity 120ms ease;
 }
-.agent-priority-row:is(:hover, :has(:focus-visible)) .agent-priority-slim-icon,
+.agent-priority-row .agent-provider-icon {
+  filter: grayscale(1);
+}
+.agent-priority-row:is(:hover, :has(:focus-visible))
+  :is(.agent-priority-slim-icon, .agent-provider-icon),
 .agent-priority-session[aria-current="page"]
-  ~ .agent-priority-slim
-  .agent-priority-slim-icon {
+  ~ *
+  :is(.agent-priority-slim-icon, .agent-provider-icon) {
   opacity: 1;
   filter: none;
 }
