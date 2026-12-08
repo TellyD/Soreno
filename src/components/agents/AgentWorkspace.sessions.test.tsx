@@ -23,12 +23,13 @@ import {
   type WorkspaceData,
   notificationMessages,
   retryFromNotification,
+  tabNames,
 } from "./AgentWorkspaceTestHarness";
 import { localTestProject as project } from "./testProject";
 import * as api from "../../data/agentSessionsApi";
 import * as attentionApi from "../../data/agentAttentionApi";
 import { getNotifications } from "../../notifications";
-import { agentInboxKey } from "./agentWorkspaceStorage";
+import { agentInboxKey, pinnedTabsKey } from "./agentWorkspaceStorage";
 
 /** Each section's name, with its count for a shelf, and its listed sessions. */
 function prioritySections() {
@@ -238,12 +239,27 @@ it("settles a dragged range, undoes it with mod+z and keeps a settled session af
 
   await pressAndDrag("Pi notes", "Codex tests");
   await release("Pi notes");
-  // A collapsed shelf still lists the open session.
+  // Settling the open session hands the selection to the next shown tab.
   expect(prioritySections()).toEqual([
     ["Actives", ["Stopped"]],
-    ["Terminées · 2", ["Pi notes"]],
+    ["Terminées · 2", []],
   ]);
+  expect(tabNames()).toEqual(["Stopped"]);
   expect(notificationMessages()).toContain("2 sessions terminées");
+
+  // A collapsed shelf still lists the open session.
+  await toggleShelf("Terminées");
+  await act(async () =>
+    [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        ".agent-priority-session",
+      ),
+    ]
+      .find((row) => row.textContent?.includes("Pi notes"))!
+      .click(),
+  );
+  await toggleShelf("Terminées");
+  expect(prioritySections()[1]).toEqual(["Terminées · 2", ["Pi notes"]]);
 
   // A text field in the rail keeps its own undo.
   const field = document.createElement("input");
@@ -321,8 +337,81 @@ it("marks a session woken from its snooze until it is opened or dismissed", asyn
   expect(woken()).toEqual([]);
 });
 
-it("snoozes a session from its row button and wakes it back", async () => {
+it("deletes sessions settled past the retention, sparing favorites and busy ones, past a failure", async () => {
+  runtime.settings.settledSessionRetentionDays = 14;
+  runtime.settingsLoaded = false;
+  data.sessions[1] = { ...data.sessions[1], favorite: true };
+  data.sessions.push(
+    { ...session, id: "s4", name: "Busy" },
+    { ...session, id: "s5", name: "Unreachable" },
+    { ...session, id: "s3", name: "Stopped" },
+  );
+  data.statuses.push(
+    { sessionId: "s4", state: "exited", exitCode: 0 },
+    { sessionId: "s5", state: "exited", exitCode: 0 },
+    { sessionId: "s3", state: "exited", exitCode: 0 },
+  );
+  const settledAt = new Date(Date.now() - 15 * 86_400_000).toISOString();
+  localStorage.setItem(
+    agentInboxKey,
+    JSON.stringify({
+      since: new Date().toISOString(),
+      records: Object.fromEntries(
+        ["s2", "s3", "s4", "s5"].map((id) => [id, { settledAt }]),
+      ),
+    }),
+  );
+  // Unloaded settings hold the defaults, not the user's retention.
   await render();
+  await act(async () => {});
+  expect(api.listAgentStatuses).not.toHaveBeenCalled();
+  await act(async () => root.render(null));
+
+  runtime.settingsLoaded = true;
+  // s4 started a turn since the last poll; deleting s5 fails.
+  vi.mocked(api.listAgentStatuses).mockImplementation(async () =>
+    data.statuses.map((status) =>
+      status.sessionId === "s4"
+        ? { ...status, state: "running", exitCode: null, working: true }
+        : status,
+    ),
+  );
+  const deleteSession = vi.mocked(api.deleteAgentSession);
+  const deleteAvailable = deleteSession.getMockImplementation()!;
+  deleteSession.mockImplementation(async (id) => {
+    if (id === "s5") throw new Error("unreachable");
+    await deleteAvailable(id);
+  });
+  await render();
+  await act(async () =>
+    vi.waitFor(() => expect(deleteSession).toHaveBeenCalledWith("s3")),
+  );
+  expect(deleteSession.mock.calls).toEqual([["s5"], ["s3"]]);
+  expect(api.stopAgentSession).not.toHaveBeenCalled();
+  expect(notificationMessages()).toContain(
+    "Ancienne session terminée supprimée",
+  );
+});
+
+it("snoozes a pinned session from its row button, hiding its tab until it wakes", async () => {
+  localStorage.setItem(pinnedTabsKey, JSON.stringify(["s2"]));
+  await render();
+  // A pinned tab shows no name: read the one its label starts with.
+  const tabLabel = (tab: Element | null) =>
+    tab?.getAttribute("aria-label")?.split(" · ")[0];
+  const tabs = () =>
+    [...container.querySelectorAll(".agent-session-tab")].map(tabLabel);
+  const selectedTab = () =>
+    tabLabel(
+      container.querySelector('.agent-session-tab[aria-current="page"]'),
+    );
+  expect(tabs()).toEqual(["Codex tests", "Pi notes"]);
+  await act(async () =>
+    [...container.querySelectorAll<HTMLButtonElement>(".agent-session-tab")]
+      .find((tab) => tabLabel(tab) === "Codex tests")!
+      .click(),
+  );
+  expect(selectedTab()).toBe("Codex tests");
   await showInbox();
   await click("Mettre en pause · Codex tests");
   const preset = [
@@ -333,9 +422,45 @@ it("snoozes a session from its row button and wakes it back", async () => {
   await act(async () => preset.click());
   await toggleShelf("En pause");
   expect(prioritySections()[1]).toEqual(["En pause · 1", ["Codex tests"]]);
+  // The selected tab hides too, pinned or not, handing the selection to its neighbor.
+  expect(tabs()).toEqual(["Pi notes"]);
+  expect(selectedTab()).toBe("Pi notes");
+
+  // Settling the snoozed session once reopened hands off again, and mod+z from the rail undoes it.
+  const snoozedRow = () => button("Réveiller · Codex tests").closest("li")!;
+  await act(async () =>
+    snoozedRow()
+      .querySelector<HTMLButtonElement>(".agent-priority-session")!
+      .click(),
+  );
+  expect(selectedTab()).toBe("Codex tests");
+  await act(async () => {
+    const row = snoozedRow().querySelector<HTMLElement>(
+      ".agent-priority-session",
+    )!;
+    row.focus();
+    row.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    );
+  });
+  await click(
+    "Terminer",
+    document.querySelector<HTMLElement>('[role="menu"]')!,
+  );
+  expect(tabs()).toEqual(["Pi notes"]);
+  expect(selectedTab()).toBe("Pi notes");
+  await act(async () => {
+    (document.activeElement ?? document.body).dispatchEvent(
+      new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true }),
+    );
+  });
+  expect(prioritySections()[1]).toEqual(["En pause · 1", ["Codex tests"]]);
 
   await click("Réveiller · Codex tests");
-  expect(prioritySections()[0][1]).toContain("Codex tests");
+  expect(prioritySections().flatMap(([, names]) => names)).toContain(
+    "Codex tests",
+  );
+  expect(tabs()).toEqual(["Codex tests", "Pi notes"]);
 
   // Cancelling a custom snooze returns focus to the row, not a stale target.
   await click("Mettre en pause · Codex tests");

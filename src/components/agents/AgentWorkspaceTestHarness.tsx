@@ -38,7 +38,10 @@ const runtime = vi.hoisted(() => ({
     agentNotificationsEnabled: false,
     // Off by default: on, the color migration adds appearance saves to every render.
     projectInitialIconsEnabled: false,
+    // Off by default: on, sessions settled in a test's records could be deleted.
+    settledSessionRetentionDays: 0,
   },
+  settingsLoaded: true,
   showWorkspace: vi.fn(),
 }));
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => runtime.desktop }));
@@ -54,6 +57,7 @@ vi.mock("../../i18n", () => ({
 vi.mock("../../settings", () => ({
   useAppSettings: () => ({
     settings: runtime.settings,
+    loaded: runtime.settingsLoaded,
     updateSettings: vi.fn(),
   }),
 }));
@@ -365,6 +369,8 @@ beforeEach(() => {
   runtime.settings.agentPresetArgs = {};
   runtime.settings.agentNotificationsEnabled = false;
   runtime.settings.projectInitialIconsEnabled = false;
+  runtime.settings.settledSessionRetentionDays = 0;
+  runtime.settingsLoaded = true;
   localStorage.clear();
   data = {
     projects: [project],

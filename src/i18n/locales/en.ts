@@ -663,6 +663,12 @@ export const en = {
   "settings.agents.argsPlaceholder": "Arguments added to new sessions",
   "settings.agents.installNote":
     "Soreno does not install agents: each one must already be installed in the project environment, locally, in WSL or on the SSH host.",
+  "settings.agents.settled.title": "Settled sessions",
+  "settings.agents.settled.subtitle":
+    "Deletes the sessions left in the inbox’s Settled section for too long. Favorites, pinned sessions, sessions linked to an issue or an automation, and terminals still running are kept.",
+  "settings.agents.settled.delay": "Delete after",
+  "settings.agents.settled.days": "{count} days",
+  "settings.agents.settled.never": "Never",
   "settings.agents.chatCommands.title": "OMP chat commands",
   "settings.agents.chatCommands.subtitle":
     "Choose the commands the chat’s / menu offers. The list comes from the last chat session opened.",

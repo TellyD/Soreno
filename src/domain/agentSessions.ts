@@ -596,6 +596,25 @@ export function moveAgentItem<T extends { id: string }>(
   return next;
 }
 
+/** Moves among the shown items only: the hidden ones keep their place between their neighbors. */
+export function moveShownAgentItem<T extends { id: string }>(
+  items: T[],
+  shown: T[],
+  id: string,
+  index: number,
+): T[] {
+  const moved = moveAgentItem(shown, id, index);
+  if (moved === shown) return items;
+  const at = moved.findIndex((item) => item.id === id);
+  const others = items.filter((item) => item.id !== id);
+  const after = moved[at + 1];
+  return moveAgentItem(
+    items,
+    id,
+    after ? others.indexOf(after) : others.indexOf(moved[at - 1]) + 1,
+  );
+}
+
 export function pinnedAgentItemsFirst<T extends { id: string }>(
   items: T[],
   pinnedIds: ReadonlySet<string>,

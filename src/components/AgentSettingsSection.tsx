@@ -1,6 +1,10 @@
-import { ChevronRight, Info, Sparkle, SquareSlash } from "lucide-react";
+import { ChevronRight, Info, Sparkle, SquareSlash, Timer } from "lucide-react";
 import { useId, useState } from "react";
-import type { AppSettings } from "../data/settingsApi";
+import {
+  settledSessionRetentionDaysOptions,
+  type AppSettings,
+  type SettledSessionRetentionDays,
+} from "../data/settingsApi";
 import type { AppSettingsPatch } from "../settings";
 import { readChatCommandCatalog } from "../domain/agentConversationCommands";
 import {
@@ -12,17 +16,20 @@ import { AgentProviderIcon } from "./agents/AgentProviderIcon";
 import { Switch } from "./ui/Switch";
 import { Button } from "./ui/Button";
 import { Input } from "./ui/Input";
+import { Select } from "./ui/Select";
 import "./AgentSettingsSection.css";
 
 export function AgentSettingsSection({
   hiddenAgentPresets,
   agentPresetArgs,
   hiddenChatCommands,
+  settledSessionRetentionDays,
   onUpdateSettings,
 }: {
   hiddenAgentPresets: AppSettings["hiddenAgentPresets"];
   agentPresetArgs: AppSettings["agentPresetArgs"];
   hiddenChatCommands: AppSettings["hiddenChatCommands"];
+  settledSessionRetentionDays: SettledSessionRetentionDays;
   onUpdateSettings: (patch: AppSettingsPatch) => void;
 }) {
   const { t } = useI18n();
@@ -115,7 +122,45 @@ export function AgentSettingsSection({
       </p>
 
       <section
-        className="settings-agent-commands"
+        className="settings-agent-group"
+        aria-label={t("settings.agents.settled.title")}
+      >
+        <div className="settings-panel-header">
+          <h3>{t("settings.agents.settled.title")}</h3>
+          <p>{t("settings.agents.settled.subtitle")}</p>
+        </div>
+        <div className="settings-agent-list">
+          <label className="settings-agent-row">
+            <span className="settings-agent-badge">
+              <Timer size={16} aria-hidden="true" />
+            </span>
+            <span className="settings-agent-title">
+              <strong>{t("settings.agents.settled.delay")}</strong>
+            </span>
+            <Select
+              aria-label={t("settings.agents.settled.delay")}
+              popupClassName="settings-select-popup"
+              value={String(settledSessionRetentionDays)}
+              options={settledSessionRetentionDaysOptions.map((days) => ({
+                value: String(days),
+                label: days
+                  ? t("settings.agents.settled.days", { count: days })
+                  : t("settings.agents.settled.never"),
+              }))}
+              onValueChange={(value) =>
+                onUpdateSettings({
+                  settledSessionRetentionDays: Number(
+                    value,
+                  ) as SettledSessionRetentionDays,
+                })
+              }
+            />
+          </label>
+        </div>
+      </section>
+
+      <section
+        className="settings-agent-group"
         aria-label={t("settings.agents.chatCommands.title")}
       >
         <div className="settings-panel-header">

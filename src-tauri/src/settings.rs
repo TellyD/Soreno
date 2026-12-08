@@ -97,6 +97,9 @@ pub struct AppSettings {
     pub note_lock_minutes: u32,
     #[serde(default = "default_agent_text_size")]
     pub agent_text_size: u32,
+    /// Days a session stays settled before its automatic deletion; 0 never deletes.
+    #[serde(default = "default_settled_session_retention_days")]
+    pub settled_session_retention_days: u32,
 }
 
 fn enabled() -> bool {
@@ -109,6 +112,10 @@ fn default_note_lock_minutes() -> u32 {
 
 fn default_agent_text_size() -> u32 {
     100
+}
+
+fn default_settled_session_retention_days() -> u32 {
+    14
 }
 
 // OMP bundles these commands; they stay hidden until the user shows them in the chat's `/` menu.
@@ -138,6 +145,7 @@ impl Default for AppSettings {
             project_initial_icons_enabled: true,
             note_lock_minutes: default_note_lock_minutes(),
             agent_text_size: default_agent_text_size(),
+            settled_session_retention_days: default_settled_session_retention_days(),
         }
     }
 }
@@ -306,6 +314,7 @@ mod tests {
             project_initial_icons_enabled: false,
             note_lock_minutes: 30,
             agent_text_size: 125,
+            settled_session_retention_days: 0,
         };
 
         write_settings(&dir, settings).expect("write settings");

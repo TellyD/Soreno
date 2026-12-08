@@ -10,6 +10,7 @@ import {
   agentSessionDisplayName,
   agentSessionTitle,
   moveAgentItem,
+  moveShownAgentItem,
   pinnedAgentItemsFirst,
   orderAgentItems,
   projectSectionIds,
@@ -111,6 +112,18 @@ it("moves sessions in either direction and bounds insertion indexes", () => {
     projects[1],
   ]);
   expect(sessions.map((s) => s.id)).toEqual(["a", "b", "c"]);
+});
+
+it("moves among shown items while hidden ones keep their place", () => {
+  const items = ["a", "b", "c", "d", "e"].map((id) => ({ id }));
+  const shown = items.filter((item) => item.id !== "b" && item.id !== "d");
+  const ids = (index: number, id: string) =>
+    moveShownAgentItem(items, shown, id, index).map((item) => item.id);
+  expect(ids(0, "e")).toEqual(["e", "a", "b", "c", "d"]);
+  expect(ids(1, "a")).toEqual(["b", "c", "d", "a", "e"]);
+  expect(ids(2, "a")).toEqual(["b", "c", "d", "e", "a"]);
+  expect(moveShownAgentItem(items, shown, "c", 1)).toBe(items);
+  expect(moveShownAgentItem(items, [items[0]], "a", 3)).toBe(items);
 });
 
 it("moves pinned items first while keeping each group in its current order", () => {

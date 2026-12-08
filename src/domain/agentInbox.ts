@@ -273,6 +273,26 @@ export function agentAutoSettleIds(
   });
 }
 
+/** Sessions settled `days` days ago or more, to delete for good; 0 days deletes none, a snoozed one stays. */
+export function agentExpiredSettledIds(
+  sessions: readonly AgentSession[],
+  records: AgentInboxRecords,
+  now: number,
+  days: number,
+  kept: (session: AgentSession) => boolean,
+): string[] {
+  if (!(days > 0)) return [];
+  return sessions.flatMap((session) => {
+    const record = records[session.id];
+    return record?.settledAt &&
+      now - inboxTime(record.settledAt) >= days * 86_400_000 &&
+      !agentSnoozed(record, now) &&
+      !kept(session)
+      ? [session.id]
+      : [];
+  });
+}
+
 export type AgentSnoozePresetId =
   "hour" | "hours" | "evening" | "tomorrow" | "week" | "indefinitely";
 

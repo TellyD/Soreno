@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { readForgeRequests } from "../../data/forgeApi";
 import {
   agentAutoSettleIds,
+  agentExpiredSettledIds,
   emptyAgentInboxTracking,
   inboxTime,
   observeAgentInbox,
@@ -38,6 +39,11 @@ type AgentInboxOptions = {
   undoLabel: string;
   /** Sessions on screen: seeing one clears its woken mark. */
   displayed: ReadonlySet<string>;
+  /** Days before a settled session is deleted; 0 keeps them. */
+  settledRetentionDays: number;
+  /** Settled sessions to spare whatever their age. */
+  keepSettled: (session: AgentSession) => boolean;
+  deleteSettled: (ids: string[]) => void;
 };
 
 export type AgentInboxControls = {
@@ -202,8 +208,16 @@ export function useAgentInbox(options: AgentInboxOptions): AgentInboxControls {
     if (!ready) return;
     let disposed = false;
     async function autoSettle() {
-      // shortcut: the exclusion reads the raw status, so a working session caught on an unknown-activity poll during a check can be settled; also test the tracked activity if that shows up.
       const { sessions, autoSettleBlocked, pullRequestScope } = latest.current;
+      const expired = agentExpiredSettledIds(
+        sessions,
+        inboxRef.current.records,
+        Date.now(),
+        latest.current.settledRetentionDays,
+        latest.current.keepSettled,
+      );
+      if (expired.length > 0) latest.current.deleteSettled(expired);
+      // shortcut: the exclusion reads the raw status, so a working session caught on an unknown-activity poll during a check can be settled; also test the tracked activity if that shows up.
       const scopes = new Map(
         sessions.flatMap((session) => {
           const record = inboxRef.current.records[session.id];

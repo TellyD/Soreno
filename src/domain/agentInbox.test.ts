@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   agentAutoSettleIds,
+  agentExpiredSettledIds,
   agentInboxAge,
   agentSnoozeLeft,
   agentWokeAt,
@@ -455,6 +456,35 @@ describe("agentAutoSettleIds", () => {
 
   it("counts inactivity from the start of tracking at the earliest", () => {
     expect(settle(daysAgo(3))).toEqual(["merged"]);
+  });
+});
+
+describe("agentExpiredSettledIds", () => {
+  const now = Date.parse("2026-03-01T00:00:00Z");
+  const daysAgo = (days: number) =>
+    new Date(now - days * 86_400_000).toISOString();
+  const sessions = ["old", "fresh", "active", "snoozed", "kept"].map((id) =>
+    session(id),
+  );
+  const records: AgentInboxRecords = {
+    old: { settledAt: daysAgo(14) },
+    fresh: { settledAt: daysAgo(13.9) },
+    active: { unsettledAt: daysAgo(30) },
+    snoozed: { settledAt: daysAgo(30), snoozedUntil: daysAgo(-1) },
+    kept: { settledAt: daysAgo(30) },
+  };
+  const expired = (days: number) =>
+    agentExpiredSettledIds(
+      sessions,
+      records,
+      now,
+      days,
+      ({ id }) => id === "kept",
+    );
+
+  it("deletes sessions settled for the whole retention, never a snoozed or kept one", () => {
+    expect(expired(14)).toEqual(["old"]);
+    expect(expired(0)).toEqual([]);
   });
 });
 

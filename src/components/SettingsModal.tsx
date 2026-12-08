@@ -594,6 +594,9 @@ export function SettingsModal({
                   hiddenAgentPresets={settings.hiddenAgentPresets}
                   agentPresetArgs={settings.agentPresetArgs}
                   hiddenChatCommands={settings.hiddenChatCommands}
+                  settledSessionRetentionDays={
+                    settings.settledSessionRetentionDays
+                  }
                   onUpdateSettings={handleSettingsPatch}
                 />
               ) : null}

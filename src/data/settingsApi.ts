@@ -24,6 +24,10 @@ export const noteLockMinutesOptions = [1, 5, 10, 15, 30, 60] as const;
 export type NoteLockMinutes = (typeof noteLockMinutesOptions)[number];
 export const agentTextSizeOptions = [80, 90, 100, 110, 125, 150] as const;
 export type AgentTextSize = (typeof agentTextSizeOptions)[number];
+/** 0 never deletes settled sessions. */
+export const settledSessionRetentionDaysOptions = [7, 14, 30, 90, 0] as const;
+export type SettledSessionRetentionDays =
+  (typeof settledSessionRetentionDaysOptions)[number];
 
 export type AppSettings = {
   codexGitModel: string | null;
@@ -43,6 +47,7 @@ export type AppSettings = {
   projectInitialIconsEnabled: boolean;
   noteLockMinutes: NoteLockMinutes;
   agentTextSize: AgentTextSize;
+  settledSessionRetentionDays: SettledSessionRetentionDays;
 };
 
 export const defaultAppSettings: AppSettings = {
@@ -63,6 +68,7 @@ export const defaultAppSettings: AppSettings = {
   projectInitialIconsEnabled: true,
   noteLockMinutes: 10,
   agentTextSize: 100,
+  settledSessionRetentionDays: 14,
 };
 
 export async function resetWindowSizes(): Promise<void> {
@@ -155,5 +161,10 @@ export function normalizeSettings(settings: Partial<AppSettings>): AppSettings {
     )
       ? (settings.agentTextSize as AgentTextSize)
       : defaultAppSettings.agentTextSize,
+    settledSessionRetentionDays: settledSessionRetentionDaysOptions.includes(
+      settings.settledSessionRetentionDays as SettledSessionRetentionDays,
+    )
+      ? (settings.settledSessionRetentionDays as SettledSessionRetentionDays)
+      : defaultAppSettings.settledSessionRetentionDays,
   };
 }

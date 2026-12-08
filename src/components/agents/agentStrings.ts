@@ -199,6 +199,10 @@ const en = {
   autoSettleNever: "Never",
   sessionsSettled: (count: number) =>
     count === 1 ? "Session settled" : `${count} sessions settled`,
+  settledSessionsDeleted: (count: number) =>
+    count === 1
+      ? "Old settled session deleted"
+      : `${count} old settled sessions deleted`,
   sessionSnoozed: "Session snoozed",
   sessionUnpinned: "Session unpinned",
   undo: "Undo",
@@ -744,6 +748,10 @@ const fr: typeof en = {
   autoSettleNever: "Jamais",
   sessionsSettled: (count: number) =>
     count === 1 ? "Session terminée" : `${count} sessions terminées`,
+  settledSessionsDeleted: (count: number) =>
+    count === 1
+      ? "Ancienne session terminée supprimée"
+      : `${count} anciennes sessions terminées supprimées`,
   sessionSnoozed: "Session mise en pause",
   sessionUnpinned: "Session désépinglée",
   undo: "Annuler",

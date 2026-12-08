@@ -23,6 +23,8 @@ export type AppSettingsPatch =
 
 type AppSettingsContextValue = {
   settings: AppSettings;
+  /** False until settings are read: `settings` holds the defaults until then. */
+  loaded: boolean;
   updateSettings: (patch: AppSettingsPatch) => Promise<AppSettings>;
 };
 
@@ -47,6 +49,7 @@ type AppSettingsProviderProps = {
 
 export function AppSettingsProvider({ children }: AppSettingsProviderProps) {
   const [settings, setSettings] = useState<AppSettings>(defaultAppSettings);
+  const [loaded, setLoaded] = useState(false);
   const loadedSettingsRef = useRef<AppSettings | null>(null);
   const [settingsLoadBarrier] = useState(() => {
     let resolveSettingsLoad!: (settings: AppSettings | null) => void;
@@ -76,6 +79,7 @@ export function AppSettingsProvider({ children }: AppSettingsProviderProps) {
 
         loadedSettingsRef.current = loadedSettings;
         setSettings(loadedSettings);
+        setLoaded(true);
         settingsLoadBarrier.resolve(loadedSettings);
       },
       () => {
@@ -99,6 +103,7 @@ export function AppSettingsProvider({ children }: AppSettingsProviderProps) {
           currentSettings = await getAppSettings();
           loadedSettingsRef.current = currentSettings;
           setSettings(currentSettings);
+          setLoaded(true);
           dismissNotification(settingsLoadNotificationKey);
         }
 
@@ -122,9 +127,10 @@ export function AppSettingsProvider({ children }: AppSettingsProviderProps) {
   const value = useMemo<AppSettingsContextValue>(
     () => ({
       settings,
+      loaded,
       updateSettings,
     }),
-    [settings, updateSettings],
+    [settings, loaded, updateSettings],
   );
 
   return (

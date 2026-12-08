@@ -87,10 +87,8 @@ import { useGitStrings } from "./gitStrings";
 import {
   readHiddenRailDetails,
   readExpandedPriorityShelves,
-  readPriorityView,
   writeExpandedPriorityShelves,
   writeHiddenRailDetails,
-  writePriorityView,
 } from "./agentWorkspaceStorage";
 import type { AgentInboxControls } from "./useAgentInbox";
 
@@ -141,6 +139,9 @@ type AgentProjectRailProps = {
   branchError: string | null;
   collapsed: ReadonlySet<string>;
   onlyWithAgents: boolean;
+  /** Inbox: sessions grouped by status instead of by project. */
+  priorityView: boolean;
+  onPriorityViewChange: (value: boolean) => void;
   quickWorktreeLoadingProjectId: string | null;
   startingSessionId: string | null;
   statusOf: (id: string) => AgentSessionStatus | undefined;
@@ -224,6 +225,8 @@ export function AgentProjectRail({
   branchError,
   collapsed,
   onlyWithAgents,
+  priorityView,
+  onPriorityViewChange: setStatusGrouping,
   quickWorktreeLoadingProjectId,
   startingSessionId,
   statusOf,
@@ -283,7 +286,6 @@ export function AgentProjectRail({
     x: number;
     y: number;
   } | null>(null);
-  const [priorityView, setPriorityView] = useState(readPriorityView);
   const [hiddenDetails, setHiddenDetails] = useState(readHiddenRailDetails);
   const visibleSessions = hiddenDetails.has("terminals")
     ? allVisibleSessions.filter(
@@ -1663,10 +1665,6 @@ export function AgentProjectRail({
     marked.length > 0
       ? `${s.priorityView} · ${s.toHandle} · ${marked.length}`
       : s.priorityView;
-  const setStatusGrouping = (value: boolean) => {
-    setPriorityView(value);
-    writePriorityView(value);
-  };
   return (
     <aside
       className={`agent-rail${embedded ? " agent-rail-embedded" : ""}`}

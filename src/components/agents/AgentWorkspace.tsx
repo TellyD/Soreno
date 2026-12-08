@@ -31,7 +31,7 @@ import {
   defaultAgentArgs,
   groupCollapseKey,
   groupOverviewProjectId,
-  moveAgentItem,
+  moveShownAgentItem,
   ompConversationExecutable,
   orderAgentItems,
   pinnedAgentItemsFirst,
@@ -54,6 +54,7 @@ import {
   nextAgentAttentionSession,
   type AgentSessionAttention,
 } from "../../domain/agentAttention";
+import { agentSnoozed } from "../../domain/agentInbox";
 import {
   agentLaunchProjects,
   agentsSpaceWorkspace,
@@ -92,7 +93,11 @@ import { usePersistedValue } from "../../hooks/usePersistedValue";
 import { KanbanControllerProvider } from "../../hooks/useKanbanController";
 import { useRemoteSessionLabels } from "../../hooks/useRemoteSessionLabels";
 import { useI18n } from "../../i18n";
-import { notifyWarning, useNotification } from "../../notifications";
+import {
+  notifyInfo,
+  notifyWarning,
+  useNotification,
+} from "../../notifications";
 import { useAppSettings } from "../../settings";
 import { AutomationsBoard } from "../automations/AutomationsBoard";
 import type { PaletteCommand } from "../CommandPalette";
@@ -168,6 +173,7 @@ import {
   readHideProjectsWithoutAgents,
   readKanbanSelected,
   readPinnedTabs,
+  readPriorityView,
   readProjectOrder,
   readProjectSectionOrder,
   readSelection,
@@ -179,6 +185,7 @@ import {
   writeAvatarColorsMigrated,
   writeHideProjectsWithoutAgents,
   writeKanbanSelected,
+  writePriorityView,
 } from "./agentWorkspaceStorage";
 import { DesignSessionPanel } from "../design/DesignSessionPanel";
 import { DesignWorkspace } from "../design/DesignWorkspace";
@@ -281,7 +288,7 @@ export function AgentWorkspace({
 }: AgentWorkspaceProps) {
   const s = useAgentStrings();
   const { t } = useI18n();
-  const { settings } = useAppSettings();
+  const { settings, loaded: settingsLoaded } = useAppSettings();
   const gitStrings = useGitStrings();
   const selectedProjectIdRef = useRef<string | null>(null);
   const {
@@ -368,6 +375,11 @@ export function AgentWorkspace({
   const updateHideProjectsWithoutAgents = (value: boolean) => {
     setHideProjectsWithoutAgents(value);
     writeHideProjectsWithoutAgents(value);
+  };
+  const [priorityView, setPriorityView] = useState(readPriorityView);
+  const updatePriorityView = (value: boolean) => {
+    setPriorityView(value);
+    writePriorityView(value);
   };
   const returnFocusRef = useRef<HTMLElement>(null);
   const addProjectRef = useRef<HTMLButtonElement>(null);
@@ -763,14 +775,6 @@ export function AgentWorkspace({
   const selectedStatus = workspace.statuses.find(
     (status) => status.sessionId === selectedSession?.id,
   );
-  const selectedProjectSessions = selectedProject
-    ? visibleSessions.filter(
-        (session) => session.projectId === selectedProject.id,
-      )
-    : [];
-  const pinnedTabCount = selectedProjectSessions.filter((session) =>
-    pinnedSessionIds.has(session.id),
-  ).length;
   const failedLaunchSession = launchFailed
     ? fullWorkspace.sessions.find((session) => session.id === launchFailed)
     : undefined;
@@ -789,16 +793,6 @@ export function AgentWorkspace({
   });
   const projectReorderDisabled =
     disabled || hidden || !!form || !!confirmation || !!quickWorktree.draft;
-  const tabReorder = useAgentTabReorder({
-    ids: selectedProjectSessions.map((session) => session.id),
-    projectId: selectedProject?.id,
-    disabled: disabled || hidden || !!form || !!confirmation,
-    onReorder: reorderSession,
-    dropIndexBounds: (id) =>
-      pinnedSessionIds.has(id)
-        ? [0, pinnedTabCount - 1]
-        : [pinnedTabCount, selectedProjectSessions.length - 1],
-  });
   const statusById = useMemo(() => {
     const byId = new Map<string, AgentSessionStatus>();
     for (const status of workspace.statuses)
@@ -1076,12 +1070,47 @@ export function AgentWorkspace({
     () => workspace.sessions.filter((session) => session.kind !== "service"),
     [workspace.sessions],
   );
+  const inboxBlocked = (id: string) =>
+    startingSessionId === id || isWorking(id) || attentionOf(id) !== null;
+  async function deleteSettledSessions(ids: string[]) {
+    if (closing.current || isBusy()) return;
+    const deleted: string[] = [];
+    // The workspace call alone: the open failure notices are not this run's.
+    await executeWorkspace(async () => {
+      const statuses = await api.listAgentStatuses();
+      updateStatuses(statuses);
+      let failure: unknown;
+      for (const id of ids) {
+        const status = statuses.find((status) => status.sessionId === id);
+        const activity = agentSessionActivity(status);
+        // Busy since the last poll: left for a later sweep.
+        if (activity === "working" || activity === "awaiting") continue;
+        try {
+          if (status?.state === "running") {
+            await api.stopAgentSession(id);
+            await waitForExit(id);
+          }
+          await api.deleteAgentSession(id);
+          deleted.push(id);
+        } catch (error) {
+          failure ??= error;
+        }
+      }
+      if (failure !== undefined) throw failure;
+    });
+    if (deleted.length === 0) return;
+    setTerminalTitles((current) => {
+      const next = { ...current };
+      deleted.forEach((id) => delete next[id]);
+      return next;
+    });
+    notifyInfo(s.settledSessionsDeleted(deleted.length));
+  }
   const inbox = useAgentInbox({
     ready: desktop && hasLoaded,
     sessions: inboxSessions,
     statuses: statusById,
-    autoSettleBlocked: (id) =>
-      startingSessionId === id || isWorking(id) || attentionOf(id) !== null,
+    autoSettleBlocked: inboxBlocked,
     pullRequestScope: (session) => {
       const branch = branches[session.projectId];
       // A detached checkout reads "HEAD @ <sha>": no pull request.
@@ -1096,7 +1125,99 @@ export function AgentWorkspace({
     },
     undoLabel: s.undo,
     displayed: displayedSessionIds,
+    // Before settings load, the default retention could delete sessions the user keeps longer.
+    settledRetentionDays: settingsLoaded
+      ? settings.settledSessionRetentionDays
+      : 0,
+    // Kept like a closed tab, or busy, on screen, on an unreachable SSH host, or a live shell.
+    keepSettled: (session) =>
+      !!session.favorite ||
+      pinnedSessionIds.has(session.id) ||
+      session.id === selectedSession?.id ||
+      !!workspace.automationSessionIds?.includes(session.id) ||
+      kanbanIssueSessions.some((link) => link.sessionId === session.id) ||
+      inboxBlocked(session.id) ||
+      !!workspace.disconnectedProjectIds?.includes(session.projectId) ||
+      (agentProviderOf(session.executable) === null &&
+        statusOf(session.id)?.state === "running"),
+    deleteSettled: (ids) => void deleteSettledSessions(ids),
   });
+  const parkedInInbox = (id: string) => {
+    const record = inbox.records[id];
+    return !!record?.settledAt || agentSnoozed(record, inbox.now);
+  };
+  // The inbox view lists settled and snoozed sessions in the rail, pinned ones included: their tabs go, unless selected.
+  const shownAsTab = (session: AgentSession) =>
+    !priorityView ||
+    session.id === selectedSession?.id ||
+    !parkedInInbox(session.id);
+  const projectTabs = (projectId: string) =>
+    visibleSessions.filter(
+      (session) => session.projectId === projectId && shownAsTab(session),
+    );
+  const selectedProjectSessions = selectedProject
+    ? projectTabs(selectedProject.id)
+    : [];
+  const pinnedTabCount = selectedProjectSessions.filter((session) =>
+    pinnedSessionIds.has(session.id),
+  ).length;
+  const tabReorder = useAgentTabReorder({
+    ids: selectedProjectSessions.map((session) => session.id),
+    projectId: selectedProject?.id,
+    disabled: disabled || hidden || !!form || !!confirmation,
+    onReorder: reorderSession,
+    dropIndexBounds: (id) =>
+      pinnedSessionIds.has(id)
+        ? [0, pinnedTabCount - 1]
+        : [pinnedTabCount, selectedProjectSessions.length - 1],
+  });
+  const selectedRecord = selectedSession && inbox.records[selectedSession.id];
+  // Changes with each settle or snooze, so settling a snoozed session counts too.
+  // shortcut: a snooze ending on an open settled session also changes the key and moves the selection; compare only newer settle or snooze dates if users hit it.
+  const selectedParkedKey =
+    selectedSession && parkedInInbox(selectedSession.id)
+      ? `${selectedRecord?.settledAt}|${agentSnoozed(selectedRecord, inbox.now) ? selectedRecord?.snoozedUntil : ""}`
+      : null;
+  const lastSelectedParked = useRef<{ id?: string; key: string | null }>({
+    key: null,
+  });
+  // Focus left on the rail, or dropped with a row that moved, stays put through a handoff, for the undo shortcut.
+  const [suppressedFocus, setSuppressedFocus] = useState<{
+    sessionId: string;
+    request: number;
+  } | null>(null);
+  // Settling or snoozing the selected session hides its tab: its neighbor takes the selection, right first.
+  useEffect(() => {
+    const previous = lastSelectedParked.current;
+    lastSelectedParked.current = {
+      id: selectedSession?.id,
+      key: selectedParkedKey,
+    };
+    if (
+      !selectedSession ||
+      previous.id !== selectedSession.id ||
+      selectedParkedKey === null ||
+      previous.key === selectedParkedKey ||
+      !priorityView
+    )
+      return;
+    const index = selectedProjectSessions.indexOf(selectedSession);
+    const next =
+      selectedProjectSessions[index + 1] ?? selectedProjectSessions[index - 1];
+    const { projectId } = selectedSession;
+    if (next) lastSessionByProject.current[projectId] = next.id;
+    else delete lastSessionByProject.current[projectId];
+    const active = document.activeElement;
+    if (next && (active === document.body || active?.closest(".agent-rail")))
+      setSuppressedFocus({ sessionId: next.id, request: focusRequest });
+    if (gitPanelContainer?.contains(active)) (active as HTMLElement).blur();
+    setSelection({ projectId, sessionId: next?.id ?? null });
+  }, [selectedSession?.id, selectedParkedKey]);
+  const selectedFocusRequest =
+    suppressedFocus?.sessionId === selectedSession?.id &&
+    suppressedFocus?.request === focusRequest
+      ? null
+      : focusRequest;
   const statusLabel = (id: string) => {
     if (startingSessionId === id) return s.starting;
     if (isWorking(id)) return s.working;
@@ -1675,7 +1796,7 @@ export function AgentWorkspace({
       (session) => session.projectId === projectId,
     );
     const next = pinnedAgentItemsFirst(
-      moveAgentItem(tabs, id, index),
+      moveShownAgentItem(tabs, tabs.filter(shownAsTab), id, index),
       pinnedSessionIds,
     );
     if (!projectId || next.every((session, i) => session === tabs[i])) return;
@@ -2625,8 +2746,8 @@ export function AgentWorkspace({
       : undefined
     )?.worktrees.find((worktree) => worktree.path === path)?.projectIds ?? [];
   function prepareSessionRemoval(session: AgentSession) {
-    const remaining = visibleSessions.filter(
-      (item) => item.projectId === session.projectId && item.id !== session.id,
+    const remaining = projectTabs(session.projectId).filter(
+      (item) => item.id !== session.id,
     );
     if (selection.sessionId !== session.id) {
       returnFocusRef.current = selectedSession
@@ -2966,9 +3087,7 @@ export function AgentWorkspace({
   const sessionActions = (session: AgentSession) => (
     <AgentSessionActions
       session={session}
-      tabs={visibleSessions.filter(
-        (item) => item.projectId === session.projectId,
-      )}
+      tabs={projectTabs(session.projectId)}
       pinnedSessionIds={pinnedSessionIds}
       running={statusOf(session.id)?.state === "running"}
       ssh={
@@ -3008,6 +3127,8 @@ export function AgentWorkspace({
       branchError={branchError}
       collapsed={collapsed}
       onlyWithAgents={hideProjectsWithoutAgents}
+      priorityView={priorityView}
+      onPriorityViewChange={updatePriorityView}
       quickWorktreeLoadingProjectId={quickWorktree.loadingProjectId}
       startingSessionId={startingSessionId}
       statusOf={statusOf}
@@ -3477,7 +3598,9 @@ export function AgentWorkspace({
                       visible={visible}
                       runRevision={revisions[session.id] ?? 0}
                       focusRequest={
-                        selectedSession?.id === session.id ? focusRequest : null
+                        selectedSession?.id === session.id
+                          ? selectedFocusRequest
+                          : null
                       }
                       onStart={() => void launch(session)}
                       onRestart={() =>
@@ -3496,7 +3619,9 @@ export function AgentWorkspace({
                       visible={visible}
                       runRevision={revisions[session.id] ?? 0}
                       focusRequest={
-                        selectedSession?.id === session.id ? focusRequest : null
+                        selectedSession?.id === session.id
+                          ? selectedFocusRequest
+                          : null
                       }
                       remote={environment.kind === "ssh"}
                       imagePasteSequence={agentImagePasteSequence(

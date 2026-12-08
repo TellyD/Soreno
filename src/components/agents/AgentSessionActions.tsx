@@ -83,7 +83,7 @@ export function AgentSessionActions({
       </ContextMenu.Item>
       <ContextMenu.Item
         nativeButton
-        disabled={index === 0 || (!pinned && index === pinnedTabCount)}
+        disabled={index <= 0 || (!pinned && index === pinnedTabCount)}
         render={<MenuItem leading={<ArrowLeft />} />}
         onClick={() => onReorder(session.id, index - 1)}
       >
@@ -92,7 +92,9 @@ export function AgentSessionActions({
       <ContextMenu.Item
         nativeButton
         disabled={
-          index === tabs.length - 1 || (pinned && index === pinnedTabCount - 1)
+          index < 0 ||
+          index === tabs.length - 1 ||
+          (pinned && index === pinnedTabCount - 1)
         }
         render={<MenuItem leading={<ArrowRight />} />}
         onClick={() => onReorder(session.id, index + 1)}
