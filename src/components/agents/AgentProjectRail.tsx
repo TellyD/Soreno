@@ -1075,6 +1075,13 @@ export function AgentProjectRail({
     const tasks = (workspace.tasks ?? []).filter(
       (task) => task.groupId === group.id,
     );
+    const overview =
+      !group.collapsed &&
+      hasOverview &&
+      groupProject &&
+      !collapsed.has(groupProject.id)
+        ? activityList(groupProject)
+        : null;
     // Hidden sessions: the whole group when collapsed, else only the overview's own list.
     const activity = collapsedActivity(
       group.collapsed
@@ -1172,7 +1179,7 @@ export function AgentProjectRail({
             </IconButton>
           </div>
         </RowContextMenu>
-        {group.collapsed ? null : !hasOverview ? (
+        {group.collapsed || hasOverview ? null : (
           <button
             className="agent-group-empty-action"
             type="button"
@@ -1181,11 +1188,13 @@ export function AgentProjectRail({
           >
             {s.addProject}
           </button>
-        ) : groupProject && !collapsed.has(groupProject.id) ? (
-          activityList(groupProject)
-        ) : null}
+        )}
         {!group.collapsed && tasks.length > 0 ? (
-          <div className="agent-worktree-list">
+          // Same guide as a project's worktrees: from the group row, along its overview sessions, to each task.
+          <div className="agent-worktree-list agent-task-list">
+            {overview ? (
+              <div className="agent-worktree-main">{overview}</div>
+            ) : null}
             {tasks.map((task) => {
               const taskProject = workspace.projects.find(
                 (project) => project.id === task.projectId,
@@ -1292,7 +1301,9 @@ export function AgentProjectRail({
               );
             })}
           </div>
-        ) : null}
+        ) : (
+          overview
+        )}
       </>
     );
   };

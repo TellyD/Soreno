@@ -492,7 +492,9 @@
     var(--text-muted)
   );
 }
-.agent-project.has-worktrees .agent-worktree-list::before {
+/* shortcut: a group emptied of projects while it keeps tasks shows « Add project » above the list, so the task guide starts below the group row; move that action into the list if such groups get common. */
+.agent-project.has-worktrees .agent-worktree-list::before,
+.agent-task-list::before {
   position: absolute;
   top: -23px;
   left: 15px;
@@ -503,7 +505,9 @@
   pointer-events: none;
 }
 .agent-project.has-worktrees:not(:has(.agent-project-details))
-  .agent-worktree-list::before {
+  .agent-worktree-list::before,
+.agent-project-group:not(:has(.agent-project-row .agent-project-details))
+  .agent-task-list::before {
   top: -11px;
   height: 23px;
 }
