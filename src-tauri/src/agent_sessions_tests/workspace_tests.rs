@@ -161,7 +161,7 @@ fn default_shell_validation_and_commands_are_explicit() {
     terminal.args.clear();
     validate_session(&terminal).unwrap();
     assert_eq!(
-        posix_command(&terminal),
+        posix_command_with_environment(&terminal, &[], false),
         "printf '\\033[H\\033[2J\\033[3J'; exec \"${SHELL:-/bin/bash}\" -il"
     );
 

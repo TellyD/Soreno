@@ -10,7 +10,7 @@ type AgentAttentionKind = "finished" | "failed" | "awaiting";
 /** What a session's mark asks of the user, the wait first. */
 export type AgentSessionAttention = "awaiting" | "unread";
 
-export type AgentStatusPill =
+type AgentStatusPill =
   "approval" | "input" | "failed" | "working" | "woke" | "done";
 
 /** After T3 Code's resolveThreadStatusPill: the most urgent state of a session row. */

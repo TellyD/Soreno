@@ -28,12 +28,15 @@ pub(crate) fn validate_relative_path(value: &str) -> Result<(), GitError> {
     Ok(())
 }
 
+pub(super) fn validate_ssh_path(path: &str) -> Result<(), GitError> {
+    crate::ssh::validate_path(path).map_err(|message| GitError::new("invalidPath", message))
+}
+
 fn remote_path(project: &AgentProject, relative: &str) -> Result<String, GitError> {
     validate_relative_path(relative)?;
-    crate::ssh::validate_path(&project.path)
-        .map_err(|message| GitError::new("invalidPath", message))?;
+    validate_ssh_path(&project.path)?;
     let path = format!("{}/{}", project.path.trim_end_matches('/'), relative);
-    crate::ssh::validate_path(&path).map_err(|message| GitError::new("invalidPath", message))?;
+    validate_ssh_path(&path)?;
     Ok(path)
 }
 

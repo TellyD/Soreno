@@ -1,4 +1,4 @@
-export const commandGroups = [
+const commandGroups = [
   "views",
   "display",
   "notes",

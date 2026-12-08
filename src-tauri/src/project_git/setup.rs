@@ -1,6 +1,6 @@
 use super::{
-    execute, remotes, repository_state as repository, require_idle, validate_oid, GitError,
-    GitMutationResult, GitOperation,
+    execute, remotes, repository_state as repository, require_idle, validate_oid,
+    validate_ssh_path, GitError, GitMutationResult, GitOperation,
 };
 use crate::agent_sessions::{
     picker_default_directory, validate_project, validate_project_directory, AgentEnvironment,
@@ -142,8 +142,7 @@ pub(super) fn create_destination(
 ) -> Result<(), GitError> {
     if project.environment.kind == "ssh" {
         let connection = super::ssh_connection(project)?;
-        crate::ssh::validate_path(&project.path)
-            .map_err(|message| GitError::new("invalidPath", message))?;
+        validate_ssh_path(&project.path)?;
         let path = crate::ssh::quote(&project.path);
         let script = format!(
             "if mkdir {path}; then printf created; elif [ -e {path} ] || [ -L {path} ]; then printf exists; else printf inaccessible; fi"
@@ -202,13 +201,11 @@ pub(super) fn logical_destination(
 ) -> Result<String, GitError> {
     if matches!(environment.kind.as_str(), "wsl" | "ssh") {
         if environment.kind == "ssh" {
-            crate::ssh::validate_path(parent)
-                .map_err(|message| GitError::new("invalidPath", message))?;
+            validate_ssh_path(parent)?;
         }
         let destination = format!("{}/{}", parent.trim_end_matches('/'), folder_name);
         if environment.kind == "ssh" {
-            crate::ssh::validate_path(&destination)
-                .map_err(|message| GitError::new("invalidPath", message))?;
+            validate_ssh_path(&destination)?;
         }
         return Ok(destination);
     }

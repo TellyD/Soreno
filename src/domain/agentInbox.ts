@@ -77,7 +77,7 @@ const knownTurnStart = (record: AgentInboxRecord | undefined) => {
   return start > inboxTime(record?.turnEndedAt) ? start : undefined;
 };
 
-export const AUTO_SETTLE_INACTIVE_MS = 7 * 24 * 60 * 60_000;
+const AUTO_SETTLE_INACTIVE_MS = 7 * 24 * 60 * 60_000;
 export const SETTLED_INITIAL_COUNT = 10;
 export const SETTLED_PAGE_COUNT = 25;
 /** A wake so far out it never comes; the session stays snoozed until woken. */

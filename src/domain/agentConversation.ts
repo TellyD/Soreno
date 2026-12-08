@@ -16,6 +16,7 @@ import type {
   AgentConversationForm,
   AgentConversationFormValue,
 } from "./agentConversationForm";
+import { contentImages } from "./agentConversationAttachments";
 import { count, isObject, text, type Json } from "./agentConversationRecords";
 import { withSubagent } from "./agentConversationSubagents";
 import { todoPhases } from "./agentConversationTodos";
@@ -317,40 +318,6 @@ function contentText(content: unknown): string {
     .filter(isObject)
     .map((part) => (part.type === "text" ? text(part.text) : ""))
     .join("");
-}
-
-function contentImages(content: unknown): AgentConversationImage[] {
-  if (!Array.isArray(content)) return [];
-  return content
-    .filter(isObject)
-    .flatMap((part) =>
-      part.type === "image" &&
-      typeof part.data === "string" &&
-      typeof part.mimeType === "string"
-        ? [{ data: part.data, mimeType: part.mimeType }]
-        : [],
-    );
-}
-
-/** The messages `abort_and_restore_queue` took back, oldest first, and whether OMP dropped some. */
-export function agentConversationRestoredQueue(data: unknown): {
-  messages: { text: string; images: AgentConversationImage[] }[];
-  incomplete: boolean;
-} {
-  if (!isObject(data)) return { messages: [], incomplete: false };
-  const messages = [data.steering, data.followUp].flatMap((queue) =>
-    (Array.isArray(queue) ? queue : []).filter(isObject).map((item) => {
-      const images = contentImages(item.images);
-      // OMP names a message without text after its image.
-      const message =
-        images.length && item.text === "[Image]" ? "" : text(item.text);
-      return { text: message, images };
-    }),
-  );
-  return {
-    messages,
-    incomplete: data.imagesDropped === true || data.truncated === true,
-  };
 }
 
 function model(value: unknown): AgentConversationModel | null {

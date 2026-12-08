@@ -1,4 +1,4 @@
-use super::{ssh_connection, AgentProject, GitError, GIT_OVERRIDES};
+use super::{ssh_connection, validate_ssh_path, AgentProject, GitError, GIT_OVERRIDES};
 use std::process::Command;
 
 fn git_arguments(project: &AgentProject, args: &[&str]) -> Result<Vec<String>, GitError> {
@@ -57,8 +57,7 @@ pub(super) fn posix_git_environment() -> String {
 
 pub(super) fn ssh_git_script(project: &AgentProject, args: &[&str]) -> Result<String, GitError> {
     if args != ["--version"] {
-        crate::ssh::validate_path(&project.path)
-            .map_err(|message| GitError::new("invalidPath", message))?;
+        validate_ssh_path(&project.path)?;
     }
     let mut script = format!("{} exec git", posix_git_environment());
     for argument in git_arguments(project, args)? {

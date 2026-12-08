@@ -5,6 +5,7 @@ import type { NoteType, NoteTypeId } from "../domain/noteTypes";
 import { useI18n } from "../i18n";
 import { NoteTypeSection } from "./note-types/NoteTypeSection";
 import { NavItem } from "./SidebarNav";
+import { writeStoredJson } from "../data/localStoragePreference";
 import {
   normalizeSidebarSectionState,
   type SidebarSectionId,
@@ -52,7 +53,7 @@ export function Sidebar({
   );
 
   useEffect(() => {
-    saveSidebarSectionState(sectionState);
+    writeStoredJson(sidebarSectionsStorageKey, sectionState);
   }, [sectionState]);
 
   function updateSectionState(
@@ -123,20 +124,5 @@ function readSavedSidebarSectionState(): SidebarSectionState {
     );
   } catch {
     return normalizeSidebarSectionState(null);
-  }
-}
-
-function saveSidebarSectionState(sectionState: SidebarSectionState) {
-  if (typeof window === "undefined") {
-    return;
-  }
-
-  try {
-    window.localStorage.setItem(
-      sidebarSectionsStorageKey,
-      JSON.stringify(sectionState),
-    );
-  } catch {
-    // Sidebar persistence is a convenience; the app should still run without it.
   }
 }

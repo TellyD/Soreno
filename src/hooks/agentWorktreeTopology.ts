@@ -2,6 +2,7 @@ import type {
   AgentProjectWorktreeGroup,
   AgentWorkspace,
 } from "../domain/agentSessions";
+import { writeStoredJson } from "../data/localStoragePreference";
 
 type WorktreeGrouping = {
   scope: string | null;
@@ -142,11 +143,7 @@ export function writeWorktreeCache(
   scope: string,
   groups: AgentProjectWorktreeGroup[],
 ) {
-  try {
-    localStorage.setItem(worktreeCacheKey, JSON.stringify({ scope, groups }));
-  } catch {
-    /* Cache availability must not block project navigation. */
-  }
+  writeStoredJson(worktreeCacheKey, { scope, groups });
 }
 export function readBranchCache(): Record<string, CachedBranch> {
   try {

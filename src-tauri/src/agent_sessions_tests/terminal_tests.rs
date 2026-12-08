@@ -447,7 +447,8 @@ fn commands_use_and_validate_the_session_working_directory() {
     service.service_id = Some("web".into());
     service.working_directory = Some(service_directory.to_string_lossy().into());
 
-    let command = local_command(&saved_project, &service).unwrap();
+    let command =
+        local_command_with_environment(&saved_project, &service, &[], None, false).unwrap();
     let argv = command
         .get_argv()
         .iter()
@@ -459,7 +460,7 @@ fn commands_use_and_validate_the_session_working_directory() {
     );
 
     service.working_directory = Some(root.join("missing").to_string_lossy().into());
-    assert!(local_command(&saved_project, &service).is_err());
+    assert!(local_command_with_environment(&saved_project, &service, &[], None, false).is_err());
 
     let mut remote = ssh_project("remote");
     remote.path = "/srv/project".into();
@@ -513,7 +514,12 @@ fn missing_posix_working_directory_does_not_launch_service() {
     let output = std::process::Command::new("/bin/sh")
         .args([
             "-c",
-            &posix_command_in(service.working_directory.as_deref().unwrap(), &service),
+            &posix_command_in_with_environment(
+                service.working_directory.as_deref().unwrap(),
+                &service,
+                &[],
+                false,
+            ),
         ])
         .output()
         .unwrap();
@@ -600,7 +606,10 @@ fn hostile_posix_arguments_are_data() {
     let output = std::process::Command::new("/bin/sh")
         .args([
             "-c",
-            &format!("printf 'shell startup\\n'; {}", posix_command(&session)),
+            &format!(
+                "printf 'shell startup\\n'; {}",
+                posix_command_with_environment(&session, &[], false)
+            ),
         ])
         .output()
         .unwrap();

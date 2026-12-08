@@ -157,6 +157,7 @@ import { useRecoveryAgentLaunch } from "./useRecoveryAgentLaunch";
 import { useWorkspaceServices } from "./useWorkspaceServices";
 import { useToolsPanelMode } from "./useToolsPanelMode";
 import { useCloseTabShortcut } from "./useCloseTabShortcut";
+import { writeStoredJson } from "../../data/localStoragePreference";
 import {
   collapsedProjectsKey,
   projectOrderKey,
@@ -178,7 +179,6 @@ import {
   writeAvatarColorsMigrated,
   writeHideProjectsWithoutAgents,
   writeKanbanSelected,
-  writeStoredJson,
 } from "./agentWorkspaceStorage";
 import { DesignSessionPanel } from "../design/DesignSessionPanel";
 import { DesignWorkspace } from "../design/DesignWorkspace";

@@ -1,5 +1,6 @@
 //! Kanban issues that agents request by writing a JSON file into their private directory, and
 //! the HTML frames that design board agents, or coding agents linked to a board, write there.
+mod local_files;
 mod payload;
 
 use super::{
@@ -13,13 +14,13 @@ use crate::{
     kanban::{self, KanbanIssueCreateInput, KanbanIssueInput, KanbanSource},
     linear,
 };
+use local_files::{read_local_file, read_local_request};
 use payload::{parse_request, resolve_image_placeholders, IssueContent, IssueEdit, Request};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
-    io::Read,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex, Weak},
 };
 
@@ -467,67 +468,6 @@ fn reply(title: &str, updated: bool, result: &Result<CreatedIssue>) -> String {
             format!("Soreno: the linked Kanban issue could not be updated: {error}")
         }
     }
-}
-
-/// The first request of `kinds`, in that order, then by name.
-fn read_local_request(
-    directory: &Path,
-    kinds: &[Requests],
-    skipped: &HashSet<String>,
-) -> Result<Option<(Requests, String, Vec<u8>)>> {
-    let names = std::fs::read_dir(directory)
-        .map_err(|error| error.to_string())?
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| !skipped.contains(name))
-        .collect::<Vec<_>>();
-    let Some((requests, name)) = kinds.iter().find_map(|&requests| {
-        names
-            .iter()
-            .filter(|name| requests.stem(name).is_some())
-            .min()
-            .map(|name| (requests, name))
-    }) else {
-        return Ok(None);
-    };
-    let bytes = read_local_file(&directory.join(name), requests.limit())
-        .map_err(|error| error.to_string())?;
-    Ok(Some((requests, name.clone(), bytes)))
-}
-
-/// Reads at most one byte past the limit of a regular file, never through a symlink.
-fn read_local_file(path: &Path, limit: usize) -> std::io::Result<Vec<u8>> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(
-        &mut options,
-        libc::O_NOFOLLOW | libc::O_NONBLOCK,
-    );
-    // Opens a symlink itself rather than its target, so the check below rejects it.
-    #[cfg(windows)]
-    std::os::windows::fs::OpenOptionsExt::custom_flags(
-        &mut options,
-        windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
-    );
-    let file = options.open(path)?;
-    let metadata = file.metadata()?;
-    #[cfg(windows)]
-    let reparse_point = std::os::windows::fs::MetadataExt::file_attributes(&metadata)
-        & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
-        != 0;
-    #[cfg(not(windows))]
-    let reparse_point = false;
-    if !metadata.is_file() || reparse_point {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            NOT_REGULAR,
-        ));
-    }
-    let mut bytes = Vec::new();
-    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
-    Ok(bytes)
 }
 
 /// One SSH call for every kind: prints the first request's name, then its content.

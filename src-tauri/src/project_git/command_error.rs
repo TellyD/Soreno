@@ -1,8 +1,8 @@
 use super::{Captured, GitError};
-use std::process::ExitStatus;
+use std::fmt::Display;
 
 pub(super) fn command_failure(
-    status: ExitStatus,
+    status: impl Display,
     stderr: Captured,
     stdout: Vec<u8>,
     mutation: bool,

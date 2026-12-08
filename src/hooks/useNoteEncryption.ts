@@ -54,7 +54,7 @@ type NotesAutosave = {
 const ACTIVITY_EVENTS = ["keydown", "pointerdown", "pointermove", "wheel"];
 const IDLE_CHECK_MS = 15_000;
 
-export type NoteKeyStatus = "unknown" | "none" | "locked" | "unlocked";
+type NoteKeyStatus = "unknown" | "none" | "locked" | "unlocked";
 
 export type NoteEncryption = {
   /** Note being encrypted or decrypted; its editor stays read-only meanwhile. */

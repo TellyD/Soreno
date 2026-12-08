@@ -8,6 +8,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { writeStoredJson } from "../data/localStoragePreference";
 import { useI18n } from "../i18n";
 import "./ResizableWorkspace.css";
 
@@ -183,14 +184,7 @@ export function ResizableWorkspace({
   }, [layoutResetRequest]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        layoutStorageKey,
-        JSON.stringify(layoutWidths),
-      );
-    } catch {
-      // Layout persistence is a convenience; the app should still run without it.
-    }
+    writeStoredJson(layoutStorageKey, layoutWidths);
   }, [layoutWidths]);
 
   useEffect(() => {

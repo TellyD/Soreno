@@ -1241,7 +1241,7 @@ fn blocked_remote_start_allows_other_reads_and_serializes_same_session_stop() {
         let state_for_stop = &state;
         scope.spawn(move || {
             state_for_stop
-                .stop_with("session", |_, _| {
+                .stop_using("session", |_, _| {
                     stop_entered.send(()).unwrap();
                     Ok(())
                 })
@@ -1319,7 +1319,7 @@ fn blocked_remote_stop_allows_other_session_reads() {
         let expected_connection = remote.environment.ssh.clone().unwrap();
         scope.spawn(move || {
             state_for_stop
-                .stop_with("session", |connection, session_ids| {
+                .stop_using("session", |connection, session_ids| {
                     assert_eq!(connection, &expected_connection);
                     assert_eq!(session_ids, ["session"]);
                     stop_entered.send(()).unwrap();
