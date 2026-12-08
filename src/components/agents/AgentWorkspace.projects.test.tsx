@@ -2557,6 +2557,36 @@ it("asks before deleting a task and stops its sessions before removing it", asyn
   );
 });
 
+it("counts working task agents in the group summary", async () => {
+  enableTaskGroup();
+  addTask();
+  data.tasks!.push({
+    ...data.tasks![0],
+    id: "t2",
+    projectId: "task-t2",
+    branch: "feat/y",
+  });
+  data.projects.push({ ...project, id: "task-t2", name: "feat/y" });
+  for (const [id, projectId] of [
+    ["repo-agent", "p1"],
+    ["task-agent-1", "task-t1"],
+    ["task-agent-2", "task-t2"],
+  ]) {
+    data.sessions.push({ ...session, id, projectId, name: id });
+    data.statuses.push({
+      sessionId: id,
+      state: "running",
+      exitCode: null,
+      working: true,
+    });
+  }
+  await render();
+
+  expect(
+    button("Suite").querySelector(".agent-project-details")?.textContent,
+  ).toContain("3 agents actifs");
+});
+
 it.each([
   [true, "offers"],
   [false, "does not offer"],

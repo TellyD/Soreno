@@ -803,7 +803,8 @@ function KanbanBoardContent({
               confirmLabel={t("kanban.agent.start")}
               confirmVariant="primary"
               description={t(
-                kanban.overviewProjectIds.has(agentPrompt.project.id)
+                kanban.overviewProjectIds.has(agentPrompt.project.id) ||
+                  kanban.taskProjectIds.has(agentPrompt.project.id)
                   ? "kanban.agentPrompt.descriptionInProject"
                   : "kanban.agentPrompt.description",
                 {

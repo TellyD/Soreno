@@ -103,6 +103,8 @@ type KanbanControllerOptions = {
   kanbanProjects: AgentProject[];
   // Group overview projects: their folder is no Git repo, so agents start there without a worktree.
   overviewProjectIds: ReadonlySet<string>;
+  // Multi-repo task folders: no Git repo either, so agents start there without a worktree or a new task.
+  taskProjectIds: ReadonlySet<string>;
   // A change reloads Linear, whose board lists the projects linked in its workspace.
   linearProjectLinks: readonly AgentProjectLinearLink[];
   issueSessions: readonly AgentSessionKanbanIssue[];
@@ -152,6 +154,7 @@ export function useKanbanController({
   projects,
   kanbanProjects,
   overviewProjectIds,
+  taskProjectIds,
   linearProjectLinks,
   issueSessions,
   sessions,
@@ -572,10 +575,18 @@ export function useKanbanController({
       executable: preset.executable,
       presetName: preset.name,
       // shortcut: an overview starts in its folder, never in a new multi-repo task as the issue detail offers; route board starts through `onStartIssueTask` if users want tasks here.
-      worktree: !overviewProjectIds.has(agentPrompt.project.id),
+      worktree:
+        !overviewProjectIds.has(agentPrompt.project.id) &&
+        !taskProjectIds.has(agentPrompt.project.id),
       open: false,
     });
-  }, [agentPrompt, overviewProjectIds, preset, startBoardIssueAgent]);
+  }, [
+    agentPrompt,
+    overviewProjectIds,
+    preset,
+    startBoardIssueAgent,
+    taskProjectIds,
+  ]);
 
   // True while a create dialog awaits the backend, when it ignores dismissal.
   const creatingRef = useRef(false);
@@ -760,6 +771,7 @@ export function useKanbanController({
                 : null,
             local: { ...board, projects: kanbanProjects },
             overviewProjectIds,
+            taskProjectIds,
             onCreate: createBoardIssue,
             onCreateLabel: createBoardLabel,
           }
@@ -777,6 +789,7 @@ export function useKanbanController({
       linearAgentProjects,
       linearKanbanProjects,
       overviewProjectIds,
+      taskProjectIds,
     ],
   );
 
@@ -831,6 +844,7 @@ export function useKanbanController({
       startDetailIssueAgent,
       startingAgentIssueIds,
       statuses,
+      taskProjectIds,
       terminalTitles,
       transferBoardIssue,
     }),
@@ -884,6 +898,7 @@ export function useKanbanController({
       startDetailIssueAgent,
       startingAgentIssueIds,
       statuses,
+      taskProjectIds,
       terminalTitles,
       transferBoardIssue,
     ],

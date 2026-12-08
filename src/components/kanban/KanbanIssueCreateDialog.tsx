@@ -114,6 +114,7 @@ type KanbanIssueCreateDialogProps = {
   linear: KanbanCreateDestination | null;
   local: KanbanCreateDestination;
   overviewProjectIds: ReadonlySet<string>;
+  taskProjectIds: ReadonlySet<string>;
   onClose: () => void;
   onCreateLabel: (
     source: KanbanSource,
@@ -138,6 +139,7 @@ export function KanbanIssueCreateDialog({
   linear,
   local,
   overviewProjectIds,
+  taskProjectIds,
   onClose,
   onCreateLabel,
   onCreate,
@@ -196,7 +198,9 @@ export function KanbanIssueCreateDialog({
   const agentBlocked =
     (agent.enabled && !fields.project) || agentProjectUnavailable;
   const agentWorktree =
-    !fields.project || !overviewProjectIds.has(fields.project.id);
+    !fields.project ||
+    (!overviewProjectIds.has(fields.project.id) &&
+      !taskProjectIds.has(fields.project.id));
   const overviewWithoutProject =
     destinationSource === "linear" &&
     fields.project !== null &&

@@ -423,10 +423,12 @@ export function AgentWorkspace({
     projectId: string;
     request: TaskRequest;
   } | null>(null);
-  // Task project whose services start once it is selected and its manifests are read.
-  const [pendingTaskServices, setPendingTaskServices] = useState<string | null>(
-    null,
-  );
+  // Task projects whose services start once each is selected and its manifests are read.
+  const [pendingTaskServices, setPendingTaskServices] = useState<
+    ReadonlySet<string>
+  >(new Set());
+  const queueTaskServices = (projectId: string) =>
+    setPendingTaskServices((current) => new Set(current).add(projectId));
   const [serviceQr, setServiceQr] = useState<{
     label: string;
     context?: string;
@@ -829,16 +831,22 @@ export function AgentWorkspace({
     setFocusRequest,
   });
   useEffect(() => {
+    const projectId = selectedProject?.id;
     if (
-      !pendingTaskServices ||
-      selectedProject?.id !== pendingTaskServices ||
+      !projectId ||
+      !pendingTaskServices.has(projectId) ||
       busy ||
       services.loading
     )
       return;
-    setPendingTaskServices(null);
+    // shortcut: a manifest read that fails here drops the queued start, so a later Retry loads the services without starting them; keep the request until a start is handled if users hit it.
+    setPendingTaskServices((current) => {
+      const next = new Set(current);
+      next.delete(projectId);
+      return next;
+    });
     const source = services.sources.find(
-      (item) => item.project.id === pendingTaskServices,
+      (item) => item.project.id === projectId,
     );
     if (source)
       services.requestStart({
@@ -877,7 +885,7 @@ export function AgentWorkspace({
     issue.settle(started);
     void started.then(
       // shortcut: services start once the task project is selected, so a start that leaves Kanban on screen defers them until the user opens it; start them unselected if users expect them right away.
-      () => request.startServices && setPendingTaskServices(projectId),
+      () => request.startServices && queueTaskServices(projectId),
       // The issue panel reports the failure.
       () => {},
     );
@@ -2815,7 +2823,7 @@ export function AgentWorkspace({
       (await createSession({ id: task.projectId }, request.preset)) &&
       request.startServices
     )
-      setPendingTaskServices(task.projectId);
+      queueTaskServices(task.projectId);
   }
   // Opens the task dialog for an issue agent; settles once it is cancelled or the agent start is done.
   function startIssueTask(
@@ -2846,7 +2854,7 @@ export function AgentWorkspace({
       (item) => item.id === task.projectId,
     );
     if (project && (await selectProject(project)))
-      setPendingTaskServices(task.projectId);
+      queueTaskServices(task.projectId);
   }
   function stopTaskServices(task: AgentTask) {
     setFailedConnectProjectId(null);
@@ -4466,6 +4474,7 @@ export function AgentWorkspace({
       )}
       kanbanProjects={kanbanProjects}
       overviewProjectIds={groupProjectIds}
+      taskProjectIds={taskProjectIds}
       linearProjectLinks={workspace.linearProjectLinks ?? []}
       issueSessions={kanbanIssueSessions}
       sessions={workspace.sessions}

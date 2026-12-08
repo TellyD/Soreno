@@ -167,6 +167,7 @@ fn create_task_folder(folder: &AgentProject, native: Option<&Path>) -> Result<bo
 
 /// The source's repository root and HEAD; the source must be that root, since the worktree
 /// checks out the whole repository under the source's folder name.
+// shortcut: the full Git snapshot hashes changed files, so an unreadable untracked file blocks task creation as it blocks the Git panel; read only identity, HEAD and operation here if that bites.
 fn rooted_source(source: &AgentProject) -> Result<(AgentProject, Option<String>), GitError> {
     let snapshot = repository(source)?;
     if snapshot.availability != "ready" {

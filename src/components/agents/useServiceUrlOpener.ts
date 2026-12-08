@@ -36,6 +36,7 @@ export function forwardPortsWith(
   return [...new Set([...forwards.map((f) => f.remotePort), port])].join(" ");
 }
 
+// shortcut: the tunnel binds 127.0.0.1 only, so a local server on [::1] with the same port can answer `localhost`; bind both loopbacks if users hit it (127.0.0.1 here would break apps expecting `localhost`).
 export function forwardedServiceUrl(url: URL, localPort: number): string {
   const local = new URL(url);
   local.hostname = "localhost";

@@ -109,6 +109,7 @@ export function useTasksWithServices(
     (workspace.groups ?? [])
       .find((group) => group.id === task.groupId)
       ?.projectIds.flatMap((id) => projectById(id) ?? []) ?? [];
+  // shortcut: this cache is separate from the dock's, so a manifest fixed then retried in the dock only shows « Start task services » in the rail once its target list changes; share the manifest state if users notice.
   const manifests = useProjectServices(
     [...new Set(tasks.flatMap(members))],
     workspace.disconnectedProjectIds,

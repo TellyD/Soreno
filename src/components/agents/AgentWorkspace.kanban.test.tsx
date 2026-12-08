@@ -605,6 +605,49 @@ it("starts a group issue agent in a new multi-repo task only once its dialog is 
   );
 });
 
+it("starts the services of each task launched in the background once that task is opened", async () => {
+  enableTaskGroup();
+  await renderBoard();
+  async function startInTask(value: KanbanIssueAgentRequest) {
+    let started!: Promise<void>;
+    await act(async () => {
+      started = board.props!.onStartIssueTask(value, (launch) =>
+        board.props!.onStartIssueAgent(launch),
+      );
+    });
+    await check("Docs");
+    await click("Créer et lancer l’agent", dialog());
+    await act(() => started);
+  }
+  await startInTask(
+    request({ projectId: "group-g1", task: true, open: false }),
+  );
+  await startInTask(
+    request({
+      issue: {
+        ...issue,
+        id: "issue-2",
+        identifier: "TEL-2",
+        branchName: "tel-2-fix-logout",
+      },
+      projectId: "group-g1",
+      task: true,
+      open: false,
+    }),
+  );
+  expect(api.saveAgentSession).toHaveBeenCalledTimes(2);
+  expect(dialog()).toBeNull();
+
+  await click(issue.branchName);
+
+  // Its services ask to be trusted before starting.
+  await vi.waitFor(() =>
+    expect(dialog()?.textContent).toContain(
+      "/projects/tel-1-fix-login/docs/api",
+    ),
+  );
+});
+
 it("prepares an unopened group overview before an issue points at it", async () => {
   data.groups = [
     { id: "g1", name: "Suite", projectIds: ["p1"], groupProjectId: null },

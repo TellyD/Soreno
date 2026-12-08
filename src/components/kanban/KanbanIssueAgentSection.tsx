@@ -77,6 +77,7 @@ export function KanbanIssueAgentSection({
   onOpenSession,
   onStart,
   overviewProjectIds,
+  taskProjectIds,
   project,
   projects,
   projectUnavailable,
@@ -88,6 +89,8 @@ export function KanbanIssueAgentSection({
   endedAgent: AgentSessionKanbanIssue | undefined;
   // Group overviews: the agent starts in their folder, never in a worktree.
   overviewProjectIds: ReadonlySet<string>;
+  // Task folders: the agent starts there, never in a worktree or another task.
+  taskProjectIds: ReadonlySet<string>;
   formatDate: (value: string) => string;
   // Unset where the session is already on screen: no button to open it.
   onOpenSession?: (sessionId: string) => void;
@@ -111,6 +114,8 @@ export function KanbanIssueAgentSection({
   const target = chosenProject === undefined ? project : chosenProject;
   const targetUnavailable = chosenProject === undefined && projectUnavailable;
   const overview = target !== null && overviewProjectIds.has(target.id);
+  const inFolder =
+    overview || (target !== null && taskProjectIds.has(target.id));
   const [worktree, setWorktree] = useState(true);
   // A group overview target starts the agent in a new multi-repo task by default.
   const [task, setTask] = useState(true);
@@ -145,7 +150,7 @@ export function KanbanIssueAgentSection({
         projectId: target.id,
         executable: preset.executable,
         presetName: preset.name,
-        worktree: !overview && worktree,
+        worktree: !inFolder && worktree,
         ...(inTask && { task: true }),
         open,
       });
@@ -243,7 +248,7 @@ export function KanbanIssueAgentSection({
                     </label>
                     {task ? branchLine : null}
                   </>
-                ) : (
+                ) : inFolder ? null : (
                   <>
                     <label className="kanban-issue-property kanban-issue-agent-option">
                       <Checkbox
@@ -273,14 +278,14 @@ export function KanbanIssueAgentSection({
                     {t(
                       inTask
                         ? "kanban.agent.summaryInTask"
-                        : overview
+                        : inFolder
                           ? "kanban.agent.summaryInProject"
                           : "kanban.agent.summary",
                       { agent: preset.name, project: target.name },
                     )}
                   </span>
                 </span>
-                {overview && !inTask ? null : branchLine}
+                {inFolder && !inTask ? null : branchLine}
                 {inTask ? (
                   <span className="kanban-issue-property kanban-issue-agent-detail">
                     <FolderGit2 aria-hidden="true" size={14} />

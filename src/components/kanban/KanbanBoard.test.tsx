@@ -155,6 +155,7 @@ type BoardProps = {
     launch: (request: KanbanIssueAgentRequest) => Promise<void>,
   ) => Promise<void>;
   overviewProjectIds?: ReadonlySet<string>;
+  taskProjectIds?: ReadonlySet<string>;
   projects?: AgentProject[];
   sessions?: AgentSession[];
   statuses?: AgentSessionStatus[];
@@ -220,6 +221,7 @@ async function renderBoard(props: BoardProps = {}) {
           onLinkSessionIssue={props.onLinkSessionIssue ?? vi.fn()}
           onUnlinkSessionIssue={props.onUnlinkSessionIssue ?? vi.fn()}
           overviewProjectIds={props.overviewProjectIds ?? new Set()}
+          taskProjectIds={props.taskProjectIds ?? new Set()}
           projects={props.projects ?? []}
           sessions={props.sessions ?? []}
           statuses={props.statuses ?? []}
@@ -2616,6 +2618,35 @@ it("moves a group overview issue only once the task dialog launches its agent", 
   expect(onStartIssueAgent).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ issue: expectedIssue, projectId: "task-t1" }),
   );
+});
+
+it("starts a task folder issue's agent in that folder, without a worktree", async () => {
+  const taskProject = { id: "sp2", name: "Website" };
+  vi.mocked(api.loadKanbanBoard).mockResolvedValue({
+    ...structuredClone(board),
+    issues: [{ ...structuredClone(board.issues[0]), project: taskProject }],
+  });
+  vi.mocked(api.updateKanbanIssue).mockResolvedValue(
+    issueUpdate({ stateId: "doing", project: taskProject }),
+  );
+  const onStartIssueAgent = vi.fn().mockResolvedValue(undefined);
+  const onStartIssueTask = vi.fn().mockResolvedValue(undefined);
+  await remountBoard({
+    kanbanProjects: sorenoProjects,
+    onStartIssueAgent,
+    onStartIssueTask,
+    projects: sorenoProjects,
+    taskProjectIds: new Set(["sp2"]),
+  });
+  await tapCard();
+
+  expect(detailView()!.textContent).toContain("Pi in Website");
+  await act(async () => agentButton("Start agent").click());
+  expect(onStartIssueAgent).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ projectId: "sp2", worktree: false }),
+  );
+  expect(onStartIssueAgent.mock.calls[0][0]).not.toHaveProperty("task");
+  expect(onStartIssueTask).not.toHaveBeenCalled();
 });
 
 it("keeps the state chosen while an agent starts when the start then fails", async () => {

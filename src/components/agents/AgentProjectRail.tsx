@@ -1066,15 +1066,16 @@ export function AgentProjectRail({
         worktreeGroups.find((worktree) => worktree.projectIds.includes(id))
           ?.projectIds ?? [id],
     );
-    const activeAgents = workspace.sessions.filter(
-      (session) =>
-        (session.projectId === groupProject?.id ||
-          memberIds.includes(session.projectId)) &&
-        isWorking(session.id),
-    ).length;
     const tasks = (workspace.tasks ?? []).filter(
       (task) => task.groupId === group.id,
     );
+    const activeAgents = workspace.sessions.filter(
+      (session) =>
+        (session.projectId === groupProject?.id ||
+          memberIds.includes(session.projectId) ||
+          tasks.some((task) => task.projectId === session.projectId)) &&
+        isWorking(session.id),
+    ).length;
     const overview =
       !group.collapsed &&
       hasOverview &&
@@ -1316,19 +1317,28 @@ export function AgentProjectRail({
       const overviewGroup = projectGroups.find(
         (group) => group.groupProjectId === session.projectId,
       );
+      const task = workspace.tasks?.find(
+        (item) => item.projectId === session.projectId,
+      );
+      const taskGroup =
+        task && projectGroups.find((group) => group.id === task.groupId);
+      // A task session reads like a worktree's: its group's icon and name, then the task branch.
+      const iconGroup = overviewGroup ?? taskGroup;
       const branch = hiddenDetails.has("branch")
         ? null
-        : branches[session.projectId];
+        : (task?.branch ?? branches[session.projectId]);
       const shownProject = hiddenDetails.has("project") ? undefined : project;
       const projectName =
-        shownProject && projectNameWithoutBranch(shownProject.name, branch);
+        shownProject &&
+        (taskGroup?.name ??
+          projectNameWithoutBranch(shownProject.name, branch));
       const slim = section === "snoozed" || section === "settled";
       const projectIcon =
         project && !hiddenDetails.has("projectIcon") ? (
           <AgentProjectIcon
-            project={overviewGroup ?? project}
+            project={iconGroup ?? project}
             size={shownProject && !slim ? 13 : 14}
-            group={!!overviewGroup}
+            group={!!iconGroup}
           />
         ) : null;
       const groupSummary =
