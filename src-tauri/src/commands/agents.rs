@@ -5,9 +5,9 @@ use crate::agent_sessions::{
     AgentProjectGroupAppearance, AgentProjectGroupDeletion, AgentProjectGroupImport,
     AgentProjectGroupInput, AgentProjectWorktreeSnapshot, AgentServiceBranch,
     AgentServiceDirectory, AgentSession, AgentSessionMessage, AgentSessionStatus, AgentSessions,
-    AgentWorkspace, ConversationHistoryPage, CreatedIssue, DesignFrameSelection, IssueRequestScan,
-    IssueRequestWatcher, LinearIssueCreator, LinearIssueRequest, MessageDelivery, PromptAttachment,
-    AGENT_ATTACHMENT_LIMIT,
+    AgentTask, AgentTaskDeletion, AgentTaskInput, AgentWorkspace, ConversationHistoryPage,
+    CreatedIssue, DesignFrameSelection, IssueRequestScan, IssueRequestWatcher, LinearIssueCreator,
+    LinearIssueRequest, MessageDelivery, PromptAttachment, AGENT_ATTACHMENT_LIMIT,
 };
 use crate::kanban::{images, KanbanIssueCompletion, KanbanSource};
 use crate::linear;
@@ -66,6 +66,32 @@ pub(crate) async fn agent_busy_service_sessions(
         state.busy_service_sessions(&project_id, &services)
     })
     .await
+}
+#[tauri::command]
+pub(crate) async fn agent_live_service_sessions(
+    app: AppHandle,
+    project_id: String,
+    session_ids: Vec<String>,
+) -> Result<Vec<String>, String> {
+    blocking(app, move |state| {
+        state.live_service_sessions(&project_id, &session_ids)
+    })
+    .await
+}
+#[tauri::command]
+pub(crate) async fn agent_orphan_runs(
+    app: AppHandle,
+    project_id: String,
+) -> Result<Vec<crate::agent_sessions::OrphanRun>, String> {
+    blocking(app, move |state| state.orphan_runs(&project_id)).await
+}
+#[tauri::command]
+pub(crate) async fn agent_stop_orphan_runs(
+    app: AppHandle,
+    project_id: String,
+    keys: Vec<String>,
+) -> Result<(), String> {
+    blocking(app, move |state| state.stop_orphan_runs(&project_id, &keys)).await
 }
 #[tauri::command]
 pub(crate) async fn agent_ssh_forward_list(
@@ -238,6 +264,27 @@ pub(crate) async fn agent_delete_project_group(
 ) -> Result<AgentProjectGroupDeletion, String> {
     blocking(app, move |state| {
         state.delete_group(&group_id, delete_projects)
+    })
+    .await
+}
+#[tauri::command]
+pub(crate) async fn agent_create_task(
+    app: AppHandle,
+    input: AgentTaskInput,
+) -> Result<AgentTask, String> {
+    blocking(app, move |state| {
+        crate::project_git::create_task(state, input)
+    })
+    .await
+}
+#[tauri::command]
+pub(crate) async fn agent_delete_task(
+    app: AppHandle,
+    task_id: String,
+    delete_branches: bool,
+) -> Result<AgentTaskDeletion, String> {
+    blocking(app, move |state| {
+        crate::project_git::delete_task(state, &task_id, delete_branches)
     })
     .await
 }

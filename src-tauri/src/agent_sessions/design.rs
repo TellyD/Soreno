@@ -542,6 +542,7 @@ impl AgentSessions {
             created_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             favorite: false,
             design: true,
+            env: Default::default(),
         })?;
         self.insert_design_board(&name, auto_named, &session_id)
             .inspect_err(|_| {

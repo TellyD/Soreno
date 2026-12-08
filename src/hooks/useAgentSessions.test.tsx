@@ -22,6 +22,9 @@ vi.mock("../data/agentSessionsApi", () => ({
   listAgentWorktrees: vi.fn(),
   deleteAgentProject: vi.fn(),
   listBusyServiceSessions: vi.fn(),
+  listLiveServiceSessions: vi.fn(),
+  listOrphanRuns: vi.fn(),
+  stopOrphanRuns: vi.fn(),
   saveAgentSession: vi.fn(),
   startAgentSession: vi.fn(),
   stopAgentSession: vi.fn(),
@@ -90,6 +93,8 @@ beforeEach(() => {
     structuredClone(data.statuses),
   );
   vi.mocked(api.listAgentBranches).mockResolvedValue([]);
+  vi.mocked(api.listLiveServiceSessions).mockResolvedValue([]);
+  vi.mocked(api.listOrphanRuns).mockResolvedValue([]);
   vi.mocked(api.listAgentWorktrees).mockResolvedValue({
     groups: [],
     complete: true,
@@ -805,6 +810,59 @@ it("leaves an already-running requested service untouched and starts only the id
   expect(api.stopAgentSession).not.toHaveBeenCalled();
 });
 
+it("reattaches a service still live on the server without saving its older launch", async () => {
+  const live = new Set(["api-session"]);
+  vi.mocked(api.listLiveServiceSessions).mockImplementation(async (_, ids) =>
+    ids.filter((id) => live.has(id)),
+  );
+  data.sessions = [session("api-session", "api")];
+  data.statuses = [status("api-session", "idle")];
+  await renderHook();
+
+  await act(async () => {
+    expect(
+      await hook.startServices("project", [
+        { ...service("api"), env: { PORT: "3012" } },
+        service("web"),
+      ]),
+    ).toBe(true);
+  });
+
+  expect(api.listLiveServiceSessions).toHaveBeenCalledExactlyOnceWith(
+    "project",
+    ["api-session"],
+  );
+  expect(api.saveAgentSession).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ serviceId: "web" }),
+  );
+  expect(api.startAgentSession).toHaveBeenCalledWith("api-session");
+  expect(api.startAgentSession).toHaveBeenCalledTimes(2);
+
+  // Restart stops the live run first: the backend refuses a launch change while it lives.
+  vi.mocked(api.saveAgentSession).mockClear();
+  vi.mocked(api.startAgentSession).mockClear();
+  data.statuses = [status("api-session", "idle")];
+  vi.mocked(api.stopAgentSession).mockImplementation(async (id) => {
+    live.delete(id);
+  });
+  await act(async () => {
+    expect(
+      await hook.restartService("project", {
+        ...service("api"),
+        env: { PORT: "3012" },
+      }),
+    ).toBe(true);
+  });
+  expect(api.stopAgentSession).toHaveBeenCalledExactlyOnceWith("api-session");
+  expect(
+    vi.mocked(api.stopAgentSession).mock.invocationCallOrder[0],
+  ).toBeLessThan(vi.mocked(api.saveAgentSession).mock.invocationCallOrder[0]);
+  expect(api.saveAgentSession).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ id: "api-session", env: { PORT: "3012" } }),
+  );
+  expect(api.startAgentSession).toHaveBeenCalledExactlyOnceWith("api-session");
+});
+
 it("does not launch a service whose port already listens, starts the others and names the busy ones", async () => {
   vi.mocked(api.listBusyServiceSessions).mockResolvedValue(["api-session"]);
   data.sessions = [session("api-session", "api")];
@@ -890,6 +948,41 @@ it("stops only matching service sessions, treats missing services as a no-op, an
     expect(await hook.stopServices("project", "missing")).toBe(true);
   });
   expect(api.stopAgentSession).not.toHaveBeenCalled();
+});
+
+it("runs a task's service beside the main one and drops env removed from its definition on restart", async () => {
+  const main = session("main-api", "api");
+  data.sessions = [main];
+  data.statuses = [status(main.id, "running")];
+  await renderHook();
+
+  const taskApi: ProjectService = {
+    ...service("api"),
+    cwd: "/tasks/t1/api",
+    port: 3112,
+    env: { WEB_URL: "http://localhost:3101" },
+  };
+  await act(async () => {
+    expect(await hook.startServices("task-t1", taskApi)).toBe(true);
+  });
+  const saved = vi.mocked(api.saveAgentSession).mock.calls[0][0];
+  expect(saved).toMatchObject({
+    projectId: "task-t1",
+    serviceId: "api",
+    workingDirectory: "/tasks/t1/api",
+    env: { WEB_URL: "http://localhost:3101" },
+  });
+  expect(saved.id).not.toBe(main.id);
+  expect(api.stopAgentSession).not.toHaveBeenCalled();
+
+  const { env: _env, ...withoutEnv } = taskApi;
+  await act(async () => {
+    expect(await hook.restartService("task-t1", withoutEnv)).toBe(true);
+  });
+  expect(api.stopAgentSession).toHaveBeenCalledExactlyOnceWith(saved.id);
+  const restarted = vi.mocked(api.saveAgentSession).mock.lastCall![0];
+  expect(restarted.id).toBe(saved.id);
+  expect(restarted.env).toBeUndefined();
 });
 
 it("exposes pending service keys until a launch finishes", async () => {

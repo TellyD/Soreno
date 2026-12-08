@@ -149,11 +149,15 @@ it("runs each row command on its own service", () => {
   expect(actions.onServiceChange).toHaveBeenCalledWith("project", "web");
 });
 
-it("starts every stopped launchable service, then stops every running one once all run", () => {
+it("starts every stopped launchable service and stops every running one, both offered when states are mixed", () => {
   render({ services: [...manifest.services].reverse() });
   act(() => button("Start all").click());
   expect(actions.onStartServices).toHaveBeenCalledExactlyOnceWith("project", [
     manifest.services[1],
+  ]);
+  act(() => button("Stop all").click());
+  expect(actions.onStopServices).toHaveBeenCalledExactlyOnceWith("project", [
+    manifest.services[0],
   ]);
 
   render(
@@ -165,8 +169,9 @@ it("starts every stopped launchable service, then stops every running one once a
       ],
     },
   );
+  expect(() => button("Start all")).toThrow();
   act(() => button("Stop all").click());
-  expect(actions.onStopServices).toHaveBeenCalledExactlyOnceWith(
+  expect(actions.onStopServices).toHaveBeenLastCalledWith(
     "project",
     manifest.services,
   );

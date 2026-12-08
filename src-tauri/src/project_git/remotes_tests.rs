@@ -278,6 +278,7 @@ fn pull_succeeds_while_an_agent_session_is_running() {
             created_at: "2026-01-01T00:00:00Z".into(),
             favorite: false,
             design: false,
+            env: Default::default(),
         })
         .unwrap();
     temp.sessions.start("session", 80, 24, None).unwrap();

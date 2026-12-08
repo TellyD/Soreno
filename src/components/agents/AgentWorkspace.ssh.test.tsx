@@ -327,6 +327,25 @@ it("starts and stops SSH port ranges from the status bar", async () => {
   expect(dialog().textContent).toContain("Aucune redirection de port active");
 });
 
+it("shows a forward started elsewhere when the forwarding dialog opens", async () => {
+  const host = sshStatusHost();
+  await render();
+  await vi.waitFor(() =>
+    expect(api.listAgentSshPortForwards).toHaveBeenCalledWith("p1"),
+  );
+  // A service's open action forwards its port after the status bar read the list.
+  vi.mocked(api.listAgentSshPortForwards).mockResolvedValue([
+    { remotePort: 3101, localPort: 3101 },
+  ]);
+
+  await click("Ports", host);
+
+  await vi.waitFor(() =>
+    expect(dialog().textContent).toContain("3101→http://localhost:3101"),
+  );
+  expect(button("Ports · 1", host)).not.toBeNull();
+});
+
 it("counts active service sessions in the SSH project status", async () => {
   const host = sshStatusHost();
   data.sessions = [

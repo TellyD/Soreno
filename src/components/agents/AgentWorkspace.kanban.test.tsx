@@ -4,6 +4,10 @@ import { expect, it, vi } from "vitest";
 import {
   container,
   data,
+  dialog,
+  enableTaskGroup,
+  field,
+  check,
   render,
   requestAutomations,
   requestKanban,
@@ -40,6 +44,10 @@ type ControllerProps = {
   onOpenSession: (sessionId: string) => void;
   onIssueDeleted?: (issueId: string) => void;
   onStartIssueAgent: (request: KanbanIssueAgentRequest) => Promise<void>;
+  onStartIssueTask: (
+    request: KanbanIssueAgentRequest,
+    launch: (request: KanbanIssueAgentRequest) => Promise<void>,
+  ) => Promise<void>;
   onPrepareProject: (projectId: string) => Promise<void>;
 };
 // `props` are the Kanban controller's, set once it is enabled.
@@ -71,6 +79,7 @@ vi.mock("../../hooks/useKanbanController", () => ({
     return children;
   },
   useKanbanControllerContext: () => null,
+  useLastAgentPreset: () => [null, () => {}],
 }));
 
 const issue = {
@@ -527,6 +536,73 @@ it("offers an unopened group overview and prepares it when its agent starts", as
   expect(api.prepareAgentGroupProject).toHaveBeenCalledWith("g1");
   expect(gitApi.createGitWorktree).not.toHaveBeenCalled();
   expect(savedSession().projectId).toBe("group-g1");
+});
+
+it("starts a group issue agent in a new multi-repo task only once its dialog is submitted", async () => {
+  enableTaskGroup();
+  await renderBoard();
+  // Stands for the board's reservation, which moves the issue to in progress.
+  const launch = vi.fn((value: KanbanIssueAgentRequest) =>
+    board.props!.onStartIssueAgent(value),
+  );
+  const taskRequest = request({ projectId: "group-g1", task: true });
+  let started!: Promise<void>;
+  await act(async () => {
+    started = board.props!.onStartIssueTask(taskRequest, launch);
+  });
+
+  expect(dialog().textContent).toContain("TEL-1 · Fix login");
+  expect(field("Branche").value).toBe(issue.branchName);
+  await click("Annuler", dialog());
+  await act(() => started);
+  expect(launch).not.toHaveBeenCalled();
+  expect(api.createAgentTask).not.toHaveBeenCalled();
+  expect(api.saveAgentSession).not.toHaveBeenCalled();
+
+  await act(async () => {
+    started = board.props!.onStartIssueTask(taskRequest, launch);
+  });
+  await check("Docs");
+  await click("Créer et lancer l’agent", dialog());
+  await act(() => started);
+
+  const input = vi.mocked(api.createAgentTask).mock.calls[0][0];
+  expect(input).toMatchObject({
+    groupId: "g1",
+    branch: issue.branchName,
+    sourceProjectIds: ["p2"],
+  });
+  const projectId = `task-${input.id}`;
+  expect(launch).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ issue, projectId, worktree: false }),
+  );
+  const saved = savedSession();
+  expect(saved).toMatchObject({
+    projectId,
+    name: "TEL-1 · Claude Code",
+    executable: "claude",
+  });
+  expect(api.linkAgentSessionKanbanIssue).toHaveBeenCalledWith(
+    saved.id,
+    expect.objectContaining({ id: "issue-1", identifier: "TEL-1" }),
+  );
+  expect(api.startAgentSession).toHaveBeenCalledWith(
+    saved.id,
+    undefined,
+    undefined,
+    kanbanIssueLaunch(issue).prompt,
+    kanbanIssueLaunch(issue).imageNames,
+    kanbanIssueLaunch(issue).issueFile,
+    kanbanIssueLaunch(issue).imageUrls,
+    kanbanIssueLaunch(issue).imageTargets,
+  );
+  expect(gitApi.createGitWorktree).not.toHaveBeenCalled();
+  // The session opens in its task, whose services ask to be trusted before starting.
+  await vi.waitFor(() =>
+    expect(dialog()?.textContent).toContain(
+      "/projects/tel-1-fix-login/docs/api",
+    ),
+  );
 });
 
 it("prepares an unopened group overview before an issue points at it", async () => {

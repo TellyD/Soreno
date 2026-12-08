@@ -200,6 +200,8 @@ export type AgentSession = {
   favorite?: boolean;
   /** Hidden agent of a Design board: never listed in the agents space. */
   design?: boolean;
+  /** Service only: variables exported when the service starts fresh. */
+  env?: Record<string, string>;
 };
 
 export type AgentAwaitingKind = "permission" | "question" | "auth";
@@ -301,6 +303,39 @@ export const groupOverviewProjectId = ({
 export const overviewGroupId = (projectId: string) =>
   projectId.startsWith("group-") ? projectId.slice("group-".length) : null;
 
+export type AgentTaskMember = {
+  sourceProjectId: string;
+  worktreeProjectId: string;
+};
+
+export type AgentTask = {
+  id: string;
+  groupId: string;
+  /** `task-<id>`, the registered task-folder project. */
+  projectId: string;
+  branch: string;
+  portOffset: number;
+  /** Manifest service ids kept shared instead of relaunched for the task. */
+  excludedServices: string[];
+  /** In group order. */
+  members: AgentTaskMember[];
+  createdAt: string;
+};
+
+export type AgentTaskInput = {
+  id: string;
+  groupId: string;
+  branch: string;
+  parentPath: string;
+  folderName: string;
+  sourceProjectIds: string[];
+  excludedServices: string[];
+};
+
+export type AgentTaskDeletion = { warnings: string[] };
+
+export const taskProjectId = (taskId: string) => `task-${taskId}`;
+
 export type AgentSessionEndReason =
   "session" | "project" | "worktree" | "merged";
 
@@ -364,6 +399,7 @@ export type AgentWorkspace = {
   closedSessionIds?: string[];
   /** Sessions an automation runs in; closing their tab keeps them. */
   automationSessionIds?: string[];
+  tasks?: AgentTask[];
 };
 
 /** An explicitly disconnected project refuses launches; a dormant one connects on launch. */

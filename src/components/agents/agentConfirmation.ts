@@ -2,6 +2,7 @@ import type {
   AgentProject,
   AgentProjectWorktree,
   AgentSession,
+  AgentTask,
 } from "../../domain/agentSessions";
 import type { AgentProjectGroup } from "./AgentForms";
 import type { AgentStrings } from "./agentStrings";
@@ -19,6 +20,13 @@ export type Confirmation = (
     }
   | { kind: "disconnect"; project: AgentProject }
   | { kind: "group"; group: AgentProjectGroup; deleteProjects?: boolean }
+  | {
+      kind: "task";
+      task: AgentTask;
+      /** Source repository names, for the description. */
+      repositories: string;
+      deleteBranches?: boolean;
+    }
 ) & { fromMenu?: boolean };
 export type Deletion =
   | Extract<Confirmation, { kind: "session" | "project" | "group" }>
@@ -95,8 +103,17 @@ export function confirmationDialogText(
       title = s.stop;
       description = s.stopDescription;
       break;
+    case "task":
+      title = s.deleteTaskTitle(confirmation.task.branch);
+      description = s.deleteTaskDescription(confirmation.repositories);
+      break;
   }
-  let confirmLabel = confirmation.kind === "group" ? s.deleteGroup : title;
+  let confirmLabel =
+    confirmation.kind === "group"
+      ? s.deleteGroup
+      : confirmation.kind === "task"
+        ? s.deleteTask
+        : title;
   if (confirmation.kind === "worktree" && runningWorktreeSessions > 0) {
     description = `${description} ${s.worktreeSessionsWillStop(runningWorktreeSessions)}`;
     confirmLabel = confirmation.merge

@@ -40,7 +40,10 @@ export const worktreePayload = (
   version: request.version,
 });
 
-function splitRoot(root: string): { parentPath: string; folderName: string } {
+export function splitRoot(root: string): {
+  parentPath: string;
+  folderName: string;
+} {
   const windows = isWindowsPath(root);
   const value = root.replace(windows ? /[\\/]+$/ : /\/+$/, "");
   const index = windows
@@ -57,6 +60,13 @@ function splitRoot(root: string): { parentPath: string; folderName: string } {
   };
 }
 
+/** A folder name derived from a branch, without characters a file system refuses. */
+export const branchFolderName = (branch: string) =>
+  branch
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-")
+    .replace(/[. ]+$/g, "")
+    .replace(/^-+|-+$/g, "");
+
 export function worktreeDefaults(
   project: AgentProject,
   root: string,
@@ -64,11 +74,7 @@ export function worktreeDefaults(
 ): WorktreeRequest {
   const { parentPath, folderName } = splitRoot(root);
   const local = localBranchName(branch);
-  const suffix =
-    local
-      .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-")
-      .replace(/[. ]+$/g, "")
-      .replace(/^-+|-+$/g, "") || "worktree";
+  const suffix = branchFolderName(local) || "worktree";
   return {
     id: crypto.randomUUID(),
     name: `${project.name} · ${local || "worktree"}`.slice(0, 256),

@@ -45,6 +45,7 @@ import {
   type AgentProjectWorktree,
   type AgentSession,
   type AgentSessionStatus,
+  type AgentTask,
   type SshProjectLink,
   visibleAgentPresets,
 } from "../../domain/agentSessions";
@@ -75,13 +76,17 @@ import {
 import { pruneRecentProjectFiles } from "../../domain/recentProjectFiles";
 import type { ForgeKind } from "../../domain/forge";
 import type { KanbanIssueSelection } from "../../domain/kanban";
+import type { KanbanIssueAgentRequest } from "../../domain/kanbanAgent";
 import type { GitMergeConflict } from "../../domain/mergeConflictAgent";
 import {
   gitErrorCode,
   gitErrorMessage,
   type GitCloneRequest,
 } from "../../domain/projectGit";
-import { projectServiceKey } from "../../domain/projectServices";
+import {
+  projectServiceKey,
+  type ProjectService,
+} from "../../domain/projectServices";
 import { sameItems } from "../../domain/sameItems";
 import {
   AgentServiceError,
@@ -94,6 +99,7 @@ import { KanbanControllerProvider } from "../../hooks/useKanbanController";
 import { useRemoteSessionLabels } from "../../hooks/useRemoteSessionLabels";
 import { useI18n } from "../../i18n";
 import {
+  notifyError,
   notifyInfo,
   notifyWarning,
   useNotification,
@@ -127,6 +133,9 @@ import { GitWorktreeDialog } from "./GitWorktreeDialog";
 import { ProjectGroupPanel } from "./ProjectGroupPanel";
 import { ProjectServicesDock } from "./ProjectServicesDock";
 import { ProjectServicesPanel } from "./ProjectServicesPanel";
+import { ServiceQrDialog } from "./ServiceQrDialog";
+import { TaskDialog, type TaskRequest } from "./TaskDialog";
+import { openServiceUrl } from "./useServiceUrlOpener";
 import { QuickOpenDialog } from "./QuickOpenDialog";
 import {
   ProjectSearchDialog,
@@ -159,7 +168,10 @@ import { useAgentSessionLifecycle } from "./useAgentSessionLifecycle";
 import { useProjectGroupMigration } from "./useProjectGroupMigration";
 import { useLinkedAgentLaunch } from "./useLinkedAgentLaunch";
 import { useRecoveryAgentLaunch } from "./useRecoveryAgentLaunch";
-import { useWorkspaceServices } from "./useWorkspaceServices";
+import {
+  useTasksWithServices,
+  useWorkspaceServices,
+} from "./useWorkspaceServices";
 import { useToolsPanelMode } from "./useToolsPanelMode";
 import { useCloseTabShortcut } from "./useCloseTabShortcut";
 import { writeStoredJson } from "../../data/localStoragePreference";
@@ -222,6 +234,12 @@ export type AgentLocationRequest = AgentLocation & {
 };
 /** A `soreno://open` link, handled once the workspace has loaded. */
 export type AgentProjectLinkRequest = { link: SshProjectLink; id: number };
+// An issue agent waiting for the multi-repo task it starts in.
+type IssueTask = {
+  request: KanbanIssueAgentRequest;
+  launch: (request: KanbanIssueAgentRequest) => Promise<void>;
+  settle: (outcome: Promise<void>) => void;
+};
 type AgentWorkspaceProps = {
   gitPanelContainer?: HTMLElement | null;
   gitPanelExpanded?: boolean;
@@ -322,6 +340,9 @@ export function AgentWorkspace({
     startServices,
     stopServices,
     restartService,
+    reattachServices,
+    createTask: createTaskRecord,
+    deleteTask: deleteTaskRecord,
     refreshBranches,
     observeBranch,
     rememberWorktreeProject,
@@ -391,6 +412,26 @@ export function AgentWorkspace({
     null,
   );
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [taskDialog, setTaskDialog] = useState<{
+    groupId: string;
+    failed: boolean;
+    issue?: IssueTask;
+  } | null>(null);
+  // A created task whose issue agent starts once the workspace lists its project.
+  const [issueTaskLaunch, setIssueTaskLaunch] = useState<{
+    issue: IssueTask;
+    projectId: string;
+    request: TaskRequest;
+  } | null>(null);
+  // Task project whose services start once it is selected and its manifests are read.
+  const [pendingTaskServices, setPendingTaskServices] = useState<string | null>(
+    null,
+  );
+  const [serviceQr, setServiceQr] = useState<{
+    label: string;
+    context?: string;
+    url: string;
+  } | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
   const [projectSearch, setProjectSearch] = useState<{
     selectionQuery: string | null;
@@ -509,6 +550,9 @@ export function AgentWorkspace({
   const groupProjectIds = new Set(
     (workspace.groups ?? []).map(groupOverviewProjectId),
   );
+  const tasks = workspace.tasks ?? [];
+  // Task folders are reached through their group's rows, never as projects of their own.
+  const taskProjectIds = new Set(tasks.map((task) => task.projectId));
   const projectGroups: AgentProjectGroup[] = (workspace.groups ?? []).map(
     (group) => {
       const projectIds = pendingGroupMove
@@ -525,8 +569,12 @@ export function AgentWorkspace({
   );
   const orderedProjects = orderAgentItems(workspace.projects, projectOrder);
   const listedProjects = orderedProjects.filter(
-    (project) => !groupProjectIds.has(project.id),
+    (project) =>
+      !groupProjectIds.has(project.id) && !taskProjectIds.has(project.id),
   );
+  const taskGroup = taskDialog
+    ? projectGroups.find((group) => group.id === taskDialog.groupId)
+    : undefined;
   const kanbanGroupOverviewProjects = (workspace.groups ?? []).flatMap(
     (group) => {
       const first = workspace.projects.find(
@@ -556,7 +604,7 @@ export function AgentWorkspace({
   const groupOverviewProjects = kanbanGroupOverviewProjects.filter((project) =>
     workspace.projects.some((item) => item.id === project.id),
   );
-  const worktreeGroups = railWorktreeGroups(worktrees, orderedProjects);
+  const worktreeGroups = railWorktreeGroups(worktrees, orderedProjects, tasks);
   const groupByProjectId = new Map(
     worktreeGroups.flatMap((group) =>
       group.projectIds.map((id) => [id, group] as const),
@@ -613,6 +661,11 @@ export function AgentWorkspace({
         (group) =>
           (!!group.groupProjectId &&
             projectsWithAgents.has(group.groupProjectId)) ||
+          tasks.some(
+            (task) =>
+              task.groupId === group.id &&
+              projectsWithAgents.has(task.projectId),
+          ) ||
           group.projectIds.some((id) => filteredProjectIds.has(id)),
       )
     : projectGroups;
@@ -668,18 +721,38 @@ export function AgentWorkspace({
   const selectedProjectGroup = selectedProject
     ? projectGroups.find((group) => group.groupProjectId === selectedProject.id)
     : undefined;
+  const selectedTask = selectedProject
+    ? tasks.find((task) => task.projectId === selectedProject.id)
+    : undefined;
+  // Overview and task folders only hold their members: project tools act on the members themselves.
+  const selectedOverview = selectedProjectGroup
+    ? {
+        key: selectedProjectGroup.id,
+        name: selectedProjectGroup.name,
+        projectId: selectedProjectGroup.groupProjectId,
+        memberIds: selectedProjectGroup.projectIds,
+      }
+    : selectedTask
+      ? {
+          key: `task:${selectedTask.id}`,
+          name: selectedTask.branch,
+          projectId: selectedTask.projectId,
+          memberIds: selectedTask.members.map(
+            (member) => member.worktreeProjectId,
+          ),
+        }
+      : undefined;
   const selectedProjectDisconnected =
     !!selectedProject &&
     (workspace.disconnectedProjectIds ?? []).includes(selectedProject.id);
   const selectedProjectDormant =
     !!selectedProject &&
     (workspace.dormantProjectIds ?? []).includes(selectedProject.id);
-  // The overview folder only holds links to its members: search the members themselves.
-  const searchRoots: ProjectSearchRoot[] = selectedProjectGroup
+  const searchRoots: ProjectSearchRoot[] = selectedOverview
     ? orderedProjects
         .filter(
           (project) =>
-            selectedProjectGroup.projectIds.includes(project.id) &&
+            selectedOverview.memberIds.includes(project.id) &&
             !(workspace.disconnectedProjectIds ?? []).includes(project.id),
         )
         .map((project) => ({ projectId: project.id, label: project.name }))
@@ -736,6 +809,7 @@ export function AgentWorkspace({
     return () => document.removeEventListener("keydown", handleShortcut, true);
   }, [hidden, boardSelected, selectedProject?.id, selectedProjectDisconnected]);
 
+  const tasksWithServices = useTasksWithServices(workspace, orderedProjects);
   const services = useWorkspaceServices({
     selectedProject,
     workspace,
@@ -744,13 +818,69 @@ export function AgentWorkspace({
     closedSessionIds,
     hidden,
     boardSelected,
+    busy,
     isBusy,
     startServices,
     restartService,
+    reattachServices,
     bumpRevision,
     setFailedConnectProjectId,
     setLaunchFailed,
     setFocusRequest,
+  });
+  useEffect(() => {
+    if (
+      !pendingTaskServices ||
+      selectedProject?.id !== pendingTaskServices ||
+      busy ||
+      services.loading
+    )
+      return;
+    setPendingTaskServices(null);
+    const source = services.sources.find(
+      (item) => item.project.id === pendingTaskServices,
+    );
+    if (source)
+      services.requestStart({
+        kind: "start",
+        projectId: source.project.id,
+        services: source.services.filter(
+          (service) =>
+            source.launchableServiceIds.has(service.id) &&
+            !source.sessions.some(
+              (session) =>
+                session.serviceId === service.id &&
+                statusById.get(session.id)?.state === "running",
+            ),
+        ),
+      });
+  });
+  // shortcut: if the reload after creating an issue task fails, the launch waits for the next workspace refresh; trigger a refresh here if users report a stuck start.
+  useEffect(() => {
+    if (
+      !issueTaskLaunch ||
+      !workspace.projects.some(
+        (project) => project.id === issueTaskLaunch.projectId,
+      )
+    )
+      return;
+    setIssueTaskLaunch(null);
+    const { issue, projectId, request } = issueTaskLaunch;
+    const started = issue.launch({
+      ...issue.request,
+      projectId,
+      executable: request.preset.executable,
+      presetName: request.preset.name,
+      worktree: false,
+      task: false,
+    });
+    issue.settle(started);
+    void started.then(
+      // shortcut: services start once the task project is selected, so a start that leaves Kanban on screen defers them until the user opens it; start them unselected if users expect them right away.
+      () => request.startServices && setPendingTaskServices(projectId),
+      // The issue panel reports the failure.
+      () => {},
+    );
   });
   const disabled =
     busy ||
@@ -1544,7 +1674,7 @@ export function AgentWorkspace({
       ? failedDeletion
       : null;
   useNotification(
-    !hidden && workspaceErrorMessage
+    !hidden && workspaceErrorMessage && !taskDialog?.failed
       ? {
           key: "agent-workspace:error",
           message: workspaceErrorMessage,
@@ -2648,16 +2778,16 @@ export function AgentWorkspace({
     await saveSession({ ...session, customName });
   }
   async function createSession(
-    project: AgentProject,
+    project: Pick<AgentProject, "id">,
     preset: (typeof agentPresets)[number],
   ) {
-    if (sessionLaunchBlocked(workspace, project.id)) return;
+    if (sessionLaunchBlocked(workspace, project.id)) return false;
     const name = uniqueAgentSessionName(
       workspace.sessions,
       project.id,
       preset.name,
     );
-    await saveSession({
+    return saveSession({
       id: crypto.randomUUID(),
       projectId: project.id,
       name,
@@ -2668,6 +2798,109 @@ export function AgentWorkspace({
       }),
       createdAt: new Date().toISOString(),
     });
+  }
+  async function createTask(request: TaskRequest) {
+    if (closing.current || isBusy()) return;
+    const issue = taskDialog?.issue;
+    setTaskDialog((current) => current && { ...current, failed: false });
+    const task = await createTaskRecord(request.input);
+    if (!task) {
+      setTaskDialog((current) => current && { ...current, failed: true });
+      return;
+    }
+    setTaskDialog(null);
+    if (issue)
+      setIssueTaskLaunch({ issue, projectId: task.projectId, request });
+    else if (
+      (await createSession({ id: task.projectId }, request.preset)) &&
+      request.startServices
+    )
+      setPendingTaskServices(task.projectId);
+  }
+  // Opens the task dialog for an issue agent; settles once it is cancelled or the agent start is done.
+  function startIssueTask(
+    request: KanbanIssueAgentRequest,
+    launch: IssueTask["launch"],
+  ) {
+    if (closing.current)
+      return Promise.reject(new LocalizedOperationError(s.issueAgentBusy));
+    const group = workspace.groups?.find(
+      (item) => groupOverviewProjectId(item) === request.projectId,
+    );
+    if (!group)
+      return Promise.reject(
+        new LocalizedOperationError(s.issueAgentProjectUnavailable),
+      );
+    return new Promise<void>((settle) => {
+      taskDialog?.issue?.settle(Promise.resolve());
+      setError(null);
+      setTaskDialog({
+        groupId: group.id,
+        failed: false,
+        issue: { request, launch, settle },
+      });
+    });
+  }
+  async function startTaskServices(task: AgentTask) {
+    const project = workspace.projects.find(
+      (item) => item.id === task.projectId,
+    );
+    if (project && (await selectProject(project)))
+      setPendingTaskServices(task.projectId);
+  }
+  function stopTaskServices(task: AgentTask) {
+    setFailedConnectProjectId(null);
+    setLaunchFailed(null);
+    void stopServices(
+      task.projectId,
+      workspace.sessions.flatMap((session) =>
+        session.projectId === task.projectId && session.serviceId
+          ? [session.serviceId]
+          : [],
+      ),
+    );
+  }
+  async function deleteTask(
+    confirmation: Extract<Confirmation, { kind: "task" }>,
+  ) {
+    if (closing.current || isBusy()) return;
+    const { task } = confirmation;
+    const projectIds = [
+      task.projectId,
+      ...task.members.map((member) => member.worktreeProjectId),
+    ];
+    if (
+      selectedProject &&
+      projectIds.includes(selectedProject.id) &&
+      !(await prepareProjectNavigation(null, true))
+    )
+      return;
+    const deletion = await deleteTaskRecord(
+      task.id,
+      !!confirmation.deleteBranches,
+      () => stopProjectSessions(projectIds),
+    );
+    if (!deletion) return;
+    deletion.warnings.forEach((warning) => notifyWarning(warning));
+    if (selection.projectId && projectIds.includes(selection.projectId))
+      setSelection({ projectId: null, sessionId: null });
+    returnFocusRef.current = addProjectRef.current;
+    setConfirmation(null);
+    refreshBranches();
+  }
+  async function openServiceAddress(
+    projectId: string,
+    service: ProjectService,
+  ) {
+    if (!service.url) return;
+    const project = orderedProjects.find((item) => item.id === projectId);
+    const failure = await openServiceUrl(
+      service.url,
+      projectId,
+      project?.environment.kind === "ssh",
+      s,
+    );
+    if (failure) notifyError(failure);
   }
   // shortcut: a saved session whose workspace reload fails returns null, leaving an extra favorite session
   // with no automation; return its id once saved if reload failures show up.
@@ -2810,7 +3043,9 @@ export function AgentWorkspace({
   // The dialog holds a group snapshot; worktree reconciliation can change its members meanwhile.
   const currentGroup = (group: AgentProjectGroup) =>
     projectGroups.find((item) => item.id === group.id) ?? group;
-  async function performAction(requested: Confirmation | Deletion) {
+  async function performAction(
+    requested: Exclude<Confirmation, { kind: "task" }> | Deletion,
+  ) {
     if (requested.kind === "disconnect") {
       await disconnectProject(requested.project);
       return;
@@ -3173,6 +3408,13 @@ export function AgentWorkspace({
       onCreateSession={createSession}
       onOpenGroupOverview={openGroupOverview}
       onCreateGroupSession={createGroupSession}
+      onCreateTask={(group) => {
+        setError(null);
+        setTaskDialog({ groupId: group.id, failed: false });
+      }}
+      onStartTaskServices={(task) => void startTaskServices(task)}
+      onStopTaskServices={stopTaskServices}
+      tasksWithServices={tasksWithServices}
       onReorderProjects={reorderProjects}
       onSectionOrderChange={setProjectSectionOrder}
       onDeleteGroup={(group) => ask({ kind: "group", group, fromMenu: true })}
@@ -3650,12 +3892,16 @@ export function AgentWorkspace({
                   <ProjectServicesPanel
                     sections={services.sources.map((source) => ({
                       projectId: source.project.id,
-                      projectName: source.project.name,
+                      projectName: source.task
+                        ? s.taskSection(source.task.branch)
+                        : source.name,
                       services: source.services,
                       launchableServiceIds: source.launchableServiceIds,
                       sessions: source.sessions,
-                      serviceBranches: source.state.serviceBranches,
+                      serviceBranches: source.serviceBranches,
+                      serviceCalls: source.serviceCalls,
                       disconnected: source.disconnected,
+                      portOffset: source.task?.portOffset,
                     }))}
                     statuses={workspace.statuses}
                     pendingServiceKeys={pendingServiceKeys}
@@ -3666,6 +3912,22 @@ export function AgentWorkspace({
                     )}
                     disabled={disabled}
                     connectAction={connectButton}
+                    onOpenUrl={(projectId, service) =>
+                      void openServiceAddress(projectId, service)
+                    }
+                    onShowQr={(projectId, service) => {
+                      const task = services.sources.find(
+                        (source) => source.project.id === projectId,
+                      )?.task;
+                      if (service.url)
+                        setServiceQr({
+                          label: service.label,
+                          context: task?.branch,
+                          url: service.url,
+                        });
+                    }}
+                    orphanLabels={services.orphans.map((run) => run.label)}
+                    onStopOrphans={() => void execute(services.stopOrphans)}
                     onServiceChange={(projectId, serviceId) => {
                       services.setView({ projectId, serviceId });
                       setServiceFocusRequest((value) => (value ?? 0) + 1);
@@ -3735,7 +3997,7 @@ export function AgentWorkspace({
                   !boardSelected &&
                   gitPanelVisible &&
                   projectToolsAvailable &&
-                  !selectedProjectGroup &&
+                  !selectedOverview &&
                   !issueShown &&
                   !designShown
                 }
@@ -3823,12 +4085,12 @@ export function AgentWorkspace({
                 forgeLoginRevision={forgeLoginRevision}
                 onForgeLogin={startSelectedForgeLogin}
               />
-              {selectedProjectGroup ? (
+              {selectedOverview ? (
                 <ProjectGroupPanel
-                  key={selectedProjectGroup.id}
-                  groupName={selectedProjectGroup.name}
+                  key={selectedOverview.key}
+                  groupName={selectedOverview.name}
                   members={orderedProjects.filter((project) =>
-                    selectedProjectGroup.projectIds.includes(project.id),
+                    selectedOverview.memberIds.includes(project.id),
                   )}
                   disconnectedProjectIds={
                     workspace.disconnectedProjectIds ?? []
@@ -3836,20 +4098,16 @@ export function AgentWorkspace({
                   connectAction={connectButton}
                   workingSessions={workspace.sessions.filter(
                     (session) =>
-                      (session.projectId ===
-                        selectedProjectGroup.groupProjectId ||
-                        selectedProjectGroup.projectIds.includes(
+                      (session.projectId === selectedOverview.projectId ||
+                        selectedOverview.memberIds.includes(
                           session.projectId,
                         )) &&
                       isWorking(session.id),
                   )}
                   commentTargets={runningAgentTargets.filter(
                     (target) =>
-                      target.projectId ===
-                        selectedProjectGroup.groupProjectId ||
-                      selectedProjectGroup.projectIds.includes(
-                        target.projectId,
-                      ),
+                      target.projectId === selectedOverview.projectId ||
+                      selectedOverview.memberIds.includes(target.projectId),
                   )}
                   visible={
                     !hidden &&
@@ -4091,9 +4349,23 @@ export function AgentWorkspace({
                 if (disconnectIncomplete) dismissConfirmation();
                 else if (remoteStopConfirmation && remoteStopDeletion)
                   void deleteWithoutServer(remoteStopDeletion);
+                else if (confirmation.kind === "task")
+                  void deleteTask(confirmation);
                 else void performAction(confirmation);
               }}
             >
+              {confirmation.kind === "task" ? (
+                <label className="confirmation-dialog-option">
+                  <Checkbox
+                    checked={!!confirmation.deleteBranches}
+                    disabled={disabled}
+                    onCheckedChange={(deleteBranches) =>
+                      setConfirmation({ ...confirmation, deleteBranches })
+                    }
+                  />
+                  {s.deleteTaskBranches(confirmation.task.branch)}
+                </label>
+              ) : null}
               {confirmation.kind === "group" &&
               currentGroup(confirmation.group).projectIds.length > 0 &&
               !remoteStopConfirmation ? (
@@ -4120,21 +4392,77 @@ export function AgentWorkspace({
             services.sources.find(
               (source) =>
                 source.project.id === services.trustRequest?.projectId,
-            )?.state.manifest?.services
+            )?.trustServices
           }
           pending={services.trustPending}
           onCancel={services.cancelTrust}
           onConfirm={() => void services.confirmTrust()}
         />
       ) : null}
+      {serviceQr ? (
+        <ServiceQrDialog
+          label={serviceQr.label}
+          context={serviceQr.context}
+          url={serviceQr.url}
+          onClose={() => setServiceQr(null)}
+        />
+      ) : null}
+      {!hidden && taskGroup
+        ? createPortal(
+            <TaskDialog
+              group={taskGroup}
+              members={taskGroup.projectIds.flatMap((id) =>
+                orderedProjects.filter((project) => project.id === id),
+              )}
+              tasks={tasks.filter((task) => task.groupId === taskGroup.id)}
+              branches={branches}
+              disconnectedProjectIds={workspace.disconnectedProjectIds}
+              pending={busy}
+              error={
+                !taskDialog?.failed
+                  ? null
+                  : // The backend's own sentence is the only one naming the failing repository.
+                    error && workspaceErrorMessage === s.operationGenericError
+                    ? error.message
+                    : workspaceErrorMessage
+              }
+              // An issue opens it from Kanban: the dialog returns focus to that opener, not a stale rail control.
+              returnFocusRef={taskDialog?.issue ? undefined : returnFocusRef}
+              issue={
+                taskDialog?.issue && {
+                  branch: taskDialog.issue.request.issue.branchName,
+                  subtitle: `${taskDialog.issue.request.issue.identifier} · ${taskDialog.issue.request.issue.title}`,
+                  executable: taskDialog.issue.request.executable,
+                }
+              }
+              onCancel={() => {
+                if (busy) return;
+                if (taskDialog?.failed) setError(null);
+                taskDialog?.issue?.settle(Promise.resolve());
+                setTaskDialog(null);
+              }}
+              onEdit={() => {
+                setError(null);
+                setTaskDialog(
+                  (current) => current && { ...current, failed: false },
+                );
+              }}
+              onCreate={(request) => void createTask(request)}
+            />,
+            document.body,
+          )
+        : null}
     </>
   );
   return (
     <KanbanControllerProvider
       enabled={kanbanOpened}
       visible={!hidden && (kanbanSelected || issueShown)}
-      projects={listedProjects.filter(
-        (project) => !missingProjectIds.includes(project.id),
+      // Every non-group project, task folders included, so an issue in one keeps its project.
+      projects={orderedProjects.filter(
+        (project) =>
+          !groupProjectIds.has(project.id) &&
+          !missingProjectIds.includes(project.id),
       )}
       kanbanProjects={kanbanProjects}
       overviewProjectIds={groupProjectIds}
@@ -4167,6 +4495,7 @@ export function AgentWorkspace({
       // shortcut: the worktree and service-trust dialogs ignore `loading`, so a submit during this background reload is silently refused; disable them on `loading` if users hit it.
       onLinkedIssueRenamed={() => void refresh()}
       onStartIssueAgent={startIssueAgent}
+      onStartIssueTask={startIssueTask}
       // Only a failed mutation rejects: the controller goes on after a failed reload.
       onLinkSessionIssue={async (sessionId, issue) => {
         if (closing.current)

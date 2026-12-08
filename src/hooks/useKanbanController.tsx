@@ -60,7 +60,7 @@ import { useStoredPreference } from "./useStoredPreference";
 const keepStored = (stored: string | null) => stored;
 // Autosave fires while typing; one notice per pause keeps the agent from a turn per keystroke burst.
 const DESCRIPTION_NOTICE_DELAY_MS = 5000;
-/** Last agent preset started on an issue or a Design board, shared by both. */
+/** Last agent preset started on an issue, a Design board or a new task, shared by all three. */
 export const useLastAgentPreset = () =>
   useStoredPreference(
     "soreno.kanban.agentPreset.v1",
@@ -124,6 +124,14 @@ type KanbanControllerOptions = {
   // Runs once a linked local issue's title may have changed; the session names show it.
   onLinkedIssueRenamed?: () => void;
   onStartIssueAgent: (request: KanbanIssueAgentRequest) => Promise<void>;
+  /**
+   * Asks for a multi-repo task to host the issue agent, then `launch`es the agent in it. Settles
+   * once the dialog is cancelled or the agent start is done, rejecting as `launch` does.
+   */
+  onStartIssueTask: (
+    request: KanbanIssueAgentRequest,
+    launch: (request: KanbanIssueAgentRequest) => Promise<void>,
+  ) => Promise<void>;
   // Links a session started without an issue; rejects with a displayable error.
   onLinkSessionIssue: (
     sessionId: string,
@@ -158,6 +166,7 @@ export function useKanbanController({
   onIssueTransferred,
   onLinkedIssueRenamed,
   onStartIssueAgent,
+  onStartIssueTask,
   onLinkSessionIssue,
   onUnlinkSessionIssue,
 }: KanbanControllerOptions) {
@@ -434,10 +443,15 @@ export function useKanbanController({
     },
     [onStartIssueAgent, setAgentPreset],
   );
+  // A task start opens the task dialog first: the issue moves only once a task exists to host the agent.
   const startDetailIssueAgent = useCallback(
     (request: KanbanIssueAgentRequest) =>
-      reserveAgentStart(request.issue.id, () => startIssueAgent(request)),
-    [reserveAgentStart, startIssueAgent],
+      request.task
+        ? onStartIssueTask(request, (launch) =>
+            reserveAgentStart(launch.issue.id, () => startIssueAgent(launch)),
+          )
+        : reserveAgentStart(request.issue.id, () => startIssueAgent(request)),
+    [onStartIssueTask, reserveAgentStart, startIssueAgent],
   );
 
   // The dialog may be gone by then, so failures name the issue.
@@ -557,6 +571,7 @@ export function useKanbanController({
       projectId: agentPrompt.project.id,
       executable: preset.executable,
       presetName: preset.name,
+      // shortcut: an overview starts in its folder, never in a new multi-repo task as the issue detail offers; route board starts through `onStartIssueTask` if users want tasks here.
       worktree: !overviewProjectIds.has(agentPrompt.project.id),
       open: false,
     });

@@ -99,6 +99,54 @@ const en = {
       : `Also remove its ${count} projects from Soreno`,
   groupFolderRetained: (path: string) =>
     `The group folder is not empty and was kept: ${path}`,
+  newTask: "New task",
+  taskSection: (branch: string) => `Task · ${branch}`,
+  taskPortOffset: (offset: number) => `Base ports shifted by ${offset}`,
+  startTaskServices: "Start the task services",
+  stopTaskServices: "Stop the task services",
+  deleteTaskMenu: "Delete task…",
+  deleteTask: "Delete task",
+  deleteTaskTitle: (branch: string) => `Delete the task ${branch}?`,
+  deleteTaskDescription: (repositories: string) =>
+    `Soreno stops the task’s sessions and services, then deletes the worktrees of ${repositories}. Uncommitted changes block the deletion.`,
+  deleteTaskBranches: (branch: string) =>
+    `Also delete the local branches ${branch}`,
+  taskBranch: "Branch",
+  taskParent: "Parent folder",
+  taskFolder: "Task folder",
+  taskRepositories: "Repositories",
+  taskRepositoriesSelected: (count: number) =>
+    count === 1 ? "1 selected" : `${count} selected`,
+  taskRepositoriesHint: "One worktree per checked repository",
+  taskAgent: "Agent",
+  taskEnvironment: "Test environment",
+  taskPorts: (offset: number) => `Task ports: +${offset}`,
+  taskServicesSwitch: "Run the task services",
+  taskServicesCode: "Launched from the task's worktrees",
+  taskServicesShared: (names: string) =>
+    `Shared with the main environment: ${names}.`,
+  taskServiceCalls: (names: string) => `calls ${names}`,
+  taskServiceNoPort: "no port",
+  taskServicesNone:
+    "No service runs from these repositories: only the worktrees will be created.",
+  taskServicesPick: "Pick repositories to see the task services.",
+  taskServicesManifestFailed: (names: string) =>
+    `Unable to read the services manifest of ${names}: fix it, retry or turn the services off.`,
+  taskFooter: (worktrees: number, services: number) =>
+    [
+      worktrees === 1 ? "1 worktree" : `${worktrees} worktrees`,
+      services === 0
+        ? null
+        : services === 1
+          ? "1 service"
+          : `${services} services`,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  createTask: "Create task",
+  createTaskAndStartAgent: "Create and start the agent",
+  taskCreateFailed: "The task was not created",
+  editTask: "Edit",
   groupMigrationUngrouped: (names: string) =>
     `These projects were on another machine and left their group: ${names}`,
   openRepository: "Add project",
@@ -218,6 +266,21 @@ const en = {
   sessionTabs: "Project sessions",
   services: "Services",
   urlOpenError: "Unable to open the URL.",
+  openServiceUrl: (label: string) => `Open ${label} in the browser`,
+  showServiceQr: (label: string) => `Show the QR code for ${label}`,
+  serviceQrCode: (url: string) => `QR code for ${url}`,
+  serviceQrHint: "Scan it with a phone on the same network.",
+  serviceQrTooLong: "This address is too long for a QR code.",
+  serviceQrClose: "Close",
+  copyServiceUrl: "Copy the address",
+  serviceUrlCopied: "Address copied.",
+  serviceUrlCopyError: "Unable to copy the address.",
+  serviceUrlUnsupported: (url: string) =>
+    `Only http and https addresses open in the browser: ${url}`,
+  serviceUrlLoopbackUnsupported: (url: string) =>
+    `Over SSH, only localhost and 127.0.0.1 addresses are forwarded: ${url}`,
+  serviceUrlForwardError: (port: number) =>
+    `Unable to forward port ${port} over SSH.`,
   startService: (label: string) => `Start ${label}`,
   stopService: (label: string) => `Stop ${label}`,
   restartService: (label: string) => `Restart ${label}`,
@@ -235,6 +298,12 @@ const en = {
   serviceNoLogsDescription: "Start this service to open its log stream.",
   servicesDisconnected:
     "This SSH project is disconnected. Latest statuses and logs remain available.",
+  orphanRunsNotice: (labels: string) =>
+    `Lost Soreno sessions still hold ports: ${labels}.`,
+  stopOrphanRuns: "Stop",
+  stopOrphanRunsTitle: "Stop the lost sessions?",
+  stopOrphanRunsDescription:
+    "Soreno started these sessions on the server, but they are not attached to this window. They may belong to another Soreno instance, possibly on another computer, whose services would stop too.",
   resizeServices: "Resize the services panel",
   servicesManifestError: "Unable to load the services manifest.",
   serviceStartError: (label: string) =>
@@ -248,6 +317,7 @@ const en = {
     "Soreno will run these commands on the selected SSH server. Review each working directory and argument before continuing.",
   trustWorkingDirectory: "Working directory",
   trustArguments: "Command and arguments",
+  trustEnvironment: "Environment variables",
   trustAndStart: "Trust and start",
   changes: "Project tools",
   issuePanel: (identifier: string) => `Issue ${identifier}`,
@@ -397,6 +467,16 @@ const en = {
     "Local changes block this Git operation. Commit or stash them first.",
   operationWorktreeDirty:
     "This worktree has uncommitted changes or untracked files. Commit or stash them in this worktree before merging it.",
+  taskWorktreeDirty: (repository: string) =>
+    `The ${repository} worktree has uncommitted changes or untracked files. Commit or stash them there, then delete the task again.`,
+  taskNestedProject: (name: string) =>
+    `“${name}” is not at the root of its Git repository: a task cannot include it.`,
+  operationSwitchDirty:
+    "Uncommitted changes would be overwritten by this branch switch. Commit or stash them, then switch again.",
+  operationGitMissingBranch:
+    "This branch no longer exists. Refresh the branch list.",
+  operationGitBranchExists:
+    "A local branch with this name already exists. Use it or choose another name.",
   operationPrimaryWorktreeDirty:
     "The main worktree has uncommitted changes or untracked files. Commit or stash them there before merging into it.",
   operationPrimaryWorktreeProtected:
@@ -648,6 +728,54 @@ const fr: typeof en = {
       : `Retirer aussi les ${count} projets de Soreno`,
   groupFolderRetained: (path: string) =>
     `Le dossier du groupe n’est pas vide et a été conservé : ${path}`,
+  newTask: "Nouvelle tâche",
+  taskSection: (branch: string) => `Tâche · ${branch}`,
+  taskPortOffset: (offset: number) => `Ports de base décalés de ${offset}`,
+  startTaskServices: "Démarrer les services de la tâche",
+  stopTaskServices: "Arrêter les services de la tâche",
+  deleteTaskMenu: "Supprimer la tâche…",
+  deleteTask: "Supprimer la tâche",
+  deleteTaskTitle: (branch: string) => `Supprimer la tâche ${branch} ?`,
+  deleteTaskDescription: (repositories: string) =>
+    `Soreno arrête les sessions et les services de la tâche, puis supprime les worktrees de ${repositories}. Des changements non commités bloquent la suppression.`,
+  deleteTaskBranches: (branch: string) =>
+    `Supprimer aussi les branches locales ${branch}`,
+  taskBranch: "Branche",
+  taskParent: "Dossier parent",
+  taskFolder: "Dossier de la tâche",
+  taskRepositories: "Dépôts",
+  taskRepositoriesSelected: (count: number) =>
+    count === 1 ? "1 sélectionné" : `${count} sélectionnés`,
+  taskRepositoriesHint: "Un worktree par dépôt coché",
+  taskAgent: "Agent",
+  taskEnvironment: "Environnement de test",
+  taskPorts: (offset: number) => `Ports de la tâche : +${offset}`,
+  taskServicesSwitch: "Lancer les services de la tâche",
+  taskServicesCode: "Lancés depuis les worktrees de la tâche",
+  taskServicesShared: (names: string) =>
+    `Partagés avec l’environnement principal : ${names}.`,
+  taskServiceCalls: (names: string) => `appelle ${names}`,
+  taskServiceNoPort: "sans port",
+  taskServicesNone:
+    "Aucun service ne se lance depuis ces dépôts : seuls les worktrees seront créés.",
+  taskServicesPick: "Choisissez des dépôts pour voir les services de la tâche.",
+  taskServicesManifestFailed: (names: string) =>
+    `Lecture du manifeste de services impossible pour ${names} : corrigez-le, réessayez ou désactivez les services.`,
+  taskFooter: (worktrees: number, services: number) =>
+    [
+      worktrees === 1 ? "1 worktree" : `${worktrees} worktrees`,
+      services === 0
+        ? null
+        : services === 1
+          ? "1 service"
+          : `${services} services`,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  createTask: "Créer la tâche",
+  createTaskAndStartAgent: "Créer et lancer l’agent",
+  taskCreateFailed: "La tâche n’a pas été créée",
+  editTask: "Modifier",
   groupMigrationUngrouped: (names: string) =>
     `Ces projets étaient sur une autre machine et ont quitté leur groupe : ${names}`,
   openRepository: "Ajouter un projet",
@@ -769,6 +897,21 @@ const fr: typeof en = {
   sessionTabs: "Sessions du projet",
   services: "Services",
   urlOpenError: "Ouverture de l’URL impossible.",
+  openServiceUrl: (label: string) => `Ouvrir ${label} dans le navigateur`,
+  showServiceQr: (label: string) => `Afficher le QR code de ${label}`,
+  serviceQrCode: (url: string) => `QR code de ${url}`,
+  serviceQrHint: "Scannez-le avec un téléphone sur le même réseau.",
+  serviceQrTooLong: "Cette adresse est trop longue pour un QR code.",
+  serviceQrClose: "Fermer",
+  copyServiceUrl: "Copier l’adresse",
+  serviceUrlCopied: "Adresse copiée.",
+  serviceUrlCopyError: "Copie de l’adresse impossible.",
+  serviceUrlUnsupported: (url: string) =>
+    `Seules les adresses http et https s’ouvrent dans le navigateur : ${url}`,
+  serviceUrlLoopbackUnsupported: (url: string) =>
+    `En SSH, seules les adresses localhost et 127.0.0.1 sont redirigées : ${url}`,
+  serviceUrlForwardError: (port: number) =>
+    `Redirection SSH du port ${port} impossible.`,
   startService: (label: string) => `Démarrer ${label}`,
   stopService: (label: string) => `Arrêter ${label}`,
   restartService: (label: string) => `Redémarrer ${label}`,
@@ -787,6 +930,12 @@ const fr: typeof en = {
     "Démarrez ce service pour ouvrir son flux de journaux.",
   servicesDisconnected:
     "Ce projet SSH est déconnecté. Les derniers états et journaux restent disponibles.",
+  orphanRunsNotice: (labels: string) =>
+    `Des sessions Soreno perdues occupent encore des ports : ${labels}.`,
+  stopOrphanRuns: "Arrêter",
+  stopOrphanRunsTitle: "Arrêter les sessions perdues ?",
+  stopOrphanRunsDescription:
+    "Soreno a démarré ces sessions sur le serveur, mais elles ne sont pas rattachées à cette fenêtre. Elles appartiennent peut-être à une autre instance de Soreno, éventuellement sur un autre ordinateur, dont les services s’arrêteraient aussi.",
   resizeServices: "Redimensionner le panneau des services",
   servicesManifestError: "Chargement du manifeste de services impossible.",
   serviceStartError: (label: string) =>
@@ -800,6 +949,7 @@ const fr: typeof en = {
     "Soreno exécutera ces commandes sur le serveur SSH sélectionné. Vérifiez chaque dossier de travail et argument avant de continuer.",
   trustWorkingDirectory: "Dossier de travail",
   trustArguments: "Commande et arguments",
+  trustEnvironment: "Variables d’environnement",
   trustAndStart: "Faire confiance et démarrer",
   changes: "Outils du projet",
   issuePanel: (identifier: string) => `Issue ${identifier}`,
@@ -952,6 +1102,16 @@ const fr: typeof en = {
     "Des modifications locales bloquent cette opération Git. Commitez-les ou remisez-les d’abord.",
   operationWorktreeDirty:
     "Ce worktree contient des changements non commités ou des fichiers non suivis. Commitez-les ou remisez-les dans ce worktree avant de le fusionner.",
+  taskWorktreeDirty: (repository: string) =>
+    `Le worktree de ${repository} contient des changements non commités ou des fichiers non suivis. Commitez-les ou remisez-les, puis supprimez de nouveau la tâche.`,
+  taskNestedProject: (name: string) =>
+    `« ${name} » n’est pas à la racine de son dépôt Git : une tâche ne peut pas l’inclure.`,
+  operationSwitchDirty:
+    "Des changements non commités seraient écrasés par le changement de branche. Commitez-les ou remisez-les, puis changez de branche.",
+  operationGitMissingBranch:
+    "Cette branche n’existe plus. Actualisez la liste des branches.",
+  operationGitBranchExists:
+    "Une branche locale porte déjà ce nom. Utilisez-la ou choisissez un autre nom.",
   operationPrimaryWorktreeDirty:
     "Le worktree principal contient des changements non commités ou des fichiers non suivis. Commitez-les ou remisez-les dans celui-ci avant d’y fusionner.",
   operationPrimaryWorktreeProtected:

@@ -12,6 +12,9 @@ export type OperationErrorInput = {
 
 const gitCodeMessages = {
   dirty: "operationDirtyRepository",
+  switchDirty: "operationSwitchDirty",
+  missingBranch: "operationGitMissingBranch",
+  branchExists: "operationGitBranchExists",
   worktreeDirty: "operationWorktreeDirty",
   primaryDirty: "operationPrimaryWorktreeDirty",
   primaryWorktree: "operationPrimaryWorktreeProtected",
@@ -98,27 +101,32 @@ export function formatOperationError(
     codeMessage(fileCodeMessages, fileCode) ??
     codeMessage(gitCodeMessages, gitErrorCode(message));
   const transportKey = codeMessage(fileTransportCodeMessages, fileCode);
+  const code = gitErrorCode(message);
   const cause = localizedKey
     ? s[localizedKey]
-    : isSshRemoteStopFailure(message)
-      ? s.sshRemoteStopFailed
-      : message.includes("[SSH/keyRequiresAgent]")
-        ? s.sshKeyRequiresAgent
-        : message.includes("[Session/hasAutomation]")
-          ? s.operationSessionHasAutomation
-          : /host key verification failed|host identification has changed|no .* host key is known/i.test(
-                message,
-              )
-            ? s.operationSshHostKeyError
-            : /no such host|could not resolve (?:host|hostname)|temporary failure in name resolution|name or service not known/i.test(
+    : code === "taskWorktreeDirty" || code === "taskNestedProject"
+      ? s[code](message.slice(`[Git/${code}]`.length).trim())
+      : isSshRemoteStopFailure(message)
+        ? s.sshRemoteStopFailed
+        : message.includes("[SSH/keyRequiresAgent]")
+          ? s.sshKeyRequiresAgent
+          : message.includes("[Session/hasAutomation]")
+            ? s.operationSessionHasAutomation
+            : /host key verification failed|host identification has changed|no .* host key is known/i.test(
                   message,
                 )
-              ? s.operationDnsError
-              : /HTTP Basic: Access denied|Authentication failed/i.test(message)
-                ? s.operationAuthError
-                : transportKey
-                  ? s[transportKey]
-                  : null;
+              ? s.operationSshHostKeyError
+              : /no such host|could not resolve (?:host|hostname)|temporary failure in name resolution|name or service not known/i.test(
+                    message,
+                  )
+                ? s.operationDnsError
+                : /HTTP Basic: Access denied|Authentication failed/i.test(
+                      message,
+                    )
+                  ? s.operationAuthError
+                  : transportKey
+                    ? s[transportKey]
+                    : null;
   const summary = context
     ? cause
       ? `${context} ${cause}`

@@ -43,6 +43,10 @@ mod terminal_history;
 mod validation;
 pub(crate) use validation::validate_project;
 use validation::{validate_initial_prompt, validate_launch_args, validate_session};
+mod tasks;
+pub(crate) use groups::canonical_directory;
+pub(crate) use tasks::remove_empty_task_folder;
+pub use tasks::{AgentTask, AgentTaskDeletion, AgentTaskInput};
 mod worktrees;
 use attachments::{
     agent_local_path, attach_file_in, attach_file_to, attachment_directory, attachment_filename,
@@ -90,6 +94,7 @@ pub use messages::{AgentSessionMessage, MessageDelivery};
 #[cfg(test)]
 use output::repaints_after_replay;
 use output::{read_host, read_pty, Output, OutputPipeline};
+pub(crate) use remote_host::OrphanRun;
 use session_status::{
     forget_codex_update_run, idle, message_preview, process_may_be_active, runtime_status,
     session_status,
@@ -118,7 +123,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(all(windows, test))]
 use std::collections::VecDeque;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
@@ -289,6 +294,9 @@ pub struct AgentSession {
     /// Hidden agent of a design board; immutable.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub design: bool,
+    /// Variables a service run exports; only services set them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
 }
 impl AgentSession {
     pub(crate) fn display_name(&self) -> &str {
@@ -348,6 +356,7 @@ pub struct AgentWorkspace {
     /// Not reached since launch; starting a session or connecting them reaches the server.
     pub dormant_project_ids: Vec<String>,
     pub groups: Vec<AgentProjectGroup>,
+    pub tasks: Vec<AgentTask>,
     pub kanban_issue_sessions: Vec<AgentSessionKanbanIssue>,
     pub design_board_sessions: Vec<DesignBoardSession>,
     pub linear_project_links: Vec<AgentProjectLinearLink>,
@@ -959,6 +968,7 @@ impl AgentSessions {
         conversation::initialize(&db)?;
         messages::initialize(&db)?;
         closed_sessions::initialize(&db)?;
+        tasks::initialize(&db)?;
         automations::initialize(&db)?;
         terminal_history::initialize(&db)?;
         design::initialize(&db)?;
@@ -1053,6 +1063,7 @@ impl AgentSessions {
                 .collect(),
             dormant_project_ids,
             groups: groups::list_groups(&store.db)?,
+            tasks: tasks::list_tasks(&store.db)?,
             kanban_issue_sessions: kanban_issue_sessions::list_issue_sessions(&store.db)?,
             design_board_sessions: design::list_board_sessions(&store.db)?,
             linear_project_links: linear_links::list_links(&store.db)?,
@@ -1136,6 +1147,87 @@ impl AgentSessions {
         self.with_project_ssh_connection(project_id, |connection| {
             listening_ports::remote(connection, services)
         })
+    }
+    /// The service sessions among `session_ids` still live on the project's connected SSH server.
+    pub(crate) fn live_service_sessions(
+        &self,
+        project_id: &str,
+        session_ids: &[String],
+    ) -> Result<Vec<String>> {
+        if session_ids.len() > 64 {
+            return Err("Trop de sessions de services à vérifier.".into());
+        }
+        id(project_id)?;
+        for session_id in session_ids {
+            id(session_id)?;
+        }
+        let _connection_change = lock(&self.connection_changes)?;
+        let connection = {
+            let store = lock(&self.store)?;
+            let project = require_project(&store, project_id)?;
+            // A dormant server is not contacted just to look.
+            connected_ssh(&store, &project)?
+                .filter(|_| !environment_dormant(&store, &project.environment))
+        };
+        match connection {
+            Some(connection) if !session_ids.is_empty() => {
+                remote_host::live(&connection, session_ids)
+            }
+            _ => Ok(Vec::new()),
+        }
+    }
+    /// Live runs on the project's connected SSH server that no session of this Soreno owns.
+    pub(crate) fn orphan_runs(&self, project_id: &str) -> Result<Vec<OrphanRun>> {
+        id(project_id)?;
+        let _connection_change = lock(&self.connection_changes)?;
+        match self.orphan_scan(project_id)? {
+            Some((connection, owned)) => remote_host::orphans(&connection, &owned),
+            None => Ok(Vec::new()),
+        }
+    }
+    /// Stops `keys`, each of which must still be an orphan run of the project's server.
+    pub(crate) fn stop_orphan_runs(&self, project_id: &str, keys: &[String]) -> Result<()> {
+        if keys.len() > 64 {
+            return Err("Trop de sessions à arrêter.".into());
+        }
+        if !keys.iter().all(|key| remote_host::valid_key(key)) {
+            return Err("Identifiant de session invalide.".into());
+        }
+        id(project_id)?;
+        let _connection_change = lock(&self.connection_changes)?;
+        let (connection, owned) = self
+            .orphan_scan(project_id)?
+            .ok_or("Le serveur SSH du projet n’est pas connecté.")?;
+        let orphans = remote_host::orphans(&connection, &owned)?;
+        if !keys
+            .iter()
+            .all(|key| orphans.iter().any(|orphan| orphan.key == *key))
+        {
+            return Err(
+                "Cette session n’est plus une session perdue ; actualisez la liste.".into(),
+            );
+        }
+        remote_host::stop_keys(&connection, keys)
+    }
+    /// The project's connected, awake SSH server and the run keys of every session of this Soreno.
+    fn orphan_scan(&self, project_id: &str) -> Result<Option<(SshConnection, HashSet<String>)>> {
+        let store = lock(&self.store)?;
+        let project = require_project(&store, project_id)?;
+        let Some(connection) = connected_ssh(&store, &project)?
+            .filter(|_| !environment_dormant(&store, &project.environment))
+        else {
+            return Ok(None);
+        };
+        let owned = store
+            .db
+            .prepare("SELECT id FROM agent_sessions")
+            .map_err(|error| error.to_string())?
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|error| error.to_string())?
+            .map(|id| id.map(|id| remote_host::key(&id)))
+            .collect::<rusqlite::Result<_>>()
+            .map_err(|error| error.to_string())?;
+        Ok(Some((connection, owned)))
     }
     pub(crate) fn omp_update_available(&self, project_id: &str) -> Result<Option<String>> {
         omp_update::available(&self.project(project_id)?)
@@ -1264,6 +1356,13 @@ impl AgentSessions {
                 && groups::group_of_project_member(&store.db, &project.id)?.is_some()
             {
                 return Err("Retirez d'abord ce projet du groupe pour changer sa machine.".into());
+            }
+            if (previous.path != project.path
+                || !same_agent_environment(&previous.environment, &project.environment))
+                && tasks::ensure_not_task_owned(&store.db, std::slice::from_ref(&project.id))
+                    .is_err()
+            {
+                return Err("Le dossier d’un worktree de tâche ne peut pas changer.".into());
             }
         }
         let disconnected = previous.is_some() && project_disconnected(&store.db, &project.id)?;
@@ -1576,6 +1675,7 @@ impl AgentSessions {
                 || previous.kind != session.kind
                 || previous.service_id != session.service_id
                 || previous.working_directory != session.working_directory
+                || previous.env != session.env
             {
                 ensure_stopped(&store, &session.id)?;
                 if let Some(connection) = connected_ssh(&store, &project)? {
@@ -1657,6 +1757,7 @@ impl AgentSessions {
         if store.git_busy {
             return Err("Une opération Git est en cours.".into());
         }
+        tasks::ensure_not_task_owned(&store.db, &[project_id.to_owned()])?;
         if groups::group_project_ids(&store.db)?.contains(project_id) {
             return Err("Supprimez le groupe pour supprimer ce projet.".into());
         }
@@ -1740,7 +1841,7 @@ impl AgentSessions {
             let store = lock(&self.store)?;
             let session = require_session(&store, session_id)?;
             let project = require_project(&store, &session.project_id)?;
-            let grouped = groups::group_by_group_project(&store.db, &project.id)?.is_some();
+            let grouped = groups::overview(&store.db, &project.id)?.is_some();
             (session.kind, project.environment.kind == "ssh", grouped)
         };
         // Only SSH relays and group folders need launches ordered with project changes.
@@ -1875,20 +1976,21 @@ impl AgentSessions {
         };
         let restored_output =
             (!restored_output.is_empty()).then(|| terminal_history::replay(restored_output, cols));
-        let group = groups::group_by_group_project(&store.db, &project.id)?;
+        let group = groups::overview(&store.db, &project.id)?;
         #[cfg(windows)]
         conpty::ensure_loaded()?;
         let group_launch = match &group {
-            Some(group)
+            Some((name, members, task))
                 if !remote_host.is_some_and(RemoteHost::running) && session.kind != "service" =>
             {
                 groups::create_group_directory(&project.environment, &project.path)?;
-                let members = groups::group_members(&store.db, group)?;
-                groups::link_members(&project.environment, &project.path, &members);
+                // A task folder keeps its other links: only a group folder is swept.
+                let sweep = groups::group_by_group_project(&store.db, &project.id)?.is_some();
+                groups::link_members(&project.environment, &project.path, members, sweep);
                 match conversations::provider(&session.executable) {
                     Some(provider) => {
                         conversations::validate_group_args(&session.args)?;
-                        Some((provider, group, members))
+                        Some((provider, name, members, task))
                     }
                     None => None,
                 }
@@ -1907,7 +2009,7 @@ impl AgentSessions {
         } else {
             let group_directories: Vec<String> = group_launch
                 .as_ref()
-                .map(|(_, _, members)| members.iter().map(|(_, path)| path.clone()).collect())
+                .map(|(_, _, members, _)| members.iter().map(|(_, path)| path.clone()).collect())
                 .unwrap_or_default();
             let mut prepared = conversations::prepare_launch(
                 &store.db,
@@ -1918,12 +2020,13 @@ impl AgentSessions {
                 &group_directories,
             )?;
             let windows_local = cfg!(windows) && project.environment.kind == "local";
-            if let Some((provider, group, members)) = &group_launch {
+            if let Some((provider, name, members, task)) = &group_launch {
                 groups::add_launch_args(
                     &mut prepared.session.args,
                     *provider,
-                    &group.name,
+                    name,
                     members,
+                    task.as_ref(),
                     windows_local,
                 );
             }
@@ -2265,15 +2368,16 @@ impl AgentSessions {
             closed_sessions::ensure_not_closed(&store.db, session_id)?;
             messages::fail_previous_run_messages(&mut store, session_id)?;
             let mut launch_args = Vec::new();
-            if let Some(group) = groups::group_by_group_project(&store.db, &project.id)? {
+            if let Some((name, members, task)) = groups::overview(&store.db, &project.id)? {
                 groups::create_group_directory(&project.environment, &project.path)?;
-                let members = groups::group_members(&store.db, &group)?;
-                groups::link_members(&project.environment, &project.path, &members);
+                let sweep = groups::group_by_group_project(&store.db, &project.id)?.is_some();
+                groups::link_members(&project.environment, &project.path, &members, sweep);
                 groups::add_launch_args(
                     &mut launch_args,
                     conversations::Provider::Omp,
-                    &group.name,
+                    &name,
                     &members,
+                    task.as_ref(),
                     cfg!(windows) && project.environment.kind == "local",
                 );
             }

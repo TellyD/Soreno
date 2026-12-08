@@ -38,6 +38,8 @@ import {
   tabNames,
   projectNames,
   sshStatusHost,
+  enableTaskGroup,
+  addTask,
   setGitPanelContainer,
   type AgentProjectWorktreeGroup,
   type WorkspaceData,
@@ -47,6 +49,7 @@ import {
 import { localTestProject as project } from "./testProject";
 import * as api from "../../data/agentSessionsApi";
 import * as gitApi from "../../data/projectGitApi";
+import * as projectFilesApi from "../../data/projectFilesApi";
 import { pinnedTabsKey, projectSectionOrderKey } from "./agentWorkspaceStorage";
 
 it("opens quick file navigation with Ctrl+P for the selected project", async () => {
@@ -1758,6 +1761,25 @@ it("opens a group overview on its prepared group project", async () => {
   expect(gitApi.readGitRepository).toHaveBeenCalledWith("p2");
 });
 
+it("shows a selected task's worktrees in the overview panel instead of treating its folder as a repository", async () => {
+  enableTaskGroup();
+  addTask();
+  vi.mocked(gitApi.readGitRepository).mockRejectedValue(new Error("offline"));
+  setGitPanelContainer(document.createElement("div"));
+  document.body.append(gitPanelContainer);
+  await render(false, null, gitPanelContainer);
+
+  await click("feat/x");
+
+  await vi.waitFor(() =>
+    expect(gitApi.readGitRepository).toHaveBeenCalledWith("w2"),
+  );
+  const panels =
+    gitPanelContainer.querySelectorAll<HTMLElement>(".agent-git-panel");
+  expect([...panels].map((panel) => panel.hidden)).toEqual([true, false]);
+  expect(gitApi.readGitRepository).not.toHaveBeenCalledWith("task-t1");
+});
+
 it("orders overview projects like the project rail", async () => {
   data.projects.push({ ...project, id: "p2", name: "Website" });
   data.groups = [
@@ -2306,3 +2328,264 @@ it("does not discard saved order before a successful initial load", async () => 
     "p1",
   ]);
 });
+
+it("creates a task from its group, then starts its agent and services in the task", async () => {
+  enableTaskGroup();
+  await render();
+
+  await click("Nouvelle tâche · Suite");
+  await input("Branche", "feat/x");
+  await check("Docs");
+  await vi.waitFor(() => expect(dialog().textContent).toContain("3012 → 3112"));
+  await click("Créer la tâche", dialog());
+
+  await vi.waitFor(() => expect(api.createAgentTask).toHaveBeenCalledTimes(1));
+  const request = vi.mocked(api.createAgentTask).mock.calls[0][0];
+  expect(request).toMatchObject({
+    groupId: "g1",
+    branch: "feat/x",
+    parentPath: "/projects",
+    folderName: "feat-x",
+    sourceProjectIds: ["p2"],
+    excludedServices: [],
+  });
+  await vi.waitFor(() =>
+    expect(api.saveAgentSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: `task-${request.id}`,
+        executable: "pi",
+      }),
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(dialog()?.textContent).toContain("/projects/feat-x/docs/api"),
+  );
+  await click("Faire confiance et démarrer", dialog());
+  await vi.waitFor(() =>
+    expect(api.saveAgentSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: `task-${request.id}`,
+        serviceId: "api",
+        workingDirectory: "/projects/feat-x/docs/api",
+      }),
+    ),
+  );
+  expect(api.saveAgentSession).not.toHaveBeenCalledWith(
+    expect.objectContaining({ serviceId: "web" }),
+  );
+});
+
+it("runs in a task only the services of its checked repositories", async () => {
+  enableTaskGroup();
+  const read = vi
+    .mocked(projectFilesApi.readProjectFile)
+    .getMockImplementation()!;
+  vi.mocked(projectFilesApi.readProjectFile).mockImplementation(
+    async (...args) => {
+      const file = await read(...args);
+      return {
+        ...file,
+        content: file.content.replace('"/srv/web"', '"/projects/soreno/web"'),
+      };
+    },
+  );
+  await render();
+
+  await click("Nouvelle tâche · Suite");
+  await input("Branche", "feat/x");
+  await check("Docs");
+  await vi.waitFor(() =>
+    expect(dialog().textContent).toContain("1 worktree · 1 service"),
+  );
+  expect(dialog().textContent).toContain(
+    "Partagés avec l’environnement principal : Web, DB.",
+  );
+
+  await check("Soreno");
+  expect(dialog().textContent).toContain("2 worktrees · 2 services");
+  expect(dialog().textContent).toContain(
+    "Partagés avec l’environnement principal : DB.",
+  );
+  await click("Créer la tâche", dialog());
+
+  await vi.waitFor(() => expect(api.createAgentTask).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(api.createAgentTask).mock.calls[0][0]).toMatchObject({
+    sourceProjectIds: ["p1", "p2"],
+    excludedServices: [],
+  });
+});
+
+it("waits for the manifests before creating a task with services on", async () => {
+  enableTaskGroup();
+  const read = vi
+    .mocked(projectFilesApi.readProjectFile)
+    .getMockImplementation()!;
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.mocked(projectFilesApi.readProjectFile).mockImplementation(
+    async (...args) => {
+      await ready;
+      return read(...args);
+    },
+  );
+  await render();
+
+  await click("Nouvelle tâche · Suite");
+  await input("Branche", "feat/x");
+  await check("Docs");
+  expect(button("Créer la tâche", dialog()).disabled).toBe(true);
+  await act(async () => release());
+  await vi.waitFor(() => expect(dialog().textContent).toContain("3012 → 3112"));
+  await click("Créer la tâche", dialog());
+
+  await vi.waitFor(() =>
+    expect(dialog()?.textContent).toContain("/projects/feat-x/docs/api"),
+  );
+});
+
+it("blocks a task with services on while a manifest is unreadable, until it reads or services are off", async () => {
+  enableTaskGroup();
+  const read = vi
+    .mocked(projectFilesApi.readProjectFile)
+    .getMockImplementation()!;
+  vi.mocked(projectFilesApi.readProjectFile).mockImplementation(
+    async (...args) => ({ ...(await read(...args)), content: "{" }),
+  );
+  await render();
+
+  await click("Nouvelle tâche · Suite");
+  await input("Branche", "feat/x");
+  await check("Docs");
+  await vi.waitFor(() =>
+    expect(dialog().textContent).toContain(
+      "Lecture du manifeste de services impossible pour Soreno",
+    ),
+  );
+  expect(button("Créer la tâche", dialog()).disabled).toBe(true);
+  const services = () =>
+    dialog().querySelector<HTMLElement>('[role="switch"]')!;
+  await act(async () => services().click());
+  expect(button("Créer la tâche", dialog()).disabled).toBe(false);
+  await act(async () => services().click());
+  expect(button("Créer la tâche", dialog()).disabled).toBe(true);
+
+  vi.mocked(projectFilesApi.readProjectFile).mockImplementation(read);
+  await click("Réessayer", dialog());
+  await vi.waitFor(() => expect(dialog().textContent).toContain("3012 → 3112"));
+  expect(button("Créer la tâche", dialog()).disabled).toBe(false);
+});
+
+it("shows in the task dialog the backend's message naming the failing repository", async () => {
+  enableTaskGroup();
+  const failure =
+    "Le dépôt Docs n’a pas pu créer la branche feat/x. Worktree conservé : /projects/feat-x/docs.";
+  vi.mocked(api.createAgentTask).mockRejectedValueOnce(new Error(failure));
+  await render();
+
+  await click("Nouvelle tâche · Suite");
+  await input("Branche", "feat/x");
+  await check("Docs");
+  await vi.waitFor(() => expect(dialog().textContent).toContain("3012 → 3112"));
+  await click("Créer la tâche", dialog());
+
+  await vi.waitFor(() => expect(dialog().textContent).toContain(failure));
+  expect(dialog().textContent).not.toContain(
+    "L’opération a échoué. Réessayez.",
+  );
+});
+
+it("starts the task agent even when the reload after its creation fails", async () => {
+  enableTaskGroup();
+  const create = vi.mocked(api.createAgentTask).getMockImplementation()!;
+  vi.mocked(api.createAgentTask).mockImplementationOnce(async (input) => {
+    vi.mocked(api.loadAgentWorkspace).mockRejectedValueOnce(
+      new Error("Unavailable"),
+    );
+    return create(input);
+  });
+  await render();
+
+  await click("Nouvelle tâche · Suite");
+  await input("Branche", "feat/x");
+  await check("Docs");
+  await vi.waitFor(() => expect(dialog().textContent).toContain("3012 → 3112"));
+  await click("Créer la tâche", dialog());
+
+  await vi.waitFor(() =>
+    expect(api.saveAgentSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: `task-${vi.mocked(api.createAgentTask).mock.calls[0][0].id}`,
+        executable: "pi",
+      }),
+    ),
+  );
+  expect(api.createAgentTask).toHaveBeenCalledTimes(1);
+});
+
+it("asks before deleting a task and stops its sessions before removing it", async () => {
+  enableTaskGroup();
+  addTask();
+  data.sessions.push({
+    ...session,
+    id: "task-agent",
+    projectId: "task-t1",
+    name: "Task agent",
+  });
+  data.statuses.push({
+    sessionId: "task-agent",
+    state: "running",
+    exitCode: null,
+  });
+  await render();
+
+  await action("feat/x", "Supprimer la tâche…");
+  expect(dialog().textContent).toContain("Docs");
+  expect(api.deleteAgentTask).not.toHaveBeenCalled();
+  await click("Supprimer la tâche", dialog());
+
+  await vi.waitFor(() =>
+    expect(api.deleteAgentTask).toHaveBeenCalledExactlyOnceWith("t1", false),
+  );
+  expect(
+    vi.mocked(api.stopAgentSession).mock.invocationCallOrder[0],
+  ).toBeLessThan(vi.mocked(api.deleteAgentTask).mock.invocationCallOrder[0]);
+  expect(api.stopAgentSession).toHaveBeenCalledWith("task-agent");
+  await vi.waitFor(() =>
+    expect(container.querySelector(".agent-worktree-name")).toBeNull(),
+  );
+});
+
+it.each([
+  [true, "offers"],
+  [false, "does not offer"],
+])(
+  "with a group manifest declaring task services: %s → %s to start the task's services",
+  async (manifest) => {
+    enableTaskGroup();
+    if (!manifest)
+      vi.mocked(projectFilesApi.readProjectFile).mockRejectedValue({
+        code: "notFound",
+        message: "missing",
+      });
+    addTask();
+    await render();
+
+    const menuText = async () => {
+      await context("feat/x");
+      const text = document.querySelector('[role="menu"]')!.textContent;
+      await escape();
+      return text;
+    };
+    // The manifests are read asynchronously: wait until the menu reflects them.
+    await vi.waitFor(() =>
+      expect(projectFilesApi.readProjectFile).toHaveBeenCalled(),
+    );
+    await vi.waitFor(async () =>
+      expect(
+        (await menuText())?.includes("Démarrer les services de la tâche"),
+      ).toBe(manifest),
+    );
+  },
+);

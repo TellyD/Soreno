@@ -1,4 +1,4 @@
-import { GitBranch } from "lucide-react";
+import { FolderGit2, GitBranch } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   visibleIssueAgentPresets,
@@ -112,6 +112,9 @@ export function KanbanIssueAgentSection({
   const targetUnavailable = chosenProject === undefined && projectUnavailable;
   const overview = target !== null && overviewProjectIds.has(target.id);
   const [worktree, setWorktree] = useState(true);
+  // A group overview target starts the agent in a new multi-repo task by default.
+  const [task, setTask] = useState(true);
+  const inTask = overview && task;
   const [open, setOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const focusPresetSelectRef = useRef(false);
@@ -143,6 +146,7 @@ export function KanbanIssueAgentSection({
         executable: preset.executable,
         presetName: preset.name,
         worktree: !overview && worktree,
+        ...(inTask && { task: true }),
         open,
       });
     } catch (error) {
@@ -227,7 +231,19 @@ export function KanbanIssueAgentSection({
                   presets={presets}
                   ref={presetSelectRef}
                 />
-                {overview ? null : (
+                {overview ? (
+                  <>
+                    <label className="kanban-issue-property kanban-issue-agent-option">
+                      <Checkbox
+                        checked={task}
+                        disabled={starting}
+                        onCheckedChange={edit(setTask)}
+                      />
+                      <span>{t("kanban.agent.task")}</span>
+                    </label>
+                    {task ? branchLine : null}
+                  </>
+                ) : (
                   <>
                     <label className="kanban-issue-property kanban-issue-agent-option">
                       <Checkbox
@@ -255,14 +271,24 @@ export function KanbanIssueAgentSection({
                   <AgentProviderIcon executable={preset.executable} size={14} />
                   <span className="kanban-chip-label">
                     {t(
-                      overview
-                        ? "kanban.agent.summaryInProject"
-                        : "kanban.agent.summary",
+                      inTask
+                        ? "kanban.agent.summaryInTask"
+                        : overview
+                          ? "kanban.agent.summaryInProject"
+                          : "kanban.agent.summary",
                       { agent: preset.name, project: target.name },
                     )}
                   </span>
                 </span>
-                {overview ? null : branchLine}
+                {overview && !inTask ? null : branchLine}
+                {inTask ? (
+                  <span className="kanban-issue-property kanban-issue-agent-detail">
+                    <FolderGit2 aria-hidden="true" size={14} />
+                    <span className="kanban-chip-label">
+                      {t("kanban.agent.taskRepositories")}
+                    </span>
+                  </span>
+                ) : null}
               </>
             ) : null}
             <div className="kanban-issue-agent-actions">

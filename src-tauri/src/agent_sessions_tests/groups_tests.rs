@@ -381,6 +381,7 @@ fn group_folder_links_members_and_deletion_never_follows_them() {
             member("Fork", "forks/API"),
             member("Web", "web"),
         ],
+        true,
     );
     let mut entries = std::fs::read_dir(&folder)
         .unwrap()
@@ -418,16 +419,24 @@ fn group_folder_links_members_and_deletion_never_follows_them() {
     );
     assert!(folder.join("api/main.rs").is_file());
 
-    assert!(!groups::remove_empty_group_directory(&environment, &path));
+    assert!(!groups::remove_empty_group_directory(
+        &environment,
+        &path,
+        true
+    ));
     assert!(!folder.join("api").exists());
     assert!(root.join("repos/api/main.rs").is_file());
     std::fs::remove_file(folder.join("notes.md")).unwrap();
-    groups::link_members(&environment, &path, &[member("Web", "web")]);
+    groups::link_members(&environment, &path, &[member("Web", "web")], true);
     assert_eq!(
         std::fs::read_link(folder.join(".agents/skills/Review")).unwrap(),
         root.join("web/.claude/skills/Review")
     );
-    assert!(groups::remove_empty_group_directory(&environment, &path));
+    assert!(groups::remove_empty_group_directory(
+        &environment,
+        &path,
+        true
+    ));
     assert!(root.join("web").is_dir());
     // A linked skills folder leads outside the group: it is never cleaned nor filled.
     let outside = root.join("outside");
@@ -435,7 +444,7 @@ fn group_folder_links_members_and_deletion_never_follows_them() {
     std::fs::create_dir(&outside).unwrap();
     std::os::unix::fs::symlink(root.join("web"), outside.join("keep")).unwrap();
     std::os::unix::fs::symlink(&outside, folder.join(".agents/skills")).unwrap();
-    groups::link_members(&environment, &path, &[member("Web", "web")]);
+    groups::link_members(&environment, &path, &[member("Web", "web")], true);
     assert!(outside.join("keep").symlink_metadata().is_ok());
     assert!(outside.join("Review").symlink_metadata().is_err());
     // A member folder named `.agents` is linked as the group's `.agents`: its skills stay untouched.
@@ -447,6 +456,7 @@ fn group_folder_links_members_and_deletion_never_follows_them() {
         &environment,
         &path,
         &[member("Home", "home/.agents"), member("Web", "web")],
+        true,
     );
     assert!(root
         .join("home/.agents/skills/mine")
@@ -456,6 +466,42 @@ fn group_folder_links_members_and_deletion_never_follows_them() {
         .join("home/.agents/skills/Review")
         .symlink_metadata()
         .is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn task_folder_links_skills_but_keeps_user_links() {
+    let root = temp_root("task-links");
+    let folder = root.join("task");
+    std::fs::create_dir_all(folder.join("api/.agents/skills/review")).unwrap();
+    std::fs::write(
+        folder.join("api/.agents/skills/review/SKILL.md"),
+        "---\n---\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("env"), "KEY=1").unwrap();
+    std::os::unix::fs::symlink(root.join("env"), folder.join(".env")).unwrap();
+    let environment = local_project("a").environment;
+    let path = folder.to_string_lossy();
+    let api = folder.join("api").to_string_lossy().into_owned();
+
+    groups::link_members(&environment, &path, &[("API".into(), api)], false);
+    assert!(folder.join(".env").symlink_metadata().is_ok());
+    assert_eq!(
+        std::fs::read_link(folder.join(".claude/skills/review")).unwrap(),
+        folder.join("api/.agents/skills/review")
+    );
+    std::fs::remove_dir_all(folder.join("api")).unwrap();
+    assert!(!remove_empty_task_folder(&environment, &path));
+    assert!(folder.join(".env").symlink_metadata().is_ok());
+    assert!(!folder.join(".claude").exists());
+    // A task worktree named `.claude` is the member itself: its skills links stay.
+    std::fs::create_dir_all(folder.join(".claude/skills")).unwrap();
+    std::os::unix::fs::symlink(root.join("env"), folder.join(".claude/skills/x")).unwrap();
+    let claude = folder.join(".claude").to_string_lossy().into_owned();
+    groups::link_members(&environment, &path, &[(".claude".into(), claude)], false);
+    assert!(folder.join(".claude/skills/x").symlink_metadata().is_ok());
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -540,7 +586,7 @@ fn launch_args_follow_each_agent() {
     ];
     let launch = |provider, args: &[&str], windows_local| {
         let mut args = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
-        groups::add_launch_args(&mut args, provider, "Jinka", &members, windows_local);
+        groups::add_launch_args(&mut args, provider, "Jinka", &members, None, windows_local);
         args
     };
     let claude = launch(conversations::Provider::Claude, &["--model", "opus"], false);
@@ -548,6 +594,7 @@ fn launch_args_follow_each_agent() {
     for expected in ["Jinka", "/a", "/b"] {
         assert!(prompt.contains(expected), "{prompt}");
     }
+    assert!(!prompt.contains("Soreno task"), "{prompt}");
     assert_eq!(
         claude,
         vec!["--append-system-prompt", prompt, "--model", "opus"]
@@ -595,8 +642,34 @@ fn launch_args_follow_each_agent() {
             "sandbox_workspace_write.writable_roots=['/b','/c','/a']".to_owned(),
         ]
     );
+    // A task agent learns its shifted ports, still on one line for Codex on Windows.
     let mut args = Vec::new();
-    groups::add_launch_args(&mut args, conversations::Provider::Omp, "Jinka", &[], false);
+    groups::add_launch_args(
+        &mut args,
+        conversations::Provider::Codex,
+        "Jinka · feat/x",
+        &members,
+        Some(&("feat/x".into(), 200)),
+        true,
+    );
+    let instructions = args
+        .iter()
+        .find(|arg| arg.starts_with("developer_instructions="))
+        .unwrap();
+    assert!(
+        instructions.contains("Soreno task “feat/x”") && instructions.contains("3012 becomes 3212"),
+        "{instructions}"
+    );
+    assert!(!instructions.contains('\n'), "{instructions}");
+    let mut args = Vec::new();
+    groups::add_launch_args(
+        &mut args,
+        conversations::Provider::Omp,
+        "Jinka",
+        &[],
+        None,
+        false,
+    );
     assert!(args.is_empty());
 }
 
@@ -627,6 +700,7 @@ fn oversized_group_launch_is_refused_before_windows_spawns_it() {
             conversations::Provider::Omp,
             "Jinka",
             &members(count),
+            None,
             true,
         );
         windows_command(&session).unwrap()

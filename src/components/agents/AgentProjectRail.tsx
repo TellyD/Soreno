@@ -8,6 +8,7 @@ import {
   Folder,
   FolderPlus,
   GitBranch,
+  GitBranchPlus,
   GitMerge,
   Inbox,
   LayoutGrid,
@@ -15,7 +16,9 @@ import {
   Palette,
   Pencil,
   Pin,
+  Play,
   RotateCcw,
+  Square,
   Trash2,
   X,
 } from "lucide-react";
@@ -43,6 +46,7 @@ import {
   type AgentProjectWorktreeGroup,
   type AgentSession,
   type AgentSessionStatus,
+  type AgentTask,
   type AgentWorkspace,
 } from "../../domain/agentSessions";
 import {
@@ -182,12 +186,17 @@ type AgentProjectRailProps = {
   onCreateSession: (
     project: AgentProject,
     preset: (typeof agentPresets)[number],
-  ) => Promise<void>;
+  ) => Promise<unknown>;
   onOpenGroupOverview: (group: AgentProjectGroup) => Promise<void>;
   onCreateGroupSession: (
     group: AgentProjectGroup,
     preset: (typeof agentPresets)[number],
   ) => Promise<void>;
+  onCreateTask: (group: AgentProjectGroup) => void;
+  onStartTaskServices: (task: AgentTask) => void;
+  /** Tasks whose group manifests declare services for them. */
+  tasksWithServices: ReadonlySet<string>;
+  onStopTaskServices: (task: AgentTask) => void;
   onReorderProjects: (projectIds: string[]) => void;
   onSectionOrderChange: (sectionIds: string[]) => void;
   onDeleteGroup: (group: AgentProjectGroup) => void;
@@ -260,6 +269,10 @@ export function AgentProjectRail({
   onCreateSession: createSession,
   onOpenGroupOverview: openGroupOverview,
   onCreateGroupSession: createGroupSession,
+  onCreateTask: createTask,
+  onStartTaskServices: startTaskServices,
+  tasksWithServices,
+  onStopTaskServices: stopTaskServices,
   onReorderProjects,
   onSectionOrderChange,
   onDeleteGroup,
@@ -1059,10 +1072,17 @@ export function AgentProjectRail({
           memberIds.includes(session.projectId)) &&
         isWorking(session.id),
     ).length;
+    const tasks = (workspace.tasks ?? []).filter(
+      (task) => task.groupId === group.id,
+    );
     // Hidden sessions: the whole group when collapsed, else only the overview's own list.
     const activity = collapsedActivity(
       group.collapsed
-        ? [...(groupProject ? [groupProject.id] : []), ...memberIds]
+        ? [
+            ...(groupProject ? [groupProject.id] : []),
+            ...tasks.map((task) => task.projectId),
+            ...memberIds,
+          ]
         : groupProject && collapsed.has(groupProject.id)
           ? [groupProject.id]
           : [],
@@ -1120,6 +1140,18 @@ export function AgentProjectRail({
             >
               <LayoutGrid aria-hidden="true" />
             </IconButton>
+            <IconButton
+              size="small"
+              aria-label={`${s.newTask} · ${group.name}`}
+              title={s.newTask}
+              disabled={disabled || group.projectIds.length === 0}
+              onClick={(event) => {
+                returnFocusRef.current = event.currentTarget;
+                createTask(group);
+              }}
+            >
+              <GitBranchPlus aria-hidden="true" />
+            </IconButton>
             <NewSessionMenu
               projectName={overviewName}
               size="small"
@@ -1151,6 +1183,115 @@ export function AgentProjectRail({
           </button>
         ) : groupProject && !collapsed.has(groupProject.id) ? (
           activityList(groupProject)
+        ) : null}
+        {!group.collapsed && tasks.length > 0 ? (
+          <div className="agent-worktree-list">
+            {tasks.map((task) => {
+              const taskProject = workspace.projects.find(
+                (project) => project.id === task.projectId,
+              );
+              if (!taskProject) return null;
+              const repositories = task.members
+                .map(
+                  (member) =>
+                    workspace.projects.find(
+                      (project) => project.id === member.sourceProjectId,
+                    )?.name ?? member.sourceProjectId,
+                )
+                .join(", ");
+              const servicesRunning = workspace.sessions.some(
+                (session) =>
+                  session.projectId === task.projectId &&
+                  session.kind === "service" &&
+                  statusOf(session.id)?.state === "running",
+              );
+              return (
+                <div className="agent-worktree" key={task.id}>
+                  <RowContextMenu
+                    disabled={disabled}
+                    returnFocusRef={returnFocusRef}
+                    actions={() => (
+                      <>
+                        {servicesRunning || tasksWithServices.has(task.id) ? (
+                          <ContextMenu.Item
+                            nativeButton
+                            render={
+                              <MenuItem
+                                leading={
+                                  servicesRunning ? <Square /> : <Play />
+                                }
+                              />
+                            }
+                            onClick={() =>
+                              servicesRunning
+                                ? stopTaskServices(task)
+                                : startTaskServices(task)
+                            }
+                          >
+                            {servicesRunning
+                              ? s.stopTaskServices
+                              : s.startTaskServices}
+                          </ContextMenu.Item>
+                        ) : null}
+                        <ContextMenu.Item
+                          nativeButton
+                          render={<MenuItem danger leading={<Trash2 />} />}
+                          onClick={() =>
+                            ask({
+                              kind: "task",
+                              task,
+                              repositories,
+                              fromMenu: true,
+                            })
+                          }
+                        >
+                          {s.deleteTaskMenu}
+                        </ContextMenu.Item>
+                      </>
+                    )}
+                  >
+                    <div className="agent-worktree-row">
+                      <NavItem
+                        className="agent-worktree-select"
+                        title={`${task.branch} · ${repositories}`}
+                        icon={
+                          <span
+                            className={`agent-worktree-node${activeSessionProjectId === task.projectId ? " is-active" : ""}`}
+                          />
+                        }
+                        isSelected={railSelectedProjectId === task.projectId}
+                        label={
+                          <>
+                            <span className="agent-worktree-name">
+                              {task.branch}
+                            </span>
+                            <span className="agent-worktree-detail">
+                              {repositories}
+                            </span>
+                          </>
+                        }
+                        onSelect={() => void selectProject(taskProject)}
+                      />
+                      <NewSessionMenu
+                        projectName={task.branch}
+                        size="small"
+                        disabled={
+                          disabled ||
+                          sessionLaunchBlocked(workspace, task.projectId)
+                        }
+                        returnFocusRef={returnFocusRef}
+                        triggerRef={sessionTrigger(task.projectId)}
+                        onPreset={(preset) =>
+                          void createSession(taskProject, preset)
+                        }
+                      />
+                    </div>
+                  </RowContextMenu>
+                  {activityList(taskProject)}
+                </div>
+              );
+            })}
+          </div>
         ) : null}
       </>
     );
@@ -1774,6 +1915,7 @@ export function AgentProjectRail({
           renderProject={renderProject}
           renderGroup={renderGroup}
           onOpenGroupOverview={(group) => void openGroupOverview(group)}
+          onCreateTask={createTask}
           onReorder={onReorderProjects}
           onSectionOrderChange={onSectionOrderChange}
           onEditGroup={(group) =>

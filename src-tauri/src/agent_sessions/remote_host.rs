@@ -27,11 +27,20 @@ const CONVERSATION_WRAPPER: &str = concat!(
     purge_prompt!(),
     r#"; exit "$code""#
 );
+// Sets `$exe` to any installed `soreno-host`, empty if none.
+macro_rules! any_host {
+    () => {
+        r#"for exe in "$HOME"/.cache/soreno/host/*/soreno-host; do [ -f "$exe" ] && [ ! -L "$exe" ] && [ -x "$exe" ] && break; exe=; done"#
+    };
+}
 /// `$exe`: the `soreno-host` of the session's master, else any installed one: another installation's
 /// gc may remove a run's binary, and every version speaks the socket protocol; empty if none.
-const SESSION_HOST: &str = r#"exe= v= k= r=; read -r v k r exe < "$d/host" 2>/dev/null || exe=
+const SESSION_HOST: &str = concat!(
+    r#"exe= v= k= r=; read -r v k r exe < "$d/host" 2>/dev/null || exe=
 case $exe in "$HOME"/.cache/soreno/host/*/soreno-host) [ -x "$exe" ] || exe= ;; *) exe= ;; esac
-[ -n "$exe" ] || for exe in "$HOME"/.cache/soreno/host/*/soreno-host; do [ -f "$exe" ] && [ ! -L "$exe" ] && [ -x "$exe" ] && break; exe=; done"#;
+[ -n "$exe" ] || "#,
+    any_host!()
+);
 /// Size of a run started without a client; the first attach sets its own.
 const DETACHED_SIZE: (u16, u16) = (80, 24);
 const LABEL_LIMIT: usize = 120;
@@ -110,6 +119,55 @@ pub(super) fn probe(
 ) -> Result<RemoteHost> {
     let output = crate::ssh::run(connection, &probe_body(root, session_id), None, 4096)?;
     parse_probe(&output).map(|(host, _)| host)
+}
+
+/// The terminal sessions among `session_ids` whose run is live, in one SSH round trip.
+pub(super) fn live(connection: &SshConnection, session_ids: &[String]) -> Result<Vec<String>> {
+    let output = crate::ssh::run(connection, &live_script(session_ids), None, 64 * 1024)?;
+    parse_live(&output, session_ids)
+}
+
+// `<index>\t<probe answer>` per session; a subshell each, since `probe_body` exits.
+fn live_script(session_ids: &[String]) -> String {
+    session_ids
+        .iter()
+        .enumerate()
+        .map(|(index, session_id)| {
+            format!(
+                "printf '%s\\t' {index}\n(\n{}\n)\necho\n",
+                probe_body(TERMINALS, session_id)
+            )
+        })
+        .collect()
+}
+
+fn parse_live(output: &[u8], session_ids: &[String]) -> Result<Vec<String>> {
+    let unexpected = || "Réponse SSH inattendue lors de la détection des services.".to_owned();
+    let mut answered = vec![false; session_ids.len()];
+    let mut live = Vec::new();
+    for line in output.split(|byte| *byte == b'\n') {
+        if line.is_empty() {
+            continue;
+        }
+        let tab = line
+            .iter()
+            .position(|byte| *byte == b'\t')
+            .ok_or_else(unexpected)?;
+        let index = std::str::from_utf8(&line[..tab])
+            .ok()
+            .and_then(|index| index.parse::<usize>().ok())
+            .filter(|index| *index < session_ids.len())
+            .ok_or_else(unexpected)?;
+        answered[index] = true;
+        if parse_probe(&line[tab + 1..])?.0.running() {
+            live.push(session_ids[index].clone());
+        }
+    }
+    // A cut connection must not pass for runs that ended.
+    if answered.contains(&false) {
+        return Err(unexpected());
+    }
+    Ok(live)
 }
 
 /// The terminal run's state, and the `soreno-host` a new run starts with.
@@ -313,12 +371,13 @@ pub(super) fn attach_command(connection: &SshConnection, session_id: &str) -> St
 
 // Covers both roots: callers end sessions without knowing their kind. Masters stop in parallel.
 fn stop_script(session_ids: &[&str]) -> String {
-    let keys = session_ids
+    stop_keys_script(&session_ids.iter().map(|id| key(id)).collect::<Vec<_>>())
+}
+
+fn stop_keys_script(keys: &[String]) -> String {
+    let keys = keys
         .iter()
-        .flat_map(|session_id| {
-            let key = key(session_id);
-            [TERMINALS, CONVERSATIONS].map(|root| format!("{root}/{key}"))
-        })
+        .flat_map(|key| [TERMINALS, CONVERSATIONS].map(|root| format!("{root}/{key}")))
         .collect::<Vec<_>>()
         .join(" ");
     format!(
@@ -346,6 +405,65 @@ pub(super) fn stop(connection: &SshConnection, session_ids: &[&str]) -> Result<(
         return Ok(());
     }
     crate::ssh::run(connection, &stop_script(session_ids), None, 64).map(|_| ())
+}
+
+/// Stops runs by session directory key; callers validate the keys.
+pub(super) fn stop_keys(connection: &SshConnection, keys: &[String]) -> Result<()> {
+    if keys.is_empty() {
+        return Ok(());
+    }
+    crate::ssh::run(connection, &stop_keys_script(keys), None, 64).map(|_| ())
+}
+
+pub(super) fn valid_key(key: &str) -> bool {
+    key.len() == 32
+        && key
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// A live terminal run whose session this Soreno does not know.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct OrphanRun {
+    pub(crate) key: String,
+    pub(crate) label: String,
+}
+
+const ORPHANS_SCRIPT: &str = concat!(
+    "exe=\n",
+    any_host!(),
+    "\n[ -n \"$exe\" ] || { printf '[]'; exit 0; }\n",
+    r#"exec "$exe" list "$HOME/.cache/soreno/sessions""#
+);
+
+/// Live terminal runs on the server whose key is not in `owned`, in one SSH round trip.
+pub(super) fn orphans(
+    connection: &SshConnection,
+    owned: &std::collections::HashSet<String>,
+) -> Result<Vec<OrphanRun>> {
+    let output = crate::ssh::run(connection, ORPHANS_SCRIPT, None, 1024 * 1024)?;
+    parse_orphans(&output, owned)
+}
+
+fn parse_orphans(
+    output: &[u8],
+    owned: &std::collections::HashSet<String>,
+) -> Result<Vec<OrphanRun>> {
+    #[derive(serde::Deserialize)]
+    struct Entry {
+        key: String,
+        state: String,
+        label: String,
+    }
+    let entries: Vec<Entry> = serde_json::from_slice(output)
+        .map_err(|_| "Réponse SSH inattendue lors de la recherche des sessions perdues.")?;
+    Ok(entries
+        .into_iter()
+        .filter(|entry| {
+            entry.state == "live" && valid_key(&entry.key) && !owned.contains(&entry.key)
+        })
+        .map(|Entry { key, label, .. }| OrphanRun { key, label })
+        .collect())
 }
 
 pub(super) fn clipboard_directory_script(root: &str, session_id: &str) -> String {

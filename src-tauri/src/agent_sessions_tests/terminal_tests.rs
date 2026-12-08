@@ -365,6 +365,24 @@ fn posix_environment_executes_paths_containing_equals() {
     assert!(String::from_utf8(output.stdout)
         .unwrap()
         .ends_with("value with ' apostrophe"));
+    // A service's own PATH finds its executable.
+    agent.executable = "cli=stable".into();
+    let command = posix_command_with_environment(
+        &agent,
+        &[
+            ("PATH".into(), format!("{}:/usr/bin:/bin", root.display())),
+            ("SORENO_TEST_VALUE".into(), "from path".into()),
+        ],
+        false,
+    );
+    let output = std::process::Command::new("sh")
+        .args(["-c", &command])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8(output.stdout)
+        .unwrap()
+        .ends_with("from path"));
     std::fs::remove_dir_all(root).unwrap();
 }
 #[cfg(unix)]

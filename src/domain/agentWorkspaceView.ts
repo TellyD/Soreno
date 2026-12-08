@@ -11,6 +11,7 @@ import {
   type AgentProjectWorktreeGroup,
   type AgentSession,
   type AgentSessionStatus,
+  type AgentTask,
   type AgentWorkspace,
 } from "./agentSessions";
 import {
@@ -39,13 +40,17 @@ export function agentsSpaceWorkspace(
   };
 }
 
-/** Keeps only known projects; the repository falls back to the first surviving member. */
+/**
+ * Keeps only known projects; the repository falls back to the first surviving member.
+ * A task's worktrees join their repository right away: the topology poll lists them only later.
+ */
 export function railWorktreeGroups(
   groups: readonly AgentProjectWorktreeGroup[],
   projects: readonly AgentProject[],
+  tasks: readonly AgentTask[] = [],
 ): AgentProjectWorktreeGroup[] {
-  const known = new Set(projects.map((project) => project.id));
-  return groups.flatMap((group) => {
+  const known = new Map(projects.map((project) => [project.id, project]));
+  const result = groups.flatMap((group) => {
     const projectIds = group.projectIds.filter((id) => known.has(id));
     if (projectIds.length === 0) return [];
     const repositoryProjectId = projectIds.includes(group.repositoryProjectId)
@@ -53,6 +58,62 @@ export function railWorktreeGroups(
       : projectIds[0];
     return [{ ...group, projectIds, repositoryProjectId }];
   });
+  for (const task of tasks)
+    for (const { sourceProjectId, worktreeProjectId } of task.members) {
+      const worktree = known.get(worktreeProjectId);
+      if (
+        !worktree ||
+        !known.has(sourceProjectId) ||
+        result.some((group) => group.projectIds.includes(worktreeProjectId))
+      )
+        continue;
+      // A repository the poll skipped (dormant, not read yet) gets its group here.
+      let index = result.findIndex((group) =>
+        group.projectIds.includes(sourceProjectId),
+      );
+      if (index === -1)
+        index =
+          result.push({
+            repositoryProjectId: sourceProjectId,
+            projectIds: [sourceProjectId],
+            // The rail reads the first worktree as the main checkout; the source's branch is unknown here.
+            worktrees: [
+              {
+                path: known.get(sourceProjectId)!.path,
+                head: "",
+                branch: null,
+                projectIds: [sourceProjectId],
+              },
+            ],
+          }) - 1;
+      const group = result[index];
+      const listed = group.worktrees.some(
+        (item) => item.path === worktree.path,
+      );
+      result[index] = {
+        ...group,
+        projectIds: [...group.projectIds, worktreeProjectId],
+        worktrees: listed
+          ? group.worktrees.map((item) =>
+              item.path === worktree.path
+                ? {
+                    ...item,
+                    projectIds: [...item.projectIds, worktreeProjectId],
+                  }
+                : item,
+            )
+          : [
+              ...group.worktrees,
+              {
+                path: worktree.path,
+                head: "",
+                branch: task.branch,
+                projectIds: [worktreeProjectId],
+              },
+            ],
+      };
+    }
+  return result;
 }
 
 /** A worktree with agents also marks its repository, which represents it in the rail. */
@@ -186,23 +247,28 @@ export function agentServiceCatalog(
 /**
  * Services follow the selected project's manual group, in group order; a selected
  * worktree of a grouped repository joins the group right after its repository.
+ * A selected task reads its group's manifests and runs its own services.
  */
 export function servicesScope(
   selected: AgentProject | undefined,
   groups: readonly AgentProjectGroupRecord[],
   worktreeGroups: readonly AgentProjectWorktreeGroup[],
   projects: readonly AgentProject[],
-): { key: string; projects: AgentProject[] } | null {
+  tasks: readonly AgentTask[] = [],
+): { key: string; projects: AgentProject[]; task?: AgentTask } | null {
   if (!selected) return null;
+  const task = tasks.find((item) => item.projectId === selected.id);
   const repositoryId =
     worktreeGroups.find((group) => group.projectIds.includes(selected.id))
       ?.repositoryProjectId ?? selected.id;
-  const group = groups.find(
-    (item) =>
-      item.groupProjectId === selected.id ||
-      item.projectIds.includes(repositoryId),
+  const group = groups.find((item) =>
+    task
+      ? item.id === task.groupId
+      : item.groupProjectId === selected.id ||
+        item.projectIds.includes(repositoryId),
   );
   const insertWorktree =
+    !task &&
     group &&
     group.groupProjectId !== selected.id &&
     !group.projectIds.includes(selected.id);
@@ -213,10 +279,13 @@ export function servicesScope(
           ? [...member, selected]
           : member;
       })
-    : [selected];
+    : task
+      ? []
+      : [selected];
   return {
-    key: group ? `group:${group.id}` : selected.id,
+    key: task ? `task:${task.id}` : group ? `group:${group.id}` : selected.id,
     projects: members.filter((project) => project.environment.kind === "ssh"),
+    ...(task ? { task } : {}),
   };
 }
 

@@ -177,16 +177,22 @@ fn scheduled_session(
     project: &AgentProject,
     session: &AgentSession,
 ) -> Result<Option<AgentSession>> {
-    let (Some(group), Some(provider)) = (
-        groups::group_by_group_project(db, &project.id)?,
+    let (Some((name, members, task)), Some(provider)) = (
+        groups::overview(db, &project.id)?,
         conversations::provider(&session.executable),
     ) else {
         return Ok(None);
     };
     conversations::validate_group_args(&session.args)?;
-    let members = groups::group_members(db, &group)?;
     let mut launch = session.clone();
-    groups::add_launch_args(&mut launch.args, provider, &group.name, &members, false);
+    groups::add_launch_args(
+        &mut launch.args,
+        provider,
+        &name,
+        &members,
+        task.as_ref(),
+        false,
+    );
     // shortcut: Claude keeps only the last `--settings`, so one in the session's args drops these directories; merge or refuse it if overview automations set their own.
     if provider == conversations::Provider::Claude {
         let directories = members

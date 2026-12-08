@@ -485,6 +485,7 @@ fn remote_project_end_to_end() {
         created_at: "2026-01-01T00:00:00Z".into(),
         favorite: false,
         design: false,
+        env: Default::default(),
     };
     sessions.save_session(terminal.clone()).unwrap();
     sessions.start(&terminal.id, 100, 30, None).unwrap();

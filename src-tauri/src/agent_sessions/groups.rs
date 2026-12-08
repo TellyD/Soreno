@@ -15,13 +15,14 @@ use std::{collections::HashSet, path::Path};
 const GROUP_NAME_LIMIT: usize = 100;
 const GROUP_MEMBER_LIMIT: usize = 1024;
 const GROUP_DIRECTORY_SCRIPT: &str = "mkdir -p -- \"$dir\" && cd -- \"$dir\" && pwd -P";
-// Arguments: the group folder, then name/target pairs. Keeps wanted links, drops other links,
-// then links the members' skills under `.agents/skills` and `.claude/skills` from `skills::PROJECT_DIRECTORIES`, first name wins.
+// Arguments: the folder, `1` to sweep (a group folder) or `0` (a task folder, whose other links are the user's),
+// then name/target pairs. With a sweep, keeps wanted links and drops other top-level links;
+// then links the members' skills under `.agents/skills` and `.claude/skills` from `skills::PROJECT_DIRECTORIES`, first name wins,
+// except under a member named `.agents` or `.claude` in any case: that folder is the member's own.
 // shortcut: names compare case-sensitively here, so `review` and `Review` both link on Linux; dedupe if agents report duplicates.
 // shortcut: skills come from linked members only, so a member sharing another's folder name brings none; scan every member if groups mix forks.
-// shortcut: skills link before members, so a member folder named `.agents` or `.claude` loses its link on a first remote run; link members first if such groups appear.
 // shortcut: every symlink under the group's `.agents/skills` and `.claude/skills` counts as Soreno's, so a skill link the user adds there by hand is dropped; track generated links if users customize group folders.
-const GROUP_LINKS_SCRIPT: &str = r#"cd -- "$1" || exit 1; shift; wanted() { name=$1; target=$2; shift 2; while [ $# -gt 1 ]; do [ "$1" = "$name" ] && [ "$2" = "$target" ] && return 0; shift 2; done; return 1; }; for link in * .[!.]* ..?*; do [ -L "$link" ] && ! wanted "$link" "$(readlink -- "$link")" "$@" && rm -f -- "$link"; done; skills() { while [ $# -gt 1 ]; do for skill in "$2"/.agents/skills/*/ "$2"/.claude/skills/*/ "$2"/.pi/skills/*/ "$2"/.omp/skills/*/; do skill=${skill%/}; name=${skill##*/}; [ -f "$skill/SKILL.md" ] && ! [ -e "$s/$name" ] && ! [ -L "$s/$name" ] && mkdir -p "$s" && ln -s -- "$skill" "$s/$name"; done; shift 2; done; }; for d in .agents .claude; do s=$d/skills; if ! [ -L "$d" ] && ! [ -L "$s" ]; then for link in "$s"/* "$s"/.[!.]* "$s"/..?*; do [ -L "$link" ] && rm -f -- "$link"; done; skills "$@"; rmdir "$s" "$d" 2>/dev/null; fi; done; while [ $# -gt 1 ]; do [ -e "$1" ] || [ -L "$1" ] || ln -s -- "$2" "$1"; shift 2; done; exit 0"#;
+const GROUP_LINKS_SCRIPT: &str = r#"cd -- "$1" || exit 1; sweep=$2; shift 2; wanted() { name=$1; target=$2; shift 2; while [ $# -gt 1 ]; do [ "$1" = "$name" ] && [ "$2" = "$target" ] && return 0; shift 2; done; return 1; }; member() { name=$1; shift; while [ $# -gt 1 ]; do [ "$(printf %s "$1" | tr "[:upper:]" "[:lower:]")" = "$name" ] && return 0; shift 2; done; return 1; }; if [ "$sweep" = 1 ]; then for link in * .[!.]* ..?*; do [ -L "$link" ] && ! wanted "$link" "$(readlink -- "$link")" "$@" && rm -f -- "$link"; done; fi; skills() { while [ $# -gt 1 ]; do for skill in "$2"/.agents/skills/*/ "$2"/.claude/skills/*/ "$2"/.pi/skills/*/ "$2"/.omp/skills/*/; do skill=${skill%/}; name=${skill##*/}; [ -f "$skill/SKILL.md" ] && ! [ -e "$s/$name" ] && ! [ -L "$s/$name" ] && mkdir -p "$s" && ln -s -- "$skill" "$s/$name"; done; shift 2; done; }; for d in .agents .claude; do s=$d/skills; if ! [ -L "$d" ] && ! [ -L "$s" ] && ! member "$d" "$@"; then for link in "$s"/* "$s"/.[!.]* "$s"/..?*; do [ -L "$link" ] && rm -f -- "$link"; done; skills "$@"; rmdir "$s" "$d" 2>/dev/null; fi; done; while [ $# -gt 1 ]; do [ -e "$1" ] || [ -L "$1" ] || ln -s -- "$2" "$1"; shift 2; done; exit 0"#;
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -71,7 +72,7 @@ struct GroupData {
     appearance: AgentProjectGroupAppearance,
 }
 
-fn valid_group_id(value: &str) -> bool {
+pub(super) fn valid_group_id(value: &str) -> bool {
     (1..=64).contains(&value.len())
         && value
             .bytes()
@@ -155,7 +156,7 @@ fn query_groups(
         })
         .collect()
 }
-fn get_group(db: &Connection, group_id: &str) -> Result<Option<AgentProjectGroup>> {
+pub(super) fn get_group(db: &Connection, group_id: &str) -> Result<Option<AgentProjectGroup>> {
     Ok(query_groups(db, "WHERE id=?1", Some(group_id))?.pop())
 }
 pub(super) fn list_groups(db: &Connection) -> Result<Vec<AgentProjectGroup>> {
@@ -175,6 +176,7 @@ pub(super) fn group_project_ids(db: &Connection) -> Result<HashSet<String>> {
         .collect::<rusqlite::Result<HashSet<String>>>()
         .map_err(|e| e.to_string())?;
     ids.insert(super::design::PROJECT_ID.into());
+    ids.extend(super::tasks::task_project_ids(db)?);
     Ok(ids)
 }
 pub(super) fn group_of_project_member(db: &Connection, project_id: &str) -> Result<Option<String>> {
@@ -206,12 +208,23 @@ pub(super) fn group_members(
         })
         .collect()
 }
+/// Name and `(alias, path)` repositories of an overview: a group's members or a task's worktrees,
+/// then a task's branch and port offset.
+pub(super) type Overview = (String, Vec<(String, String)>, Option<(String, u16)>);
+pub(super) fn overview(db: &Connection, project_id: &str) -> Result<Option<Overview>> {
+    if let Some(group) = group_by_group_project(db, project_id)? {
+        let members = group_members(db, &group)?;
+        return Ok(Some((group.name, members, None)));
+    }
+    super::tasks::overview(db, project_id)
+}
 
 pub(super) fn add_launch_args(
     args: &mut Vec<String>,
     provider: Provider,
     group_name: &str,
     members: &[(String, String)],
+    task: Option<&(String, u16)>,
     windows_local: bool,
 ) {
     if members.is_empty() {
@@ -231,6 +244,10 @@ pub(super) fn add_launch_args(
     .chain(std::iter::once(
         "In a Kanban issue request to Soreno, set project to the name of the repository above that the issue concerns; when you cannot tell which one, ask the user first.".to_owned(),
     ))
+    .chain(task.map(|(branch, offset)| format!(
+        "This is the Soreno task “{branch}”. Its services listen on their usual port + {offset} (for example 3012 becomes {}); services not relaunched for the task keep their usual port. Use these ports for its URLs, logs and requests.",
+        3012 + u32::from(*offset)
+    )))
     .collect::<Vec<_>>()
     .join(separator);
     match provider {
@@ -315,6 +332,39 @@ pub(super) fn resolve_group_directory(
         _ => Err("Environnement inconnu.".into()),
     }
 }
+/// The directory with its symlinks resolved, as Git reports worktree paths: SSH and WSL
+/// worktree paths compare as text; local ones compare canonicalized, so stay as given.
+pub(crate) fn canonical_directory(environment: &AgentEnvironment, path: &str) -> Result<String> {
+    const SCRIPT: &str = "cd -P -- \"$1\" && pwd -P";
+    match environment.kind.as_str() {
+        "wsl" => {
+            #[cfg(windows)]
+            {
+                super::environment::parse_wsl_path_output(wsl_output(
+                    environment,
+                    &["sh", "-c", SCRIPT, "soreno", path],
+                )?)
+            }
+            #[cfg(not(windows))]
+            Err("WSL est disponible uniquement sous Windows.".into())
+        }
+        "ssh" => {
+            let output = crate::ssh::run(
+                environment.ssh_connection()?,
+                &format!("set -- {}; {SCRIPT}", crate::ssh::quote(path)),
+                None,
+                4096,
+            )?;
+            let path = String::from_utf8(output)
+                .map_err(|_| "Chemin distant invalide.".to_string())?
+                .trim_end_matches('\n')
+                .to_owned();
+            crate::ssh::validate_path(&path)?;
+            Ok(path)
+        }
+        _ => Ok(path.to_owned()),
+    }
+}
 pub(super) fn create_group_directory(environment: &AgentEnvironment, path: &str) -> Result<()> {
     match environment.kind.as_str() {
         "local" => std::fs::create_dir_all(path)
@@ -337,19 +387,22 @@ pub(super) fn link_members(
     environment: &AgentEnvironment,
     path: &str,
     members: &[(String, String)],
+    sweep: bool,
 ) {
     let links = member_links(members);
+    let sweep_flag = if sweep { "1" } else { "0" };
     let _ = match environment.kind.as_str() {
-        "local" => link_local(Path::new(path), &links)
+        "local" => link_local(Path::new(path), &links, sweep)
             .and_then(|()| link_local_skills(Path::new(path), &links))
             .map_err(|error| error.to_string()),
         "wsl" => {
-            let mut command = vec!["sh", "-c", GROUP_LINKS_SCRIPT, "soreno", path];
+            let mut command = vec!["sh", "-c", GROUP_LINKS_SCRIPT, "soreno", path, sweep_flag];
             command.extend(links.iter().flat_map(|&(name, target)| [name, target]));
             wsl_output(environment, &command).map(|_| ())
         }
         "ssh" => environment.ssh_connection().and_then(|connection| {
-            let arguments = std::iter::once(path)
+            let arguments = [path, sweep_flag]
+                .into_iter()
                 .chain(links.iter().flat_map(|&(name, target)| [name, target]))
                 .map(crate::ssh::quote)
                 .collect::<Vec<_>>()
@@ -380,8 +433,9 @@ fn member_links(members: &[(String, String)]) -> Vec<(&str, &str)> {
         })
         .collect()
 }
-fn link_local(directory: &Path, links: &[(&str, &str)]) -> std::io::Result<()> {
-    for entry in std::fs::read_dir(directory)? {
+/// Without `sweep`, only adds missing links: the folder's other links are the user's.
+fn link_local(directory: &Path, links: &[(&str, &str)], sweep: bool) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(directory)?.filter(|_| sweep) {
         let entry = entry?;
         if !entry.file_type()?.is_symlink() {
             continue;
@@ -437,6 +491,13 @@ fn link_local_skills(directory: &Path, members: &[(&str, &str)]) -> std::io::Res
         .map(|(name, target)| (name.as_str(), target.as_str()))
         .collect::<Vec<_>>();
     for parent in [".agents", ".claude"] {
+        // A member folder of that name (a group's link, a task's worktree) is the member's own.
+        if members
+            .iter()
+            .any(|&(name, _)| name.eq_ignore_ascii_case(parent))
+        {
+            continue;
+        }
         let parent = directory.join(parent);
         let skills = parent.join("skills");
         // A linked parent or skills folder points outside the group: never list, clean or fill it.
@@ -450,7 +511,7 @@ fn link_local_skills(directory: &Path, members: &[(&str, &str)]) -> std::io::Res
             std::fs::create_dir_all(&skills)?;
         }
         if skills.is_dir() {
-            link_local(&skills, &links)?;
+            link_local(&skills, &links, true)?;
         }
         // Fails while not empty: a folder the user filled stays.
         let _ = std::fs::remove_dir(&skills).and_then(|()| std::fs::remove_dir(&parent));
@@ -530,8 +591,12 @@ fn create_junction(target: &Path, link: &Path) -> std::io::Result<()> {
     }
     result
 }
-pub(super) fn remove_empty_group_directory(environment: &AgentEnvironment, path: &str) -> bool {
-    link_members(environment, path, &[]);
+pub(super) fn remove_empty_group_directory(
+    environment: &AgentEnvironment,
+    path: &str,
+    sweep: bool,
+) -> bool {
+    link_members(environment, path, &[], sweep);
     match environment.kind.as_str() {
         "local" => match std::fs::remove_dir(path) {
             Ok(()) => true,
@@ -575,6 +640,11 @@ impl AgentSessions {
         let mut members = Vec::with_capacity(input.project_ids.len());
         for project_id in &input.project_ids {
             let project = require_project(&store, project_id)?;
+            if let Some(branch) = super::tasks::owning_task_branch(&store.db, project_id)? {
+                return Err(format!(
+                    "Ce projet appartient à la tâche « {branch} » : il ne peut pas rejoindre un groupe."
+                ));
+            }
             if group_projects.contains(project_id) {
                 return Err("Un projet de groupe ne peut pas être membre d'un groupe.".into());
             }
@@ -655,7 +725,7 @@ impl AgentSessions {
         }
         tx.commit().map_err(|e| e.to_string())?;
         if let Some((environment, path)) = folder {
-            link_members(&environment, &path, &members);
+            link_members(&environment, &path, &members, true);
         }
         Ok(())
     }
@@ -687,7 +757,9 @@ impl AgentSessions {
                 let Some(project) = get::<AgentProject>(&tx, "agent_projects", &project_id)? else {
                     continue;
                 };
-                if group_of_project_member(&tx, &project_id)?.is_some() {
+                if group_of_project_member(&tx, &project_id)?.is_some()
+                    || super::tasks::owning_task_branch(&tx, &project_id)?.is_some()
+                {
                     continue;
                 }
                 match batches.iter_mut().find(|batch| {
@@ -868,6 +940,9 @@ impl AgentSessions {
             return Err("Une opération Git est en cours.".into());
         }
         let group = get_group(&store.db, group_id)?.ok_or("Groupe introuvable.")?;
+        if super::tasks::group_has_tasks(&store.db, group_id)? {
+            return Err("Supprimez d’abord les tâches de ce groupe.".into());
+        }
         let mut project_ids = if delete_projects {
             group.project_ids
         } else {
@@ -880,6 +955,8 @@ impl AgentSessions {
             folder = Some((project, reachable));
             project_ids.push(project_id);
         }
+        // A task's projects leave only with their task, even if a group lists them.
+        super::tasks::ensure_not_task_owned(&store.db, &project_ids)?;
         // One call: every session is checked before anything is deleted.
         let changes = delete_projects_locked(&mut store, &project_ids, SessionEnd::Project)?;
         store
@@ -889,7 +966,7 @@ impl AgentSessions {
         drop(store);
         // Before closing orphaned SSH connections, and never through a disconnected server.
         let retained_folder = folder.and_then(|(project, reachable)| {
-            (!reachable || !remove_empty_group_directory(&project.environment, &project.path))
+            (!reachable || !remove_empty_group_directory(&project.environment, &project.path, true))
                 .then_some(project.path)
         });
         let (blocked, unblocked, orphaned) = changes;

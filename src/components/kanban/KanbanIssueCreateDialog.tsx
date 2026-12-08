@@ -277,6 +277,7 @@ export function KanbanIssueCreateDialog({
               projectId: fields.project.id,
               executable: agentLaunchPreset.executable,
               presetName: agentLaunchPreset.name,
+              // shortcut: an overview starts in its folder, never in a new multi-repo task as the issue detail offers; route this start through the task dialog if users want tasks here.
               worktree: agentWorktree && agent.worktree,
               open: false,
             }

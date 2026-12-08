@@ -84,6 +84,7 @@ pub(super) fn validate_session(session: &AgentSession) -> Result<()> {
         }
     }
     validate_launch_args(session.args.iter().map(String::as_str))?;
+    validate_service_env(session)?;
     text(&session.created_at, "Date de création", 64)?;
     chrono::DateTime::parse_from_rfc3339(&session.created_at)
         .map_err(|_| "Date de création invalide (RFC3339 attendu).")?;
@@ -98,6 +99,36 @@ pub(super) fn validate_launch_args<'a>(args: impl IntoIterator<Item = &'a str>) 
             return Err(
                 "Arguments invalides (256 arguments et 64 Kio maximum, sans caractère nul).".into(),
             );
+        }
+    }
+    Ok(())
+}
+fn validate_service_env(session: &AgentSession) -> Result<()> {
+    if session.env.is_empty() {
+        return Ok(());
+    }
+    if session.kind != "service" {
+        return Err("Seul un service définit des variables d’environnement.".into());
+    }
+    let bytes: usize = session
+        .env
+        .iter()
+        .map(|(name, value)| name.len() + value.len())
+        .sum();
+    if session.env.len() > 64 || bytes > 32 * 1024 {
+        return Err("Variables d’environnement trop nombreuses (64 et 32 Kio maximum).".into());
+    }
+    for (name, value) in &session.env {
+        let mut bytes = name.bytes();
+        let valid = bytes
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == b'_')
+            && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+        if !valid || value.contains('\0') {
+            return Err(format!("Variable d’environnement invalide : {name}"));
+        }
+        if name.starts_with("SORENO_") {
+            return Err(format!("La variable {name} est réservée à Soreno."));
         }
     }
     Ok(())

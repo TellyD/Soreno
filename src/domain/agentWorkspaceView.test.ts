@@ -67,6 +67,59 @@ it("drops unknown worktree members and elects a surviving repository", () => {
   ).toEqual([group("b", ["b", "c"])]);
 });
 
+it("attaches a new task's worktree to its repository before the topology poll lists it", () => {
+  const task = {
+    id: "t1",
+    groupId: "g1",
+    projectId: "task-t1",
+    branch: "feat/x",
+    portOffset: 100,
+    excludedServices: [],
+    members: [{ sourceProjectId: "api", worktreeProjectId: "w1" }],
+    createdAt: "",
+  };
+  const listed = { path: "/tasks/feat-x/api", head: "abc", branch: "feat/x" };
+  expect(
+    railWorktreeGroups(
+      [group("api", ["api"]), group("web", ["web"])],
+      [project("api"), project("web"), project("w1", local, listed.path)],
+      [task],
+    ),
+  ).toEqual([
+    group(
+      "api",
+      ["api", "w1"],
+      [{ path: listed.path, head: "", branch: "feat/x", projectIds: ["w1"] }],
+    ),
+    group("web", ["web"]),
+  ]);
+  // Once the poll lists it, the listed entry is kept as is.
+  expect(
+    railWorktreeGroups(
+      [group("api", ["api", "w1"], [{ ...listed, projectIds: ["w1"] }])],
+      [project("api"), project("w1", local, listed.path)],
+      [task],
+    ),
+  ).toEqual([group("api", ["api", "w1"], [{ ...listed, projectIds: ["w1"] }])]);
+  // A repository the poll has not read yet still gets its task worktree, after its main checkout.
+  expect(
+    railWorktreeGroups(
+      [],
+      [project("api"), project("w1", local, listed.path)],
+      [task],
+    ),
+  ).toEqual([
+    group(
+      "api",
+      ["api", "w1"],
+      [
+        { path: "/api", head: "", branch: null, projectIds: ["api"] },
+        { path: listed.path, head: "", branch: "feat/x", projectIds: ["w1"] },
+      ],
+    ),
+  ]);
+});
+
 it("counts agents of a worktree for its repository, not services or closed sessions", () => {
   const ids = projectIdsWithAgents(
     [

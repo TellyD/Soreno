@@ -17,6 +17,9 @@ import type {
   AgentSession,
   AgentSessionMessage,
   AgentSessionStatus,
+  AgentTask,
+  AgentTaskDeletion,
+  AgentTaskInput,
   AgentWorkspace,
   SshBrowseResult,
   SshConnection,
@@ -138,6 +141,10 @@ export const deleteAgentProjectGroup = (
     groupId,
     deleteProjects,
   });
+export const createAgentTask = (input: AgentTaskInput) =>
+  invoke<AgentTask>("agent_create_task", { input });
+export const deleteAgentTask = (taskId: string, deleteBranches: boolean) =>
+  invoke<AgentTaskDeletion>("agent_delete_task", { taskId, deleteBranches });
 export const setAgentProjectConnected = (
   projectId: string,
   connected: boolean,
@@ -181,6 +188,19 @@ export const listBusyServiceSessions = (
   projectId: string,
   services: [sessionId: string, port: number][],
 ) => invoke<string[]>("agent_busy_service_sessions", { projectId, services });
+/** Service session ids among `sessionIds` still live on the project's connected SSH server; [] elsewhere. */
+export const listLiveServiceSessions = (
+  projectId: string,
+  sessionIds: string[],
+) => invoke<string[]>("agent_live_service_sessions", { projectId, sessionIds });
+/** A live run on the server started by Soreno for a session this Soreno does not know. */
+export type OrphanRun = { key: string; label: string };
+/** Orphan runs of the project's connected SSH server; [] elsewhere. */
+export const listOrphanRuns = (projectId: string) =>
+  invoke<OrphanRun[]>("agent_orphan_runs", { projectId });
+/** Stops orphan runs by key; the backend refuses keys that are no longer orphans. */
+export const stopOrphanRuns = (projectId: string, keys: string[]) =>
+  invoke<void>("agent_stop_orphan_runs", { projectId, keys });
 export const listAgentStatuses = () =>
   invoke<AgentSessionStatus[]>("agent_statuses");
 export const listAgentSessionMessages = (sessionId: string) =>

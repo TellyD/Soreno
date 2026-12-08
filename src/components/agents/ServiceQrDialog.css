@@ -1,0 +1,56 @@
+.service-qr-dialog {
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(380px, calc(100vw - 48px));
+}
+
+.service-qr-body {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 18px 16px;
+}
+
+/* Scanners need dark modules on a light quiet zone, whatever the theme. */
+.service-qr-code {
+  --icon-size: 200px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #fff;
+  color: #11141a;
+  line-height: 0;
+}
+
+.service-qr-code svg {
+  fill: currentColor;
+}
+
+.service-qr-url {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0 4px 0 9px;
+  background: var(--surface-control);
+}
+
+.service-qr-url code {
+  overflow: hidden;
+  color: var(--text-soft);
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.service-qr-body > p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+}

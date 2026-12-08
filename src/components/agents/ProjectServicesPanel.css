@@ -30,6 +30,13 @@
   min-width: 0;
 }
 
+.project-services-orphans {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-soft);
+  font-size: 12.5px;
+}
+
 .project-services-body {
   display: grid;
   flex: 1;
@@ -63,10 +70,22 @@
   font-size: 13px;
 }
 
+.project-services-bulk-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  color: var(--primary-hover);
+}
+
+/* Wins over the header's ellipsized spans: focus rings must not be clipped. */
+.project-services-section-header > .project-services-bulk-actions {
+  overflow: visible;
+}
+
 .project-services-bulk {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
   border: 0;
   padding: 3px 0;
   color: var(--text-soft);
@@ -124,6 +143,30 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.project-services-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.project-services-section-title > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.project-services-port-offset {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--border-muted);
+  border-radius: 4px;
+  color: var(--text-soft);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
 }
 
 .project-services-list li {
@@ -226,6 +269,14 @@
 
 .project-services-branch span {
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-services-calls {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

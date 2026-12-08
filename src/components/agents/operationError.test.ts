@@ -58,6 +58,27 @@ it("localizes Git error codes", () => {
   expect(format("fr-FR", { message: "[Git/rebaseConflict] x" })).toBe(
     agentStringsForLocale("fr-FR").operationGitRebaseConflict,
   );
+  expect(format("fr-FR", { message: "[Git/switchDirty]" })).toBe(
+    agentStringsForLocale("fr-FR").operationSwitchDirty,
+  );
+});
+
+it("names the repository whose uncommitted changes block a task deletion", () => {
+  expect(format("en-US", { message: "[Git/taskWorktreeDirty] tsapi" })).toBe(
+    agentStringsForLocale("en-US").taskWorktreeDirty("tsapi"),
+  );
+  expect(
+    format("fr-FR", { message: "[Git/taskWorktreeDirty] tsapi" }),
+  ).toContain("tsapi");
+});
+
+it("names the project a task cannot include because it is nested in a repository", () => {
+  expect(format("en-US", { message: "[Git/taskNestedProject] Docs" })).toBe(
+    agentStringsForLocale("en-US").taskNestedProject("Docs"),
+  );
+  expect(format("fr-FR", { message: "[Git/taskNestedProject] Docs" })).toBe(
+    "« Docs » n’est pas à la racine de son dépôt Git : une tâche ne peut pas l’inclure.",
+  );
 });
 
 it("explains a deletion blocked by a session automation", () => {
