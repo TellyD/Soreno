@@ -547,7 +547,7 @@ export function ProjectGroupBranchesView({
                       void pull(pullable.map((member) => member.id))
                     }
                   >
-                    {s.pull}
+                    <span className="git-sync-label">{s.pull}</span>
                   </Button>
                 ) : null}
                 <span className="git-branch-count">{loaded.length}</span>
@@ -594,7 +594,9 @@ export function ProjectGroupBranchesView({
                             startIcon={<ArrowDown />}
                             onClick={() => void pull([member.id])}
                           >
-                            {pullInfo.behind}
+                            <span className="git-sync-count">
+                              {pullInfo.behind}
+                            </span>
                           </Button>
                         ) : null}
                         {switchMenu(member)}
