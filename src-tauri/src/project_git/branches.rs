@@ -307,6 +307,9 @@ fn prepare_worktree_removal<'a>(
         path: layout.root_path,
         ..lease.project.clone()
     };
+    sessions
+        .ensure_not_task_projects(&target.project_ids)
+        .map_err(|message| GitError::new("taskWorktree", message))?;
     // Stopping afterwards could fail once the folder is gone, leaving an orphan project.
     let stopped = lease
         .stop_project_sessions(&target.project_ids)
@@ -863,7 +866,7 @@ pub(crate) fn switch_branch(
                         .any(|phrase| error.message.contains(phrase))
                     {
                         GitError::new(
-                            "dirty",
+                            "switchDirty",
                             "Des modifications locales seraient écrasées par le changement de branche.",
                         )
                     } else {
@@ -972,8 +975,11 @@ fn result(message: &str, oid: Option<String>) -> GitMutationResult {
     }
 }
 
+#[path = "branches/tasks.rs"]
+mod tasks;
 #[path = "branches/worktree_layout.rs"]
 mod worktree_layout;
+pub(crate) use tasks::{create_task, delete_task};
 #[cfg(test)]
 use worktree_layout::{parse_worktree_layout, require_worktree_list_version};
 use worktree_layout::{plausible_worktree_alias, worktree_layout};

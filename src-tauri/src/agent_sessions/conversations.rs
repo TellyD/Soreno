@@ -554,7 +554,14 @@ pub(super) fn prepare_launch(
     group_directories: &[String],
 ) -> Result<PreparedLaunch> {
     if session.kind == "service" {
-        return Ok(PreparedLaunch::unchanged(session));
+        return Ok(PreparedLaunch {
+            environment: session
+                .env
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
+            ..PreparedLaunch::unchanged(session)
+        });
     }
     let Some(provider) = provider(&session.executable) else {
         return Ok(PreparedLaunch::unchanged(session));

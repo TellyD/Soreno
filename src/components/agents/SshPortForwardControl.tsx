@@ -40,6 +40,8 @@ export function SshPortForwardControl({
   const [forwards, setForwards] = useState<SshPortForward[]>([]);
   const [pending, setPending] = useState(false);
   const [loading, setLoading] = useState(false);
+  // Starting or stopping makes an earlier list read stale.
+  const changes = useRef(0);
   const dismiss = () => {
     if (!pending) setOpen(false);
   };
@@ -69,6 +71,7 @@ export function SshPortForwardControl({
 
   async function start() {
     if (!ports.trim() || pending) return;
+    changes.current++;
     setPending(true);
     onBusyChange(true);
     dismissNotification(noticeKey);
@@ -89,6 +92,7 @@ export function SshPortForwardControl({
 
   async function stop() {
     if (pending) return;
+    changes.current++;
     setPending(true);
     onBusyChange(true);
     dismissNotification(noticeKey);
@@ -123,7 +127,19 @@ export function SshPortForwardControl({
             ? `${s.sshForwardTitle} · ${s.sshConnectFirst}`
             : s.sshForwardTitle
         }
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          setOpen(true);
+          // A service's open action may have added a forward since the last read.
+          const seen = changes.current;
+          setLoading(true);
+          void api
+            .listAgentSshPortForwards(projectId)
+            .then((value) => {
+              if (changes.current === seen) setForwards(value);
+            })
+            .catch(() => {})
+            .finally(() => setLoading(false));
+        }}
       >
         {forwards.length > 0
           ? s.sshForwardCount(forwards.length)

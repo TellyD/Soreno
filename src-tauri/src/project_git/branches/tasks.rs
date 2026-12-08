@@ -1,0 +1,524 @@
+use super::{
+    delete_worktree_branch, execute, list_rooted, repository, require_idle, require_idle_snapshot,
+    same_worktree_path, setup, tracking_local_name, validate_ref_name, worktree_layout,
+    AgentProject, AgentSessions, GitError, GitOperation, GitWorktree,
+};
+use crate::agent_sessions::{
+    canonical_directory, remove_empty_task_folder, validate_project, validate_project_directory,
+    AgentEnvironment, AgentTask, AgentTaskDeletion, AgentTaskInput,
+};
+use std::{collections::HashSet, path::Path};
+
+struct CreatedWorktree {
+    source_name: String,
+    rooted: AgentProject,
+    project: AgentProject,
+    /// The commit a branch this call's `worktree add -b` created points to.
+    created_branch: Option<String>,
+}
+
+/// Creates the task folder, then one worktree per picked repository, one after another; on any
+/// failure, undoes only what this call created.
+pub(crate) fn create_task(
+    sessions: &AgentSessions,
+    input: AgentTaskInput,
+) -> Result<AgentTask, String> {
+    setup::validate_folder_name(&input.folder_name).map_err(|error| error.message)?;
+    validate_ref_name(&input.branch).map_err(|error| error.message)?;
+    let creation = sessions.begin_task_creation(&input)?;
+    require_idle().map_err(|error| error.message)?;
+    let environment = &creation.environment;
+    validate_project_directory(environment, &input.parent_path)?;
+    // Git lists worktrees by real path; SSH and WSL paths compare as text.
+    let parent_path = canonical_directory(environment, &input.parent_path)?;
+    let folder_path = setup::logical_destination(environment, &parent_path, &input.folder_name)
+        .map_err(|error| error.message)?;
+    let native_folder =
+        setup::native_destination(environment, &input.parent_path, &input.folder_name)
+            .map_err(|error| error.message)?;
+    let folder = AgentProject {
+        id: creation.project_id.clone(),
+        name: input.branch.clone(),
+        path: folder_path.clone(),
+        environment: environment.clone(),
+        icon_data_url: None,
+        icon: None,
+        color: None,
+    };
+    validate_project(&folder)?;
+    let mut members = Vec::with_capacity(creation.sources.len());
+    let mut names = HashSet::new();
+    for (source, project_id) in &creation.sources {
+        let name = folder_name(&source.path);
+        setup::validate_folder_name(name)
+            .map_err(|error| format!("{} : {}", source.name, error.message))?;
+        if !names.insert(name.to_lowercase()) {
+            return Err(format!(
+                "Deux dépôts de la tâche ont le même nom de dossier « {name} »."
+            ));
+        }
+        let worktree = AgentProject {
+            id: project_id.clone(),
+            name: format!("{} · {}", source.name, input.branch),
+            path: setup::logical_destination(environment, &folder_path, name)
+                .map_err(|error| error.message)?,
+            environment: source.environment.clone(),
+            icon_data_url: source.icon_data_url.clone(),
+            icon: source.icon.clone(),
+            color: source.color.clone(),
+        };
+        validate_project(&worktree)?;
+        let (rooted, head) = rooted_source(source).map_err(|error| {
+            // Coded so the interface names the repository in the user's language.
+            if error.code == "taskNestedProject" {
+                format!("[Git/taskNestedProject] {}", source.name)
+            } else {
+                format!("{} : {}", source.name, error.message)
+            }
+        })?;
+        let native = native_folder.as_ref().map(|folder| folder.join(name));
+        members.push((source, rooted, head, worktree, native));
+    }
+    let created_folder =
+        create_task_folder(&folder, native_folder.as_deref()).map_err(|error| error.message)?;
+    let fail = |created: &[CreatedWorktree], message: String| {
+        let problems = roll_back(created, &input.branch);
+        if created_folder {
+            setup::remove_empty_destination(&folder, native_folder.as_deref());
+        }
+        if problems.is_empty() {
+            message
+        } else {
+            format!("{message} Nettoyage incomplet : {}.", problems.join(" ; "))
+        }
+    };
+    let mut created = Vec::with_capacity(members.len());
+    for (source, rooted, head, worktree, native) in members {
+        match create_worktree(
+            source,
+            rooted,
+            head,
+            &input.branch,
+            worktree,
+            native.as_deref(),
+        ) {
+            Ok(worktree) => created.push(worktree),
+            Err(error) => {
+                return Err(fail(
+                    &created,
+                    format!("{} : {}", source.name, explain(error, &input.branch)),
+                ))
+            }
+        }
+    }
+    let worktrees = created.iter().map(|worktree| worktree.project.clone());
+    creation
+        .finish(&input, folder.clone(), worktrees.collect())
+        .map_err(|message| {
+            fail(
+                &created,
+                format!("Les worktrees ont été créés, mais l’enregistrement de la tâche a échoué : {message}"),
+            )
+        })
+}
+
+fn folder_name(path: &str) -> &str {
+    path.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+}
+
+// shortcut: on WSL an existing symlinked empty task folder is reused without canonicalizing it, so its deletion later fails as "no longer a worktree"; reject or resolve linked folders if WSL users hit it.
+/// Whether this call created the folder; an existing empty folder is reused and kept.
+fn create_task_folder(folder: &AgentProject, native: Option<&Path>) -> Result<bool, GitError> {
+    match setup::create_destination(folder, native) {
+        Ok(()) => Ok(true),
+        Err(error) if error.code == "destinationExists" => {
+            let empty = match native {
+                Some(path) => {
+                    std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none())
+                }
+                None => {
+                    let path = crate::ssh::quote(&folder.path);
+                    super::super::ssh_connection(folder).is_ok_and(|connection| {
+                        crate::ssh::run(
+                            connection,
+                            &format!("[ -d {path} ] && [ ! -L {path} ] && [ -z \"$(ls -A {path})\" ] && printf empty"),
+                            None,
+                            16,
+                        )
+                        .is_ok_and(|output| output == b"empty")
+                    })
+                }
+            };
+            if empty {
+                Ok(false)
+            } else {
+                Err(GitError::new(
+                    "destinationExists",
+                    "Le dossier de la tâche existe déjà et n’est pas vide.",
+                ))
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// The source's repository root and HEAD; the source must be that root, since the worktree
+/// checks out the whole repository under the source's folder name.
+// shortcut: the full Git snapshot hashes changed files, so an unreadable untracked file blocks task creation as it blocks the Git panel; read only identity, HEAD and operation here if that bites.
+fn rooted_source(source: &AgentProject) -> Result<(AgentProject, Option<String>), GitError> {
+    let snapshot = repository(source)?;
+    if snapshot.availability != "ready" {
+        return Err(GitError::new(
+            "unavailable",
+            "ce projet n’est pas un dépôt Git avec une copie de travail.",
+        ));
+    }
+    require_idle_snapshot(snapshot.operation.as_deref())?;
+    let identity = snapshot
+        .identity
+        .ok_or_else(|| GitError::new("malformed", "Identité du dépôt Git absente."))?;
+    let environment = &source.environment;
+    // Git reports the real root; SSH and WSL paths only compare as text once resolved.
+    let path = canonical_directory(environment, &source.path)
+        .map_err(|message| GitError::new("unavailable", message))?;
+    if !same_worktree_path(environment, &identity.root, &path) {
+        return Err(GitError::new(
+            "taskNestedProject",
+            "ce projet est un sous-dossier de son dépôt Git.",
+        ));
+    }
+    let rooted = AgentProject {
+        path: identity.root,
+        ..source.clone()
+    };
+    Ok((rooted, snapshot.head))
+}
+
+/// An existing local branch is checked out, a same-named remote branch is tracked, otherwise
+/// the branch starts at the source's HEAD, like `worktreeBranchSource` in the front end.
+fn create_worktree(
+    source: &AgentProject,
+    rooted: AgentProject,
+    head: Option<String>,
+    branch: &str,
+    worktree: AgentProject,
+    native: Option<&Path>,
+) -> Result<CreatedWorktree, GitError> {
+    let refs = list_rooted(&rooted)?;
+    let local = format!("refs/heads/{branch}");
+    let origin = format!("origin/{branch}");
+    let path = worktree.path.as_str();
+    let (args, created_branch) = match refs.iter().find(|entry| entry.reference == local) {
+        Some(entry) if entry.symbolic => {
+            return Err(GitError::new(
+                "invalidRef",
+                "la branche locale est une référence symbolique.",
+            ))
+        }
+        Some(_) => (vec!["worktree", "add", path, branch], None),
+        None => match refs
+            .iter()
+            .filter(|entry| {
+                entry.branch.remote && tracking_local_name(&entry.branch.name).ok() == Some(branch)
+            })
+            .min_by_key(|entry| entry.branch.name != origin)
+        {
+            Some(remote) => (
+                vec![
+                    "worktree",
+                    "add",
+                    "--track",
+                    "-b",
+                    branch,
+                    path,
+                    remote.reference.as_str(),
+                ],
+                Some(remote.branch.oid.clone()),
+            ),
+            None => {
+                let head = head.as_deref().ok_or_else(|| {
+                    GitError::new("unborn", "créez un premier commit avant la tâche.")
+                })?;
+                (
+                    vec!["worktree", "add", "-b", branch, path, head],
+                    Some(head.to_owned()),
+                )
+            }
+        },
+    };
+    setup::create_destination(&worktree, native)?;
+    if let Err(mut error) = execute(&rooted, &args, GitOperation::LocalMutation, None) {
+        // Git may fail after creating the branch and the worktree (a failing post-checkout
+        // hook), and another process may have created the same branch: none is deleted.
+        if let Some(problem) = remove_failed_worktree(&rooted, &worktree) {
+            error.message = format!("{} {problem}", error.message);
+        }
+        setup::remove_empty_destination(&worktree, native);
+        return Err(error);
+    }
+    Ok(CreatedWorktree {
+        source_name: source.name.clone(),
+        rooted,
+        project: worktree,
+        created_branch,
+    })
+}
+
+fn explain(error: GitError, branch: &str) -> String {
+    if ["is already checked out", "is already used by worktree"]
+        .iter()
+        .any(|phrase| error.message.contains(phrase))
+    {
+        format!("la branche « {branch} » est déjà extraite dans un autre worktree.")
+    } else {
+        error.message
+    }
+}
+
+/// Unregisters the worktree a failed `worktree add` may have left; describes what stays.
+fn remove_failed_worktree(rooted: &AgentProject, worktree: &AgentProject) -> Option<String> {
+    let environment = &worktree.environment;
+    let registered = match worktree_layout(rooted) {
+        Ok(layout) => layout
+            .worktrees
+            .iter()
+            .any(|listed| same_worktree_path(environment, &listed.path, &worktree.path)),
+        Err(error) => {
+            return Some(format!(
+                "Worktree peut-être conservé : {} ({}).",
+                worktree.path, error.message
+            ))
+        }
+    };
+    if !registered {
+        return None;
+    }
+    execute(
+        rooted,
+        &["worktree", "remove", "--", &worktree.path],
+        GitOperation::LocalMutation,
+        None,
+    )
+    .err()
+    .map(|error| format!("Worktree conservé : {} ({}).", worktree.path, error.message))
+}
+
+fn roll_back(created: &[CreatedWorktree], branch: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    for worktree in created.iter().rev() {
+        // Without --force: a worktree that gained changes since stays on disk.
+        if let Err(error) = execute(
+            &worktree.rooted,
+            &["worktree", "remove", "--", &worktree.project.path],
+            GitOperation::LocalMutation,
+            None,
+        ) {
+            problems.push(format!(
+                "{} : worktree conservé ({})",
+                worktree.source_name, error.message
+            ));
+            continue;
+        }
+        if let Some(oid) = &worktree.created_branch {
+            // Kept if it moved or another worktree checked it out meanwhile.
+            if let Some(warning) = delete_worktree_branch(&worktree.rooted, branch, oid, None) {
+                problems.push(format!("{} : {warning}", worktree.source_name));
+            }
+        }
+    }
+    problems
+}
+
+/// Checks every worktree before touching any, so a dirty one leaves the whole task intact.
+pub(crate) fn delete_task(
+    sessions: &AgentSessions,
+    task_id: &str,
+    delete_branches: bool,
+) -> Result<AgentTaskDeletion, String> {
+    let mut deletion = sessions.begin_task_deletion(task_id)?;
+    require_idle().map_err(|error| error.message)?;
+    let members = deletion.member_sources()?;
+    let targets = deletion
+        .worktrees
+        .iter()
+        .zip(&members)
+        .map(|(worktree, (name, source))| {
+            removable_worktree(worktree, source.as_ref()).map_err(|error| {
+                // Coded so the interface names the repository in the user's language.
+                if error.code == "dirty" {
+                    format!("[Git/taskWorktreeDirty] {name}")
+                } else {
+                    format!("{name} : {}", error.message)
+                }
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    deletion.stop_sessions()?;
+    let mut warnings = Vec::new();
+    let mut removed = Vec::with_capacity(targets.len());
+    let mut failure = None;
+    let branch = &deletion.task.branch;
+    for ((worktree, (name, _)), (rooted, target)) in
+        deletion.worktrees.iter().zip(&members).zip(&targets)
+    {
+        let Some(target) = target else {
+            removed.push(worktree.id.clone());
+            // Its source may now point at another repository: never delete a branch there.
+            warnings.push(if delete_branches {
+                format!("{name} : branche « {branch} » conservée, le worktree avait déjà été supprimé en dehors de Soreno.")
+            } else {
+                format!("{name} : le worktree avait déjà été supprimé en dehors de Soreno.")
+            });
+            continue;
+        };
+        if let Err(error) = execute(
+            rooted,
+            &["worktree", "remove", "--", &target.path],
+            GitOperation::LocalMutation,
+            None,
+        ) {
+            failure = Some(format!("{name} : {}", error.message));
+            break;
+        }
+        removed.push(worktree.id.clone());
+        if delete_branches {
+            // Only the task's branch: the user may have switched the worktree to another one.
+            if target.branch.as_ref() == Some(branch) {
+                warnings.extend(delete_worktree_branch(rooted, branch, &target.head, None));
+            } else {
+                warnings.push(format!(
+                    "{name} : le worktree n’était plus sur « {branch} » ; aucune branche n’a été supprimée."
+                ));
+            }
+        }
+    }
+    let folder = deletion.folder().clone();
+    if let Some(failure) = failure {
+        // The registry follows the disk: only the removed worktrees leave the task.
+        deletion.delete_projects(removed)?;
+        return Err(format!(
+            "La suppression de la tâche s’est arrêtée. {failure}"
+        ));
+    }
+    removed.push(folder.id.clone());
+    deletion.delete_projects(removed)?;
+    if !remove_empty_task_folder(&folder.environment, &folder.path) {
+        warnings.push(format!(
+            "Le dossier de la tâche n’est pas vide ; il a été conservé : {}",
+            folder.path
+        ));
+    }
+    Ok(AgentTaskDeletion { warnings })
+}
+
+/// `None` when the worktree was already removed outside Soreno: its source no longer lists it.
+fn removable_worktree(
+    worktree: &AgentProject,
+    source: Option<&AgentProject>,
+) -> Result<(AgentProject, Option<GitWorktree>), GitError> {
+    let layout = match worktree_layout(worktree) {
+        Ok(layout) => layout,
+        // Git cannot run inside a removed worktree: its source repository tells instead.
+        Err(error) => return removed_worktree(worktree, source, error),
+    };
+    let environment = &worktree.environment;
+    if layout
+        .primary
+        .as_ref()
+        .is_some_and(|primary| same_worktree_path(environment, &primary.path, &worktree.path))
+    {
+        return Err(GitError::new(
+            "primaryWorktree",
+            "ce dossier est le worktree principal de son dépôt.",
+        ));
+    }
+    let target = layout
+        .worktrees
+        .into_iter()
+        .find(|listed| same_worktree_path(environment, &listed.path, &worktree.path))
+        .ok_or_else(|| GitError::new("stale", "ce dossier n’est plus un worktree de son dépôt."))?;
+    let status = execute(
+        worktree,
+        &["status", "--porcelain", "-z", "--untracked-files=normal"],
+        GitOperation::Read,
+        None,
+    )?;
+    if !status.stdout.is_empty() {
+        return Err(GitError::new(
+            "dirty",
+            "le worktree contient des modifications ; validez-les ou annulez-les avant de supprimer la tâche.",
+        ));
+    }
+    Ok((
+        AgentProject {
+            path: layout.root_path,
+            ..worktree.clone()
+        },
+        Some(target),
+    ))
+}
+
+fn removed_worktree(
+    worktree: &AgentProject,
+    source: Option<&AgentProject>,
+    error: GitError,
+) -> Result<(AgentProject, Option<GitWorktree>), GitError> {
+    let unreachable = |reason: &str| {
+        GitError::new(
+            &error.code,
+            format!("{} ({reason})", error.message.trim_end_matches('.')),
+        )
+    };
+    let source =
+        source.ok_or_else(|| unreachable("son dépôt source n’est plus enregistré dans Soreno"))?;
+    let layout = worktree_layout(source).map_err(|source_error| {
+        unreachable(&format!(
+            "son dépôt source est inaccessible : {}",
+            source_error.message
+        ))
+    })?;
+    if layout
+        .worktrees
+        .iter()
+        .any(|listed| lists_missing(&worktree.environment, &listed.path, &worktree.path))
+    {
+        // Still registered: its folder may only be unreachable, so nothing is assumed removed.
+        return Err(unreachable(
+            "toujours enregistré dans son dépôt ; si son dossier a été supprimé, exécutez « git worktree prune » dans le dépôt source",
+        ));
+    }
+    Ok((
+        AgentProject {
+            path: layout.root_path,
+            ..source.clone()
+        },
+        None,
+    ))
+}
+
+/// Local paths only compare once canonicalized, which a missing folder cannot be: its parent can.
+/// Erring towards a match only refuses the deletion.
+fn lists_missing(environment: &AgentEnvironment, listed: &str, path: &str) -> bool {
+    if listed == path || same_worktree_path(environment, listed, path) {
+        return true;
+    }
+    let (listed, path) = (Path::new(listed), Path::new(path));
+    listed.file_name() == path.file_name()
+        && listed
+            .parent()
+            .zip(path.parent())
+            .is_some_and(|(listed, path)| {
+                same_worktree_path(
+                    environment,
+                    &listed.to_string_lossy(),
+                    &path.to_string_lossy(),
+                )
+            })
+}
+
+#[cfg(test)]
+#[path = "tasks_tests.rs"]
+mod tests;

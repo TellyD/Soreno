@@ -71,7 +71,7 @@ type AgentSessionTabsProps = {
   onCreateSession: (
     project: AgentProject,
     preset: (typeof agentPresets)[number],
-  ) => Promise<void>;
+  ) => Promise<unknown>;
   onToggleSessionFavorite: (session: AgentSession) => void;
   /** Favorites of the project, open or closed, listed at the start of the tabs. */
   favoriteSessions: readonly AgentSession[];

@@ -82,6 +82,8 @@ type KanbanIssueDetailProps = {
   knownProjects: ReadonlyMap<string, AgentProject>;
   // Group overview projects, where agents start without a worktree.
   overviewProjectIds: ReadonlySet<string>;
+  // Multi-repo task folders, where agents start without a worktree either.
+  taskProjectIds: ReadonlySet<string>;
   labels: readonly KanbanLabel[];
   locale: string;
   // Linear team members the issue can be assigned to.
@@ -133,6 +135,7 @@ export function KanbanIssueContent({
   onOpenIssue,
   onOpenProject,
   overviewProjectIds,
+  taskProjectIds,
   onOpenSession,
   onOpenUrl,
   onSaveDescription,
@@ -576,6 +579,7 @@ export function KanbanIssueContent({
             })
           }
           overviewProjectIds={overviewProjectIds}
+          taskProjectIds={taskProjectIds}
           project={knownProject ?? issue.project}
           projects={agentProjects}
           projectUnavailable={issue.project !== null && !knownProject}

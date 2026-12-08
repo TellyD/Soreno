@@ -609,6 +609,7 @@ fn service_does_not_block_a_branch_switch() {
             created_at: "2026-01-01T00:00:00Z".into(),
             favorite: false,
             design: false,
+            env: Default::default(),
         },
     );
 
@@ -658,6 +659,7 @@ fn safe_mutations_keep_an_agent_session_active() {
             created_at: "2026-01-01T00:00:00Z".into(),
             favorite: false,
             design: false,
+            env: Default::default(),
         },
     );
 

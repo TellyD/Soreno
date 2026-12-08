@@ -32,6 +32,8 @@ export type KanbanIssueAgentRequest = {
   worktree: boolean;
   /** False keeps the Kanban view on screen while the session starts in the rail. */
   open: boolean;
+  /** A group overview target: the agent starts in a new multi-repo task picked in a dialog. */
+  task?: boolean;
 };
 
 export type KanbanIssueAgentTarget = Omit<KanbanIssueAgentRequest, "issue">;

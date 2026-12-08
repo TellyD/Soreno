@@ -1,4 +1,4 @@
-import { GitBranch } from "lucide-react";
+import { FolderGit2, GitBranch } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   visibleIssueAgentPresets,
@@ -77,6 +77,7 @@ export function KanbanIssueAgentSection({
   onOpenSession,
   onStart,
   overviewProjectIds,
+  taskProjectIds,
   project,
   projects,
   projectUnavailable,
@@ -88,6 +89,8 @@ export function KanbanIssueAgentSection({
   endedAgent: AgentSessionKanbanIssue | undefined;
   // Group overviews: the agent starts in their folder, never in a worktree.
   overviewProjectIds: ReadonlySet<string>;
+  // Task folders: the agent starts there, never in a worktree or another task.
+  taskProjectIds: ReadonlySet<string>;
   formatDate: (value: string) => string;
   // Unset where the session is already on screen: no button to open it.
   onOpenSession?: (sessionId: string) => void;
@@ -111,7 +114,12 @@ export function KanbanIssueAgentSection({
   const target = chosenProject === undefined ? project : chosenProject;
   const targetUnavailable = chosenProject === undefined && projectUnavailable;
   const overview = target !== null && overviewProjectIds.has(target.id);
+  const inFolder =
+    overview || (target !== null && taskProjectIds.has(target.id));
   const [worktree, setWorktree] = useState(true);
+  // A group overview target starts the agent in a new multi-repo task by default.
+  const [task, setTask] = useState(true);
+  const inTask = overview && task;
   const [open, setOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const focusPresetSelectRef = useRef(false);
@@ -142,7 +150,8 @@ export function KanbanIssueAgentSection({
         projectId: target.id,
         executable: preset.executable,
         presetName: preset.name,
-        worktree: !overview && worktree,
+        worktree: !inFolder && worktree,
+        ...(inTask && { task: true }),
         open,
       });
     } catch (error) {
@@ -227,7 +236,19 @@ export function KanbanIssueAgentSection({
                   presets={presets}
                   ref={presetSelectRef}
                 />
-                {overview ? null : (
+                {overview ? (
+                  <>
+                    <label className="kanban-issue-property kanban-issue-agent-option">
+                      <Checkbox
+                        checked={task}
+                        disabled={starting}
+                        onCheckedChange={edit(setTask)}
+                      />
+                      <span>{t("kanban.agent.task")}</span>
+                    </label>
+                    {task ? branchLine : null}
+                  </>
+                ) : inFolder ? null : (
                   <>
                     <label className="kanban-issue-property kanban-issue-agent-option">
                       <Checkbox
@@ -255,14 +276,24 @@ export function KanbanIssueAgentSection({
                   <AgentProviderIcon executable={preset.executable} size={14} />
                   <span className="kanban-chip-label">
                     {t(
-                      overview
-                        ? "kanban.agent.summaryInProject"
-                        : "kanban.agent.summary",
+                      inTask
+                        ? "kanban.agent.summaryInTask"
+                        : inFolder
+                          ? "kanban.agent.summaryInProject"
+                          : "kanban.agent.summary",
                       { agent: preset.name, project: target.name },
                     )}
                   </span>
                 </span>
-                {overview ? null : branchLine}
+                {inFolder && !inTask ? null : branchLine}
+                {inTask ? (
+                  <span className="kanban-issue-property kanban-issue-agent-detail">
+                    <FolderGit2 aria-hidden="true" size={14} />
+                    <span className="kanban-chip-label">
+                      {t("kanban.agent.taskRepositories")}
+                    </span>
+                  </span>
+                ) : null}
               </>
             ) : null}
             <div className="kanban-issue-agent-actions">

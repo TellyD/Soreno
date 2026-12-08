@@ -430,6 +430,7 @@ export function KanbanIssueView({
           onOpenIssue={onOpenIssue}
           onOpenProject={kanban.onOpenProject}
           overviewProjectIds={kanban.overviewProjectIds}
+          taskProjectIds={kanban.taskProjectIds}
           besideSession={!!onUnlink}
           onOpenSession={kanban.onOpenSession}
           onOpenUrl={kanban.openExternal}

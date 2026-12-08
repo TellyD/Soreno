@@ -150,7 +150,12 @@ type BoardProps = {
   onPrepareProject?: (projectId: string) => Promise<void>;
   onLinkedIssueRenamed?: () => void;
   onStartIssueAgent?: (request: KanbanIssueAgentRequest) => Promise<void>;
+  onStartIssueTask?: (
+    request: KanbanIssueAgentRequest,
+    launch: (request: KanbanIssueAgentRequest) => Promise<void>,
+  ) => Promise<void>;
   overviewProjectIds?: ReadonlySet<string>;
+  taskProjectIds?: ReadonlySet<string>;
   projects?: AgentProject[];
   sessions?: AgentSession[];
   statuses?: AgentSessionStatus[];
@@ -210,9 +215,13 @@ async function renderBoard(props: BoardProps = {}) {
           onOpenSession={props.onOpenSession ?? vi.fn()}
           onLinkedIssueRenamed={props.onLinkedIssueRenamed}
           onStartIssueAgent={props.onStartIssueAgent ?? vi.fn()}
+          onStartIssueTask={
+            props.onStartIssueTask ?? vi.fn().mockResolvedValue(undefined)
+          }
           onLinkSessionIssue={props.onLinkSessionIssue ?? vi.fn()}
           onUnlinkSessionIssue={props.onUnlinkSessionIssue ?? vi.fn()}
           overviewProjectIds={props.overviewProjectIds ?? new Set()}
+          taskProjectIds={props.taskProjectIds ?? new Set()}
           projects={props.projects ?? []}
           sessions={props.sessions ?? []}
           statuses={props.statuses ?? []}
@@ -2570,6 +2579,76 @@ it("starts an agent in the issue's project with the last preset, moving the issu
   expect(api.updateKanbanIssue).toHaveBeenCalledOnce();
 });
 
+it("moves a group overview issue only once the task dialog launches its agent", async () => {
+  const overviewProject = { id: "sp2", name: "Website" };
+  vi.mocked(api.loadKanbanBoard).mockResolvedValue({
+    ...structuredClone(board),
+    issues: [{ ...structuredClone(board.issues[0]), project: overviewProject }],
+  });
+  vi.mocked(api.updateKanbanIssue).mockResolvedValue(
+    issueUpdate({ stateId: "doing", project: overviewProject }),
+  );
+  const onStartIssueAgent = vi.fn().mockResolvedValue(undefined);
+  const onStartIssueTask = vi.fn().mockResolvedValue(undefined);
+  await remountBoard({
+    kanbanProjects: sorenoProjects,
+    onStartIssueAgent,
+    onStartIssueTask,
+    overviewProjectIds: new Set(["sp2"]),
+    projects: sorenoProjects,
+  });
+  await tapCard();
+
+  expect(detailView()!.textContent).toContain("in a Website task");
+  expect(detailView()!.textContent).toContain("Repositories picked at start");
+  await act(async () => agentButton("Start agent").click());
+  expect(onStartIssueTask).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ projectId: "sp2", task: true, worktree: false }),
+    expect.any(Function),
+  );
+  // The dialog may still be cancelled: the issue stays where it is.
+  expect(api.updateKanbanIssue).not.toHaveBeenCalled();
+  expect(onStartIssueAgent).not.toHaveBeenCalled();
+
+  const [request, launch] = onStartIssueTask.mock.calls[0];
+  await act(() => launch({ ...request, projectId: "task-t1", task: false }));
+  expect(api.updateKanbanIssue).toHaveBeenCalledExactlyOnceWith("local", "i1", {
+    stateId: "doing",
+  });
+  expect(onStartIssueAgent).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ issue: expectedIssue, projectId: "task-t1" }),
+  );
+});
+
+it("starts a task folder issue's agent in that folder, without a worktree", async () => {
+  const taskProject = { id: "sp2", name: "Website" };
+  vi.mocked(api.loadKanbanBoard).mockResolvedValue({
+    ...structuredClone(board),
+    issues: [{ ...structuredClone(board.issues[0]), project: taskProject }],
+  });
+  vi.mocked(api.updateKanbanIssue).mockResolvedValue(
+    issueUpdate({ stateId: "doing", project: taskProject }),
+  );
+  const onStartIssueAgent = vi.fn().mockResolvedValue(undefined);
+  const onStartIssueTask = vi.fn().mockResolvedValue(undefined);
+  await remountBoard({
+    kanbanProjects: sorenoProjects,
+    onStartIssueAgent,
+    onStartIssueTask,
+    projects: sorenoProjects,
+    taskProjectIds: new Set(["sp2"]),
+  });
+  await tapCard();
+
+  expect(detailView()!.textContent).toContain("Pi in Website");
+  await act(async () => agentButton("Start agent").click());
+  expect(onStartIssueAgent).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ projectId: "sp2", worktree: false }),
+  );
+  expect(onStartIssueAgent.mock.calls[0][0]).not.toHaveProperty("task");
+  expect(onStartIssueTask).not.toHaveBeenCalled();
+});
+
 it("keeps the state chosen while an agent starts when the start then fails", async () => {
   vi.mocked(api.loadKanbanBoard).mockResolvedValue({
     ...structuredClone(board),
@@ -4128,6 +4207,13 @@ it("starts a Linear issue's agent in a group overview the issue cannot belong to
     "Soreno appLocal",
   ]);
   await chooseOption(agentSelect("Start in"), "Website");
+  // Unchecked, the agent starts in the overview folder rather than a new multi-repo task.
+  const task = [...detailView()!.querySelectorAll("label")].find((label) =>
+    label.textContent?.includes("Create a multi-repo task"),
+  )!;
+  await act(async () =>
+    task.querySelector<HTMLElement>('[role="checkbox"]')!.click(),
+  );
   await act(async () => agentButton("Start agent").click());
 
   expect(onStartIssueAgent).toHaveBeenCalledExactlyOnceWith(

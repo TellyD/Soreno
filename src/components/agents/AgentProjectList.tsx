@@ -2,6 +2,7 @@ import { ContextMenu } from "@base-ui/react/context-menu";
 import {
   ArrowDown,
   ArrowUp,
+  GitBranchPlus,
   LayoutGrid,
   LoaderCircle,
   Palette,
@@ -50,6 +51,7 @@ type AgentProjectListProps = {
   renderProject: (props: AgentProjectRenderProps) => ReactNode;
   renderGroup: (props: AgentProjectGroupRenderProps) => ReactNode;
   onOpenGroupOverview: (group: AgentProjectGroup) => void;
+  onCreateTask: (group: AgentProjectGroup) => void;
   onReorder: (projectIds: string[]) => void;
   onSectionOrderChange: (sectionIds: string[]) => void;
   onEditGroup: (group: AgentProjectGroup) => void;
@@ -157,6 +159,7 @@ export function AgentProjectList({
   renderProject,
   renderGroup,
   onOpenGroupOverview,
+  onCreateTask,
   onReorder,
   onSectionOrderChange,
   onEditGroup,
@@ -331,6 +334,14 @@ export function AgentProjectList({
                 onClick={() => onOpenGroupOverview(group)}
               >
                 {s.openGroupOverview}
+              </ContextMenu.Item>
+              <ContextMenu.Item
+                nativeButton
+                disabled={group.projectIds.length === 0}
+                render={<MenuItem leading={<GitBranchPlus />} />}
+                onClick={() => onCreateTask(group)}
+              >
+                {s.newTask}
               </ContextMenu.Item>
               <ContextMenu.Item
                 nativeButton

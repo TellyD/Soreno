@@ -11,6 +11,7 @@ pub(super) fn posix_command_with_environment(
     environment: &[(String, String)],
     keep_screen: bool,
 ) -> String {
+    // shortcut: a manifest env naming a readonly shell variable (UID, EUID, PPID under Bash) fails its export and the service keeps the shell's value; reject those names if a manifest needs them.
     let exports = environment
         .iter()
         .map(|(key, value)| format!("export {key}={}; ", crate::ssh::quote(value)))
@@ -40,8 +41,9 @@ pub(super) fn posix_command_with_environment(
         .map(|word| crate::ssh::quote(word))
         .collect::<Vec<_>>()
         .join(" ");
+    // Exports first: a service's own `PATH` may be what finds its executable.
     format!(
-        "command -v {} >/dev/null 2>&1 || exit {MISSING_EXECUTABLE_EXIT_CODE}; {clear}{exports}{}exec {command}",
+        "{exports}command -v {} >/dev/null 2>&1 || exit {MISSING_EXECUTABLE_EXIT_CODE}; {clear}{}exec {command}",
         crate::ssh::quote(&session.executable),
         if remote_conversation {
             "SORENO_CONVERSATION_OUTPUT=$(tty) || exit; export SORENO_CONVERSATION_OUTPUT; "

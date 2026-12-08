@@ -96,6 +96,8 @@ vi.mock("../../data/agentSessionsApi", () => ({
   importAgentProjectGroups: vi.fn(),
   prepareAgentGroupProject: vi.fn(),
   deleteAgentProjectGroup: vi.fn(),
+  createAgentTask: vi.fn(),
+  deleteAgentTask: vi.fn(),
   setAgentProjectConnected: vi.fn(),
   linkAgentSessionKanbanIssue: vi.fn(),
   setAgentProjectLinearLink: vi.fn(),
@@ -104,6 +106,9 @@ vi.mock("../../data/agentSessionsApi", () => ({
   startAgentSshPortForward: vi.fn(),
   stopAgentSshPortForward: vi.fn(),
   listBusyServiceSessions: vi.fn(),
+  listLiveServiceSessions: vi.fn(),
+  listOrphanRuns: vi.fn(),
+  stopOrphanRuns: vi.fn(),
   saveAgentSession: vi.fn(),
   deleteAgentSession: vi.fn(),
   startAgentSession: vi.fn(),
@@ -396,6 +401,8 @@ beforeEach(() => {
     .mockResolvedValue([{ projectId: "p1", branch: "main" }]);
   vi.mocked(api.listAgentServiceBranches).mockResolvedValue([]);
   vi.mocked(api.listAgentSshPortForwards).mockResolvedValue([]);
+  vi.mocked(api.listLiveServiceSessions).mockResolvedValue([]);
+  vi.mocked(api.listOrphanRuns).mockResolvedValue([]);
   vi.mocked(api.startAgentSshPortForward).mockResolvedValue({
     forwards: [],
     ignoredPorts: [],
@@ -680,6 +687,53 @@ beforeEach(() => {
       return { retainedFolder: null };
     },
   );
+  vi.mocked(api.createAgentTask).mockImplementation(async (input) => {
+    const source = (id: string) =>
+      data.projects.find((item) => item.id === id)!;
+    const folder = `${input.parentPath}/${input.folderName}`;
+    data.projects.push(
+      {
+        ...source(input.sourceProjectIds[0]),
+        id: `task-${input.id}`,
+        name: input.branch,
+        path: folder,
+      },
+      ...input.sourceProjectIds.map((id) => ({
+        ...source(id),
+        id: `${input.id}-${id}`,
+        name: `${source(id).name} · ${input.branch}`,
+        path: `${folder}/${source(id).path.split("/").pop()}`,
+      })),
+    );
+    const task = {
+      id: input.id,
+      groupId: input.groupId,
+      projectId: `task-${input.id}`,
+      branch: input.branch,
+      portOffset: 100,
+      excludedServices: input.excludedServices,
+      members: input.sourceProjectIds.map((id) => ({
+        sourceProjectId: id,
+        worktreeProjectId: `${input.id}-${id}`,
+      })),
+      createdAt: "2026-01-01T00:00:00Z",
+    };
+    data.tasks = [...(data.tasks ?? []), task];
+    return task;
+  });
+  vi.mocked(api.deleteAgentTask).mockImplementation(async (id) => {
+    const task = data.tasks!.find((item) => item.id === id)!;
+    const removed = [
+      task.projectId,
+      ...task.members.map((member) => member.worktreeProjectId),
+    ];
+    data.tasks = data.tasks!.filter((item) => item.id !== id);
+    data.projects = data.projects.filter((item) => !removed.includes(item.id));
+    data.sessions = data.sessions.filter(
+      (item) => !removed.includes(item.projectId),
+    );
+    return { warnings: [] };
+  });
   stubModalSelector();
   vi.stubGlobal("PointerEvent", MouseEvent);
   // jsdom lays nothing out: every observed Design preview counts as on screen.
@@ -1218,6 +1272,82 @@ function enableProjectServices(existingSession = true) {
     { serviceId: "web", branch: "main" },
   ]);
 }
+/** `api` runs from Docs, `web` calls it through its env, `db` stays shared. */
+const taskServicesManifest = {
+  version: 1,
+  profiles: [{ id: "all", label: "Tous", services: ["api", "web", "db"] }],
+  services: [
+    {
+      id: "api",
+      label: "API",
+      cwd: "/projects/docs/api",
+      executable: "npm",
+      args: ["run", "api"],
+      port: 3012,
+    },
+    {
+      id: "web",
+      label: "Web",
+      cwd: "/srv/web",
+      executable: "npm",
+      args: ["run", "web"],
+      port: 3001,
+      env: { API_URL: "http://localhost:${api.port}" },
+    },
+    {
+      id: "db",
+      label: "DB",
+      cwd: "/srv/db",
+      executable: "db",
+      args: [],
+      port: 5432,
+    },
+  ],
+};
+
+/** Group « Suite » of Soreno (holding the manifest) and Docs, both over SSH. */
+function enableTaskGroup() {
+  enableProjectServices();
+  data.projects.push({
+    ...data.projects[0],
+    id: "p2",
+    name: "Docs",
+    path: "/projects/docs",
+  });
+  data.groups = [
+    { id: "g1", name: "Suite", projectIds: ["p1", "p2"], groupProjectId: null },
+  ];
+  vi.mocked(projectFilesApi.readProjectFile).mockImplementation(
+    async (projectId) => {
+      if (projectId !== "p1") throw { code: "notFound", message: "missing" };
+      return {
+        path: ".soreno/services.json",
+        content: JSON.stringify(taskServicesManifest),
+        version: "manifest-tasks",
+      };
+    },
+  );
+}
+/** Task « feat/x » of « Suite », on Docs only, ports +100. */
+function addTask() {
+  const [base] = data.projects;
+  data.projects.push(
+    { ...base, id: "task-t1", name: "feat/x", path: "/projects/feat-x" },
+    { ...base, id: "w2", name: "Docs · feat/x", path: "/projects/feat-x/docs" },
+  );
+  data.tasks = [
+    {
+      id: "t1",
+      groupId: "g1",
+      projectId: "task-t1",
+      branch: "feat/x",
+      portOffset: 100,
+      excludedServices: [],
+      members: [{ sourceProjectId: "p2", worktreeProjectId: "w2" }],
+      createdAt: "2026-01-01T00:00:00Z",
+    },
+  ];
+}
 function servicesToggle() {
   const toggle = [...statusBarContainer.querySelectorAll("button")].find(
     (item) => item.textContent?.startsWith("Services "),
@@ -1297,6 +1427,8 @@ export {
   sshStatusHost,
   servicesManifest,
   enableProjectServices,
+  enableTaskGroup,
+  addTask,
   servicesToggle,
   toggleServices,
   setData,

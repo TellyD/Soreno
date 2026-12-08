@@ -8,6 +8,7 @@ import {
   Folder,
   FolderPlus,
   GitBranch,
+  GitBranchPlus,
   GitMerge,
   Inbox,
   LayoutGrid,
@@ -15,7 +16,9 @@ import {
   Palette,
   Pencil,
   Pin,
+  Play,
   RotateCcw,
+  Square,
   Trash2,
   X,
 } from "lucide-react";
@@ -43,6 +46,7 @@ import {
   type AgentProjectWorktreeGroup,
   type AgentSession,
   type AgentSessionStatus,
+  type AgentTask,
   type AgentWorkspace,
 } from "../../domain/agentSessions";
 import {
@@ -182,12 +186,17 @@ type AgentProjectRailProps = {
   onCreateSession: (
     project: AgentProject,
     preset: (typeof agentPresets)[number],
-  ) => Promise<void>;
+  ) => Promise<unknown>;
   onOpenGroupOverview: (group: AgentProjectGroup) => Promise<void>;
   onCreateGroupSession: (
     group: AgentProjectGroup,
     preset: (typeof agentPresets)[number],
   ) => Promise<void>;
+  onCreateTask: (group: AgentProjectGroup) => void;
+  onStartTaskServices: (task: AgentTask) => void;
+  /** Tasks whose group manifests declare services for them. */
+  tasksWithServices: ReadonlySet<string>;
+  onStopTaskServices: (task: AgentTask) => void;
   onReorderProjects: (projectIds: string[]) => void;
   onSectionOrderChange: (sectionIds: string[]) => void;
   onDeleteGroup: (group: AgentProjectGroup) => void;
@@ -260,6 +269,10 @@ export function AgentProjectRail({
   onCreateSession: createSession,
   onOpenGroupOverview: openGroupOverview,
   onCreateGroupSession: createGroupSession,
+  onCreateTask: createTask,
+  onStartTaskServices: startTaskServices,
+  tasksWithServices,
+  onStopTaskServices: stopTaskServices,
   onReorderProjects,
   onSectionOrderChange,
   onDeleteGroup,
@@ -1053,16 +1066,31 @@ export function AgentProjectRail({
         worktreeGroups.find((worktree) => worktree.projectIds.includes(id))
           ?.projectIds ?? [id],
     );
+    const tasks = (workspace.tasks ?? []).filter(
+      (task) => task.groupId === group.id,
+    );
     const activeAgents = workspace.sessions.filter(
       (session) =>
         (session.projectId === groupProject?.id ||
-          memberIds.includes(session.projectId)) &&
+          memberIds.includes(session.projectId) ||
+          tasks.some((task) => task.projectId === session.projectId)) &&
         isWorking(session.id),
     ).length;
+    const overview =
+      !group.collapsed &&
+      hasOverview &&
+      groupProject &&
+      !collapsed.has(groupProject.id)
+        ? activityList(groupProject)
+        : null;
     // Hidden sessions: the whole group when collapsed, else only the overview's own list.
     const activity = collapsedActivity(
       group.collapsed
-        ? [...(groupProject ? [groupProject.id] : []), ...memberIds]
+        ? [
+            ...(groupProject ? [groupProject.id] : []),
+            ...tasks.map((task) => task.projectId),
+            ...memberIds,
+          ]
         : groupProject && collapsed.has(groupProject.id)
           ? [groupProject.id]
           : [],
@@ -1120,6 +1148,18 @@ export function AgentProjectRail({
             >
               <LayoutGrid aria-hidden="true" />
             </IconButton>
+            <IconButton
+              size="small"
+              aria-label={`${s.newTask} · ${group.name}`}
+              title={s.newTask}
+              disabled={disabled || group.projectIds.length === 0}
+              onClick={(event) => {
+                returnFocusRef.current = event.currentTarget;
+                createTask(group);
+              }}
+            >
+              <GitBranchPlus aria-hidden="true" />
+            </IconButton>
             <NewSessionMenu
               projectName={overviewName}
               size="small"
@@ -1140,7 +1180,7 @@ export function AgentProjectRail({
             </IconButton>
           </div>
         </RowContextMenu>
-        {group.collapsed ? null : !hasOverview ? (
+        {group.collapsed || hasOverview ? null : (
           <button
             className="agent-group-empty-action"
             type="button"
@@ -1149,9 +1189,122 @@ export function AgentProjectRail({
           >
             {s.addProject}
           </button>
-        ) : groupProject && !collapsed.has(groupProject.id) ? (
-          activityList(groupProject)
-        ) : null}
+        )}
+        {!group.collapsed && tasks.length > 0 ? (
+          // Same guide as a project's worktrees: from the group row, along its overview sessions, to each task.
+          <div className="agent-worktree-list agent-task-list">
+            {overview ? (
+              <div className="agent-worktree-main">{overview}</div>
+            ) : null}
+            {tasks.map((task) => {
+              const taskProject = workspace.projects.find(
+                (project) => project.id === task.projectId,
+              );
+              if (!taskProject) return null;
+              const repositories = task.members
+                .map(
+                  (member) =>
+                    workspace.projects.find(
+                      (project) => project.id === member.sourceProjectId,
+                    )?.name ?? member.sourceProjectId,
+                )
+                .join(", ");
+              const servicesRunning = workspace.sessions.some(
+                (session) =>
+                  session.projectId === task.projectId &&
+                  session.kind === "service" &&
+                  statusOf(session.id)?.state === "running",
+              );
+              return (
+                <div className="agent-worktree" key={task.id}>
+                  <RowContextMenu
+                    disabled={disabled}
+                    returnFocusRef={returnFocusRef}
+                    actions={() => (
+                      <>
+                        {servicesRunning || tasksWithServices.has(task.id) ? (
+                          <ContextMenu.Item
+                            nativeButton
+                            render={
+                              <MenuItem
+                                leading={
+                                  servicesRunning ? <Square /> : <Play />
+                                }
+                              />
+                            }
+                            onClick={() =>
+                              servicesRunning
+                                ? stopTaskServices(task)
+                                : startTaskServices(task)
+                            }
+                          >
+                            {servicesRunning
+                              ? s.stopTaskServices
+                              : s.startTaskServices}
+                          </ContextMenu.Item>
+                        ) : null}
+                        <ContextMenu.Item
+                          nativeButton
+                          render={<MenuItem danger leading={<Trash2 />} />}
+                          onClick={() =>
+                            ask({
+                              kind: "task",
+                              task,
+                              repositories,
+                              fromMenu: true,
+                            })
+                          }
+                        >
+                          {s.deleteTaskMenu}
+                        </ContextMenu.Item>
+                      </>
+                    )}
+                  >
+                    <div className="agent-worktree-row">
+                      <NavItem
+                        className="agent-worktree-select"
+                        title={`${task.branch} · ${repositories}`}
+                        icon={
+                          <span
+                            className={`agent-worktree-node${activeSessionProjectId === task.projectId ? " is-active" : ""}`}
+                          />
+                        }
+                        isSelected={railSelectedProjectId === task.projectId}
+                        label={
+                          <>
+                            <span className="agent-worktree-name">
+                              {task.branch}
+                            </span>
+                            <span className="agent-worktree-detail">
+                              {repositories}
+                            </span>
+                          </>
+                        }
+                        onSelect={() => void selectProject(taskProject)}
+                      />
+                      <NewSessionMenu
+                        projectName={task.branch}
+                        size="small"
+                        disabled={
+                          disabled ||
+                          sessionLaunchBlocked(workspace, task.projectId)
+                        }
+                        returnFocusRef={returnFocusRef}
+                        triggerRef={sessionTrigger(task.projectId)}
+                        onPreset={(preset) =>
+                          void createSession(taskProject, preset)
+                        }
+                      />
+                    </div>
+                  </RowContextMenu>
+                  {activityList(taskProject)}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          overview
+        )}
       </>
     );
   };
@@ -1164,19 +1317,28 @@ export function AgentProjectRail({
       const overviewGroup = projectGroups.find(
         (group) => group.groupProjectId === session.projectId,
       );
+      const task = workspace.tasks?.find(
+        (item) => item.projectId === session.projectId,
+      );
+      const taskGroup =
+        task && projectGroups.find((group) => group.id === task.groupId);
+      // A task session reads like a worktree's: its group's icon and name, then the task branch.
+      const iconGroup = overviewGroup ?? taskGroup;
       const branch = hiddenDetails.has("branch")
         ? null
-        : branches[session.projectId];
+        : (task?.branch ?? branches[session.projectId]);
       const shownProject = hiddenDetails.has("project") ? undefined : project;
       const projectName =
-        shownProject && projectNameWithoutBranch(shownProject.name, branch);
+        shownProject &&
+        (taskGroup?.name ??
+          projectNameWithoutBranch(shownProject.name, branch));
       const slim = section === "snoozed" || section === "settled";
       const projectIcon =
         project && !hiddenDetails.has("projectIcon") ? (
           <AgentProjectIcon
-            project={overviewGroup ?? project}
+            project={iconGroup ?? project}
             size={shownProject && !slim ? 13 : 14}
-            group={!!overviewGroup}
+            group={!!iconGroup}
           />
         ) : null;
       const groupSummary =
@@ -1774,6 +1936,7 @@ export function AgentProjectRail({
           renderProject={renderProject}
           renderGroup={renderGroup}
           onOpenGroupOverview={(group) => void openGroupOverview(group)}
+          onCreateTask={createTask}
           onReorder={onReorderProjects}
           onSectionOrderChange={onSectionOrderChange}
           onEditGroup={(group) =>

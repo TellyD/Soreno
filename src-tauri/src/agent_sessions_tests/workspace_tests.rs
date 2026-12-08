@@ -107,6 +107,7 @@ fn service_metadata_is_validated_and_persisted() {
     service.working_directory = Some(project().path);
     service.executable = "pi".into();
     service.args.clear();
+    service.env = [("API_URL".to_owned(), "http://localhost:3100".to_owned())].into();
     state.save_session(service.clone()).unwrap();
 
     let workspace = state.workspace().unwrap();
@@ -116,6 +117,7 @@ fn service_metadata_is_validated_and_persisted() {
         workspace.sessions[0].working_directory,
         service.working_directory
     );
+    assert_eq!(workspace.sessions[0].env, service.env);
     assert_eq!(workspace.statuses[0].resume, "unsupported");
     assert!(workspace.statuses[0].conversation.is_none());
 
@@ -124,6 +126,17 @@ fn service_metadata_is_validated_and_persisted() {
     assert!(validate_session(&invalid).is_err());
     invalid = service.clone();
     invalid.service_id = None;
+    assert!(validate_session(&invalid).is_err());
+    for name in ["SORENO_AGENT_RUN", "1PORT", "API-URL", ""] {
+        invalid = service.clone();
+        invalid.env = [(name.to_owned(), "value".to_owned())].into();
+        assert!(validate_session(&invalid).is_err(), "{name}");
+    }
+    invalid = service.clone();
+    invalid.env = [("API_URL".to_owned(), "a\0b".to_owned())].into();
+    assert!(validate_session(&invalid).is_err());
+    invalid = session();
+    invalid.env = service.env.clone();
     assert!(validate_session(&invalid).is_err());
     invalid = service;
     invalid.working_directory = None;

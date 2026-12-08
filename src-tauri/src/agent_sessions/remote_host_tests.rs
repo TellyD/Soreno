@@ -147,6 +147,105 @@ fn probe_answers_are_parsed_into_a_state_and_an_exit_code() {
 }
 
 #[test]
+fn batched_probe_answers_name_the_live_sessions_and_reject_a_cut_reply() {
+    let ids = ["a".to_owned(), "b".to_owned(), "c".to_owned()];
+    let output = b"0\tabsent\n1\t{\"state\":\"live\",\"kind\":\"terminal\",\"run\":\"r\",\"clients\":0}\n\n2\tlegacy\n";
+    assert_eq!(parse_live(output, &ids).unwrap(), ["b", "c"]);
+    assert!(parse_live(b"0\tabsent\n1\tabsent\n", &ids).is_err());
+    assert!(parse_live(b"0\tabsent\n1\tabsent\n3\tabsent\n", &ids).is_err());
+    assert!(parse_live(b"0\tabsent\n1\tinspection_error\n2\tabsent\n", &ids).is_err());
+    assert!(parse_live(b"Welcome\n0\tabsent\n1\tabsent\n2\tabsent\n", &ids).is_err());
+}
+
+#[test]
+fn orphan_runs_are_the_live_runs_no_session_of_this_soreno_owns() {
+    let owned = std::collections::HashSet::from([key("mine")]);
+    let (lost, ended) = (key("lost"), key("ended"));
+    let output = format!(
+        r#"[{{"key":"{}","state":"live","kind":"terminal","run":"r","clients":0,"label":"devbox · Pro"}},
+{{"key":"{lost}","state":"live","kind":"terminal","run":"r","clients":1,"label":"devbox · API"}},
+{{"key":"{ended}","state":"exited","kind":"terminal","run":"r","code":0,"label":"devbox · Web"}},
+{{"key":"../x","state":"live","kind":"terminal","run":"r","clients":0,"label":"x"}}]
+"#,
+        key("mine")
+    );
+    assert_eq!(
+        parse_orphans(output.as_bytes(), &owned).unwrap(),
+        [OrphanRun {
+            key: lost,
+            label: "devbox · API".into()
+        }]
+    );
+    assert!(parse_orphans(b"[]", &owned).unwrap().is_empty());
+    assert!(parse_orphans(b"Welcome\n[]", &owned).is_err());
+    assert!(parse_orphans(br#"[{"key":"a","state":"live"}]"#, &owned).is_err());
+    assert!(parse_orphans(b"[", &owned).is_err());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn orphan_runs_are_listed_from_the_server_and_stopped_by_key() {
+    let sandbox = Sandbox::new("orphans");
+    let none = sandbox.run(ORPHANS_SCRIPT);
+    assert!(none.status.success(), "{none:?}");
+    assert!(parse_orphans(&none.stdout, &Default::default())
+        .unwrap()
+        .is_empty());
+    let host = sandbox.host_path();
+    for (id, label) in [("mine", "devbox · Pro"), ("lost", "devbox · API")] {
+        let listing = listing_lines(label, None);
+        sandbox.spawn(
+            &host,
+            "terminal",
+            TERMINALS,
+            id,
+            &listing,
+            None,
+            "exec sleep 60",
+        );
+    }
+    let owned = std::collections::HashSet::from([key("mine")]);
+    let output = sandbox.run(ORPHANS_SCRIPT);
+    assert!(output.status.success(), "{output:?}");
+    let orphans = parse_orphans(&output.stdout, &owned).unwrap();
+    assert_eq!(
+        orphans,
+        [OrphanRun {
+            key: key("lost"),
+            label: "devbox · API".into()
+        }]
+    );
+    let stopped = sandbox.run(&stop_keys_script(&[key("lost")]));
+    assert!(stopped.status.success(), "{stopped:?}");
+    assert!(!sandbox.dir(TERMINALS, "lost").exists());
+    assert_eq!(sandbox.probe(TERMINALS, "mine").0, RemoteHost::Live);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_batched_probe_reports_only_live_runs_in_one_script() {
+    let sandbox = Sandbox::new("live-batch");
+    let host = sandbox.host_path();
+    sandbox.spawn(
+        &host,
+        "terminal",
+        TERMINALS,
+        "web",
+        "",
+        None,
+        "exec sleep 60",
+    );
+    let ids = [
+        "never started".to_owned(),
+        "web".to_owned(),
+        "api".to_owned(),
+    ];
+    let output = sandbox.run(&live_script(&ids));
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(parse_live(&output.stdout, &ids).unwrap(), ["web"]);
+}
+
+#[test]
 fn a_dtach_less_directory_is_absent_without_any_command() {
     let sandbox = Sandbox::new("legacy");
     std::fs::create_dir_all(sandbox.dir(TERMINALS, "s")).unwrap();

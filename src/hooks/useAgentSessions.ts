@@ -1,12 +1,15 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  createAgentTask,
   deleteAgentProject,
+  deleteAgentTask,
   listAgentBranches,
   listAgentStatuses,
   listAgentWorktrees,
   loadAgentWorkspace,
   listBusyServiceSessions,
+  listLiveServiceSessions,
   saveAgentSession,
   startAgentSession,
   stopAgentSession,
@@ -18,6 +21,9 @@ import {
   type AgentProjectWorktreeGroup,
   type AgentSession,
   type AgentSessionStatus,
+  type AgentTask,
+  type AgentTaskDeletion,
+  type AgentTaskInput,
   type AgentWorkspace,
 } from "../domain/agentSessions";
 import { asError, errorMessage } from "../domain/errors";
@@ -98,6 +104,9 @@ const serviceSession = (
     workingDirectory: service.cwd,
     executable: service.executable,
     args: service.args,
+    ...(service.env && Object.keys(service.env).length > 0
+      ? { env: service.env }
+      : {}),
     createdAt: existing?.createdAt ?? new Date().toISOString(),
   };
 };
@@ -869,12 +878,30 @@ export function useAgentSessions(
             const session = serviceSession(snapshot, projectId, service);
             return runningIds.has(session.id) ? [] : [{ service, session }];
           });
-          const busy = await busyServices(projectId, pending);
-          const launches = pending
+          // A run left on the server is attached as is: its launch may predate the manifest.
+          const existing = pending.filter(({ session }) =>
+            snapshot.sessions.some((item) => item.id === session.id),
+          );
+          const live = new Set(
+            existing.length > 0
+              ? await listLiveServiceSessions(
+                  projectId,
+                  existing.map(({ session }) => session.id),
+                )
+              : [],
+          );
+          const fresh = pending.filter(({ session }) => !live.has(session.id));
+          const busy = await busyServices(projectId, fresh);
+          const launches = fresh
             .filter((item) => !busy.includes(item))
             .map(({ session }) => session);
           for (const session of launches) await saveServiceSession(session);
-          for (const session of launches) {
+          for (const session of [
+            ...pending
+              .filter(({ session }) => live.has(session.id))
+              .map(({ session }) => session),
+            ...launches,
+          ]) {
             try {
               await startAgentSession(session.id);
             } catch (reason) {
@@ -923,31 +950,59 @@ export function useAgentSessions(
     },
     [runServiceOperation, updateStatuses],
   );
+  /** Attaches service runs still live on the server, without saving their launch. */
+  const reattachServices = useCallback(
+    async (projectId: string, sessionIds: readonly string[]) => {
+      const sessions = workspaceRef.current.sessions.filter(
+        (session) =>
+          session.projectId === projectId &&
+          session.kind === "service" &&
+          !!session.serviceId &&
+          sessionIds.includes(session.id),
+      );
+      if (sessions.length === 0) return true;
+      return runServiceOperation(
+        projectId,
+        sessions.map((session) => session.serviceId!),
+        async () => {
+          // shortcut: a run that exits between the live probe and this start is relaunched instead of reattached; add an attach-only backend start if that shows up.
+          for (const session of sessions) {
+            try {
+              await startAgentSession(session.id);
+            } catch (reason) {
+              throw new AgentServiceError("start", session.name, reason);
+            }
+          }
+        },
+      );
+    },
+    [runServiceOperation],
+  );
 
   const restartService = useCallback(
     async (projectId: string, service: ProjectService) => {
       return runServiceOperation(projectId, [service.id], async () => {
         const snapshot = workspaceRef.current;
         const session = serviceSession(snapshot, projectId, service);
+        const exists = snapshot.sessions.some((item) => item.id === session.id);
+        const live = async () =>
+          exists &&
+          (await listLiveServiceSessions(projectId, [session.id])).length > 0;
+        const running = (statuses: AgentSessionStatus[]) =>
+          statuses.some(
+            (status) =>
+              status.sessionId === session.id && status.state === "running",
+          );
         let statuses = await listAgentStatuses();
         updateStatuses(statuses);
-        const wasRunning = statuses.some(
-          (status) =>
-            status.sessionId === session.id && status.state === "running",
-        );
-        if (wasRunning) {
+        // A run left on the server shows idle, yet refuses a launch change until stopped.
+        if (running(statuses) || (await live())) {
           await stopAgentSession(session.id);
           const deadline = Date.now() + 5000;
           do {
             statuses = await listAgentStatuses();
             updateStatuses(statuses);
-            if (
-              !statuses.some(
-                (status) =>
-                  status.sessionId === session.id && status.state === "running",
-              )
-            )
-              break;
+            if (!running(statuses) && !(await live())) break;
             if (Date.now() >= deadline)
               throw new AgentServiceError("stopTimeout", service.label);
             await new Promise((resolve) => setTimeout(resolve, 100));
@@ -967,6 +1022,37 @@ export function useAgentSessions(
       });
     },
     [runServiceOperation, saveServiceSession, updateStatuses],
+  );
+
+  const createTask = useCallback(
+    async (input: AgentTaskInput) => {
+      const result: { task: AgentTask | null } = { task: null };
+      // A failed reload after the creation still returns the task: it exists, so a retry would be refused.
+      await execute(async () => {
+        result.task = await createAgentTask(input);
+      });
+      return result.task;
+    },
+    [execute],
+  );
+
+  /** `beforeDelete` runs in the same operation, e.g. to stop the task's sessions. */
+  const deleteTask = useCallback(
+    async (
+      taskId: string,
+      deleteBranches: boolean,
+      beforeDelete?: () => Promise<void>,
+    ) => {
+      const result: { deletion: AgentTaskDeletion | null } = {
+        deletion: null,
+      };
+      const deleted = await execute(async () => {
+        await beforeDelete?.();
+        result.deletion = await deleteAgentTask(taskId, deleteBranches);
+      });
+      return deleted ? result.deletion : null;
+    },
+    [execute],
   );
 
   const isBusy = useCallback(() => inFlight.current, []);
@@ -1002,6 +1088,9 @@ export function useAgentSessions(
     startServices,
     stopServices,
     restartService,
+    reattachServices,
+    createTask,
+    deleteTask,
     refreshBranches,
     observeBranch,
     rememberWorktreeProject,

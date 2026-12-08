@@ -16,6 +16,8 @@ import {
   tabNames,
   servicesManifest,
   enableProjectServices,
+  enableTaskGroup,
+  addTask,
   servicesToggle,
   toggleServices,
   setGitPanelContainer,
@@ -297,6 +299,48 @@ it("never auto-starts services and requires trust before the first service start
   ]);
 });
 
+it("reattaches an idle SSH service whose run still lives on the server, without saving it", async () => {
+  enableProjectServices();
+  data.statuses.find((status) => status.sessionId === "service-api")!.state =
+    "idle";
+  vi.mocked(api.listLiveServiceSessions).mockResolvedValue(["service-api"]);
+  await render();
+
+  await vi.waitFor(() =>
+    expect(api.startAgentSession).toHaveBeenCalledExactlyOnceWith(
+      "service-api",
+    ),
+  );
+  expect(api.listLiveServiceSessions).toHaveBeenCalledWith("p1", [
+    "service-api",
+  ]);
+  expect(api.saveAgentSession).not.toHaveBeenCalled();
+});
+
+it("offers to stop a lost Soreno run that holds the port of a stopped service", async () => {
+  enableProjectServices(false);
+  const key = "0123456789abcdef0123456789abcdef";
+  vi.mocked(api.listOrphanRuns).mockResolvedValue([
+    { key, label: "Soreno · API" },
+    { key: "f".repeat(32), label: "Autre · API" },
+  ]);
+  vi.mocked(api.stopOrphanRuns).mockResolvedValue();
+  await render();
+  await toggleServices();
+
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain(
+      "Des sessions Soreno perdues occupent encore des ports : Soreno · API.",
+    ),
+  );
+  await click("Arrêter", container);
+  expect(dialog().textContent).toContain("Arrêter les sessions perdues ?");
+  await click("Arrêter", dialog());
+  await vi.waitFor(() =>
+    expect(api.stopOrphanRuns).toHaveBeenCalledExactlyOnceWith("p1", [key]),
+  );
+});
+
 it("names the service that failed to start without exposing the backend reason", async () => {
   enableProjectServices(false);
   vi.mocked(api.startAgentSession).mockRejectedValueOnce(
@@ -377,4 +421,70 @@ it("surfaces manifest errors with retry without replacing the selected terminal"
     container.querySelector<HTMLElement>('[data-terminal="s1"]')?.hidden,
   ).toBe(false);
   expect(serviceTerminal()?.hidden).toBe(false);
+});
+
+it("scopes the dock to a selected task and runs its services from the worktree on offset ports", async () => {
+  enableTaskGroup();
+  addTask();
+  // Web lives in Docs too, so it runs in the task and calls the task API.
+  const read = vi
+    .mocked(projectFilesApi.readProjectFile)
+    .getMockImplementation()!;
+  vi.mocked(projectFilesApi.readProjectFile).mockImplementation(
+    async (...args) => {
+      const file = await read(...args);
+      return {
+        ...file,
+        content: file.content.replace('"/srv/web"', '"/projects/docs/web"'),
+      };
+    },
+  );
+  localStorage.setItem(
+    "soreno.agents.selection.v1",
+    JSON.stringify({ projectId: "task-t1", sessionId: null }),
+  );
+  await render();
+  await toggleServices();
+  const task = await vi.waitFor(() => {
+    const section = container.querySelector<HTMLElement>(
+      'section[aria-label="Tâche · feat/x"]',
+    );
+    if (!section) throw new Error("Missing task section");
+    return section;
+  });
+  expect(task.textContent).toContain("+100");
+  expect(task.textContent).toContain("appelle API");
+  expect(
+    container.querySelector('section[aria-label="Soreno"]')?.textContent,
+  ).toContain("DB");
+
+  await click("Tout démarrer", task);
+  await click("Faire confiance et démarrer", dialog());
+  await vi.waitFor(() =>
+    expect(api.startAgentSession).toHaveBeenCalledTimes(2),
+  );
+  const saved = vi
+    .mocked(api.saveAgentSession)
+    .mock.calls.map(([session]) => session);
+  expect(saved).toEqual([
+    expect.objectContaining({
+      projectId: "task-t1",
+      serviceId: "api",
+      workingDirectory: "/projects/feat-x/docs/api",
+    }),
+    expect.objectContaining({
+      projectId: "task-t1",
+      serviceId: "web",
+      workingDirectory: "/projects/feat-x/docs/web",
+      env: { API_URL: "http://localhost:3112" },
+    }),
+  ]);
+  expect(api.listBusyServiceSessions).toHaveBeenCalledWith(
+    "task-t1",
+    expect.arrayContaining([[expect.any(String), 3112]]),
+  );
+  expect(api.stopAgentSession).not.toHaveBeenCalled();
+  expect(
+    data.statuses.find((status) => status.sessionId === "service-api")?.state,
+  ).toBe("running");
 });

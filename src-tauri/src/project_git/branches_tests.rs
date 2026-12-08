@@ -206,7 +206,7 @@ fn creates_switches_tracks_and_refuses_unsafe_switches() {
         )
         .unwrap_err()
         .code,
-        "dirty"
+        "switchDirty"
     );
     assert_eq!(temp.git(&["branch", "--show-current"]), "same-commit");
     assert_eq!(temp.git(&["rev-parse", "HEAD"]), head);
@@ -280,7 +280,7 @@ fn creates_switches_tracks_and_refuses_unsafe_switches() {
         )
         .unwrap_err()
         .code,
-        "dirty"
+        "switchDirty"
     );
     assert_eq!(temp.git(&["branch", "--show-current"]), "same-commit");
     assert_eq!(temp.git(&["rev-parse", "HEAD"]), head);
@@ -318,7 +318,7 @@ fn creates_switches_tracks_and_refuses_unsafe_switches() {
         )
         .unwrap_err()
         .code,
-        "dirty"
+        "switchDirty"
     );
     assert_eq!(
         std::fs::read_to_string(temp.repository.join("local-only")).unwrap(),
@@ -901,6 +901,7 @@ fn refuses_to_remove_a_worktree_with_a_running_session_without_changing_anything
             created_at: chrono::Utc::now().to_rfc3339(),
             favorite: false,
             design: false,
+            env: Default::default(),
         })
         .unwrap();
     temp.sessions
@@ -1063,6 +1064,7 @@ fn refuses_to_merge_a_worktree_with_a_running_session_before_touching_the_base()
             created_at: chrono::Utc::now().to_rfc3339(),
             favorite: false,
             design: false,
+            env: Default::default(),
         })
         .unwrap();
     temp.sessions.start("running-busy", 80, 24, None).unwrap();
@@ -1648,6 +1650,7 @@ fn merges_while_a_session_runs_on_the_primary_worktree_like_pull() {
             created_at: chrono::Utc::now().to_rfc3339(),
             favorite: false,
             design: false,
+            env: Default::default(),
         })
         .unwrap();
     temp.sessions.start("running-main", 80, 24, None).unwrap();

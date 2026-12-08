@@ -610,6 +610,7 @@ fn conversation_sessions_take_no_launch_options() {
         created_at: "2026-01-01T00:00:00Z".into(),
         favorite: false,
         design: false,
+        env: Default::default(),
     };
     let validate = super::super::validate_session;
     assert!(validate(&session(KIND, EXECUTABLE)).is_ok());
@@ -683,6 +684,7 @@ mod processes {
             crate::agent_sessions::conversations::Provider::Omp,
             "J'ai",
             &[("api".into(), "/srv/l'api".into())],
+            None,
             false,
         );
         let history = root.join("a 'b'.jsonl");

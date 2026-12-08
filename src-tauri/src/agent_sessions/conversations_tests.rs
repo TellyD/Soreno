@@ -41,6 +41,7 @@ fn fixture(root: &Path, executable: &str) -> (Connection, AgentProject, AgentSes
         created_at: "2026-01-01T00:00:00Z".into(),
         favorite: false,
         design: false,
+        env: Default::default(),
     };
     db.execute(
         "INSERT INTO agent_sessions(id,data) VALUES (?1,?2)",
@@ -1499,6 +1500,7 @@ fn service_sessions_never_prepare_or_resume_conversations() {
     session.kind = "service".into();
     session.service_id = Some("web".into());
     session.working_directory = Some(root.to_string_lossy().into());
+    session.env = [("PORT".to_owned(), "3100".to_owned())].into();
     session_saved(&db, Some(&previous), &session).unwrap();
     assert!(get(&db, &session.id).unwrap().is_none());
 
@@ -1511,6 +1513,7 @@ fn service_sessions_never_prepare_or_resume_conversations() {
     );
     let launch = prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
     assert_eq!(launch.args, session.args);
+    assert_eq!(launch.environment, [("PORT".to_owned(), "3100".to_owned())]);
     assert!(!links.exists());
     assert!(get(&db, &session.id).unwrap().is_none());
     std::fs::remove_dir_all(root).unwrap();
@@ -2612,6 +2615,7 @@ fn conversation_reference_and_name_survive_reopen() {
             created_at: "2026-01-01T00:00:00Z".into(),
             favorite: false,
             design: false,
+            env: Default::default(),
         };
         db.execute(
             "INSERT INTO agent_sessions(id,data) VALUES (?1,?2)",
