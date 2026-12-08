@@ -139,6 +139,43 @@ describe("agentConversationForm", () => {
     expect(svg.kind === "image" && svg.src).toMatch(/^data:image\/svg\+xml,/);
   });
 
+  it("labels options listed one per table row by their row, a matrix by its headers", () => {
+    // The `form` request OMP 19.4.8 sent.
+    const list = parseAgentConversationForm(`<form><p>Which approach?</p><table>
+<tr><th>Pick</th><th>Approach</th><th>Cost</th></tr>
+<tr><td><input type="radio" name="approach" value="rewrite" checked></td><td>Rewrite the cache</td><td>2 days</td></tr>
+<tr><td><input type="radio" name="approach" value="ttl"></td><td>Patch the TTL</td><td>1 hour</td></tr>
+</table><label><input type="checkbox" name="agree"> Agree</label></form>`);
+    expect(
+      list.fields.map(({ question, ...field }) => [
+        question,
+        field.kind === "choice" && field.options.map(({ label }) => label),
+      ]),
+    ).toEqual([
+      [
+        "Which approach?",
+        ["Rewrite the cache · 2 days", "Patch the TTL · 1 hour"],
+      ],
+      ["Agree", ["Agree"]],
+    ]);
+    expect(list.blocks.filter(({ kind }) => kind === "text")).toHaveLength(1);
+
+    const matrix = parseAgentConversationForm(`<table>
+<tr><th>Finding</th><th>Fix</th><th>Skip</th></tr>
+<tr><td>Slow query</td><td><input type="radio" name="a" value="fix"></td><td><input type="radio" name="a" value="skip"></td></tr>
+<tr><td>Stale badge</td><td><input type="radio" name="b" value="fix"></td><td><input type="radio" name="b" value="skip"></td></tr>
+</table>`);
+    expect(
+      matrix.fields.map(({ question, ...field }) => [
+        question,
+        field.kind === "choice" && field.options.map(({ label }) => label),
+      ]),
+    ).toEqual([
+      ["Slow query", ["Fix", "Skip"]],
+      ["Stale badge", ["Fix", "Skip"]],
+    ]);
+  });
+
   it("answers OMP 19.4.0 deck cards with booleans, skipped ones left out", () => {
     // The `form` request OMP 19.4.0 sent.
     const form = parseAgentConversationForm(

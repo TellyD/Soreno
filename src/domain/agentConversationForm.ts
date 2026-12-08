@@ -182,6 +182,28 @@ function textOf(element: Element) {
   return normalize(text);
 }
 
+/** The group key of a radio or checkbox: one field per type and name. */
+function choiceGroupKey(control: Element) {
+  const type = (control.getAttribute("type") ?? "").toLowerCase();
+  if (
+    control.localName !== "input" ||
+    (type !== "radio" && type !== "checkbox")
+  )
+    return undefined;
+  return `${type}\0${control.getAttribute("name") ?? ""}`;
+}
+
+/** Hidden inputs, buttons and file pickers ask nothing. */
+function isField(control: Element) {
+  const type = (control.getAttribute("type") ?? "").toLowerCase();
+  return (
+    control.localName !== "input" ||
+    (type !== "hidden" && !IGNORED_INPUTS.has(type))
+  );
+}
+
+const joinParts = (parts: string[]) => parts.filter(Boolean).join(" · ");
+
 /** Parses agent-written form HTML; content outside the first `<form>` is ignored when one exists. */
 export function parseAgentConversationForm(
   html: string,
@@ -231,18 +253,20 @@ export function parseAgentConversationForm(
     blocks.push({ kind: "field", field });
   };
 
+  const detachedLabel = (element: Element) => {
+    const detached = element.id ? labelFor.get(element.id) : undefined;
+    return detached
+      ? textOf(detached)
+      : normalize(
+          element.getAttribute("aria-label") ??
+            element.getAttribute("title") ??
+            "",
+        );
+  };
+
   const control = (element: Element, wrapping?: string) => {
     flush();
-    const detached = element.id ? labelFor.get(element.id) : undefined;
-    const label =
-      wrapping ||
-      (detached
-        ? textOf(detached)
-        : normalize(
-            element.getAttribute("aria-label") ??
-              element.getAttribute("title") ??
-              "",
-          ));
+    const label = wrapping || detachedLabel(element);
     const name = element.getAttribute("name") ?? "";
     const nameLabel = name.replace(/[_-]+/g, " ");
     const required = element.hasAttribute("required");
@@ -303,7 +327,7 @@ export function parseAgentConversationForm(
         checked: element.hasAttribute("checked"),
         disabled: element.hasAttribute("disabled"),
       };
-      const key = `${type}\0${name}`;
+      const key = choiceGroupKey(element)!;
       const group = groups.get(key);
       if (group) {
         group.options.push(option);
@@ -365,31 +389,86 @@ export function parseAgentConversationForm(
         blocks.push({ kind: "table", rows: cells, headerRows });
       return;
     }
-    // A table of controls: each row's text becomes a line, an unlabelled control takes its column header.
+    // A table of controls. In a decision matrix (a group's options side by side in one row) each row's text
+    // becomes a line and an unlabelled control takes its column header. OMP 19.4.8: a group spread down a
+    // column, one option per row, is a list of options instead, each labelled by its row's text.
+    const rowKeys = rows.map((row) =>
+      cellsOf(row).flatMap((cell) =>
+        [...cell.querySelectorAll(CONTROLS)]
+          .filter(isField)
+          .map(choiceGroupKey),
+      ),
+    );
+    // A merged cell moves the cells after it out of their rows and columns: keep the matrix rules.
+    const merged = rows.some((row) =>
+      cellsOf(row).some((cell) =>
+        ["rowspan", "colspan"].some((name) => {
+          const span = Number.parseInt(cell.getAttribute(name) ?? "1", 10);
+          return !Number.isNaN(span) && span !== 1;
+        }),
+      ),
+    );
+    const hasText = rows.map((row) =>
+      cellsOf(row).some(
+        (cell) => !cell.querySelector(CONTROLS) && textOf(cell) !== "",
+      ),
+    );
+    // With fewer than two rows of text, a lone text cell is more likely a question spanning the rows.
+    // shortcut: scans every row per call, quadratic on a table of hundreds of row options; cache per group key if agents send such tables.
+    const isRowOption = (key: string | undefined): key is string =>
+      !merged &&
+      key !== undefined &&
+      rowKeys.every((keys) => keys.indexOf(key) === keys.lastIndexOf(key)) &&
+      rowKeys.filter((keys, at) => hasText[at] && keys.includes(key)).length >
+        1;
     let header: string[] = [];
-    for (const row of rows) {
+    rows.forEach((row, index) => {
       const cells = cellsOf(row);
       if (
         cells.every((cell) => cell.localName === "th") &&
         !row.querySelector(CONTROLS)
       ) {
         header = cells.map(textOf);
-        continue;
+        return;
       }
-      const text = cells
+      const cellTexts = cells
         .filter((cell) => !cell.querySelector(CONTROLS))
-        .map(textOf)
-        .filter(Boolean)
-        .join(" · ");
-      if (text) blocks.push({ kind: "text", text, heading: false });
+        .map(textOf);
+      const text = joinParts(cellTexts);
+      const keys = rowKeys[index];
+      // A row of row options only adds no line: its text joins their labels.
+      const optionRow =
+        hasText[index] && keys.length > 0 && keys.every(isRowOption);
+      if (text && !optionRow)
+        blocks.push({ kind: "text", text, heading: false });
+      // A column header captions a row option group when several groups share the row, or nothing asks before it.
+      // shortcut: text closing a preceding fieldset counts as asking (OMP starts a new section there); track sections if such forms are reported.
+      const asked = blocks[blocks.length - 1]?.kind === "text" || legend !== "";
+      const captioned = new Set(keys.filter(isRowOption)).size > 1 || !asked;
       cells.forEach((cell, column) => {
         for (const element of cell.querySelectorAll(CONTROLS)) {
+          const key = choiceGroupKey(element);
           const own = element.closest("label");
-          const text = textOf(own && cell.contains(own) ? own : cell);
-          control(element, text || header[column]);
+          const spans = textOf(own && cell.contains(own) ? own : cell);
+          let label = spans || header[column];
+          if (optionRow) {
+            const named = spans || detachedLabel(element);
+            label = joinParts([cellTexts.includes(named) ? "" : named, text]);
+          } else if (!spans && isRowOption(key)) {
+            // Beside other controls: its own label, else its row's text, else the text beside them.
+            label =
+              detachedLabel(element) ||
+              text ||
+              joinParts(cells.filter((other) => other !== cell).map(textOf)) ||
+              label;
+          }
+          const caption = header[column];
+          if (captioned && isRowOption(key) && !groups.has(key) && caption)
+            blocks.push({ kind: "text", text: caption, heading: false });
+          control(element, label);
         }
       });
-    }
+    });
   };
 
   const walk = (node: Node) => {
