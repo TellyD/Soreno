@@ -56,6 +56,12 @@ const en = {
   collapseGroup: "Collapse group",
   expandGroup: "Expand group",
   groupOverview: "Overview",
+  launchWholeGroup: "Whole group",
+  launchWholeGroupHint: (count: number) =>
+    count === 1
+      ? "The agent sees its project"
+      : `The agent sees its ${count} projects`,
+  launchWorktreeHint: "An isolated copy of each repository, on a new branch",
   groupWorktrees: "Worktrees",
   openGroupOverview: "Open overview",
   groupRepositories: "Repositories",
@@ -756,6 +762,13 @@ const fr: typeof en = {
   collapseGroup: "Replier le groupe",
   expandGroup: "Déplier le groupe",
   groupOverview: "Vue d’ensemble",
+  launchWholeGroup: "Tout le groupe",
+  launchWholeGroupHint: (count: number) =>
+    count === 1
+      ? "L’agent voit son projet"
+      : `L’agent voit ses ${count} projets`,
+  launchWorktreeHint:
+    "Une copie isolée de chaque dépôt, sur une nouvelle branche",
   groupWorktrees: "Worktrees",
   openGroupOverview: "Ouvrir la vue d’ensemble",
   groupRepositories: "Dépôts",

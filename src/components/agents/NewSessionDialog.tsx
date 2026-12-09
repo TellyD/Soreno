@@ -42,6 +42,8 @@ type Target = {
   group: "sessions";
   keywords?: string;
   section: string | null;
+  /** A short explanation under the label, for entries whose name is not self-explanatory. */
+  description?: string;
   icon: ReactNode;
   disabled: boolean;
   launch: (preset: Preset) => void;
@@ -94,9 +96,10 @@ export function NewSessionDialog({
         ? [
             {
               id: `overview:${group.id}`,
-              label: s.groupOverview,
+              label: s.launchWholeGroup,
+              description: s.launchWholeGroupHint(group.projectIds.length),
               group: "sessions" as const,
-              keywords: group.name,
+              keywords: `${group.name} ${s.groupOverview}`,
               section: group.name,
               icon: <AgentProjectIcon project={group} size={14} group />,
               disabled: groupSessionDisabled(group),
@@ -105,6 +108,7 @@ export function NewSessionDialog({
             {
               id: `worktree:${group.id}`,
               label: s.newTask,
+              description: s.launchWorktreeHint,
               group: "sessions" as const,
               keywords: `${group.name} worktree`,
               section: group.name,
@@ -175,6 +179,11 @@ export function NewSessionDialog({
         <span className="command-palette-label">
           <strong>{highlight(command.label, ranges)}</strong>
           {filtering && command.section ? <span>{command.section}</span> : null}
+          {command.description ? (
+            <span className="new-session-description">
+              {command.description}
+            </span>
+          ) : null}
         </span>
       </div>
     );

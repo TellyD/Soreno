@@ -52,6 +52,7 @@ const shortcutGroups: {
         label: "settings.shortcuts.attentionSession",
         chords: ["mod+shift+U"],
       },
+      { label: "settings.shortcuts.newSession", chords: ["mod+shift+N"] },
       {
         label: "settings.shortcuts.closeTab",
         chords: ["ctrl+shift+W"],

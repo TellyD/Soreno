@@ -114,6 +114,33 @@ it("opens the project text search with Ctrl+Shift+F for the selected project", a
   expect(document.querySelector(searchDialog)).toBeNull();
 });
 
+it("opens the new session launcher with Ctrl+Shift+N from the terminal", async () => {
+  await render();
+
+  const terminal = container.querySelector<HTMLElement>("[data-terminal]")!;
+  terminal.addEventListener("keydown", (event) => event.stopPropagation());
+  const shortcut = new KeyboardEvent("keydown", {
+    key: "N",
+    ctrlKey: true,
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(async () => terminal.dispatchEvent(shortcut));
+
+  expect(shortcut.defaultPrevented).toBe(true);
+  const launcher = '[role="dialog"][aria-label="Nouvelle session"]';
+  expect(document.querySelector(launcher)).not.toBeNull();
+  expect(document.activeElement?.getAttribute("role")).toBe("combobox");
+
+  await act(async () =>
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    ),
+  );
+  expect(document.querySelector(launcher)).toBeNull();
+});
+
 it("reorders projects in both directions without selecting or collapsing them", async () => {
   data.projects.push(
     { ...project, id: "p2", name: "Other" },

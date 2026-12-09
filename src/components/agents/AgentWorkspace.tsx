@@ -6,6 +6,7 @@ import {
   Folder,
   FolderDown,
   LoaderCircle,
+  Plus,
   Server,
   TerminalSquare,
   TextSearch,
@@ -413,6 +414,7 @@ export function AgentWorkspace({
     null,
   );
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [launcherOpen, setLauncherOpen] = useState(false);
   const [taskDialog, setTaskDialog] = useState<{
     groupId: string;
     failed: boolean;
@@ -1112,6 +1114,20 @@ export function AgentWorkspace({
       void selectSession(next);
     return true;
   };
+  const launcherAvailable = () =>
+    !hidden &&
+    desktop &&
+    !disabled &&
+    !projectsLoading &&
+    listedProjects.length > 0;
+  const openLauncher = useRef<() => boolean>(() => false);
+  openLauncher.current = () => {
+    if (!launcherAvailable()) return false;
+    // Back to whatever had focus (often the terminal), not a stale rail row.
+    returnFocusRef.current = null;
+    setLauncherOpen(true);
+    return true;
+  };
   const handledSessionRequest = useRef<number | null>(null);
   useEffect(() => {
     if (!sessionRequest || !hasLoaded) return;
@@ -1194,6 +1210,12 @@ export function AgentWorkspace({
         event.key.toLowerCase() === "u"
       ) {
         showNextAttentionSession.current();
+      } else if (
+        event.shiftKey &&
+        (event.ctrlKey || event.metaKey) &&
+        event.key.toLowerCase() === "n"
+      ) {
+        if (!openLauncher.current()) return;
       } else return;
       event.preventDefault();
       event.stopPropagation();
@@ -1489,6 +1511,19 @@ export function AgentWorkspace({
             icon: TerminalSquare,
             run: () => void createSession(launchProject, preset),
           }))
+        : []),
+      ...(launcherAvailable()
+        ? [
+            {
+              id: "session.launcher",
+              label: t("settings.shortcuts.newSession"),
+              keywords: t("commandPalette.newSessionKeywords"),
+              group: "sessions" as const,
+              icon: Plus,
+              chord: "mod+shift+N",
+              run: () => void openLauncher.current(),
+            },
+          ]
         : []),
       ...(tools && !navigationDisabled && selectedProjectSessions.length > 1
         ? [
@@ -3393,6 +3428,8 @@ export function AgentWorkspace({
   const navigation = (
     <AgentProjectRail
       hidden={hidden}
+      launcherOpen={launcherOpen}
+      onLauncherOpenChange={setLauncherOpen}
       embedded={!!sidebarContainer}
       closing={closingSessionId !== null}
       serviceOperating={pendingServiceKeys.size > 0}

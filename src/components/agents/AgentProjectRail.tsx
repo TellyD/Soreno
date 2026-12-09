@@ -33,6 +33,7 @@ import {
   type RefObject,
   type SetStateAction,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   agentProjectNameFromPath,
   agentEnvironmentLabel,
@@ -120,6 +121,8 @@ type AgentProjectRailForm = (
 
 type AgentProjectRailProps = {
   hidden: boolean;
+  launcherOpen: boolean;
+  onLauncherOpenChange: (open: boolean) => void;
   /** Rendered in the app sidebar rather than inside the workspace. */
   embedded: boolean;
   closing: boolean;
@@ -217,6 +220,8 @@ type AgentProjectRailProps = {
 
 export function AgentProjectRail({
   hidden,
+  launcherOpen,
+  onLauncherOpenChange: setLauncherOpen,
   embedded,
   closing,
   serviceOperating,
@@ -333,7 +338,6 @@ export function AgentProjectRail({
     readExpandedPriorityShelves,
   );
   const [snoozeTarget, setSnoozeTarget] = useState<AgentSession | null>(null);
-  const [launcherOpen, setLauncherOpen] = useState(false);
   const [dragged, setDragged] = useState<string | null>(null);
   const draggedRef = useRef<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{
@@ -2006,30 +2010,37 @@ export function AgentProjectRail({
           }}
         />
       ) : null}
-      {/* shortcut: a notification that opens Kanban hides the sidebar host but not this rail, leaving the launcher invisible until Escape; close it on host hide if users hit it. */}
-      {launcherOpen && !hidden ? (
-        <NewSessionDialog
-          sections={launchSections}
-          sessionDisabled={(project) =>
-            disabled || loading || sessionLaunchBlocked(workspace, project.id)
-          }
-          groupSessionDisabled={(group) =>
-            disabled || loading || groupSessionDisabled(group)
-          }
-          groupWorktreeDisabled={(group) =>
-            disabled || loading || group.projectIds.length === 0
-          }
-          onGroupSession={(group, preset) =>
-            void createGroupSession(group, preset)
-          }
-          onGroupWorktree={(group, preset) =>
-            createTask(group, preset.executable)
-          }
-          onSession={(project, preset) => void createSession(project, preset)}
-          returnFocusRef={returnFocusRef}
-          onClose={() => setLauncherOpen(false)}
-        />
-      ) : null}
+      {/* Portaled: the sidebar host is inert while hidden (Ctrl+B, Kanban), and the launcher also opens by shortcut. */}
+      {launcherOpen && !hidden
+        ? createPortal(
+            <NewSessionDialog
+              sections={launchSections}
+              sessionDisabled={(project) =>
+                disabled ||
+                loading ||
+                sessionLaunchBlocked(workspace, project.id)
+              }
+              groupSessionDisabled={(group) =>
+                disabled || loading || groupSessionDisabled(group)
+              }
+              groupWorktreeDisabled={(group) =>
+                disabled || loading || group.projectIds.length === 0
+              }
+              onGroupSession={(group, preset) =>
+                void createGroupSession(group, preset)
+              }
+              onGroupWorktree={(group, preset) =>
+                createTask(group, preset.executable)
+              }
+              onSession={(project, preset) =>
+                void createSession(project, preset)
+              }
+              returnFocusRef={returnFocusRef}
+              onClose={() => setLauncherOpen(false)}
+            />,
+            document.body,
+          )
+        : null}
     </aside>
   );
 }

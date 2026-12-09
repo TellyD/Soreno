@@ -11,6 +11,14 @@
   border-top: 1px solid var(--border-muted);
 }
 
+.command-palette-label > .new-session-description {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .command-palette-option[aria-disabled="true"] {
   color: var(--text-disabled);
 }

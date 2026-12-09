@@ -2285,7 +2285,7 @@ it("lists group overviews first and starts their agent without a worktree", asyn
     [...document.querySelectorAll('[role="option"]')].map(
       (option) => option.textContent,
     ),
-  ).toEqual(["No project", "WebsiteLocal", "Soreno appLocal"]);
+  ).toEqual(["No project", "WebsiteGroup", "Soreno appLocal"]);
   await act(async () => dialogField("Project").click());
   await chooseOption(dialogField("Project"), "Website");
   // The overview folder is no Git repo: the worktree option gives way to the multi-repo one.
@@ -4037,7 +4037,7 @@ it("starts a new Linear issue's agent in a group overview and files the issue wi
   await toggleAgent();
   expect(await projectOptionLabels(dialogField("Project"))).toEqual([
     "No project",
-    "WebsiteLocal",
+    "WebsiteGroup",
     "Soreno appLocal",
   ]);
   await chooseOption(dialogField("Project"), "Website");

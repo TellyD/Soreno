@@ -34,6 +34,8 @@ export const fr = {
   "commandPalette.lightTheme": "Passer au thème clair",
   "commandPalette.themeKeywords": "apparence mode",
   "commandPalette.newSession": "Nouvelle session {name}",
+  "commandPalette.newSessionKeywords":
+    "lanceur projet groupe tout vue ensemble worktree agent",
   "commandPalette.showShortcuts": "Afficher les raccourcis clavier",
   "commandPalette.settingsKeywords": "réglages préférences options",
   "design.canvas.label": "Tableau de design",
@@ -415,6 +417,7 @@ export const fr = {
   "kanban.priority.none": "Aucune priorité",
   "kanban.priority.urgent": "Urgente",
   "kanban.project.all": "Tous les projets",
+  "kanban.project.group": "Groupe",
   "kanban.project.label": "Projet",
   "kanban.project.local": "Local",
   "kanban.project.none": "Sans projet",
@@ -738,6 +741,7 @@ export const fr = {
   "settings.shortcuts.previousSession": "Session précédente du projet",
   "settings.shortcuts.attentionSession":
     "Prochaine session qui attend une réponse",
+  "settings.shortcuts.newSession": "Nouvelle session",
   "settings.shortcuts.closeTab": "Fermer l’onglet de session",
   "settings.shortcuts.openSettings": "Ouvrir les paramètres",
   "settings.shortcuts.agentTextLarger": "Agrandir le texte des agents",

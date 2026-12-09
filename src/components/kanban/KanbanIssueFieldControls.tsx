@@ -179,12 +179,13 @@ export function kanbanProjectOption(
   };
 }
 
-/** Group overviews first, ruled off from the projects. */
+/** Group overviews first, ruled off from the projects; a group reads as a group, not by its host. */
 export function kanbanProjectOptions(
   refs: readonly KanbanProjectRef[],
   projects: readonly AgentProject[],
   overviewProjectIds: ReadonlySet<string>,
   localLabel: string,
+  groupLabel: string,
 ) {
   const overviews = refs.filter(({ id }) => overviewProjectIds.has(id));
   const others = refs.filter(({ id }) => !overviewProjectIds.has(id));
@@ -194,6 +195,7 @@ export function kanbanProjectOptions(
       projects.find((item) => item.id === ref.id),
       localLabel,
     ),
+    ...(index < overviews.length && { hint: groupLabel }),
     separated: index === overviews.length && index > 0,
   }));
 }
@@ -222,6 +224,7 @@ export function KanbanProjectSelect({
     projects,
     overviewProjectIds,
     t("kanban.project.local"),
+    t("kanban.project.group"),
   );
   return (
     <Select
