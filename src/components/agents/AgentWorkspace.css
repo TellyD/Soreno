@@ -1049,14 +1049,17 @@
   filter: grayscale(1);
   transition: opacity 120ms ease;
 }
-.agent-priority-row .agent-provider-icon {
-  filter: grayscale(1);
+/* Muted rather than grayscale: the dark terminal yellow stays near white once desaturated. Doubled class outranks the dark theme colors. */
+.agent-priority-row:not(
+    :hover,
+    :has(:focus-visible),
+    :has(> .agent-priority-session[aria-current="page"])
+  )
+  .agent-provider-icon.agent-provider-icon {
+  color: var(--text-muted);
 }
-.agent-priority-row:is(:hover, :has(:focus-visible))
-  :is(.agent-priority-slim-icon, .agent-provider-icon),
-.agent-priority-session[aria-current="page"]
-  ~ *
-  :is(.agent-priority-slim-icon, .agent-provider-icon) {
+.agent-priority-row:is(:hover, :has(:focus-visible)) .agent-priority-slim-icon,
+.agent-priority-session[aria-current="page"] ~ * .agent-priority-slim-icon {
   opacity: 1;
   filter: none;
 }
