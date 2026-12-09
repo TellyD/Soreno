@@ -1,4 +1,4 @@
-import { ChevronRight, GitBranchPlus } from "lucide-react";
+import { ChevronRight, GitBranchPlus, LayoutGrid } from "lucide-react";
 import {
   Fragment,
   useEffect,
@@ -101,7 +101,7 @@ export function NewSessionDialog({
               group: "sessions" as const,
               keywords: `${group.name} ${s.groupOverview}`,
               section: group.name,
-              icon: <AgentProjectIcon project={group} size={14} group />,
+              icon: <LayoutGrid size={14} aria-hidden="true" />,
               disabled: groupSessionDisabled(group),
               launch: (chosen: Preset) => onGroupSession(group, chosen),
             },
