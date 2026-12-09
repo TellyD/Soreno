@@ -99,3 +99,26 @@ it.each([false, true])(
     trigger.remove();
   },
 );
+
+it("leaves focus in a modal that replaces this one in the same update", async () => {
+  const opener = document.createElement("button");
+  document.body.append(opener);
+  opener.focus();
+  await act(async () =>
+    root.render(
+      <DialogSurface key="a" returnFocusRef={{ current: opener }}>
+        <button />
+      </DialogSurface>,
+    ),
+  );
+  await act(async () =>
+    root.render(
+      <DialogSurface key="b" returnFocusRef={{ current: opener }}>
+        <button />
+        <input autoFocus />
+      </DialogSurface>,
+    ),
+  );
+  expect(document.activeElement).toBe(container.querySelector("input"));
+  opener.remove();
+});

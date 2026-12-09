@@ -54,6 +54,7 @@ export function TaskDialog({
   error,
   returnFocusRef,
   issue,
+  executable: initialExecutable,
   onCancel,
   onEdit,
   onCreate,
@@ -71,6 +72,8 @@ export function TaskDialog({
   returnFocusRef?: RefObject<HTMLElement | null>;
   /** A Kanban issue the task is for: prefills the draft, then its agent starts in the task. */
   issue?: { branch: string; subtitle: string; executable: string };
+  /** The agent picked before opening, e.g. in the new session launcher. */
+  executable?: string;
   onCancel: () => void;
   onEdit: () => void;
   onCreate: (request: TaskRequest) => void;
@@ -93,7 +96,11 @@ export function TaskDialog({
   const [lastPreset, setLastPreset] = useLastAgentPreset();
   const [executable, setExecutable] = useState<string>(
     issue?.executable ??
-      presets.find((item) => item.executable === lastPreset)?.executable ??
+      [initialExecutable, lastPreset]
+        .map((candidate) =>
+          presets.find((item) => item.executable === candidate),
+        )
+        .find(Boolean)?.executable ??
       presets[0]?.executable ??
       "",
   );

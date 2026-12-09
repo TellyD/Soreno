@@ -145,6 +145,11 @@ export const DialogSurface = forwardRef<HTMLElement, DialogSurfaceProps>(
 
       return () => {
         document.removeEventListener("keydown", handleKeyDown);
+        const owner = document.activeElement?.closest('[aria-modal="true"]');
+        // A modal replacing this one in the same commit already owns focus.
+        if (owner && owner !== surface) {
+          return;
+        }
         const target = returnFocusRef?.current ?? previousFocusRef.current;
         if (target?.isConnected) {
           target.focus({

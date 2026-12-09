@@ -1,4 +1,4 @@
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, GitBranchPlus } from "lucide-react";
 import {
   Fragment,
   useEffect,
@@ -53,8 +53,10 @@ export function NewSessionDialog({
   sections,
   sessionDisabled,
   groupSessionDisabled,
+  groupWorktreeDisabled,
   onSession,
   onGroupSession,
+  onGroupWorktree,
   returnFocusRef,
   onClose,
 }: {
@@ -62,8 +64,11 @@ export function NewSessionDialog({
   sections: ProjectRailSection[];
   sessionDisabled: (project: AgentProject) => boolean;
   groupSessionDisabled: (group: AgentProjectGroup) => boolean;
+  groupWorktreeDisabled: (group: AgentProjectGroup) => boolean;
   onSession: (project: AgentProject, preset: Preset) => void;
   onGroupSession: (group: AgentProjectGroup, preset: Preset) => void;
+  /** Opens the new group worktree dialog with the chosen agent. */
+  onGroupWorktree: (group: AgentProjectGroup, preset: Preset) => void;
   returnFocusRef: RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
@@ -96,6 +101,16 @@ export function NewSessionDialog({
               icon: <AgentProjectIcon project={group} size={14} group />,
               disabled: groupSessionDisabled(group),
               launch: (chosen: Preset) => onGroupSession(group, chosen),
+            },
+            {
+              id: `worktree:${group.id}`,
+              label: s.newTask,
+              group: "sessions" as const,
+              keywords: `${group.name} worktree`,
+              section: group.name,
+              icon: <GitBranchPlus size={14} aria-hidden="true" />,
+              disabled: groupWorktreeDisabled(group),
+              launch: (chosen: Preset) => onGroupWorktree(group, chosen),
             },
           ]
         : []),

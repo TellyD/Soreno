@@ -417,6 +417,7 @@ export function AgentWorkspace({
     groupId: string;
     failed: boolean;
     issue?: IssueTask;
+    executable?: string;
   } | null>(null);
   // Held as a value: the dialog stays open on its result once the task is deleted.
   const [finishingTask, setFinishingTask] = useState<AgentTask | null>(null);
@@ -3457,9 +3458,9 @@ export function AgentWorkspace({
       onCreateSession={createSession}
       onOpenGroupOverview={openGroupOverview}
       onCreateGroupSession={createGroupSession}
-      onCreateTask={(group) => {
+      onCreateTask={(group, executable) => {
         setError(null);
-        setTaskDialog({ groupId: group.id, failed: false });
+        setTaskDialog({ groupId: group.id, failed: false, executable });
       }}
       onStartTaskServices={(task) => void startTaskServices(task)}
       onFinishTask={setFinishingTask}
@@ -4492,6 +4493,7 @@ export function AgentWorkspace({
                   executable: taskDialog.issue.request.executable,
                 }
               }
+              executable={taskDialog?.executable}
               onCancel={() => {
                 if (busy) return;
                 if (taskDialog?.failed) setError(null);

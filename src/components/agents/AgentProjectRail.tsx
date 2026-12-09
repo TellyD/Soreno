@@ -194,7 +194,8 @@ type AgentProjectRailProps = {
     group: AgentProjectGroup,
     preset: (typeof agentPresets)[number],
   ) => Promise<void>;
-  onCreateTask: (group: AgentProjectGroup) => void;
+  /** `executable`: the agent already picked, e.g. in the new session launcher. */
+  onCreateTask: (group: AgentProjectGroup, executable?: string) => void;
   onStartTaskServices: (task: AgentTask) => void;
   onFinishTask: (task: AgentTask) => void;
   /** Tasks whose group manifests declare services for them. */
@@ -2015,8 +2016,14 @@ export function AgentProjectRail({
           groupSessionDisabled={(group) =>
             disabled || loading || groupSessionDisabled(group)
           }
+          groupWorktreeDisabled={(group) =>
+            disabled || loading || group.projectIds.length === 0
+          }
           onGroupSession={(group, preset) =>
             void createGroupSession(group, preset)
+          }
+          onGroupWorktree={(group, preset) =>
+            createTask(group, preset.executable)
           }
           onSession={(project, preset) => void createSession(project, preset)}
           returnFocusRef={returnFocusRef}

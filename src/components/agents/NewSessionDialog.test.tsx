@@ -31,6 +31,7 @@ let container: HTMLDivElement;
 let root: Root;
 const onSession = vi.fn();
 const onGroupSession = vi.fn();
+const onGroupWorktree = vi.fn();
 const onClose = vi.fn();
 
 beforeEach(async () => {
@@ -49,7 +50,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function renderDialog() {
+async function renderDialog(overviewDisabled = false) {
   await act(async () =>
     root.render(
       <NewSessionDialog
@@ -58,9 +59,11 @@ async function renderDialog() {
           { id: "p1", group: null, projects: [soreno] },
         ]}
         sessionDisabled={(project) => project.id === "p3"}
-        groupSessionDisabled={() => false}
+        groupSessionDisabled={() => overviewDisabled}
+        groupWorktreeDisabled={() => false}
         onSession={onSession}
         onGroupSession={onGroupSession}
+        onGroupWorktree={onGroupWorktree}
         returnFocusRef={createRef()}
         onClose={onClose}
       />,
@@ -104,6 +107,7 @@ it("skips disabled projects and remembers the agent picked", async () => {
   expect(document.activeElement).toBe(input);
   await press(input, "ArrowDown");
   await press(input, "ArrowDown");
+  await press(input, "ArrowDown");
   await press(input, "Enter");
 
   expect(onSession).toHaveBeenCalledWith(
@@ -120,6 +124,32 @@ it("launches a group overview from its group name", async () => {
   await press(input, "Enter");
 
   expect(onGroupSession).toHaveBeenCalledWith(
+    jinka,
+    expect.objectContaining({ executable: "omp" }),
+  );
+});
+
+it("opens a new group worktree with the picked agent", async () => {
+  const input = await renderDialog();
+
+  await act(async () => setInputValue(input, "worktree"));
+  await press(input, "Enter");
+
+  expect(onGroupWorktree).toHaveBeenCalledWith(
+    jinka,
+    expect.objectContaining({ executable: "omp" }),
+  );
+  expect(onGroupSession).not.toHaveBeenCalled();
+});
+
+it("keeps the worktree entry enabled when the group overview is blocked", async () => {
+  const input = await renderDialog(true);
+
+  await act(async () => setInputValue(input, "jinka"));
+  await press(input, "Enter");
+
+  expect(onGroupSession).not.toHaveBeenCalled();
+  expect(onGroupWorktree).toHaveBeenCalledWith(
     jinka,
     expect.objectContaining({ executable: "omp" }),
   );
