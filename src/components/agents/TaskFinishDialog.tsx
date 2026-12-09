@@ -191,7 +191,9 @@ export function TaskFinishDialog({
   const blocked = members.filter(
     ({ status, choice }) => taskMemberBlocked(status) && choice !== "keep",
   );
-  const ready = !!loaded && taskFinishReady(members);
+  const plan = planTaskFinish(members, { remove, deleteBranches });
+  // A run with no step would only report « finished » without doing anything.
+  const ready = !!loaded && taskFinishReady(members) && plan.length > 0;
 
   const pick = (status: AgentTaskMemberStatus, choice: TaskFinishChoice) =>
     setPicked((current) => ({
@@ -308,7 +310,7 @@ export function TaskFinishDialog({
   }
 
   async function start() {
-    const steps = planTaskFinish(members, { remove, deleteBranches });
+    const steps = plan;
     const states: StepState[] = steps.map(() => ({ state: "pending" }));
     const update = (patch: Partial<Run>) =>
       setRun({ steps, states: [...states], outcome: "running", ...patch });
@@ -373,12 +375,9 @@ export function TaskFinishDialog({
           )}
         </span>
       );
-    const steps = planTaskFinish(members, {
-      remove: false,
-      deleteBranches: false,
-    });
+    if (plan.length === 0) return s.finishTaskNothingToDo;
     const count = (kind: TaskFinishStep["kind"]) =>
-      steps.filter((step) => step.kind === kind).length;
+      plan.filter((step) => step.kind === kind).length;
     return s.finishTaskSummary(count("request"), count("merge"));
   })();
 

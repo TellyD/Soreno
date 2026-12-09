@@ -183,6 +183,8 @@ const en = {
   finishTaskDeleteBranches: "Also delete the local branches",
   finishTaskDeleteBranchesHint:
     "Only when every repository with commits is pushed or merged.",
+  finishTaskNothingToDo:
+    "Nothing to do: no repository to publish, no worktree to remove",
   finishTaskSummary: (requests: number, merges: number) =>
     [
       requests === 0 ? null : requests === 1 ? "1 PR" : `${requests} PRs`,
@@ -882,6 +884,8 @@ const fr: typeof en = {
   finishTaskDeleteBranches: "Supprimer aussi les branches locales",
   finishTaskDeleteBranchesHint:
     "Seulement si chaque dépôt avec des commits est poussé ou fusionné.",
+  finishTaskNothingToDo:
+    "Rien à faire : aucun dépôt à publier ni worktree à supprimer",
   finishTaskSummary: (requests: number, merges: number) =>
     [
       requests === 0 ? null : `${requests} PR`,
