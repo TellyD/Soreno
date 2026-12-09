@@ -2692,16 +2692,14 @@ it("keeps the state chosen while an agent starts when the start then fails", asy
   ]);
 });
 
-async function moveToInProgressFromDetail(
-  props: BoardProps,
-  update: () => Promise<KanbanIssueUpdate> = async () =>
-    issueUpdate({ stateId: "doing", project: kanbanProject }),
-) {
+async function moveToInProgressFromDetail(props: BoardProps) {
   vi.mocked(api.loadKanbanBoard).mockResolvedValue({
     ...structuredClone(board),
     issues: [{ ...structuredClone(board.issues[0]), project: kanbanProject }],
   });
-  vi.mocked(api.updateKanbanIssue).mockImplementation(update);
+  vi.mocked(api.updateKanbanIssue).mockResolvedValue(
+    issueUpdate({ stateId: "doing", project: kanbanProject }),
+  );
   await remountBoard({
     kanbanProjects: sorenoProjects,
     projects: sorenoProjects,
@@ -2722,150 +2720,13 @@ async function moveToInProgressFromDetail(
   return document.querySelector<HTMLElement>('[role="alertdialog"]');
 }
 
-function promptButton(prompt: HTMLElement, label: string) {
-  return [...prompt.querySelectorAll("button")].find(
-    (button) => button.textContent === label,
-  )!;
-}
-
-it("starts the issue's agent once moving it to the started state is confirmed", async () => {
-  localStorage.setItem("soreno.kanban.agentPreset.v1", "codex");
-  const onStartIssueAgent = vi.fn().mockResolvedValue(undefined);
-  const prompt = await moveToInProgressFromDetail({ onStartIssueAgent });
-  expect(prompt).not.toBeNull();
-  expect(onStartIssueAgent).not.toHaveBeenCalled();
-
-  await act(async () => promptButton(prompt!, "Start agent").click());
-
-  expect(onStartIssueAgent).toHaveBeenCalledExactlyOnceWith({
-    issue: expectedIssue,
-    projectId: "sp1",
-    executable: "codex",
-    presetName: "Codex",
-    worktree: true,
-    open: false,
-  });
-  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
-  expect(api.updateKanbanIssue).toHaveBeenCalledOnce();
-});
-
-it("keeps the moved issue without an agent when the start is declined", async () => {
+it("moves an issue to the started state without offering to start its agent", async () => {
   const onStartIssueAgent = vi.fn();
   const prompt = await moveToInProgressFromDetail({ onStartIssueAgent });
 
-  await act(async () => promptButton(prompt!, "Not now").click());
-
-  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(prompt).toBeNull();
   expect(onStartIssueAgent).not.toHaveBeenCalled();
   expect(detailStateSelect().textContent).toBe("In Progress");
-  expect(document.activeElement).toBe(detailView());
-});
-
-it("returns focus to the dragged card in its new column when the start is declined", async () => {
-  vi.mocked(api.loadKanbanBoard).mockResolvedValue({
-    ...structuredClone(board),
-    issues: [{ ...structuredClone(board.issues[0]), project: kanbanProject }],
-  });
-  vi.mocked(api.updateKanbanIssue).mockResolvedValue(
-    issueUpdate({ stateId: "doing", project: kanbanProject }),
-  );
-  await remountBoard({
-    kanbanProjects: sorenoProjects,
-    projects: sorenoProjects,
-  });
-  // jsdom has no layout, so the pointer always lands on the In Progress column.
-  Object.defineProperty(document, "elementFromPoint", {
-    configurable: true,
-    value: () => container.querySelector('[data-kanban-state="doing"]'),
-  });
-  onTestFinished(() => {
-    Reflect.deleteProperty(document, "elementFromPoint");
-  });
-  const title = cardButton().querySelector(".kanban-card-title")!;
-  await act(async () => {
-    title.dispatchEvent(
-      new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
-    );
-    title.dispatchEvent(
-      new MouseEvent("pointermove", { bubbles: true, clientX: 40 }),
-    );
-    title.dispatchEvent(
-      new MouseEvent("pointerup", { bubbles: true, clientX: 40 }),
-    );
-  });
-  const prompt = document.querySelector<HTMLElement>('[role="alertdialog"]');
-
-  await act(async () => promptButton(prompt!, "Not now").click());
-
-  expect(document.activeElement).toBe(
-    container.querySelector(
-      '[data-kanban-state="doing"] [data-kanban-issue="i1"]',
-    ),
-  );
-  expect(document.activeElement).not.toBeNull();
-});
-
-it("withdraws the agent offer when moving the issue to the started state fails", async () => {
-  const onStartIssueAgent = vi.fn();
-  const prompt = await moveToInProgressFromDetail({ onStartIssueAgent }, () =>
-    Promise.reject(new Error("Offline.")),
-  );
-
-  expect(prompt).toBeNull();
-  expect(notifyError).toHaveBeenCalledWith("Offline.");
-  expect(onStartIssueAgent).not.toHaveBeenCalled();
-});
-
-it("keeps the detail Start button busy while the confirmed agent starts", async () => {
-  const start = deferred<void>();
-  const onStartIssueAgent = vi.fn().mockReturnValue(start.promise);
-  const prompt = await moveToInProgressFromDetail({ onStartIssueAgent });
-
-  await act(async () => promptButton(prompt!, "Start agent").click());
-  expect(onStartIssueAgent).toHaveBeenCalledOnce();
-  const busy = agentButton("Starting…");
-  expect(busy.disabled).toBe(true);
-  await act(async () => busy.click());
-  expect(onStartIssueAgent).toHaveBeenCalledOnce();
-
-  await act(async () => start.resolve());
-  expect(agentButton("Start agent").disabled).toBe(false);
-});
-
-it("offers no second agent when an issue with a running agent moves to the started state", async () => {
-  const onStartIssueAgent = vi.fn();
-  const prompt = await moveToInProgressFromDetail({
-    issueSessions: [issueLink()],
-    onStartIssueAgent,
-    sessions: [linkedSession],
-  });
-  expect(prompt).toBeNull();
-});
-
-it("offers the agent before the move is saved, and withdraws it when one starts on the issue meanwhile", async () => {
-  const move = deferred<KanbanIssueUpdate>();
-  const onStartIssueAgent = vi.fn();
-  const props: BoardProps = {
-    kanbanProjects: sorenoProjects,
-    onStartIssueAgent,
-    projects: sorenoProjects,
-  };
-  expect(
-    await moveToInProgressFromDetail(props, () => move.promise),
-  ).not.toBeNull();
-  await renderBoard({
-    ...props,
-    issueSessions: [issueLink()],
-    sessions: [linkedSession],
-  });
-  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
-
-  await act(async () =>
-    move.resolve(issueUpdate({ stateId: "doing", project: kanbanProject })),
-  );
-
-  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
-  expect(onStartIssueAgent).not.toHaveBeenCalled();
 });
 
 const summaryStatus = (id: string): AgentSessionStatus => ({

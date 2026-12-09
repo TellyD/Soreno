@@ -200,12 +200,6 @@ export const fr = {
   "kanban.agent.taskRepositories": "Dépôts à choisir au démarrage",
   "kanban.agent.title": "Agent",
   "kanban.agent.worktree": "Travailler dans un worktree dédié",
-  "kanban.agentPrompt.cancel": "Pas maintenant",
-  "kanban.agentPrompt.description":
-    "{identifier} passe dans {state}. {agent} démarrera dans un worktree de {project}.",
-  "kanban.agentPrompt.descriptionInProject":
-    "{identifier} passe dans {state}. {agent} démarrera dans {project}.",
-  "kanban.agentPrompt.title": "Démarrer un agent sur {identifier} ?",
   "kanban.ariaLabel": "Issues Kanban",
   "kanban.assignee.all": "Tous les responsables",
   "kanban.assignee.label": "Filtrer par responsable",

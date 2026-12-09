@@ -91,6 +91,7 @@ export function KanbanColumns({
         board.states,
         linearStates,
       );
+      // shortcut: the card remounts in its new column and focus falls to the body; refocus it by `data-kanban-issue` if keyboard users report it.
       if (stateId) onUpdateIssue(issue, { stateId });
     },
     onTap: onOpenIssue,

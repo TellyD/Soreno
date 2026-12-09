@@ -9,7 +9,7 @@ import {
   TriangleAlert,
   Unplug,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   readPreference,
@@ -250,24 +250,6 @@ function KanbanBoardContent({
     [kanban.issues, linear?.states],
   );
 
-  const { agentPrompt } = kanban;
-  // The prompt may open from a state option that is gone once it closes.
-  const agentPromptReturnFocusRef = useRef<HTMLElement | null>(null);
-  // A dragged card remounts in its new column, so focus targets are found once it renders.
-  useLayoutEffect(() => {
-    if (!agentPrompt) return;
-    const boardElement = boardRef.current;
-    const issueId = agentPrompt.issue.id;
-    agentPromptReturnFocusRef.current =
-      panelRef.current?.querySelector<HTMLElement>(".kanban-issue-view") ??
-      [
-        ...(boardElement?.querySelectorAll<HTMLElement>(
-          "[data-kanban-issue]",
-        ) ?? []),
-      ].find((element) => element.dataset.kanbanIssue === issueId) ??
-      null;
-  }, [agentPrompt]);
-
   // The view focuses itself before the workspace shows its still inert panel.
   const focusViewRef = useRef(false);
   const openBoardIssue = (issue: KanbanIssueSelection) => {
@@ -390,7 +372,7 @@ function KanbanBoardContent({
     }
   };
 
-  const { createDialog, preset } = kanban;
+  const { createDialog } = kanban;
 
   return (
     <section
@@ -792,33 +774,6 @@ function KanbanBoardContent({
                 workspace: linearWorkspaceName(
                   disconnectingLinear.workspace.name,
                 ),
-              })}
-            />
-          ) : null}
-
-          {agentPrompt ? (
-            <ConfirmationDialog
-              cancelLabel={t("kanban.agentPrompt.cancel")}
-              closeLabel={t("confirmationDialog.close")}
-              confirmLabel={t("kanban.agent.start")}
-              confirmVariant="primary"
-              description={t(
-                kanban.overviewProjectIds.has(agentPrompt.project.id) ||
-                  kanban.taskProjectIds.has(agentPrompt.project.id)
-                  ? "kanban.agentPrompt.descriptionInProject"
-                  : "kanban.agentPrompt.description",
-                {
-                  identifier: agentPrompt.issue.identifier,
-                  state: agentPrompt.stateName,
-                  agent: preset.name,
-                  project: agentPrompt.project.name,
-                },
-              )}
-              onCancel={kanban.dismissAgentPrompt}
-              onConfirm={kanban.confirmAgentPrompt}
-              returnFocusRef={agentPromptReturnFocusRef}
-              title={t("kanban.agentPrompt.title", {
-                identifier: agentPrompt.issue.identifier,
               })}
             />
           ) : null}

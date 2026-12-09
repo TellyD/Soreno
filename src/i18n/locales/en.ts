@@ -200,12 +200,6 @@ export const en = {
   "kanban.agent.taskRepositories": "Repositories picked at start",
   "kanban.agent.title": "Agent",
   "kanban.agent.worktree": "Work in a dedicated worktree",
-  "kanban.agentPrompt.cancel": "Not now",
-  "kanban.agentPrompt.description":
-    "{identifier} moves to {state}. {agent} will start in a {project} worktree.",
-  "kanban.agentPrompt.descriptionInProject":
-    "{identifier} moves to {state}. {agent} will start in {project}.",
-  "kanban.agentPrompt.title": "Start an agent on {identifier}?",
   "kanban.ariaLabel": "Kanban issues",
   "kanban.assignee.all": "All assignees",
   "kanban.assignee.label": "Filter by assignee",

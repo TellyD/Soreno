@@ -17,7 +17,6 @@ import {
   writePreference,
 } from "../data/localStoragePreference";
 import {
-  visibleIssueAgentPresets,
   type AgentProject,
   type AgentProjectLinearLink,
   type AgentSession,
@@ -50,7 +49,6 @@ import {
 } from "../domain/kanbanAgent";
 import { useI18n } from "../i18n";
 import { notifyError } from "../notifications";
-import { useAppSettings } from "../settings";
 import { useKanbanAgentSummaries } from "./useKanbanAgentSummaries";
 import { useKanbanBoard } from "./useKanbanBoard";
 import { useKanbanErrorFormatter } from "./useKanbanErrorFormatter";
@@ -141,12 +139,6 @@ type KanbanControllerOptions = {
   ) => Promise<void>;
   // Forgets the session's issue link; rejects with a displayable error.
   onUnlinkSessionIssue: (sessionId: string) => Promise<void>;
-};
-
-type KanbanAgentPrompt = {
-  issue: KanbanIssue;
-  project: AgentProject;
-  stateName: string;
 };
 
 /** Kanban state and edits shared by the board and the agents' issue panel, so both stay one copy. */
@@ -491,53 +483,6 @@ export function useKanbanController({
     [formatError, reserveAgentStart, startIssueAgent, t],
   );
 
-  const { settings } = useAppSettings();
-  const presets = visibleIssueAgentPresets(settings.hiddenAgentPresets);
-  const preset =
-    presets.find(({ executable }) => executable === agentPreset) ?? presets[0];
-  const [agentPrompt, setAgentPrompt] = useState<KanbanAgentPrompt | null>(
-    null,
-  );
-  // An agent started elsewhere withdraws the offer.
-  if (agentPrompt && issueAgents.live.has(agentPrompt.issue.id)) {
-    setAgentPrompt(null);
-  }
-  // Moving an issue into the in-progress column offers to start its agent, without waiting for the save.
-  const applyBoardIssue = useCallback(
-    (issue: KanbanIssue, patch: KanbanIssuePatch) => {
-      const states = (issue.source === "linear" ? linear : board)?.states ?? [];
-      const target = states.find(({ id }) => id === patch.stateId);
-      const from = states.find(({ id }) => id === issue.stateId);
-      const project = issue.project && knownProjects.get(issue.project.id);
-      if (
-        !target ||
-        !project ||
-        kanbanColumn(target) !== "inProgress" ||
-        (from && kanbanColumn(from) === "inProgress") ||
-        issueAgents.live.has(issue.id) ||
-        startingAgentIssueIdsRef.current.has(issue.id)
-      ) {
-        updateBoardIssue(issue, patch);
-        return;
-      }
-      void updateIssue(issue, patch).catch((error: unknown) => {
-        setAgentPrompt((current) =>
-          current?.issue.id === issue.id ? null : current,
-        );
-        notifyError(formatError(error));
-      });
-      setAgentPrompt({ issue, project, stateName: target.name });
-    },
-    [
-      board,
-      formatError,
-      issueAgents,
-      knownProjects,
-      linear,
-      updateBoardIssue,
-      updateIssue,
-    ],
-  );
   // Latest project pick per issue: a slower overview preparation must not overwrite a later pick.
   // shortcut: the picker still shows the old project while an overview prepares, so reselecting it does not cancel the pending pick; show the pending pick if users hit it.
   const projectPicksRef = useRef(new Map<string, KanbanIssuePatch>());
@@ -547,7 +492,7 @@ export function useKanbanController({
       const projectId = patch.project?.id;
       if (!projectId || projectId === issue.project?.id) {
         if ("project" in patch) picks.delete(issue.id);
-        applyBoardIssue(issue, patch);
+        updateBoardIssue(issue, patch);
         return;
       }
       picks.set(issue.id, patch);
@@ -555,7 +500,7 @@ export function useKanbanController({
         () => {
           if (picks.get(issue.id) !== patch) return;
           picks.delete(issue.id);
-          applyBoardIssue(issue, patch);
+          updateBoardIssue(issue, patch);
         },
         (error: unknown) => {
           if (picks.get(issue.id) !== patch) return;
@@ -564,29 +509,8 @@ export function useKanbanController({
         },
       );
     },
-    [applyBoardIssue, formatError, onPrepareProject],
+    [formatError, onPrepareProject, updateBoardIssue],
   );
-  const dismissAgentPrompt = useCallback(() => setAgentPrompt(null), []);
-  const confirmAgentPrompt = useCallback(() => {
-    if (!agentPrompt) return;
-    setAgentPrompt(null);
-    void startBoardIssueAgent(agentPrompt.issue, {
-      projectId: agentPrompt.project.id,
-      executable: preset.executable,
-      presetName: preset.name,
-      // shortcut: an overview starts in its folder, never in a new multi-repo task as the issue detail offers; route board starts through `onStartIssueTask` if users want tasks here.
-      worktree:
-        !overviewProjectIds.has(agentPrompt.project.id) &&
-        !taskProjectIds.has(agentPrompt.project.id),
-      open: false,
-    });
-  }, [
-    agentPrompt,
-    overviewProjectIds,
-    preset,
-    startBoardIssueAgent,
-    taskProjectIds,
-  ]);
 
   // True while a create dialog awaits the backend, when it ignores dismissal.
   const creatingRef = useRef(false);
@@ -797,15 +721,12 @@ export function useKanbanController({
     () => ({
       agentComments,
       agentPreset,
-      agentPrompt,
       board,
-      confirmAgentPrompt,
       connectLinear,
       createBoardLabel,
       createDialog,
       deleteBoardIssue,
       disconnectLinear,
-      dismissAgentPrompt,
       error,
       followLinearTeam,
       formatError,
@@ -834,7 +755,6 @@ export function useKanbanController({
       onOpenSession,
       openExternal,
       overviewProjectIds,
-      preset,
       releaseLinearTeam,
       reload: reloadBoard,
       rememberedCreateSource,
@@ -851,15 +771,12 @@ export function useKanbanController({
     [
       agentComments,
       agentPreset,
-      agentPrompt,
       board,
-      confirmAgentPrompt,
       connectLinear,
       createBoardLabel,
       createDialog,
       deleteBoardIssue,
       disconnectLinear,
-      dismissAgentPrompt,
       error,
       followLinearTeam,
       formatError,
@@ -888,7 +805,6 @@ export function useKanbanController({
       onOpenSession,
       openExternal,
       overviewProjectIds,
-      preset,
       releaseLinearTeam,
       reloadBoard,
       rememberedCreateSource,
