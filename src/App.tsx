@@ -952,6 +952,7 @@ function App() {
       >
         <ActivityBar
           aria-label={t("sidebar.workspace")}
+          autoHide={settings.activityBarAutoHide}
           footer={
             <ActivityBarItem
               icon={<Settings />}

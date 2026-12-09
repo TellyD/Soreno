@@ -640,6 +640,9 @@ export const en = {
   "settings.projectInitials.title": "Project initials",
   "settings.projectInitials.description":
     "Show projects and groups without an icon as their first letter on a color, and give each new one its own color.",
+  "settings.activityBarAutoHide.title": "Auto-hide the side bar",
+  "settings.activityBarAutoHide.description":
+    "Hide the navigation icon bar until the pointer reaches the left edge of the window.",
   "settings.windowSizes.title": "Window and panel sizes",
   "settings.windowSizes.description":
     "Restore the original dimensions without changing your notes or other preferences.",

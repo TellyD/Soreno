@@ -653,6 +653,10 @@ export const fr = {
   "settings.projectInitials.title": "Initiales des projets",
   "settings.projectInitials.description":
     "Afficher les projets et groupes sans icône par leur première lettre sur une couleur, et donner à chaque nouveau sa propre couleur.",
+  "settings.activityBarAutoHide.title":
+    "Masquer automatiquement la barre latérale",
+  "settings.activityBarAutoHide.description":
+    "Masquer la barre d’icônes de navigation jusqu’à ce que le pointeur atteigne le bord gauche de la fenêtre.",
   "settings.windowSizes.title": "Taille des fenêtres et panneaux",
   "settings.windowSizes.description":
     "Rétablir les dimensions d’origine, sans modifier vos notes ni vos autres préférences.",

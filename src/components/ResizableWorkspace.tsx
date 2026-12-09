@@ -188,9 +188,19 @@ export function ResizableWorkspace({
   }, [layoutWidths]);
 
   useEffect(() => {
-    window.addEventListener("resize", measureAvailableWidth);
+    const workspace = workspaceRef.current;
+    if (!workspace || typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measureAvailableWidth);
+      return () => {
+        window.removeEventListener("resize", measureAvailableWidth);
+        stopResizeRef.current?.();
+      };
+    }
+    // Fixed chrome entering or leaving the flow moves the workspace edge without a window resize.
+    const observer = new ResizeObserver(measureAvailableWidth);
+    observer.observe(workspace);
     return () => {
-      window.removeEventListener("resize", measureAvailableWidth);
+      observer.disconnect();
       stopResizeRef.current?.();
     };
   }, []);

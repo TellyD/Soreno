@@ -10,6 +10,7 @@ import {
   KeyRound,
   Keyboard,
   Languages,
+  PanelLeftDashed,
   Palette,
   Scaling,
   ScrollText,
@@ -123,6 +124,7 @@ export function SettingsModal({
     agentNotificationsEnabled,
     languagePreference,
     materialFileIconsEnabled,
+    activityBarAutoHide,
     projectInitialIconsEnabled,
     terminalLogEnabled,
     terminalThemePreference,
@@ -405,6 +407,20 @@ export function SettingsModal({
                           handleSettingsPatch({
                             projectInitialIconsEnabled: enabled,
                           })
+                        }
+                      />
+                    </div>
+                    <div className="settings-section">
+                      <SettingsIcon icon={PanelLeftDashed} />
+                      <div>
+                        <h5>{t("settings.activityBarAutoHide.title")}</h5>
+                        <p>{t("settings.activityBarAutoHide.description")}</p>
+                      </div>
+                      <Switch
+                        aria-label={t("settings.activityBarAutoHide.title")}
+                        checked={activityBarAutoHide}
+                        onCheckedChange={(enabled) =>
+                          handleSettingsPatch({ activityBarAutoHide: enabled })
                         }
                       />
                     </div>

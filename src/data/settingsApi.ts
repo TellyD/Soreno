@@ -45,6 +45,7 @@ export type AppSettings = {
   agentNotificationsEnabled: boolean;
   materialFileIconsEnabled: boolean;
   projectInitialIconsEnabled: boolean;
+  activityBarAutoHide: boolean;
   noteLockMinutes: NoteLockMinutes;
   agentTextSize: AgentTextSize;
   settledSessionRetentionDays: SettledSessionRetentionDays;
@@ -66,6 +67,7 @@ export const defaultAppSettings: AppSettings = {
   agentNotificationsEnabled: true,
   materialFileIconsEnabled: false,
   projectInitialIconsEnabled: true,
+  activityBarAutoHide: false,
   noteLockMinutes: 10,
   agentTextSize: 100,
   settledSessionRetentionDays: 14,
@@ -151,6 +153,7 @@ export function normalizeSettings(settings: Partial<AppSettings>): AppSettings {
     agentNotificationsEnabled: settings.agentNotificationsEnabled !== false,
     materialFileIconsEnabled: settings.materialFileIconsEnabled === true,
     projectInitialIconsEnabled: settings.projectInitialIconsEnabled !== false,
+    activityBarAutoHide: settings.activityBarAutoHide === true,
     noteLockMinutes: noteLockMinutesOptions.includes(
       settings.noteLockMinutes as NoteLockMinutes,
     )

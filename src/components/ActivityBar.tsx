@@ -6,6 +6,7 @@ import "./ActivityBar.css";
 
 type ActivityBarProps = {
   "aria-label": string;
+  autoHide?: boolean;
   children: ReactNode;
   footer?: ReactNode;
 };
@@ -19,10 +20,19 @@ type ActivityBarItemProps = Omit<
   selected: boolean;
 };
 
-export function ActivityBar({ children, footer, ...props }: ActivityBarProps) {
+export function ActivityBar({
+  autoHide,
+  children,
+  footer,
+  ...props
+}: ActivityBarProps) {
   return (
     <Tooltip.Provider delay={300}>
-      <nav className="activity-bar" {...props}>
+      <nav
+        className="activity-bar"
+        data-auto-hide={autoHide || undefined}
+        {...props}
+      >
         {children}
         {footer ? <div className="activity-bar-footer">{footer}</div> : null}
       </nav>
