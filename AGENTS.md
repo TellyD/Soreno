@@ -49,7 +49,7 @@ Mark a known limit as `shortcut: <the limit>, <when to fix it>`.
 
 ## Communication
 
-Address the user in their language. Review, fix and verification reports list the files touched and the commands actually run.
+Always reply and write to the user in the language of their question: answers, reports, plans and questions. Code, comments and commit messages stay in English. Review, fix and verification reports list the files touched and the commands actually run.
 
 Do not estimate work in time (hours, days): the agent writes the code. Describe the scope instead (files and layers touched, what already exists, hard parts and risks).
 
