@@ -25,7 +25,9 @@ export type NoteLockMinutes = (typeof noteLockMinutesOptions)[number];
 export const agentTextSizeOptions = [80, 90, 100, 110, 125, 150] as const;
 export type AgentTextSize = (typeof agentTextSizeOptions)[number];
 /** 0 never deletes settled sessions. */
-export const settledSessionRetentionDaysOptions = [3, 7, 14, 30, 90, 0] as const;
+export const settledSessionRetentionDaysOptions = [
+  3, 7, 14, 30, 90, 0,
+] as const;
 export type SettledSessionRetentionDays =
   (typeof settledSessionRetentionDaysOptions)[number];
 
