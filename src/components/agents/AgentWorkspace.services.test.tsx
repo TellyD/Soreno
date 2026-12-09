@@ -447,7 +447,7 @@ it("scopes the dock to a selected task and runs its services from the worktree o
   await toggleServices();
   const task = await vi.waitFor(() => {
     const section = container.querySelector<HTMLElement>(
-      'section[aria-label="Tâche · feat/x"]',
+      'section[aria-label="Worktree · feat/x"]',
     );
     if (!section) throw new Error("Missing task section");
     return section;

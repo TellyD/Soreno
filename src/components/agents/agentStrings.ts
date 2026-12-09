@@ -99,37 +99,37 @@ const en = {
       : `Also remove its ${count} projects from Soreno`,
   groupFolderRetained: (path: string) =>
     `The group folder is not empty and was kept: ${path}`,
-  newTask: "New task",
-  taskSection: (branch: string) => `Task · ${branch}`,
+  newTask: "New worktree",
+  taskSection: (branch: string) => `Worktree · ${branch}`,
   taskPortOffset: (offset: number) => `Base ports shifted by ${offset}`,
-  startTaskServices: "Start the task services",
-  stopTaskServices: "Stop the task services",
-  deleteTaskMenu: "Delete task…",
-  deleteTask: "Delete task",
-  deleteTaskTitle: (branch: string) => `Delete the task ${branch}?`,
+  startTaskServices: "Start the worktree services",
+  stopTaskServices: "Stop the worktree services",
+  deleteTaskMenu: "Delete worktree…",
+  deleteTask: "Delete worktree",
+  deleteTaskTitle: (branch: string) => `Delete the worktree ${branch}?`,
   deleteTaskDescription: (repositories: string) =>
-    `Soreno stops the task’s sessions and services, then deletes the worktrees of ${repositories}. Uncommitted changes block the deletion.`,
+    `Soreno stops its sessions and services, then deletes the worktrees of ${repositories}. Uncommitted changes block the deletion.`,
   deleteTaskBranches: (branch: string) =>
     `Also delete the local branches ${branch}`,
   taskBranch: "Branch",
   taskParent: "Parent folder",
-  taskFolder: "Task folder",
+  taskFolder: "Worktree folder",
   taskRepositories: "Repositories",
   taskRepositoriesSelected: (count: number) =>
     count === 1 ? "1 selected" : `${count} selected`,
   taskRepositoriesHint: "One worktree per checked repository",
   taskAgent: "Agent",
   taskEnvironment: "Test environment",
-  taskPorts: (offset: number) => `Task ports: +${offset}`,
-  taskServicesSwitch: "Run the task services",
-  taskServicesCode: "Launched from the task's worktrees",
+  taskPorts: (offset: number) => `Worktree ports: +${offset}`,
+  taskServicesSwitch: "Run the worktree services",
+  taskServicesCode: "Launched from the checked repositories",
   taskServicesShared: (names: string) =>
     `Shared with the main environment: ${names}.`,
   taskServiceCalls: (names: string) => `calls ${names}`,
   taskServiceNoPort: "no port",
   taskServicesNone:
     "No service runs from these repositories: only the worktrees will be created.",
-  taskServicesPick: "Pick repositories to see the task services.",
+  taskServicesPick: "Pick repositories to see their services.",
   taskServicesManifestFailed: (names: string) =>
     `Unable to read the services manifest of ${names}: fix it, retry or turn the services off.`,
   taskFooter: (worktrees: number, services: number) =>
@@ -143,9 +143,9 @@ const en = {
     ]
       .filter(Boolean)
       .join(" · "),
-  createTask: "Create task",
+  createTask: "Create worktree",
   createTaskAndStartAgent: "Create and start the agent",
-  taskCreateFailed: "The task was not created",
+  taskCreateFailed: "The worktree was not created",
   editTask: "Edit",
   groupMigrationUngrouped: (names: string) =>
     `These projects were on another machine and left their group: ${names}`,
@@ -468,9 +468,9 @@ const en = {
   operationWorktreeDirty:
     "This worktree has uncommitted changes or untracked files. Commit or stash them in this worktree before merging it.",
   taskWorktreeDirty: (repository: string) =>
-    `The ${repository} worktree has uncommitted changes or untracked files. Commit or stash them there, then delete the task again.`,
+    `The ${repository} worktree has uncommitted changes or untracked files. Commit or stash them there, then delete again.`,
   taskNestedProject: (name: string) =>
-    `“${name}” is not at the root of its Git repository: a task cannot include it.`,
+    `“${name}” is not at the root of its Git repository: a group worktree cannot include it.`,
   operationSwitchDirty:
     "Uncommitted changes would be overwritten by this branch switch. Commit or stash them, then switch again.",
   operationGitMissingBranch:
@@ -728,37 +728,37 @@ const fr: typeof en = {
       : `Retirer aussi les ${count} projets de Soreno`,
   groupFolderRetained: (path: string) =>
     `Le dossier du groupe n’est pas vide et a été conservé : ${path}`,
-  newTask: "Nouvelle tâche",
-  taskSection: (branch: string) => `Tâche · ${branch}`,
+  newTask: "Nouveau worktree",
+  taskSection: (branch: string) => `Worktree · ${branch}`,
   taskPortOffset: (offset: number) => `Ports de base décalés de ${offset}`,
-  startTaskServices: "Démarrer les services de la tâche",
-  stopTaskServices: "Arrêter les services de la tâche",
-  deleteTaskMenu: "Supprimer la tâche…",
-  deleteTask: "Supprimer la tâche",
-  deleteTaskTitle: (branch: string) => `Supprimer la tâche ${branch} ?`,
+  startTaskServices: "Démarrer les services du worktree",
+  stopTaskServices: "Arrêter les services du worktree",
+  deleteTaskMenu: "Supprimer le worktree…",
+  deleteTask: "Supprimer le worktree",
+  deleteTaskTitle: (branch: string) => `Supprimer le worktree ${branch} ?`,
   deleteTaskDescription: (repositories: string) =>
-    `Soreno arrête les sessions et les services de la tâche, puis supprime les worktrees de ${repositories}. Des changements non commités bloquent la suppression.`,
+    `Soreno arrête ses sessions et ses services, puis supprime les worktrees de ${repositories}. Des changements non commités bloquent la suppression.`,
   deleteTaskBranches: (branch: string) =>
     `Supprimer aussi les branches locales ${branch}`,
   taskBranch: "Branche",
   taskParent: "Dossier parent",
-  taskFolder: "Dossier de la tâche",
+  taskFolder: "Dossier du worktree",
   taskRepositories: "Dépôts",
   taskRepositoriesSelected: (count: number) =>
     count === 1 ? "1 sélectionné" : `${count} sélectionnés`,
   taskRepositoriesHint: "Un worktree par dépôt coché",
   taskAgent: "Agent",
   taskEnvironment: "Environnement de test",
-  taskPorts: (offset: number) => `Ports de la tâche : +${offset}`,
-  taskServicesSwitch: "Lancer les services de la tâche",
-  taskServicesCode: "Lancés depuis les worktrees de la tâche",
+  taskPorts: (offset: number) => `Ports du worktree : +${offset}`,
+  taskServicesSwitch: "Lancer les services du worktree",
+  taskServicesCode: "Lancés depuis les dépôts cochés",
   taskServicesShared: (names: string) =>
     `Partagés avec l’environnement principal : ${names}.`,
   taskServiceCalls: (names: string) => `appelle ${names}`,
   taskServiceNoPort: "sans port",
   taskServicesNone:
     "Aucun service ne se lance depuis ces dépôts : seuls les worktrees seront créés.",
-  taskServicesPick: "Choisissez des dépôts pour voir les services de la tâche.",
+  taskServicesPick: "Choisissez des dépôts pour voir leurs services.",
   taskServicesManifestFailed: (names: string) =>
     `Lecture du manifeste de services impossible pour ${names} : corrigez-le, réessayez ou désactivez les services.`,
   taskFooter: (worktrees: number, services: number) =>
@@ -772,9 +772,9 @@ const fr: typeof en = {
     ]
       .filter(Boolean)
       .join(" · "),
-  createTask: "Créer la tâche",
+  createTask: "Créer le worktree",
   createTaskAndStartAgent: "Créer et lancer l’agent",
-  taskCreateFailed: "La tâche n’a pas été créée",
+  taskCreateFailed: "Le worktree n’a pas été créé",
   editTask: "Modifier",
   groupMigrationUngrouped: (names: string) =>
     `Ces projets étaient sur une autre machine et ont quitté leur groupe : ${names}`,
@@ -1103,9 +1103,9 @@ const fr: typeof en = {
   operationWorktreeDirty:
     "Ce worktree contient des changements non commités ou des fichiers non suivis. Commitez-les ou remisez-les dans ce worktree avant de le fusionner.",
   taskWorktreeDirty: (repository: string) =>
-    `Le worktree de ${repository} contient des changements non commités ou des fichiers non suivis. Commitez-les ou remisez-les, puis supprimez de nouveau la tâche.`,
+    `Le worktree de ${repository} contient des changements non commités ou des fichiers non suivis. Commitez-les ou remisez-les, puis relancez la suppression.`,
   taskNestedProject: (name: string) =>
-    `« ${name} » n’est pas à la racine de son dépôt Git : une tâche ne peut pas l’inclure.`,
+    `« ${name} » n’est pas à la racine de son dépôt Git : un worktree de groupe ne peut pas l’inclure.`,
   operationSwitchDirty:
     "Des changements non commités seraient écrasés par le changement de branche. Commitez-les ou remisez-les, puis changez de branche.",
   operationGitMissingBranch:

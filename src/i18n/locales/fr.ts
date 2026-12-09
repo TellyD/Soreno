@@ -194,9 +194,10 @@ export const fr = {
   "kanban.agent.starting": "Démarrage…",
   "kanban.agent.summary": "{agent} dans un worktree de {project}",
   "kanban.agent.summaryInProject": "{agent} dans {project}",
-  "kanban.agent.summaryInTask": "{agent} dans une tâche de {project}",
+  "kanban.agent.summaryInTask":
+    "{agent} dans un worktree de groupe de {project}",
   "kanban.agent.target": "Lancer dans",
-  "kanban.agent.task": "Créer une tâche multi-dépôts",
+  "kanban.agent.task": "Créer un worktree multi-dépôts",
   "kanban.agent.taskRepositories": "Dépôts à choisir au démarrage",
   "kanban.agent.title": "Agent",
   "kanban.agent.worktree": "Travailler dans un worktree dédié",

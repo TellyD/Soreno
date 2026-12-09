@@ -642,7 +642,7 @@ impl AgentSessions {
             let project = require_project(&store, project_id)?;
             if let Some(branch) = super::tasks::owning_task_branch(&store.db, project_id)? {
                 return Err(format!(
-                    "Ce projet appartient à la tâche « {branch} » : il ne peut pas rejoindre un groupe."
+                    "Ce projet appartient au worktree « {branch} » : il ne peut pas rejoindre un groupe."
                 ));
             }
             if group_projects.contains(project_id) {
@@ -941,7 +941,7 @@ impl AgentSessions {
         }
         let group = get_group(&store.db, group_id)?.ok_or("Groupe introuvable.")?;
         if super::tasks::group_has_tasks(&store.db, group_id)? {
-            return Err("Supprimez d’abord les tâches de ce groupe.".into());
+            return Err("Supprimez d’abord les worktrees de ce groupe.".into());
         }
         let mut project_ids = if delete_projects {
             group.project_ids

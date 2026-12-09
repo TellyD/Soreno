@@ -1362,7 +1362,7 @@ impl AgentSessions {
                 && tasks::ensure_not_task_owned(&store.db, std::slice::from_ref(&project.id))
                     .is_err()
             {
-                return Err("Le dossier d’un worktree de tâche ne peut pas changer.".into());
+                return Err("Le dossier d’un worktree de groupe ne peut pas changer.".into());
             }
         }
         let disconnected = previous.is_some() && project_disconnected(&store.db, &project.id)?;

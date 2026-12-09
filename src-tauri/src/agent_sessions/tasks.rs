@@ -171,7 +171,7 @@ pub(super) fn ensure_not_task_owned(db: &Connection, project_ids: &[String]) -> 
     for project_id in project_ids {
         if let Some(branch) = owning_task_branch(db, project_id)? {
             return Err(format!(
-                "Ce projet appartient à la tâche « {branch} ». Supprimez la tâche pour le retirer."
+                "Ce projet appartient au worktree « {branch} ». Supprimez ce worktree pour le retirer."
             ));
         }
     }
@@ -256,7 +256,7 @@ impl TaskCreation<'_> {
                 .zip(&self.sources)
                 .any(|(worktree, (_, project_id))| &worktree.id != project_id)
         {
-            return Err("Les projets ne correspondent pas à la réservation de la tâche.".into());
+            return Err("Les projets ne correspondent pas à la réservation du worktree.".into());
         }
         for project in worktrees.iter().chain([&folder]) {
             validate_project(project)?;
@@ -287,7 +287,7 @@ impl TaskCreation<'_> {
         .map_err(|e| e.to_string())?;
         let mut store = lock(&self.owner.store)?;
         if !store.git_busy {
-            return Err("La réservation Git de la tâche a expiré.".into());
+            return Err("La réservation Git du worktree a expiré.".into());
         }
         if project_count(&store.db)? + worktrees.len() as i64 + 1 > PROJECT_LIMIT {
             return Err(format!("Limite de {PROJECT_LIMIT} projets atteinte."));
@@ -366,12 +366,12 @@ impl TaskDeletion<'_> {
         let stopped = self
             .stopped
             .as_ref()
-            .ok_or("Arrêtez les sessions de la tâche avant de la supprimer.")?;
+            .ok_or("Arrêtez les sessions du worktree avant de le supprimer.")?;
         if project_ids
             .iter()
             .any(|project_id| !stopped.project_ids.contains(project_id))
         {
-            return Err("Ce projet n’appartient pas à la tâche.".into());
+            return Err("Ce projet n’appartient pas au worktree.".into());
         }
         self.lease
             .delete_projects(StoppedProjects { project_ids }, SessionEnd::Worktree)
@@ -388,20 +388,20 @@ impl AgentSessions {
     }
     pub(crate) fn begin_task_creation(&self, input: &AgentTaskInput) -> Result<TaskCreation<'_>> {
         if !groups::valid_group_id(&input.id) {
-            return Err("Identifiant de tâche invalide.".into());
+            return Err("Identifiant de worktree invalide.".into());
         }
         if !groups::valid_group_id(&input.group_id) {
             return Err("Identifiant de groupe invalide.".into());
         }
         if input.source_project_ids.is_empty() || input.source_project_ids.len() > TASK_MEMBER_LIMIT
         {
-            return Err("Choisissez entre 1 et 32 dépôts pour la tâche.".into());
+            return Err("Choisissez entre 1 et 32 dépôts pour le worktree.".into());
         }
         let mut unique = HashSet::new();
         for project_id in &input.source_project_ids {
             id(project_id)?;
             if !unique.insert(project_id.as_str()) {
-                return Err("Un dépôt apparaît deux fois dans la tâche.".into());
+                return Err("Un dépôt apparaît deux fois dans le worktree.".into());
             }
         }
         validate_excluded_services(&input.excluded_services)?;
@@ -414,7 +414,7 @@ impl AgentSessions {
             return Err("Une opération Git est déjà en cours.".into());
         }
         if get_task(&store.db, &input.id)?.is_some() {
-            return Err("Une tâche avec cet identifiant existe déjà.".into());
+            return Err("Un worktree avec cet identifiant existe déjà.".into());
         }
         let group = groups::get_group(&store.db, &input.group_id)?.ok_or("Groupe introuvable.")?;
         let project_id = task_project_id(&input.id);
@@ -427,21 +427,23 @@ impl AgentSessions {
             let source = require_project(&store, source_id)?;
             if project_disconnected(&store.db, source_id)? {
                 return Err(format!(
-                    "{} : ce projet SSH est déconnecté. Reconnectez-le avant de créer la tâche.",
+                    "{} : ce projet SSH est déconnecté. Reconnectez-le avant de créer le worktree.",
                     source.name
                 ));
             }
             sources.push((source, worktree_project_id(&input.id, sources.len())));
         }
         if sources.len() != input.source_project_ids.len() {
-            return Err("Chaque dépôt de la tâche doit appartenir au groupe.".into());
+            return Err("Chaque dépôt du worktree doit appartenir au groupe.".into());
         }
         let environment = sources[0].0.environment.clone();
         if sources
             .iter()
             .any(|(source, _)| !same_agent_environment(&source.environment, &environment))
         {
-            return Err("Les dépôts d’une tâche doivent être sur la même machine.".into());
+            return Err(
+                "Les dépôts d’un worktree de groupe doivent être sur la même machine.".into(),
+            );
         }
         for candidate in sources
             .iter()
@@ -470,7 +472,7 @@ impl AgentSessions {
 
     pub(crate) fn begin_task_deletion(&self, task_id: &str) -> Result<TaskDeletion<'_>> {
         if !groups::valid_group_id(task_id) {
-            return Err("Identifiant de tâche invalide.".into());
+            return Err("Identifiant de worktree invalide.".into());
         }
         let mut store = lock(&self.store)?;
         if store.closing {
@@ -479,11 +481,12 @@ impl AgentSessions {
         if store.git_busy {
             return Err("Une opération Git est déjà en cours.".into());
         }
-        let task = get_task(&store.db, task_id)?.ok_or("Tâche introuvable.")?;
+        let task = get_task(&store.db, task_id)?.ok_or("Worktree introuvable.")?;
         let folder = require_project(&store, &task.project_id)?;
         if project_disconnected(&store.db, &folder.id)? {
             return Err(
-                "Ce projet SSH est déconnecté. Reconnectez-le avant de supprimer la tâche.".into(),
+                "Ce projet SSH est déconnecté. Reconnectez-le avant de supprimer le worktree."
+                    .into(),
             );
         }
         let worktrees = task

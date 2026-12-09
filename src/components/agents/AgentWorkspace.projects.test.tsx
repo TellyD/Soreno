@@ -2333,11 +2333,11 @@ it("creates a task from its group, then starts its agent and services in the tas
   enableTaskGroup();
   await render();
 
-  await click("Nouvelle tâche · Suite");
+  await click("Nouveau worktree · Suite");
   await input("Branche", "feat/x");
   await check("Docs");
   await vi.waitFor(() => expect(dialog().textContent).toContain("3012 → 3112"));
-  await click("Créer la tâche", dialog());
+  await click("Créer le worktree", dialog());
 
   await vi.waitFor(() => expect(api.createAgentTask).toHaveBeenCalledTimes(1));
   const request = vi.mocked(api.createAgentTask).mock.calls[0][0];
@@ -2391,7 +2391,7 @@ it("runs in a task only the services of its checked repositories", async () => {
   );
   await render();
 
-  await click("Nouvelle tâche · Suite");
+  await click("Nouveau worktree · Suite");
   await input("Branche", "feat/x");
   await check("Docs");
   await vi.waitFor(() =>
@@ -2406,7 +2406,7 @@ it("runs in a task only the services of its checked repositories", async () => {
   expect(dialog().textContent).toContain(
     "Partagés avec l’environnement principal : DB.",
   );
-  await click("Créer la tâche", dialog());
+  await click("Créer le worktree", dialog());
 
   await vi.waitFor(() => expect(api.createAgentTask).toHaveBeenCalledTimes(1));
   expect(vi.mocked(api.createAgentTask).mock.calls[0][0]).toMatchObject({
@@ -2432,13 +2432,13 @@ it("waits for the manifests before creating a task with services on", async () =
   );
   await render();
 
-  await click("Nouvelle tâche · Suite");
+  await click("Nouveau worktree · Suite");
   await input("Branche", "feat/x");
   await check("Docs");
-  expect(button("Créer la tâche", dialog()).disabled).toBe(true);
+  expect(button("Créer le worktree", dialog()).disabled).toBe(true);
   await act(async () => release());
   await vi.waitFor(() => expect(dialog().textContent).toContain("3012 → 3112"));
-  await click("Créer la tâche", dialog());
+  await click("Créer le worktree", dialog());
 
   await vi.waitFor(() =>
     expect(dialog()?.textContent).toContain("/projects/feat-x/docs/api"),
@@ -2455,7 +2455,7 @@ it("blocks a task with services on while a manifest is unreadable, until it read
   );
   await render();
 
-  await click("Nouvelle tâche · Suite");
+  await click("Nouveau worktree · Suite");
   await input("Branche", "feat/x");
   await check("Docs");
   await vi.waitFor(() =>
@@ -2463,18 +2463,18 @@ it("blocks a task with services on while a manifest is unreadable, until it read
       "Lecture du manifeste de services impossible pour Soreno",
     ),
   );
-  expect(button("Créer la tâche", dialog()).disabled).toBe(true);
+  expect(button("Créer le worktree", dialog()).disabled).toBe(true);
   const services = () =>
     dialog().querySelector<HTMLElement>('[role="switch"]')!;
   await act(async () => services().click());
-  expect(button("Créer la tâche", dialog()).disabled).toBe(false);
+  expect(button("Créer le worktree", dialog()).disabled).toBe(false);
   await act(async () => services().click());
-  expect(button("Créer la tâche", dialog()).disabled).toBe(true);
+  expect(button("Créer le worktree", dialog()).disabled).toBe(true);
 
   vi.mocked(projectFilesApi.readProjectFile).mockImplementation(read);
   await click("Réessayer", dialog());
   await vi.waitFor(() => expect(dialog().textContent).toContain("3012 → 3112"));
-  expect(button("Créer la tâche", dialog()).disabled).toBe(false);
+  expect(button("Créer le worktree", dialog()).disabled).toBe(false);
 });
 
 it("shows in the task dialog the backend's message naming the failing repository", async () => {
@@ -2484,11 +2484,11 @@ it("shows in the task dialog the backend's message naming the failing repository
   vi.mocked(api.createAgentTask).mockRejectedValueOnce(new Error(failure));
   await render();
 
-  await click("Nouvelle tâche · Suite");
+  await click("Nouveau worktree · Suite");
   await input("Branche", "feat/x");
   await check("Docs");
   await vi.waitFor(() => expect(dialog().textContent).toContain("3012 → 3112"));
-  await click("Créer la tâche", dialog());
+  await click("Créer le worktree", dialog());
 
   await vi.waitFor(() => expect(dialog().textContent).toContain(failure));
   expect(dialog().textContent).not.toContain(
@@ -2507,11 +2507,11 @@ it("starts the task agent even when the reload after its creation fails", async 
   });
   await render();
 
-  await click("Nouvelle tâche · Suite");
+  await click("Nouveau worktree · Suite");
   await input("Branche", "feat/x");
   await check("Docs");
   await vi.waitFor(() => expect(dialog().textContent).toContain("3012 → 3112"));
-  await click("Créer la tâche", dialog());
+  await click("Créer le worktree", dialog());
 
   await vi.waitFor(() =>
     expect(api.saveAgentSession).toHaveBeenCalledWith(
@@ -2540,10 +2540,10 @@ it("asks before deleting a task and stops its sessions before removing it", asyn
   });
   await render();
 
-  await action("feat/x", "Supprimer la tâche…");
+  await action("feat/x", "Supprimer le worktree…");
   expect(dialog().textContent).toContain("Docs");
   expect(api.deleteAgentTask).not.toHaveBeenCalled();
-  await click("Supprimer la tâche", dialog());
+  await click("Supprimer le worktree", dialog());
 
   await vi.waitFor(() =>
     expect(api.deleteAgentTask).toHaveBeenCalledExactlyOnceWith("t1", false),
@@ -2614,7 +2614,7 @@ it.each([
     );
     await vi.waitFor(async () =>
       expect(
-        (await menuText())?.includes("Démarrer les services de la tâche"),
+        (await menuText())?.includes("Démarrer les services du worktree"),
       ).toBe(manifest),
     );
   },

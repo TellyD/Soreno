@@ -54,7 +54,7 @@ pub(crate) fn create_task(
             .map_err(|error| format!("{} : {}", source.name, error.message))?;
         if !names.insert(name.to_lowercase()) {
             return Err(format!(
-                "Deux dépôts de la tâche ont le même nom de dossier « {name} »."
+                "Deux dépôts du worktree ont le même nom de dossier « {name} »."
             ));
         }
         let worktree = AgentProject {
@@ -117,7 +117,7 @@ pub(crate) fn create_task(
         .map_err(|message| {
             fail(
                 &created,
-                format!("Les worktrees ont été créés, mais l’enregistrement de la tâche a échoué : {message}"),
+                format!("Les worktrees ont été créés, mais l’enregistrement du worktree de groupe a échoué : {message}"),
             )
         })
 }
@@ -157,7 +157,7 @@ fn create_task_folder(folder: &AgentProject, native: Option<&Path>) -> Result<bo
             } else {
                 Err(GitError::new(
                     "destinationExists",
-                    "Le dossier de la tâche existe déjà et n’est pas vide.",
+                    "Le dossier du worktree existe déjà et n’est pas vide.",
                 ))
             }
         }
@@ -240,7 +240,7 @@ fn create_worktree(
             ),
             None => {
                 let head = head.as_deref().ok_or_else(|| {
-                    GitError::new("unborn", "créez un premier commit avant la tâche.")
+                    GitError::new("unborn", "créez un premier commit avant le worktree.")
                 })?;
                 (
                     vec!["worktree", "add", "-b", branch, path, head],
@@ -400,14 +400,14 @@ pub(crate) fn delete_task(
         // The registry follows the disk: only the removed worktrees leave the task.
         deletion.delete_projects(removed)?;
         return Err(format!(
-            "La suppression de la tâche s’est arrêtée. {failure}"
+            "La suppression du worktree s’est arrêtée. {failure}"
         ));
     }
     removed.push(folder.id.clone());
     deletion.delete_projects(removed)?;
     if !remove_empty_task_folder(&folder.environment, &folder.path) {
         warnings.push(format!(
-            "Le dossier de la tâche n’est pas vide ; il a été conservé : {}",
+            "Le dossier du worktree n’est pas vide ; il a été conservé : {}",
             folder.path
         ));
     }
@@ -449,7 +449,7 @@ fn removable_worktree(
     if !status.stdout.is_empty() {
         return Err(GitError::new(
             "dirty",
-            "le worktree contient des modifications ; validez-les ou annulez-les avant de supprimer la tâche.",
+            "le worktree contient des modifications ; validez-les ou annulez-les avant de supprimer le worktree.",
         ));
     }
     Ok((

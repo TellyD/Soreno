@@ -77,7 +77,7 @@ it("names the project a task cannot include because it is nested in a repository
     agentStringsForLocale("en-US").taskNestedProject("Docs"),
   );
   expect(format("fr-FR", { message: "[Git/taskNestedProject] Docs" })).toBe(
-    "« Docs » n’est pas à la racine de son dépôt Git : une tâche ne peut pas l’inclure.",
+    "« Docs » n’est pas à la racine de son dépôt Git : un worktree de groupe ne peut pas l’inclure.",
   );
 });
 

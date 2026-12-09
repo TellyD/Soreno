@@ -2599,7 +2599,7 @@ it("moves a group overview issue only once the task dialog launches its agent", 
   });
   await tapCard();
 
-  expect(detailView()!.textContent).toContain("in a Website task");
+  expect(detailView()!.textContent).toContain("in a Website group worktree");
   expect(detailView()!.textContent).toContain("Repositories picked at start");
   await act(async () => agentButton("Start agent").click());
   expect(onStartIssueTask).toHaveBeenCalledExactlyOnceWith(
@@ -4070,7 +4070,7 @@ it("starts a Linear issue's agent in a group overview the issue cannot belong to
   await chooseOption(agentSelect("Start in"), "Website");
   // Unchecked, the agent starts in the overview folder rather than a new multi-repo task.
   const task = [...detailView()!.querySelectorAll("label")].find((label) =>
-    label.textContent?.includes("Create a multi-repo task"),
+    label.textContent?.includes("Create a multi-repo worktree"),
   )!;
   await act(async () =>
     task.querySelector<HTMLElement>('[role="checkbox"]')!.click(),
