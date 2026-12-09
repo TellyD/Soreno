@@ -87,6 +87,7 @@ import {
 } from "./AgentWorkspaceMenus";
 import type { Confirmation } from "./agentConfirmation";
 import { useAgentStrings } from "./agentStrings";
+import { NewSessionDialog } from "./NewSessionDialog";
 import { useGitStrings } from "./gitStrings";
 import {
   readHiddenRailDetails,
@@ -328,6 +329,7 @@ export function AgentProjectRail({
     readExpandedPriorityShelves,
   );
   const [snoozeTarget, setSnoozeTarget] = useState<AgentSession | null>(null);
+  const [launcherOpen, setLauncherOpen] = useState(false);
   const [dragged, setDragged] = useState<string | null>(null);
   const draggedRef = useRef<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{
@@ -1844,6 +1846,12 @@ export function AgentProjectRail({
     marked.length > 0
       ? `${s.priorityView} · ${s.toHandle} · ${marked.length}`
       : s.priorityView;
+  const launchSections = agentRailLayout({
+    projects: railProjects,
+    groups: projectGroups,
+    worktreeGroups,
+    sectionOrder,
+  }).railSections.filter((section) => section.projects.length > 0);
   return (
     <aside
       className={`agent-rail${embedded ? " agent-rail-embedded" : ""}`}
@@ -1914,22 +1922,8 @@ export function AgentProjectRail({
           )}
           <NewProjectMenu
             disabled={disabled || loading}
-            sections={
-              agentRailLayout({
-                projects: railProjects,
-                groups: projectGroups,
-                worktreeGroups,
-                sectionOrder,
-              }).railSections
-            }
-            sessionDisabled={(project) =>
-              sessionLaunchBlocked(workspace, project.id)
-            }
-            groupSessionDisabled={groupSessionDisabled}
-            onGroupSession={(group, preset) =>
-              void createGroupSession(group, preset)
-            }
-            onSession={(project, preset) => void createSession(project, preset)}
+            hasProjects={launchSections.length > 0}
+            onSession={() => setLauncherOpen(true)}
             returnFocusRef={returnFocusRef}
             triggerRef={addProjectRef}
             onOpen={() => openForm({ kind: "project", fromMenu: true })}
@@ -2003,6 +1997,24 @@ export function AgentProjectRail({
             inbox.snooze(snoozeTarget.id, until, s.sessionSnoozed);
             setSnoozeTarget(null);
           }}
+        />
+      ) : null}
+      {/* shortcut: a notification that opens Kanban hides the sidebar host but not this rail, leaving the launcher invisible until Escape; close it on host hide if users hit it. */}
+      {launcherOpen && !hidden ? (
+        <NewSessionDialog
+          sections={launchSections}
+          sessionDisabled={(project) =>
+            disabled || loading || sessionLaunchBlocked(workspace, project.id)
+          }
+          groupSessionDisabled={(group) =>
+            disabled || loading || groupSessionDisabled(group)
+          }
+          onGroupSession={(group, preset) =>
+            void createGroupSession(group, preset)
+          }
+          onSession={(project, preset) => void createSession(project, preset)}
+          returnFocusRef={returnFocusRef}
+          onClose={() => setLauncherOpen(false)}
         />
       ) : null}
     </aside>

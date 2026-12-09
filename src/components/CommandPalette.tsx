@@ -21,7 +21,7 @@ export type PaletteCommand = PaletteEntry & {
   run: () => void;
 };
 
-function highlight(label: string, ranges: [number, number][]) {
+export function highlight(label: string, ranges: [number, number][]) {
   const parts: ReactNode[] = [];
   let at = 0;
   for (const [start, end] of ranges) {

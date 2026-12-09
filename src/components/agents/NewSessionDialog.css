@@ -1,0 +1,16 @@
+/* Dialog, field and list come from QuickOpenDialog.css and CommandPalette.css. */
+.new-session-agents {
+  display: grid;
+  grid-auto-columns: auto;
+  margin: 0 8px 8px;
+  overflow-x: auto;
+}
+
+.new-session-separator {
+  margin: 4px 0;
+  border-top: 1px solid var(--border-muted);
+}
+
+.command-palette-option[aria-disabled="true"] {
+  color: var(--text-disabled);
+}

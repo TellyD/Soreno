@@ -3,7 +3,6 @@ import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import {
   Check,
-  ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
   Folder,
@@ -20,17 +19,10 @@ import {
   Star,
   X,
 } from "lucide-react";
-import {
-  Fragment,
-  useRef,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   agentPresets,
   visibleAgentPresets,
-  type AgentProject,
   type AgentSession,
 } from "../../domain/agentSessions";
 import { useAppSettings } from "../../settings";
@@ -38,9 +30,7 @@ import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
 import { IconButton } from "../ui/IconButton";
 import { MenuItem, MenuSurface } from "../ui/Menu";
-import type { AgentProjectGroup } from "./AgentForms";
 import { useAgentStrings } from "./agentStrings";
-import type { ProjectRailSection } from "./AgentProjectList";
 import { AgentProviderIcon } from "./AgentProviderIcon";
 import {
   isContextMenuKey,
@@ -246,10 +236,7 @@ export function NewProjectMenu({
   onOpen,
   onClone,
   onGroup,
-  sections,
-  sessionDisabled,
-  groupSessionDisabled,
-  onGroupSession,
+  hasProjects,
   onSession,
   returnFocusRef,
   triggerRef,
@@ -258,67 +245,12 @@ export function NewProjectMenu({
   onOpen: () => void;
   onClone: () => void;
   onGroup: () => void;
-  /** Rail sections in rail order; empty groups are skipped. */
-  sections: ProjectRailSection[];
-  sessionDisabled: (project: AgentProject) => boolean;
-  groupSessionDisabled: (group: AgentProjectGroup) => boolean;
-  onGroupSession: (
-    group: AgentProjectGroup,
-    preset: (typeof agentPresets)[number],
-  ) => void;
-  onSession: (
-    project: AgentProject,
-    preset: (typeof agentPresets)[number],
-  ) => void;
+  hasProjects: boolean;
+  onSession: () => void;
   returnFocusRef: RefObject<HTMLElement | null>;
   triggerRef: RefObject<HTMLButtonElement | null>;
 }) {
   const s = useAgentStrings();
-  const { settings } = useAppSettings();
-  const presets = visibleAgentPresets(settings.hiddenAgentPresets);
-  const projectSections = sections.filter(
-    (section) => section.projects.length > 0,
-  );
-  const launcherItem = (
-    key: string,
-    label: string,
-    launchDisabled: boolean,
-    launch: (preset: (typeof agentPresets)[number]) => void,
-  ) => (
-    <Menu.SubmenuRoot
-      key={key}
-      // Base UI does not pass the root `disabled` to submenus.
-      // shortcut: disabling also turns off Escape/outside-press dismissal while a reload runs, close the menu on lock if it bothers users.
-      disabled={disabled || launchDisabled}
-    >
-      <Menu.SubmenuTrigger
-        nativeButton
-        render={<MenuItem trailing={<ChevronRight />} />}
-      >
-        {label}
-      </Menu.SubmenuTrigger>
-      <Menu.Portal>
-        <Menu.Positioner
-          className="agent-menu-positioner"
-          alignOffset={-4}
-          collisionPadding={8}
-        >
-          <Menu.Popup render={<MenuSurface className="agent-launcher-menu" />}>
-            {presets.map((preset) => (
-              <Menu.Item
-                nativeButton
-                key={preset.executable}
-                render={<MenuItem />}
-                onClick={() => launch(preset)}
-              >
-                {preset.name}
-              </Menu.Item>
-            ))}
-          </Menu.Popup>
-        </Menu.Positioner>
-      </Menu.Portal>
-    </Menu.SubmenuRoot>
-  );
   return (
     <Menu.Root
       disabled={disabled}
@@ -351,65 +283,18 @@ export function NewProjectMenu({
             render={<MenuSurface className="agent-launcher-menu" />}
             finalFocus={() => !document.querySelector('[aria-modal="true"]')}
           >
-            <Menu.SubmenuRoot disabled={projectSections.length === 0}>
-              <Menu.SubmenuTrigger
-                nativeButton
-                render={
-                  <MenuItem
-                    leading={<SquareTerminal />}
-                    trailing={<ChevronRight />}
-                  />
-                }
-              >
-                {s.newSession}
-              </Menu.SubmenuTrigger>
-              <Menu.Portal>
-                <Menu.Positioner
-                  className="agent-menu-positioner"
-                  alignOffset={-4}
-                  collisionPadding={8}
-                >
-                  <Menu.Popup
-                    render={<MenuSurface className="agent-launcher-menu" />}
-                  >
-                    {projectSections.map(({ id, group, projects }, index) => (
-                      <Fragment key={id}>
-                        {/* Ungrouped projects after a group would read as its members. */}
-                        {index > 0 &&
-                        (group || projectSections[index - 1].group) ? (
-                          <Menu.Separator className="agent-menu-separator" />
-                        ) : null}
-                        {group ? (
-                          <>
-                            <div className="agent-menu-group-label">
-                              {group.name}
-                            </div>
-                            {launcherItem(
-                              `overview:${group.id}`,
-                              s.groupOverview,
-                              groupSessionDisabled(group),
-                              (preset) => onGroupSession(group, preset),
-                            )}
-                          </>
-                        ) : null}
-                        {projects.map((project) =>
-                          launcherItem(
-                            project.id,
-                            project.name,
-                            sessionDisabled(project),
-                            (preset) => onSession(project, preset),
-                          ),
-                        )}
-                      </Fragment>
-                    ))}
-                  </Menu.Popup>
-                </Menu.Positioner>
-              </Menu.Portal>
-            </Menu.SubmenuRoot>
+            <Menu.Item
+              nativeButton
+              disabled={!hasProjects}
+              render={<MenuItem leading={<SquareTerminal />} />}
+              onClick={onSession}
+            >
+              {s.newSession}
+            </Menu.Item>
             <Menu.Separator className="agent-menu-separator" />
             <Menu.Item
               nativeButton
-              disabled={projectSections.length === 0}
+              disabled={!hasProjects}
               render={<MenuItem leading={<FolderPlus />} />}
               onClick={onGroup}
             >
