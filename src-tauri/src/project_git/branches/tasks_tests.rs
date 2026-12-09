@@ -131,7 +131,7 @@ fn creates_worktrees_on_a_new_branch_with_free_port_offsets_then_deletes_them() 
         .is_err());
     assert!(fixture.sessions.delete_project("task-one").is_err());
 
-    let deletion = delete_task(&fixture.sessions, "one", true).unwrap();
+    let deletion = delete_task(&fixture.sessions, "one", true, None).unwrap();
     assert_eq!(deletion.warnings, Vec::<String>::new());
     assert!(!fixture.folder("one").exists());
     assert!(fixture
@@ -205,7 +205,7 @@ fn refuses_to_delete_a_task_with_a_dirty_worktree_without_touching_the_others() 
     std::fs::write(&dirty, "unsaved\n").unwrap();
     let projects = fixture.project_ids();
 
-    let error = delete_task(&fixture.sessions, "one", true).unwrap_err();
+    let error = delete_task(&fixture.sessions, "one", true, None).unwrap_err();
     assert_eq!(error, "[Git/taskWorktreeDirty] Web");
     assert!(fixture.folder("one").join("api").join("tracked").exists());
     assert!(dirty.exists());
@@ -220,7 +220,7 @@ fn refuses_to_delete_a_task_with_a_dirty_worktree_without_touching_the_others() 
     );
 
     std::fs::remove_file(&dirty).unwrap();
-    delete_task(&fixture.sessions, "one", false).unwrap();
+    delete_task(&fixture.sessions, "one", false, None).unwrap();
     assert!(!fixture.folder("one").exists());
     // Kept on request.
     assert_eq!(
@@ -239,7 +239,7 @@ fn deleting_branches_never_touches_a_branch_the_worktree_switched_to() {
     let web = fixture.folder("one").join("web");
     git_with_config_identity(&fixture.root, &web, &["switch", "-q", "-c", "release"]);
 
-    let deletion = delete_task(&fixture.sessions, "one", true).unwrap();
+    let deletion = delete_task(&fixture.sessions, "one", true, None).unwrap();
     assert_eq!(deletion.warnings.len(), 1, "{:?}", deletion.warnings);
     assert!(deletion.warnings[0].contains("Web"));
     for branch in ["feat/one", "release"] {
@@ -263,7 +263,7 @@ fn deletes_a_task_whose_worktree_was_removed_outside_soreno() {
     let web = fixture.folder("one").join("web");
     fixture.git("web", &["worktree", "remove", "--", web.to_str().unwrap()]);
 
-    let deletion = delete_task(&fixture.sessions, "one", true).unwrap();
+    let deletion = delete_task(&fixture.sessions, "one", true, None).unwrap();
     assert_eq!(deletion.warnings.len(), 1, "{:?}", deletion.warnings);
     assert!(
         deletion.warnings[0].starts_with("Web : branche « feat/one » conservée"),
@@ -294,14 +294,14 @@ fn refuses_to_delete_a_task_whose_missing_worktree_is_still_registered() {
     std::fs::remove_dir_all(fixture.folder("one").join("web")).unwrap();
     let projects = fixture.project_ids();
 
-    let error = delete_task(&fixture.sessions, "one", true).unwrap_err();
+    let error = delete_task(&fixture.sessions, "one", true, None).unwrap_err();
     assert!(error.starts_with("Web : "), "{error}");
     assert!(error.contains("git worktree prune"), "{error}");
     assert!(fixture.folder("one").join("api").join("tracked").exists());
     assert_eq!(fixture.project_ids(), projects);
 
     fixture.git("web", &["worktree", "prune"]);
-    delete_task(&fixture.sessions, "one", true).unwrap();
+    delete_task(&fixture.sessions, "one", true, None).unwrap();
     assert!(!fixture.folder("one").exists());
 }
 
@@ -391,4 +391,175 @@ fn task_projects_cannot_join_or_leave_with_a_group() {
         })
         .unwrap_err()
         .contains("feat/one"));
+}
+
+impl Fixture {
+    fn commit(&self, path: &std::path::Path, file: &str) -> String {
+        std::fs::write(path.join(file), format!("{file}\n")).unwrap();
+        git_with_config_identity(&self.root, path, &["add", file]);
+        git_with_config_identity(&self.root, path, &["commit", "-qm", file]);
+        git_with_config_identity(&self.root, path, &["rev-parse", "HEAD"])
+    }
+
+    fn merge(
+        &self,
+        task: &AgentTask,
+        member: usize,
+        head: &str,
+    ) -> Result<Option<String>, GitError> {
+        let base = self.git(
+            &task.members[member].source_project_id,
+            &["branch", "--show-current"],
+        );
+        merge_task_member(
+            &self.sessions,
+            &task.id,
+            &task.members[member].worktree_project_id,
+            head,
+            &base,
+        )
+    }
+}
+
+#[test]
+fn finish_status_reports_commits_ahead_and_uncommitted_changes_per_member() {
+    let fixture = Fixture::new();
+    let task = fixture.create("one", "feat/one").unwrap();
+    let api = fixture.folder("one").join("api");
+    fixture.commit(&api, "first");
+    let head = fixture.commit(&api, "second");
+    let web = fixture.folder("one").join("web");
+    std::fs::write(web.join("tracked"), "edited\n").unwrap();
+    std::fs::write(web.join("draft"), "new\n").unwrap();
+
+    let status = task_finish_status(&fixture.sessions, "one").unwrap();
+    let base = fixture.git("api", &["branch", "--show-current"]);
+    assert_eq!(
+        status[0],
+        AgentTaskMemberStatus {
+            worktree_project_id: task.members[0].worktree_project_id.clone(),
+            source_project_id: "api".into(),
+            branch: Some("feat/one".into()),
+            head: Some(head),
+            base: Some(base.clone()),
+            ahead: 2,
+            changes: 0,
+            operation: None,
+        }
+    );
+    assert_eq!(status[1].source_project_id, "web");
+    assert_eq!(status[1].base, Some(base));
+    assert_eq!((status[1].ahead, status[1].changes), (0, 2));
+}
+
+#[test]
+fn finish_status_reports_an_unborn_base_branch_as_unknown() {
+    let fixture = Fixture::new();
+    fixture.create("one", "feat/one").unwrap();
+    fixture.commit(&fixture.folder("one").join("api"), "feature");
+    fixture.git("api", &["switch", "-q", "--orphan", "fresh"]);
+
+    let status = task_finish_status(&fixture.sessions, "one").unwrap();
+    assert_eq!((status[0].base.as_deref(), status[0].ahead), (None, 0));
+    assert!(status[1].base.is_some());
+}
+
+#[test]
+fn deleting_with_expected_heads_refuses_a_task_that_moved_since() {
+    let fixture = Fixture::new();
+    let task = fixture.create("one", "feat/one").unwrap();
+    let api = fixture.folder("one").join("api");
+    let web = fixture.folder("one").join("web");
+    let head = |path: &std::path::Path| {
+        Some(git_with_config_identity(
+            &fixture.root,
+            path,
+            &["rev-parse", "HEAD"],
+        ))
+    };
+    let mut expected = std::collections::HashMap::from([
+        (task.members[0].worktree_project_id.clone(), head(&api)),
+        (task.members[1].worktree_project_id.clone(), head(&web)),
+    ]);
+    fixture.commit(&web, "late");
+    let projects = fixture.project_ids();
+
+    let error = delete_task(&fixture.sessions, "one", true, Some(&expected)).unwrap_err();
+    assert_eq!(error, "[Git/taskChanged] Web");
+    assert!(api.join("tracked").exists());
+    assert!(web.join("late").exists());
+    assert_eq!(fixture.project_ids(), projects);
+    assert!(!fixture
+        .git("web", &["branch", "--list", "feat/one"])
+        .is_empty());
+
+    expected.insert(task.members[1].worktree_project_id.clone(), head(&web));
+    delete_task(&fixture.sessions, "one", true, Some(&expected)).unwrap();
+    assert!(!fixture.folder("one").exists());
+    assert!(fixture
+        .git("web", &["branch", "--list", "feat/one"])
+        .is_empty());
+}
+
+#[test]
+fn merging_a_member_lands_in_its_base_and_keeps_the_worktree_and_branch() {
+    let fixture = Fixture::new();
+    let task = fixture.create("one", "feat/one").unwrap();
+    let api = fixture.folder("one").join("api");
+    let head = fixture.commit(&api, "feature");
+
+    assert_eq!(fixture.merge(&task, 0, &head).unwrap(), Some(head.clone()));
+    assert_eq!(fixture.git("api", &["rev-parse", "HEAD"]), head);
+    assert!(api.join("feature").exists());
+    assert_eq!(fixture.git("api", &["rev-parse", "feat/one"]), head);
+    assert_eq!(fixture.sessions.workspace().unwrap().tasks.len(), 1);
+    assert_eq!(
+        task_finish_status(&fixture.sessions, "one").unwrap()[0].ahead,
+        0
+    );
+}
+
+#[test]
+fn merging_refuses_a_project_outside_the_task_and_a_dirty_member() {
+    let fixture = Fixture::new();
+    let task = fixture.create("one", "feat/one").unwrap();
+    let api = fixture.folder("one").join("api");
+    let head = fixture.commit(&api, "feature");
+    let base = fixture.git("api", &["rev-parse", "HEAD"]);
+
+    let error = merge_task_member(&fixture.sessions, "one", "api", &head, "main").unwrap_err();
+    assert_eq!(error.message, "Ce projet n’appartient pas au worktree.");
+    std::fs::write(api.join("draft"), "unsaved\n").unwrap();
+    assert_eq!(
+        fixture.merge(&task, 0, &head).unwrap_err().code,
+        "worktreeDirty"
+    );
+    assert_eq!(fixture.git("api", &["rev-parse", "HEAD"]), base);
+}
+
+#[test]
+fn merging_a_member_behind_its_base_merges_the_base_into_the_worktree_first() {
+    let fixture = Fixture::new();
+    for (key, value) in [
+        ("user.name", "Soreno Test"),
+        ("user.email", "test@soreno.invalid"),
+        ("commit.gpgSign", "false"),
+    ] {
+        fixture.git("api", &["config", "--local", key, value]);
+    }
+    let task = fixture.create("one", "feat/one").unwrap();
+    let api = fixture.folder("one").join("api");
+    let head = fixture.commit(&api, "feature");
+    let advanced = fixture.commit(&fixture.repository("api"), "upstream");
+
+    let merged = fixture.merge(&task, 0, &head).unwrap();
+    let branch = fixture.git("api", &["rev-parse", "feat/one"]);
+    assert_ne!(branch, head);
+    // The new branch commit: what the worktree is now expected to hold.
+    assert_eq!(merged, Some(branch.clone()));
+    for ancestor in [&head, &advanced, &branch] {
+        fixture.git("api", &["merge-base", "--is-ancestor", ancestor, "HEAD"]);
+    }
+    assert!(api.join("upstream").exists());
+    assert!(fixture.repository("api").join("feature").exists());
 }

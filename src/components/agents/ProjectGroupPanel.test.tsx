@@ -85,6 +85,7 @@ vi.mock("../../data/agentSessionsApi", () => ({
   listAgentSessionMessages: vi.fn(async () => []),
   listenAgentSessionMessages: vi.fn(async () => () => {}),
   writeAgentTerminal: vi.fn(),
+  readAgentTaskFinishStatus: vi.fn(),
 }));
 vi.mock("../../data/clipboard", () => ({ writeClipboardText: vi.fn() }));
 vi.mock("../../data/forgeApi", () => ({
@@ -600,6 +601,66 @@ it("shows the branch of a repository without commits", async () => {
       "APImain",
     ),
   );
+});
+
+it("shows each repository's state in a group worktree's branches and offers to finish it", async () => {
+  vi.mocked(api.readGitRepository).mockResolvedValue(repository({}));
+  vi.mocked(api.readGitBranches).mockResolvedValue([]);
+  const status = { branch: "feat/x", head: "c".repeat(40), operation: null };
+  vi.mocked(agentApi.readAgentTaskFinishStatus).mockResolvedValue([
+    {
+      ...status,
+      worktreeProjectId: "api",
+      sourceProjectId: "source-api",
+      base: "master",
+      ahead: 3,
+      changes: 0,
+    },
+    {
+      ...status,
+      worktreeProjectId: "docs",
+      sourceProjectId: "source-docs",
+      base: "main",
+      ahead: 1,
+      changes: 2,
+    },
+  ]);
+  const onFinish = vi.fn();
+  await act(async () => {
+    root.render(
+      <ProjectGroupPanel
+        groupName="feat/x"
+        members={[member("api", "API"), member("docs", "Docs")]}
+        disconnectedProjectIds={[]}
+        workingSessions={[]}
+        visible
+        onClose={onClose}
+        onSelectProject={onSelectProject}
+        task={{ id: "t1", onFinish }}
+      />,
+    );
+  });
+
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>(".git-panel-view-tab")]
+      .find((item) => item.textContent === "Branches")!
+      .click(),
+  );
+  await vi.waitFor(() =>
+    expect(host.querySelector(".git-branch-groups")?.textContent).toContain(
+      "3 commits d’avance sur master",
+    ),
+  );
+  expect(host.querySelector(".git-branch-groups")?.textContent).toContain(
+    "1 commit d’avance sur main · 2 fichiers non commités",
+  );
+  expect(agentApi.readAgentTaskFinishStatus).toHaveBeenCalledWith("t1");
+  await act(async () =>
+    [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find((item) => item.textContent === "Terminer")!
+      .click(),
+  );
+  expect(onFinish).toHaveBeenCalledOnce();
 });
 
 it("fetches every member and fast-forwards only the ones behind", async () => {

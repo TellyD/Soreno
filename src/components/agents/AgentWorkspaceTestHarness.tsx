@@ -45,6 +45,7 @@ const runtime = vi.hoisted(() => ({
   showWorkspace: vi.fn(),
 }));
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => runtime.desktop }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("../../data/agentAttentionApi", () => ({
   showAgentNotification: vi.fn(async () => {}),
   setAgentAttentionBadge: vi.fn(async () => {}),
@@ -68,6 +69,8 @@ vi.mock("../../data/projectGitApi", () => ({
   readGitRepository: vi.fn(),
   readGitWorktrees: vi.fn(),
   mergeGitWorktree: vi.fn(),
+  pushGitRemote: vi.fn(),
+  readGitRemotes: vi.fn(),
   removeGitWorktree: vi.fn(),
 }));
 vi.mock("../../data/forgeApi", () => ({
@@ -98,6 +101,8 @@ vi.mock("../../data/agentSessionsApi", () => ({
   deleteAgentProjectGroup: vi.fn(),
   createAgentTask: vi.fn(),
   deleteAgentTask: vi.fn(),
+  readAgentTaskFinishStatus: vi.fn(),
+  mergeAgentTaskMember: vi.fn(),
   setAgentProjectConnected: vi.fn(),
   linkAgentSessionKanbanIssue: vi.fn(),
   setAgentProjectLinearLink: vi.fn(),
@@ -733,6 +738,28 @@ beforeEach(() => {
       (item) => !removed.includes(item.projectId),
     );
     return { warnings: [] };
+  });
+  // Every member clean, with no commits ahead of main.
+  vi.mocked(api.readAgentTaskFinishStatus).mockImplementation(async (id) => {
+    const task = data.tasks!.find((item) => item.id === id)!;
+    return task.members.map((member) => ({
+      ...member,
+      branch: task.branch,
+      head: "a".repeat(40),
+      base: "main",
+      ahead: 0,
+      changes: 0,
+      operation: null,
+    }));
+  });
+  vi.mocked(api.mergeAgentTaskMember).mockResolvedValue(null);
+  vi.mocked(gitApi.readGitRemotes).mockResolvedValue([
+    { name: "origin", url: "git@github.com:acme/app.git" },
+  ]);
+  vi.mocked(gitApi.pushGitRemote).mockResolvedValue({
+    oid: null,
+    message: "",
+    warning: null,
   });
   stubModalSelector();
   vi.stubGlobal("PointerEvent", MouseEvent);

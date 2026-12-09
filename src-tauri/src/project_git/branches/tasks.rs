@@ -1,13 +1,17 @@
 use super::{
-    delete_worktree_branch, execute, list_rooted, repository, require_idle, require_idle_snapshot,
-    same_worktree_path, setup, tracking_local_name, validate_ref_name, worktree_layout,
-    AgentProject, AgentSessions, GitError, GitOperation, GitWorktree,
+    delete_worktree_branch, execute, list_rooted, merge_into_primary, missing_primary, repository,
+    require_idle, require_idle_snapshot, same_worktree_path, setup, tracking_local_name,
+    validate_oid, validate_ref_name, worktree_layout, AgentProject, AgentSessions, GitError,
+    GitOperation, GitWorktree,
 };
 use crate::agent_sessions::{
     canonical_directory, remove_empty_task_folder, validate_project, validate_project_directory,
-    AgentEnvironment, AgentTask, AgentTaskDeletion, AgentTaskInput,
+    AgentEnvironment, AgentTask, AgentTaskDeletion, AgentTaskInput, AgentTaskMemberStatus,
 };
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 struct CreatedWorktree {
     source_name: String,
@@ -333,30 +337,44 @@ fn roll_back(created: &[CreatedWorktree], branch: &str) -> Vec<String> {
 }
 
 /// Checks every worktree before touching any, so a dirty one leaves the whole task intact.
+/// `expected_heads` (worktree project id → HEAD, `None` when unborn) refuses a task that
+/// moved since they were read, e.g. an agent committing until its session stopped.
 pub(crate) fn delete_task(
     sessions: &AgentSessions,
     task_id: &str,
     delete_branches: bool,
+    expected_heads: Option<&HashMap<String, Option<String>>>,
 ) -> Result<AgentTaskDeletion, String> {
     let mut deletion = sessions.begin_task_deletion(task_id)?;
     require_idle().map_err(|error| error.message)?;
     let members = deletion.member_sources()?;
-    let targets = deletion
-        .worktrees
-        .iter()
-        .zip(&members)
-        .map(|(worktree, (name, source))| {
-            removable_worktree(worktree, source.as_ref()).map_err(|error| {
-                // Coded so the interface names the repository in the user's language.
-                if error.code == "dirty" {
-                    format!("[Git/taskWorktreeDirty] {name}")
-                } else {
-                    format!("{name} : {}", error.message)
-                }
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    // Read before stopping too: a dirty worktree leaves the sessions running.
+    removable_worktrees(&deletion.worktrees, &members)?;
     deletion.stop_sessions()?;
+    // Agents worked until stopped: what they did since is read again.
+    let targets = removable_worktrees(&deletion.worktrees, &members)?;
+    if let Some(expected) = expected_heads {
+        let changed = deletion
+            .worktrees
+            .iter()
+            .zip(&members)
+            .zip(&targets)
+            .filter(|((worktree, _), (_, target))| {
+                target.as_ref().is_some_and(|target| {
+                    let head = Some(target.head.as_str())
+                        .filter(|head| head.bytes().any(|byte| byte != b'0'));
+                    expected
+                        .get(&worktree.id)
+                        .is_none_or(|expected| expected.as_deref() != head)
+                })
+            })
+            .map(|((_, (name, _)), _)| name.as_str())
+            .collect::<Vec<_>>();
+        if !changed.is_empty() {
+            // Coded so the interface names the repositories in the user's language.
+            return Err(format!("[Git/taskChanged] {}", changed.join(", ")));
+        }
+    }
     let mut warnings = Vec::new();
     let mut removed = Vec::with_capacity(targets.len());
     let mut failure = None;
@@ -412,6 +430,26 @@ pub(crate) fn delete_task(
         ));
     }
     Ok(AgentTaskDeletion { warnings })
+}
+
+fn removable_worktrees(
+    worktrees: &[AgentProject],
+    members: &[(String, Option<AgentProject>)],
+) -> Result<Vec<(AgentProject, Option<GitWorktree>)>, String> {
+    worktrees
+        .iter()
+        .zip(members)
+        .map(|(worktree, (name, source))| {
+            removable_worktree(worktree, source.as_ref()).map_err(|error| {
+                // Coded so the interface names the repository in the user's language.
+                if error.code == "dirty" {
+                    format!("[Git/taskWorktreeDirty] {name}")
+                } else {
+                    format!("{name} : {}", error.message)
+                }
+            })
+        })
+        .collect()
 }
 
 /// `None` when the worktree was already removed outside Soreno: its source no longer lists it.
@@ -497,6 +535,105 @@ fn removed_worktree(
         },
         None,
     ))
+}
+
+/// One status per member, in member order.
+pub(crate) fn task_finish_status(
+    sessions: &AgentSessions,
+    task_id: &str,
+) -> Result<Vec<AgentTaskMemberStatus>, String> {
+    sessions
+        .task_members(task_id)?
+        .iter()
+        .map(|(source, worktree)| {
+            member_status(source, worktree)
+                .map_err(|error| format!("{} : {}", source.name, error.message))
+        })
+        .collect()
+}
+
+fn member_status(
+    source: &AgentProject,
+    worktree: &AgentProject,
+) -> Result<AgentTaskMemberStatus, GitError> {
+    let state = repository(worktree)?;
+    // An unborn base branch has nothing to compare with: it is reported unknown.
+    let primary = worktree_layout(source)?.primary.filter(|primary| {
+        primary.branch.is_some() && primary.head.bytes().any(|byte| byte != b'0')
+    });
+    let base_head = primary.as_ref().map(|primary| primary.head.as_str());
+    let ahead = match (base_head, &state.head) {
+        (Some(base_head), Some(_)) => {
+            let output = execute(
+                worktree,
+                &["rev-list", "--count", &format!("{base_head}..HEAD")],
+                GitOperation::Read,
+                None,
+            )?;
+            std::str::from_utf8(&output.stdout)
+                .ok()
+                .and_then(|count| count.trim().parse().ok())
+                .ok_or_else(|| GitError::new("malformed", "Nombre de commits Git invalide."))?
+        }
+        _ => 0,
+    };
+    Ok(AgentTaskMemberStatus {
+        worktree_project_id: worktree.id.clone(),
+        source_project_id: source.id.clone(),
+        branch: state.branch,
+        head: state.head,
+        base: primary.and_then(|primary| primary.branch),
+        ahead,
+        changes: state.files.len(),
+        operation: state.operation,
+    })
+}
+
+/// Merges a member into its source's checked-out branch; the worktree and branch stay.
+/// Returns the branch commit merged, `None` when the base already contained it.
+pub(crate) fn merge_task_member(
+    sessions: &AgentSessions,
+    task_id: &str,
+    worktree_project_id: &str,
+    expected_head: &str,
+    expected_base: &str,
+) -> Result<Option<String>, GitError> {
+    validate_oid(expected_head)?;
+    validate_ref_name(expected_base)?;
+    let (lease, worktree) = sessions
+        .begin_task_member_merge(task_id, worktree_project_id)
+        .map_err(|message| GitError::new("busy", message))?;
+    require_idle()?;
+    let layout = worktree_layout(&lease.project)?;
+    let primary = layout.primary.ok_or_else(missing_primary)?;
+    let environment = &lease.project.environment;
+    // Also proves the member still belongs to its source repository.
+    // shortcut: matched by path in the source's environment only; a source project moved to another SSH host or WSL distribution holding the same path and commit would be merged there. Compare environments if projects get re-hosted.
+    let target = layout
+        .worktrees
+        .iter()
+        .find(|listed| {
+            same_worktree_path(environment, &listed.path, &worktree.path)
+                && !same_worktree_path(environment, &listed.path, &primary.path)
+        })
+        .ok_or_else(|| GitError::new("stale", "Ce worktree n’existe plus. Actualisez la liste."))?;
+    let branch = target
+        .branch
+        .as_deref()
+        .ok_or_else(|| GitError::new("stale", "Le worktree n’est sur aucune branche."))?;
+    let rooted = AgentProject {
+        path: layout.root_path.clone(),
+        ..lease.project.clone()
+    };
+    merge_into_primary(
+        &rooted,
+        primary.branch.as_deref(),
+        &primary.head,
+        &target.path,
+        expected_head,
+        branch,
+        expected_base,
+    )
 }
 
 /// Local paths only compare once canonicalized, which a missing folder cannot be: its parent can.

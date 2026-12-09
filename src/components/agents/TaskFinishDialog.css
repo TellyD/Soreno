@@ -1,0 +1,203 @@
+.task-dialog.task-finish-dialog {
+  width: min(680px, calc(100vw - 32px));
+}
+
+.task-finish-list,
+.task-finish-steps {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-finish-list {
+  border: 1px solid var(--border-muted);
+  border-radius: var(--control-radius);
+  padding: 4px;
+}
+
+/* Same box as the repository list it replaces, like the task dialog's manifest error. */
+.task-finish-load-error {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  border: 1px solid var(--border-muted);
+  border-radius: var(--control-radius);
+  padding: 10px 12px;
+  color: var(--danger-text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.task-finish-load-error p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.task-finish-load-error .app-button {
+  margin-top: 4px;
+}
+
+.task-finish-row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  min-height: 48px;
+  padding: 7px 8px;
+}
+
+/* The icon sits on the name line, not between the name and its status. */
+.task-finish-row > :first-child {
+  margin-top: 2px;
+}
+
+.task-finish-row + .task-finish-row {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.task-finish-repository {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.task-finish-repository strong {
+  color: var(--text-heading);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.task-finish-repository > span {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-finish-warning {
+  color: var(--warning-text);
+}
+
+.task-finish-actions {
+  display: inline-flex;
+  align-self: center;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-finish-actions .app-segmented-control {
+  grid-auto-columns: auto;
+}
+
+.task-finish-muted {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-faint);
+  font-size: 11.5px;
+}
+
+.task-finish-dialog .task-finish-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 6px;
+  cursor: pointer;
+}
+
+.task-finish-option .app-checkbox {
+  margin-top: 1px;
+}
+
+.task-finish-option small {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.task-finish-steps {
+  gap: 2px;
+}
+
+.task-finish-step {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 7px 4px;
+  color: var(--text-faint);
+  font-size: 12.5px;
+}
+
+.task-finish-step > svg {
+  margin-top: 2px;
+}
+
+.task-finish-step[data-state="done"] > svg {
+  color: var(--success);
+}
+
+.task-finish-step[data-state="active"] > svg {
+  color: var(--primary-hover);
+}
+
+.task-finish-step[data-state="failed"] > svg,
+.task-finish-step[data-state="failed"] .task-finish-step-detail {
+  color: var(--danger-text);
+}
+
+.task-finish-step-label {
+  display: block;
+  color: var(--text-soft);
+  line-height: 18px;
+}
+
+.task-finish-step[data-state="pending"] .task-finish-step-label {
+  color: var(--text-muted);
+}
+
+.task-finish-step-detail,
+.task-finish-link {
+  display: block;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 15px;
+  overflow-wrap: anywhere;
+}
+
+.task-finish-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 0;
+  border-radius: 3px;
+  padding: 0;
+  background: none;
+  color: var(--primary-hover);
+  cursor: pointer;
+}
+
+.task-finish-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.task-finish-note {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.task-finish-failure {
+  border: 1px solid var(--danger-border);
+  border-radius: var(--control-radius);
+  padding: 9px 11px;
+  color: var(--text-soft);
+  background: var(--danger-bg);
+  font-size: 12px;
+}

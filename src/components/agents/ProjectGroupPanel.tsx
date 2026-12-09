@@ -27,7 +27,11 @@ import {
   writeCachedForgeKind,
 } from "../../data/forgeKindCache";
 import * as api from "../../data/projectGitApi";
-import type { AgentProject } from "../../domain/agentSessions";
+import { readAgentTaskFinishStatus } from "../../data/agentSessionsApi";
+import type {
+  AgentProject,
+  AgentTaskMemberStatus,
+} from "../../domain/agentSessions";
 import type { ForgeKind } from "../../domain/forge";
 import { errorMessage } from "../../domain/errors";
 import {
@@ -130,6 +134,8 @@ type ProjectGroupPanelProps = {
   onForgeLogin?: (kind: ForgeKind) => void;
   /** Bumped when a forge sign-in succeeded: the requests tab reads again. */
   forgeLoginRevision?: number;
+  /** A group worktree: its Branches view shows each member's state and offers to finish it. */
+  task?: { id: string; onFinish: () => void };
 };
 
 const groupReadCache = createGitReadCache({ maxScopes: 64 });
@@ -171,6 +177,7 @@ export function ProjectGroupPanel({
   onOpenFile,
   onForgeLogin,
   forgeLoginRevision,
+  task,
 }: ProjectGroupPanelProps) {
   const s = useAgentStrings();
   const g = useGitStrings();
@@ -238,6 +245,38 @@ export function ProjectGroupPanel({
   const disconnectedMembers = members.filter((member) =>
     disconnectedProjectIds.includes(member.id),
   );
+  const [taskStatuses, setTaskStatuses] = useState<
+    Record<string, AgentTaskMemberStatus>
+  >({});
+  const taskId = task?.id;
+  // Read again once a member's repository changes, so commits made meanwhile show up.
+  const taskStatusKey =
+    taskId && openedViews.has("branches")
+      ? JSON.stringify(
+          connected.map((member) => reads[member.id]?.repo?.version ?? ""),
+        )
+      : null;
+  useEffect(() => {
+    if (!taskStatusKey || !taskId) return;
+    let current = true;
+    readAgentTaskFinishStatus(taskId).then(
+      (statuses) => {
+        if (current)
+          setTaskStatuses(
+            Object.fromEntries(
+              statuses.map((status) => [status.worktreeProjectId, status]),
+            ),
+          );
+      },
+      // The finish dialog reports read failures; here the rows only lose their state.
+      () => {
+        if (current) setTaskStatuses({});
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [taskId, taskStatusKey]);
   const connectedKey = JSON.stringify(
     connected.map((member) => [member.id, gitReadScope(member)]),
   );
@@ -1160,6 +1199,18 @@ export function ProjectGroupPanel({
                 onMutate={mutateBranches}
                 onSync={syncMembers}
                 onSelectProject={onSelectProject}
+                memberStatuses={task ? taskStatuses : undefined}
+                finishAction={
+                  task ? (
+                    <Button
+                      size="small"
+                      startIcon={<CheckCircle2 />}
+                      onClick={task.onFinish}
+                    >
+                      <span className="git-sync-label">{s.finishTask}</span>
+                    </Button>
+                  ) : undefined
+                }
               />
             )}
           </div>

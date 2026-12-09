@@ -479,7 +479,7 @@ it("snoozes a pinned session from its row button, hiding its tab until it wakes"
   );
 });
 
-it("shows priority cards newest first with their project on top and the group's rail project count", async () => {
+it("shows priority cards newest first with their project on top and the group overview context", async () => {
   data.projects.push(
     { ...project, id: "p2", name: "Member", path: "/projects/member" },
     {
@@ -517,7 +517,7 @@ it("shows priority cards newest first with their project on top and the group's 
   const context = () =>
     container.querySelector(".agent-priority-context")?.textContent;
   expect(projectName()).toBe("Suite");
-  expect(context()).toBe("Vue d’ensemble · Local · 1 projet");
+  expect(context()).toBe("Local · Vue d’ensemble");
 
   // A drag whose source unmounts gets no dragend: the next mouse move ends it.
   const dragStart = new Event("dragstart", { bubbles: true });

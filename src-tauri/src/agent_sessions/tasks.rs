@@ -2,8 +2,9 @@
 //! Soreno registers as an overview project (`task-<id>`), like a group folder.
 use super::{
     ensure_stopped, get, groups, id, lock, project_disconnected, project_sessions, require_project,
-    same_agent_environment, validate_project, wake_environment, AgentEnvironment, AgentProject,
-    AgentSessions, GitOperationLease, Result, SessionEnd, StoppedProjects,
+    require_project_connected, same_agent_environment, validate_project, wake_environment,
+    AgentEnvironment, AgentProject, AgentSessions, GitOperationLease, Result, SessionEnd,
+    StoppedProjects,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -46,6 +47,20 @@ pub struct AgentTaskInput {
 #[serde(rename_all = "camelCase")]
 pub struct AgentTaskDeletion {
     pub warnings: Vec<String>,
+}
+/// What finishing a task needs to know about one member worktree.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentTaskMemberStatus {
+    pub worktree_project_id: String,
+    pub source_project_id: String,
+    pub branch: Option<String>,
+    pub head: Option<String>,
+    /// The branch of the source repository's main checkout, where a local merge lands.
+    pub base: Option<String>,
+    pub ahead: u32,
+    pub changes: usize,
+    pub operation: Option<String>,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -515,5 +530,43 @@ impl AgentSessions {
             task,
             worktrees,
         })
+    }
+    /// Each member's source and worktree projects, in member order.
+    pub(crate) fn task_members(&self, task_id: &str) -> Result<Vec<(AgentProject, AgentProject)>> {
+        if !groups::valid_group_id(task_id) {
+            return Err("Identifiant de worktree invalide.".into());
+        }
+        let store = lock(&self.store)?;
+        let task = get_task(&store.db, task_id)?.ok_or("Worktree introuvable.")?;
+        // shortcut: a source project removed from Soreno while its task remains makes Finish fail for the whole task (deletion still works); read the layout through the member worktree if users remove sources first.
+        task.members
+            .iter()
+            .map(|member| {
+                Ok((
+                    require_project_connected(&store, &member.source_project_id)?,
+                    require_project_connected(&store, &member.worktree_project_id)?,
+                ))
+            })
+            .collect()
+    }
+    /// Leases the member's source repository; returns the member worktree project.
+    pub(crate) fn begin_task_member_merge(
+        &self,
+        task_id: &str,
+        worktree_project_id: &str,
+    ) -> Result<(GitOperationLease<'_>, AgentProject)> {
+        if !groups::valid_group_id(task_id) {
+            return Err("Identifiant de worktree invalide.".into());
+        }
+        let mut store = lock(&self.store)?;
+        let task = get_task(&store.db, task_id)?.ok_or("Worktree introuvable.")?;
+        let member = task
+            .members
+            .iter()
+            .find(|member| member.worktree_project_id == worktree_project_id)
+            .ok_or("Ce projet n’appartient pas au worktree.")?;
+        let worktree = require_project_connected(&store, worktree_project_id)?;
+        let lease = self.lease_git_operation(&mut store, &member.source_project_id)?;
+        Ok((lease, worktree))
     }
 }

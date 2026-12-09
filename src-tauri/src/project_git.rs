@@ -906,8 +906,8 @@ mod validation;
 mod wsl_read;
 
 pub(crate) use branches::{
-    create_branch, create_task, create_worktree, delete_task, merge_worktree, remove_branch,
-    remove_worktree, switch_branch, GitWorktreeRequest,
+    create_branch, create_task, create_worktree, delete_task, merge_task_member, merge_worktree,
+    remove_branch, remove_worktree, switch_branch, task_finish_status, GitWorktreeRequest,
 };
 pub(crate) use command_builder::git_command;
 #[cfg(any(windows, test))]

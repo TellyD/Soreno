@@ -36,7 +36,7 @@
 }
 .project-group-member-ref {
   display: flex;
-  flex-basis: 100%;
+  flex: 1 1 0;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -53,6 +53,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.project-group-member-counts {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 .project-group-member-agents {
+  flex-basis: 100%;
   color: var(--text-soft);
 }

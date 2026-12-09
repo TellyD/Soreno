@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   addProject,
   field,
@@ -47,7 +47,9 @@ import {
   retryFromNotification,
 } from "./AgentWorkspaceTestHarness";
 import { localTestProject as project } from "./testProject";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import * as api from "../../data/agentSessionsApi";
+import * as forgeApi from "../../data/forgeApi";
 import * as gitApi from "../../data/projectGitApi";
 import * as projectFilesApi from "../../data/projectFilesApi";
 import { pinnedTabsKey, projectSectionOrderKey } from "./agentWorkspaceStorage";
@@ -2546,7 +2548,11 @@ it("asks before deleting a task and stops its sessions before removing it", asyn
   await click("Supprimer le worktree", dialog());
 
   await vi.waitFor(() =>
-    expect(api.deleteAgentTask).toHaveBeenCalledExactlyOnceWith("t1", false),
+    expect(api.deleteAgentTask).toHaveBeenCalledExactlyOnceWith(
+      "t1",
+      false,
+      null,
+    ),
   );
   expect(
     vi.mocked(api.stopAgentSession).mock.invocationCallOrder[0],
@@ -2555,6 +2561,213 @@ it("asks before deleting a task and stops its sessions before removing it", asyn
   await vi.waitFor(() =>
     expect(container.querySelector(".agent-worktree-name")).toBeNull(),
   );
+});
+
+describe("finishing a task", () => {
+  function addFinishableTask() {
+    enableTaskGroup();
+    addTask();
+    data.projects.push({
+      ...project,
+      id: "w1",
+      name: "Soreno · feat/x",
+      path: "/projects/feat-x/soreno",
+    });
+    data.tasks![0].members.unshift({
+      sourceProjectId: "p1",
+      worktreeProjectId: "w1",
+    });
+    vi.mocked(api.readAgentTaskFinishStatus).mockResolvedValue(
+      data.tasks![0].members.map((member) => ({
+        ...member,
+        branch: "feat/x",
+        head: "c".repeat(40),
+        base: "main",
+        ahead: 2,
+        changes: 0,
+        operation: null,
+      })),
+    );
+    // Soreno has a GitHub remote: pushed with a PR; Docs has none: merged.
+    vi.mocked(forgeApi.readForgeRemote).mockImplementation(async (id) => {
+      if (id !== "w1") throw new Error("no forge remote");
+      return {
+        kind: "github",
+        host: "github.com",
+        path: "acme/soreno",
+        remote: "origin",
+        webUrl: "https://github.com/acme/soreno",
+      };
+    });
+    // The task branch tracks the base: it must still be pushed under its own name.
+    const readRepository = vi
+      .mocked(gitApi.readGitRepository)
+      .getMockImplementation()!;
+    vi.mocked(gitApi.readGitRepository).mockImplementation(async (id) => {
+      const repository = await readRepository(id);
+      return id === "w1"
+        ? {
+            ...repository,
+            branch: "feat/x",
+            head: "c".repeat(40),
+            upstream: "origin/main",
+          }
+        : repository;
+    });
+  }
+  async function finish() {
+    await action("feat/x", "Terminer");
+    await vi.waitFor(() =>
+      expect(button("Terminer", dialog()).disabled).toBe(false),
+    );
+    await click("Terminer", dialog());
+  }
+
+  it("pushes and opens the PR, merges, then deletes the task", async () => {
+    addFinishableTask();
+    let merged!: (head: string) => void;
+    vi.mocked(api.mergeAgentTaskMember).mockReturnValue(
+      new Promise<string | null>((resolve) => (merged = resolve)),
+    );
+    await render();
+
+    await finish();
+
+    await vi.waitFor(() =>
+      expect(api.mergeAgentTaskMember).toHaveBeenCalledWith(
+        "t1",
+        "w2",
+        "c".repeat(40),
+        "main",
+      ),
+    );
+    expect(gitApi.pushGitRemote).toHaveBeenCalledWith(
+      "w1",
+      "origin",
+      "feat/x",
+      "git@github.com:acme/app.git",
+      "v1",
+    );
+    expect(openUrl).toHaveBeenCalledWith(
+      "https://github.com/acme/soreno/compare/main...feat/x?expand=1",
+    );
+    expect(
+      vi.mocked(gitApi.pushGitRemote).mock.invocationCallOrder[0],
+    ).toBeLessThan(vi.mocked(openUrl).mock.invocationCallOrder[0]);
+    expect(api.deleteAgentTask).not.toHaveBeenCalled();
+
+    // The merge brought the moved base into Docs' worktree: its head changed.
+    const statuses = await api.readAgentTaskFinishStatus("t1");
+    vi.mocked(api.readAgentTaskFinishStatus).mockResolvedValue(
+      statuses.map((status) =>
+        status.worktreeProjectId === "w2"
+          ? { ...status, head: "e".repeat(40) }
+          : status,
+      ),
+    );
+    await act(async () => merged("e".repeat(40)));
+
+    await vi.waitFor(() =>
+      expect(api.deleteAgentTask).toHaveBeenCalledExactlyOnceWith("t1", false, {
+        w1: "c".repeat(40),
+        w2: "e".repeat(40),
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(dialog().textContent).toContain("feat/x est terminé"),
+    );
+    await click("Fermer", dialog());
+    expect(dialog()).toBeNull();
+    expect(container.querySelector(".agent-worktree-name")).toBeNull();
+  });
+
+  it("deletes nothing when a repository gains a commit during the run", async () => {
+    addFinishableTask();
+    const statuses = await api.readAgentTaskFinishStatus("t1");
+    // Soreno's agent commits right after its branch is pushed.
+    vi.mocked(gitApi.pushGitRemote).mockImplementation(async () => {
+      vi.mocked(api.readAgentTaskFinishStatus).mockResolvedValue(
+        statuses.map((status) =>
+          status.worktreeProjectId === "w1"
+            ? { ...status, head: "d".repeat(40) }
+            : status,
+        ),
+      );
+      return { oid: null, message: "", warning: null };
+    });
+    await render();
+
+    await finish();
+
+    await vi.waitFor(() =>
+      expect(dialog().querySelector('[role="alert"]')?.textContent).toBe(
+        "Modifié pendant l’opération : Soreno. Relancez Terminer.",
+      ),
+    );
+    expect(api.deleteAgentTask).not.toHaveBeenCalled();
+    expect(api.stopAgentSession).not.toHaveBeenCalled();
+  });
+
+  it("deletes no branch whose commits its source branch lost during the run", async () => {
+    addFinishableTask();
+    // Docs has nothing to publish when the dialog opens.
+    const statuses = (await api.readAgentTaskFinishStatus("t1")).map(
+      (status) =>
+        status.worktreeProjectId === "w2" ? { ...status, ahead: 0 } : status,
+    );
+    vi.mocked(api.readAgentTaskFinishStatus).mockResolvedValue(statuses);
+    // Docs' main branch is reset while Soreno is pushed: its commits are now ahead.
+    vi.mocked(gitApi.pushGitRemote).mockImplementation(async () => {
+      vi.mocked(api.readAgentTaskFinishStatus).mockResolvedValue(
+        statuses.map((status) =>
+          status.worktreeProjectId === "w2" ? { ...status, ahead: 1 } : status,
+        ),
+      );
+      return { oid: null, message: "", warning: null };
+    });
+    await render();
+    await action("feat/x", "Terminer");
+    await vi.waitFor(() =>
+      expect(button("Terminer", dialog()).disabled).toBe(false),
+    );
+    const deleteBranches = [...dialog().querySelectorAll("label")]
+      .find((label) =>
+        label.textContent?.startsWith("Supprimer aussi les branches locales"),
+      )!
+      .querySelector<HTMLButtonElement>('[role="checkbox"]')!;
+    await act(async () => deleteBranches.click());
+    expect(deleteBranches.getAttribute("aria-checked")).toBe("true");
+
+    await click("Terminer", dialog());
+
+    await vi.waitFor(() =>
+      expect(dialog().querySelector('[role="alert"]')?.textContent).toBe(
+        "Modifié pendant l’opération : Docs. Relancez Terminer.",
+      ),
+    );
+    expect(api.deleteAgentTask).not.toHaveBeenCalled();
+  });
+
+  it("stops on a merge conflict, before deleting anything", async () => {
+    addFinishableTask();
+    vi.mocked(api.mergeAgentTaskMember).mockRejectedValue({
+      code: "mergeConflict",
+      message: "CONFLICT (content): Merge conflict in src/a.ts",
+    });
+    await render();
+
+    await finish();
+
+    await vi.waitFor(() =>
+      expect(dialog().querySelector('[role="alert"]')?.textContent).toContain(
+        "La fusion comporte des conflits",
+      ),
+    );
+    expect(dialog().textContent).toContain("feat/x n’est pas terminé");
+    expect(gitApi.pushGitRemote).toHaveBeenCalled();
+    expect(api.deleteAgentTask).not.toHaveBeenCalled();
+    expect(api.stopAgentSession).not.toHaveBeenCalled();
+  });
 });
 
 it("counts working task agents in the group summary", async () => {

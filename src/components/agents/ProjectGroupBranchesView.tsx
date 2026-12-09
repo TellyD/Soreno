@@ -9,7 +9,13 @@ import {
   LoaderCircle,
   RefreshCw,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import * as api from "../../data/projectGitApi";
 import {
@@ -18,9 +24,13 @@ import {
   readMutableGit,
   type GitReadCache,
 } from "../../data/gitReadCache";
-import type { AgentProject } from "../../domain/agentSessions";
+import type {
+  AgentProject,
+  AgentTaskMemberStatus,
+} from "../../domain/agentSessions";
 import {
   groupGitBranches,
+  projectNameWithoutBranch,
   type GitBranch as GitBranchValue,
   type GitGroupBranch,
   type GitMutationResult,
@@ -38,6 +48,7 @@ import { LoadingState } from "../ui/LoadingState";
 import { MenuItem, MenuSurface } from "../ui/Menu";
 import { useAgentStrings } from "./agentStrings";
 import { useGitStrings } from "./gitStrings";
+import { TaskMemberStatusText } from "./TaskFinishDialog";
 import "./GitArchiveViews.css";
 
 export type GroupBranchRef = {
@@ -65,6 +76,8 @@ export function ProjectGroupBranchesView({
   onMutate,
   onSync,
   onSelectProject,
+  memberStatuses,
+  finishAction,
 }: {
   active: boolean;
   /** Connected members whose repository is ready. */
@@ -83,6 +96,9 @@ export function ProjectGroupBranchesView({
     projectIds: string[],
   ) => Promise<unknown>;
   onSelectProject: (projectId: string) => void;
+  /** A group worktree's members, by worktree project id, shown on their current branch row. */
+  memberStatuses?: Record<string, AgentTaskMemberStatus>;
+  finishAction?: ReactNode;
 }) {
   const s = useGitStrings();
   const a = useAgentStrings();
@@ -537,6 +553,7 @@ export function ProjectGroupBranchesView({
             <header className="git-branch-section-heading">
               {sectionToggle("active", s.groupActiveBranches)}
               <span className="git-branch-section-actions">
+                {finishAction}
                 {pullable.length ? (
                   <Button
                     size="small"
@@ -557,6 +574,10 @@ export function ProjectGroupBranchesView({
               <ul>
                 {loaded.map((member) => {
                   const pullInfo = pullState(member);
+                  // shortcut: an orphan branch in a repository with other branches shows as detached, read HEAD with the branch list if that matters.
+                  const currentBranch = branches[member.id].length
+                    ? branches[member.id].find((branch) => branch.current)?.name
+                    : repos[member.id]?.branch;
                   return (
                     <li className="git-branch-row" key={member.id}>
                       <button
@@ -569,14 +590,22 @@ export function ProjectGroupBranchesView({
                           <FolderGit2 size={14} aria-hidden="true" />
                         </span>
                         <span className="git-branch-copy">
-                          <strong>{member.name}</strong>
-                          {/* shortcut: an orphan branch in a repository with other branches shows as detached, read HEAD with the branch list if that matters. */}
+                          <strong>
+                            {projectNameWithoutBranch(
+                              member.name,
+                              currentBranch,
+                            )}
+                          </strong>
                           <small>
-                            {branches[member.id].length
-                              ? (branches[member.id].find(
-                                  (branch) => branch.current,
-                                )?.name ?? s.detachedHead)
-                              : (repos[member.id]?.branch ?? s.detachedHead)}
+                            {currentBranch ?? s.detachedHead}
+                            {memberStatuses?.[member.id] ? (
+                              <>
+                                {" · "}
+                                <TaskMemberStatusText
+                                  status={memberStatuses[member.id]}
+                                />
+                              </>
+                            ) : null}
                           </small>
                         </span>
                       </button>

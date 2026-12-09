@@ -1041,6 +1041,7 @@ export function useAgentSessions(
     async (
       taskId: string,
       deleteBranches: boolean,
+      expectedHeads: Record<string, string | null> | null,
       beforeDelete?: () => Promise<void>,
     ) => {
       const result: { deletion: AgentTaskDeletion | null } = {
@@ -1048,7 +1049,11 @@ export function useAgentSessions(
       };
       const deleted = await execute(async () => {
         await beforeDelete?.();
-        result.deletion = await deleteAgentTask(taskId, deleteBranches);
+        result.deletion = await deleteAgentTask(
+          taskId,
+          deleteBranches,
+          expectedHeads,
+        );
       });
       return deleted ? result.deletion : null;
     },

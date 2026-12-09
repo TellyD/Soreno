@@ -20,6 +20,7 @@ import type {
   AgentTask,
   AgentTaskDeletion,
   AgentTaskInput,
+  AgentTaskMemberStatus,
   AgentWorkspace,
   SshBrowseResult,
   SshConnection,
@@ -143,8 +144,32 @@ export const deleteAgentProjectGroup = (
   });
 export const createAgentTask = (input: AgentTaskInput) =>
   invoke<AgentTask>("agent_create_task", { input });
-export const deleteAgentTask = (taskId: string, deleteBranches: boolean) =>
-  invoke<AgentTaskDeletion>("agent_delete_task", { taskId, deleteBranches });
+/** `expectedHeads` (worktree project id → HEAD) refuses a task that moved since they were read. */
+export const deleteAgentTask = (
+  taskId: string,
+  deleteBranches: boolean,
+  expectedHeads: Record<string, string | null> | null,
+) =>
+  invoke<AgentTaskDeletion>("agent_delete_task", {
+    taskId,
+    deleteBranches,
+    expectedHeads,
+  });
+export const readAgentTaskFinishStatus = (taskId: string) =>
+  invoke<AgentTaskMemberStatus[]>("agent_task_finish_status", { taskId });
+/** Merges into the source repository's base, keeping the worktree and its branch. Resolves the branch commit merged, null when the base already held it. */
+export const mergeAgentTaskMember = (
+  taskId: string,
+  worktreeProjectId: string,
+  expectedHead: string,
+  expectedBase: string,
+) =>
+  invoke<string | null>("agent_task_merge_member", {
+    taskId,
+    worktreeProjectId,
+    expectedHead,
+    expectedBase,
+  });
 export const setAgentProjectConnected = (
   projectId: string,
   connected: boolean,

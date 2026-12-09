@@ -4,6 +4,7 @@ import {
   AlarmClock,
   AlarmClockOff,
   Check,
+  CircleCheck,
   ChevronRight,
   Folder,
   FolderPlus,
@@ -195,6 +196,7 @@ type AgentProjectRailProps = {
   ) => Promise<void>;
   onCreateTask: (group: AgentProjectGroup) => void;
   onStartTaskServices: (task: AgentTask) => void;
+  onFinishTask: (task: AgentTask) => void;
   /** Tasks whose group manifests declare services for them. */
   tasksWithServices: ReadonlySet<string>;
   onStopTaskServices: (task: AgentTask) => void;
@@ -272,6 +274,7 @@ export function AgentProjectRail({
   onCreateGroupSession: createGroupSession,
   onCreateTask: createTask,
   onStartTaskServices: startTaskServices,
+  onFinishTask: finishTask,
   tasksWithServices,
   onStopTaskServices: stopTaskServices,
   onReorderProjects,
@@ -1247,6 +1250,13 @@ export function AgentProjectRail({
                         ) : null}
                         <ContextMenu.Item
                           nativeButton
+                          render={<MenuItem leading={<CircleCheck />} />}
+                          onClick={() => finishTask(task)}
+                        >
+                          {s.finishTask}
+                        </ContextMenu.Item>
+                        <ContextMenu.Item
+                          nativeButton
                           render={<MenuItem danger leading={<Trash2 />} />}
                           onClick={() =>
                             ask({
@@ -1357,18 +1367,13 @@ export function AgentProjectRail({
               .join(", ")
           : undefined;
       const context = [
-        groupSummary && overviewGroup ? s.groupOverview : null,
         project && !hiddenDetails.has("host")
           ? project.environment.kind === "ssh"
             ? s.ssh
             : agentEnvironmentLabel(project.environment, s.local)
           : null,
-        groupSummary && overviewGroup
-          ? s.groupProjectCount(groupProjectCount(overviewGroup))
-          : null,
-        task && taskRepositories
-          ? s.groupProjectCount(task.members.length)
-          : null,
+        groupSummary && overviewGroup ? s.groupOverview : null,
+        taskRepositories ? s.groupWorktrees : null,
       ]
         .filter(Boolean)
         .join(" · ");
@@ -1678,6 +1683,7 @@ export function AgentProjectRail({
                 {context || branch ? (
                   <span className="agent-priority-context" aria-hidden="true">
                     {context ? <span>{context}</span> : null}
+                    {context && branch ? <span>·</span> : null}
                     {branch ? (
                       <span className="agent-priority-branch">
                         <GitBranch size={10} aria-hidden="true" />

@@ -102,6 +102,13 @@ export function ProjectGroupMemberChanges({
     });
   const listId = `project-group-files-${member.id}`;
   const version = repo?.availability === "ready" ? repo.version : "";
+  // Task worktrees are named "<repo> · <branch>"; the status line already shows the branch.
+  const branchSuffix =
+    repo?.availability === "ready" && repo.branch ? ` · ${repo.branch}` : null;
+  const title =
+    branchSuffix && member.name.endsWith(branchSuffix)
+      ? member.name.slice(0, -branchSuffix.length)
+      : member.name;
   const prefixKey =
     repo?.availability === "ready"
       ? JSON.stringify([gitReadScope(member), repo.identity?.root ?? null])
@@ -179,7 +186,7 @@ export function ProjectGroupMemberChanges({
             }
           >
             <ChevronRight size={12} aria-hidden="true" />
-            <span>{member.name}</span>
+            <span>{title}</span>
             {changes.length ? <small>{changes.length}</small> : null}
           </button>
         </h3>
@@ -244,7 +251,13 @@ export function ProjectGroupMemberChanges({
             ) : null}
           </span>
         ) : null}
-        {status ? <span>{status}</span> : null}
+        {status ? (
+          <span
+            className={read?.error ? undefined : "project-group-member-counts"}
+          >
+            {status}
+          </span>
+        ) : null}
         {agents > 0 ? (
           <span className="project-group-member-agents">
             {s.groupActiveAgents(agents)}

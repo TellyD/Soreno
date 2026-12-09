@@ -334,6 +334,21 @@ export type AgentTaskInput = {
 
 export type AgentTaskDeletion = { warnings: string[] };
 
+export type AgentTaskMemberStatus = {
+  worktreeProjectId: string;
+  sourceProjectId: string;
+  /** Current branch of the member worktree. */
+  branch: string | null;
+  head: string | null;
+  /** Current branch of the source repository's main checkout: the merge target. */
+  base: string | null;
+  /** Commits on HEAD and not on base; 0 when base is null. */
+  ahead: number;
+  /** Uncommitted and untracked paths. */
+  changes: number;
+  operation: string | null;
+};
+
 export const taskProjectId = (taskId: string) => `task-${taskId}`;
 
 export type AgentSessionEndReason =

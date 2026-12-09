@@ -135,6 +135,7 @@ import { ProjectServicesDock } from "./ProjectServicesDock";
 import { ProjectServicesPanel } from "./ProjectServicesPanel";
 import { ServiceQrDialog } from "./ServiceQrDialog";
 import { TaskDialog, type TaskRequest } from "./TaskDialog";
+import { TaskFinishDialog } from "./TaskFinishDialog";
 import { openServiceUrl } from "./useServiceUrlOpener";
 import { QuickOpenDialog } from "./QuickOpenDialog";
 import {
@@ -417,6 +418,8 @@ export function AgentWorkspace({
     failed: boolean;
     issue?: IssueTask;
   } | null>(null);
+  // Held as a value: the dialog stays open on its result once the task is deleted.
+  const [finishingTask, setFinishingTask] = useState<AgentTask | null>(null);
   // A created task whose issue agent starts once the workspace lists its project.
   const [issueTaskLaunch, setIssueTaskLaunch] = useState<{
     issue: IssueTask;
@@ -2878,11 +2881,13 @@ export function AgentWorkspace({
       ),
     );
   }
-  async function deleteTask(
-    confirmation: Extract<Confirmation, { kind: "task" }>,
+  /** The task deletion path shared by its confirmation and the finish dialog. */
+  async function removeTask(
+    task: AgentTask,
+    deleteBranches: boolean,
+    expectedHeads: Record<string, string | null> | null,
   ) {
-    if (closing.current || isBusy()) return;
-    const { task } = confirmation;
+    if (closing.current || isBusy()) return false;
     const projectIds = [
       task.projectId,
       ...task.members.map((member) => member.worktreeProjectId),
@@ -2892,19 +2897,45 @@ export function AgentWorkspace({
       projectIds.includes(selectedProject.id) &&
       !(await prepareProjectNavigation(null, true))
     )
-      return;
+      return false;
     const deletion = await deleteTaskRecord(
       task.id,
-      !!confirmation.deleteBranches,
+      deleteBranches,
+      expectedHeads,
       () => stopProjectSessions(projectIds),
     );
-    if (!deletion) return;
+    if (!deletion) return false;
     deletion.warnings.forEach((warning) => notifyWarning(warning));
     if (selection.projectId && projectIds.includes(selection.projectId))
       setSelection({ projectId: null, sessionId: null });
+    refreshBranches();
+    return true;
+  }
+  async function deleteTask(
+    confirmation: Extract<Confirmation, { kind: "task" }>,
+  ) {
+    if (
+      !(await removeTask(
+        confirmation.task,
+        !!confirmation.deleteBranches,
+        null,
+      ))
+    )
+      return;
     returnFocusRef.current = addProjectRef.current;
     setConfirmation(null);
-    refreshBranches();
+  }
+  function finishTaskSubtitle(task: AgentTask) {
+    const group = projectGroups.find((item) => item.id === task.groupId);
+    const issue = kanbanIssueSessions.find((link) =>
+      workspace.sessions.some(
+        (session) =>
+          session.id === link.sessionId && session.projectId === task.projectId,
+      ),
+    );
+    return [group?.name, issue?.issueIdentifier, issue?.issueTitle]
+      .filter(Boolean)
+      .join(" · ");
   }
   async function openServiceAddress(
     projectId: string,
@@ -3431,6 +3462,7 @@ export function AgentWorkspace({
         setTaskDialog({ groupId: group.id, failed: false });
       }}
       onStartTaskServices={(task) => void startTaskServices(task)}
+      onFinishTask={setFinishingTask}
       onStopTaskServices={stopTaskServices}
       tasksWithServices={tasksWithServices}
       onReorderProjects={reorderProjects}
@@ -4148,6 +4180,12 @@ export function AgentWorkspace({
                   }}
                   forgeLoginRevision={forgeLoginRevision}
                   onForgeLogin={startSelectedForgeLogin}
+                  task={
+                    selectedTask && {
+                      id: selectedTask.id,
+                      onFinish: () => setFinishingTask(selectedTask),
+                    }
+                  }
                 />
               ) : null}
               {issueShown && issuePanelSession ? (
@@ -4467,6 +4505,26 @@ export function AgentWorkspace({
                 );
               }}
               onCreate={(request) => void createTask(request)}
+            />,
+            document.body,
+          )
+        : null}
+      {!hidden && finishingTask
+        ? createPortal(
+            <TaskFinishDialog
+              key={finishingTask.id}
+              task={finishingTask}
+              subtitle={finishTaskSubtitle(finishingTask)}
+              projects={workspace.projects}
+              agent={
+                runningAgentTargets.find(
+                  (target) => target.projectId === finishingTask.projectId,
+                ) ?? null
+              }
+              onRemove={(deleteBranches, expectedHeads) =>
+                removeTask(finishingTask, deleteBranches, expectedHeads)
+              }
+              onClose={() => setFinishingTask(null)}
             />,
             document.body,
           )

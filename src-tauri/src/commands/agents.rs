@@ -5,12 +5,14 @@ use crate::agent_sessions::{
     AgentProjectGroupAppearance, AgentProjectGroupDeletion, AgentProjectGroupImport,
     AgentProjectGroupInput, AgentProjectWorktreeSnapshot, AgentServiceBranch,
     AgentServiceDirectory, AgentSession, AgentSessionMessage, AgentSessionStatus, AgentSessions,
-    AgentTask, AgentTaskDeletion, AgentTaskInput, AgentWorkspace, ConversationHistoryPage,
-    CreatedIssue, DesignFrameSelection, IssueRequestScan, IssueRequestWatcher, LinearIssueCreator,
-    LinearIssueRequest, MessageDelivery, PromptAttachment, AGENT_ATTACHMENT_LIMIT,
+    AgentTask, AgentTaskDeletion, AgentTaskInput, AgentTaskMemberStatus, AgentWorkspace,
+    ConversationHistoryPage, CreatedIssue, DesignFrameSelection, IssueRequestScan,
+    IssueRequestWatcher, LinearIssueCreator, LinearIssueRequest, MessageDelivery, PromptAttachment,
+    AGENT_ATTACHMENT_LIMIT,
 };
 use crate::kanban::{images, KanbanIssueCompletion, KanbanSource};
 use crate::linear;
+use crate::project_git::GitError;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{path::PathBuf, thread, time::Duration};
 use tauri::{
@@ -282,9 +284,39 @@ pub(crate) async fn agent_delete_task(
     app: AppHandle,
     task_id: String,
     delete_branches: bool,
+    expected_heads: Option<std::collections::HashMap<String, Option<String>>>,
 ) -> Result<AgentTaskDeletion, String> {
     blocking(app, move |state| {
-        crate::project_git::delete_task(state, &task_id, delete_branches)
+        crate::project_git::delete_task(state, &task_id, delete_branches, expected_heads.as_ref())
+    })
+    .await
+}
+#[tauri::command]
+pub(crate) async fn agent_task_finish_status(
+    app: AppHandle,
+    task_id: String,
+) -> Result<Vec<AgentTaskMemberStatus>, String> {
+    blocking(app, move |state| {
+        crate::project_git::task_finish_status(state, &task_id)
+    })
+    .await
+}
+#[tauri::command]
+pub(crate) async fn agent_task_merge_member(
+    app: AppHandle,
+    task_id: String,
+    worktree_project_id: String,
+    expected_head: String,
+    expected_base: String,
+) -> Result<Option<String>, GitError> {
+    super::project_git::blocking(move || {
+        crate::project_git::merge_task_member(
+            &app.state::<AgentSessions>(),
+            &task_id,
+            &worktree_project_id,
+            &expected_head,
+            &expected_base,
+        )
     })
     .await
 }

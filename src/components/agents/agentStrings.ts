@@ -56,6 +56,7 @@ const en = {
   collapseGroup: "Collapse group",
   expandGroup: "Expand group",
   groupOverview: "Overview",
+  groupWorktrees: "Worktrees",
   openGroupOverview: "Open overview",
   groupRepositories: "Repositories",
   refreshGroupRepositories: "Refresh repositories",
@@ -147,6 +148,72 @@ const en = {
   createTaskAndStartAgent: "Create and start the agent",
   taskCreateFailed: "The worktree was not created",
   editTask: "Edit",
+  finishTaskTitle: (branch: string) => `Finish ${branch}`,
+  finishTaskLoading: "Reading the repositories…",
+  finishTaskLoadFailed: "Unable to read the state of the repositories.",
+  finishTaskAhead: (count: number, base: string | null) =>
+    count === 0 || !base
+      ? "No commits"
+      : count === 1
+        ? `1 commit ahead of ${base}`
+        : `${count} commits ahead of ${base}`,
+  finishTaskChanges: (count: number) =>
+    count === 1 ? "1 uncommitted file" : `${count} uncommitted files`,
+  finishTaskBaseUnknown: "Unknown base: the main repository is on no branch",
+  finishTaskOperation: (operation: string) => `${operation} in progress`,
+  finishTaskAskAgent: "Ask the agent",
+  finishTaskKeep: "Keep as is",
+  finishTaskKept: "Kept with its worktree",
+  finishTaskCommitting: (agent: string) => `${agent} is committing…`,
+  finishTaskCheck: "Check",
+  finishTaskNothing: "Nothing to publish",
+  finishTaskPush: "Push + PR",
+  finishTaskPushOnly: "Push",
+  finishTaskMerge: (base: string) => `Merge into ${base}`,
+  finishTaskIgnore: "Ignore",
+  finishTaskChoiceLabel: (repository: string) => `Action for ${repository}`,
+  finishTaskThen: "Then",
+  finishTaskRemove: "Delete the worktrees",
+  finishTaskRemoveHint:
+    "Stops the agent and the services first. Pushed branches stay on the remote.",
+  finishTaskRemoveKept:
+    "A repository kept as is keeps its changes: the worktrees stay.",
+  finishTaskRemoveDetached: (repositories: string) =>
+    `${repositories} has commits outside any branch: the worktrees stay.`,
+  finishTaskDeleteBranches: "Also delete the local branches",
+  finishTaskDeleteBranchesHint:
+    "Only when every repository with commits is pushed or merged.",
+  finishTaskSummary: (requests: number, merges: number) =>
+    [
+      requests === 0 ? null : requests === 1 ? "1 PR" : `${requests} PRs`,
+      merges === 0 ? null : merges === 1 ? "1 merge" : `${merges} merges`,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  finishTaskBlocked: (repositories: string) =>
+    `${repositories}: commit first or keep as is`,
+  finishTask: "Finish",
+  finishTaskRunning: (branch: string) => `Finishing ${branch}`,
+  finishTaskDone: (branch: string) => `${branch} is finished`,
+  finishTaskFailed: (branch: string) => `${branch} is not finished`,
+  finishTaskStepPush: (branch: string, repository: string) =>
+    `Push ${branch} · ${repository}`,
+  finishTaskStepRequest: (repository: string) => `Open the PR · ${repository}`,
+  finishTaskRequestLink: (repository: string, base: string) =>
+    `${repository} into ${base}`,
+  finishTaskStepMerge: (base: string, repository: string) =>
+    `Merge into ${base} · ${repository}`,
+  finishTaskStepRemove:
+    "Stop the agent and services, then delete the worktrees",
+  finishTaskRemoveFailed: "The worktrees were not deleted.",
+  finishTaskChangedDuringRun: (repositories: string) =>
+    `Changed during the run: ${repositories}. Run Finish again.`,
+  finishTaskChangedSinceOpen: (repository: string) =>
+    `${repository} changed since opening: run Finish again`,
+  finishTaskFailedNote:
+    "Earlier steps stay done. Nothing after the failure ran: the agent, the services and the worktrees are still there.",
+  finishTaskDoneNote: "The PRs remain to be reviewed and merged on the forge.",
+  finishTaskAskResolve: "Ask the agent to resolve",
   groupMigrationUngrouped: (names: string) =>
     `These projects were on another machine and left their group: ${names}`,
   openRepository: "Add project",
@@ -687,6 +754,7 @@ const fr: typeof en = {
   collapseGroup: "Replier le groupe",
   expandGroup: "Déplier le groupe",
   groupOverview: "Vue d’ensemble",
+  groupWorktrees: "Worktrees",
   openGroupOverview: "Ouvrir la vue d’ensemble",
   groupRepositories: "Dépôts",
   refreshGroupRepositories: "Actualiser les dépôts",
@@ -778,6 +846,73 @@ const fr: typeof en = {
   createTaskAndStartAgent: "Créer et lancer l’agent",
   taskCreateFailed: "Le worktree n’a pas été créé",
   editTask: "Modifier",
+  finishTaskTitle: (branch: string) => `Terminer ${branch}`,
+  finishTaskLoading: "Lecture des dépôts…",
+  finishTaskLoadFailed: "Impossible de lire l’état des dépôts.",
+  finishTaskAhead: (count: number, base: string | null) =>
+    count === 0 || !base
+      ? "Aucun commit"
+      : count === 1
+        ? `1 commit d’avance sur ${base}`
+        : `${count} commits d’avance sur ${base}`,
+  finishTaskChanges: (count: number) =>
+    count === 1 ? "1 fichier non commité" : `${count} fichiers non commités`,
+  finishTaskBaseUnknown:
+    "Base inconnue : le dépôt principal n’est sur aucune branche",
+  finishTaskOperation: (operation: string) => `${operation} en cours`,
+  finishTaskAskAgent: "Demander à l’agent",
+  finishTaskKeep: "Garder tel quel",
+  finishTaskKept: "Gardé avec son worktree",
+  finishTaskCommitting: (agent: string) => `${agent} commite…`,
+  finishTaskCheck: "Vérifier",
+  finishTaskNothing: "Rien à publier",
+  finishTaskPush: "Pousser + PR",
+  finishTaskPushOnly: "Pousser",
+  finishTaskMerge: (base: string) => `Fusionner dans ${base}`,
+  finishTaskIgnore: "Ignorer",
+  finishTaskChoiceLabel: (repository: string) => `Action pour ${repository}`,
+  finishTaskThen: "Ensuite",
+  finishTaskRemove: "Supprimer les worktrees",
+  finishTaskRemoveHint:
+    "Arrête d’abord l’agent et les services. Les branches poussées restent sur le dépôt distant.",
+  finishTaskRemoveKept:
+    "Un dépôt gardé tel quel garde ses changements : les worktrees restent.",
+  finishTaskRemoveDetached: (repositories: string) =>
+    `${repositories} a des commits hors de toute branche : les worktrees restent.`,
+  finishTaskDeleteBranches: "Supprimer aussi les branches locales",
+  finishTaskDeleteBranchesHint:
+    "Seulement si chaque dépôt avec des commits est poussé ou fusionné.",
+  finishTaskSummary: (requests: number, merges: number) =>
+    [
+      requests === 0 ? null : `${requests} PR`,
+      merges === 0 ? null : merges === 1 ? "1 fusion" : `${merges} fusions`,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  finishTaskBlocked: (repositories: string) =>
+    `${repositories} : commitez d’abord ou gardez tel quel`,
+  finishTask: "Terminer",
+  finishTaskRunning: (branch: string) => `Fin de ${branch}`,
+  finishTaskDone: (branch: string) => `${branch} est terminé`,
+  finishTaskFailed: (branch: string) => `${branch} n’est pas terminé`,
+  finishTaskStepPush: (branch: string, repository: string) =>
+    `Pousser ${branch} · ${repository}`,
+  finishTaskStepRequest: (repository: string) => `Ouvrir la PR · ${repository}`,
+  finishTaskRequestLink: (repository: string, base: string) =>
+    `${repository} vers ${base}`,
+  finishTaskStepMerge: (base: string, repository: string) =>
+    `Fusionner dans ${base} · ${repository}`,
+  finishTaskStepRemove:
+    "Arrêter l’agent et les services, puis supprimer les worktrees",
+  finishTaskRemoveFailed: "Les worktrees n’ont pas été supprimés.",
+  finishTaskChangedDuringRun: (repositories: string) =>
+    `Modifié pendant l’opération : ${repositories}. Relancez Terminer.`,
+  finishTaskChangedSinceOpen: (repository: string) =>
+    `${repository} a changé depuis l’ouverture : relancez Terminer`,
+  finishTaskFailedNote:
+    "Les étapes précédentes restent faites. Rien d’autre n’a été lancé : l’agent, les services et les worktrees sont toujours là.",
+  finishTaskDoneNote: "Les PR restent à relire et fusionner sur la forge.",
+  finishTaskAskResolve: "Demander à l’agent de résoudre",
   groupMigrationUngrouped: (names: string) =>
     `Ces projets étaient sur une autre machine et ont quitté leur groupe : ${names}`,
   openRepository: "Ajouter un projet",

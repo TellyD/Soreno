@@ -496,21 +496,61 @@ pub(crate) fn merge_worktree(
         Some(&expected_branch),
     )?;
     let base = expected_base;
-    let primary = removal.primary.as_ref().ok_or_else(|| {
-        GitError::new(
-            "missingPrimaryWorktree",
-            "Ce dépôt bare n’a pas de worktree principal dans lequel fusionner.",
-        )
-    })?;
-    if primary.branch.as_deref() != Some(base.as_str()) {
+    let primary = removal.primary.as_ref().ok_or_else(missing_primary)?;
+    let merged = merge_into_primary(
+        &removal.rooted,
+        primary.branch.as_deref(),
+        &primary.head,
+        &removal.target.path,
+        &expected_head,
+        &expected_branch,
+        &base,
+    )?;
+    finish_worktree_removal(
+        removal,
+        &path,
+        merged.as_deref().unwrap_or(&expected_head),
+        Some(&base),
+        "Worktree fusionné et supprimé.",
+    )
+    .map_err(|mut error| {
+            if merged.is_some() && error.code != "registrationFailed" {
+                error.message = format!(
+                    "« {expected_branch} » a été fusionnée dans « {base} », mais le worktree n’a pas été supprimé : {}",
+                    error.message
+                );
+            }
+            error
+        })
+}
+
+fn missing_primary() -> GitError {
+    GitError::new(
+        "missingPrimaryWorktree",
+        "Ce dépôt bare n’a pas de worktree principal dans lequel fusionner.",
+    )
+}
+
+/// Merges the worktree at `path` into `base`, checked out in the primary worktree at
+/// `base_head`; returns the merged branch OID, `None` when `base` already contained it.
+fn merge_into_primary(
+    rooted: &AgentProject,
+    primary_branch: Option<&str>,
+    base_head: &str,
+    path: &str,
+    expected_head: &str,
+    expected_branch: &str,
+    base: &str,
+) -> Result<Option<String>, GitError> {
+    if primary_branch != Some(base) {
         return Err(GitError::new(
             "stale",
             format!("Le worktree principal n’est plus sur « {base} ». Actualisez la liste avant de fusionner."),
         ));
     }
     let target_project = AgentProject {
-        path: removal.target.path.clone(),
-        ..removal.rooted.clone()
+        path: path.to_owned(),
+        ..rooted.clone()
     };
     let target_state = repository(&target_project)?;
     if target_state.operation.as_deref() == Some("merge") {
@@ -555,95 +595,74 @@ pub(crate) fn merge_worktree(
             "Commitez ou annulez les changements du worktree avant de le fusionner.",
         ));
     }
-    if target_state.head.as_deref() != Some(expected_head.as_str())
-        || target_state.branch.as_deref() != Some(expected_branch.as_str())
+    if target_state.head.as_deref() != Some(expected_head)
+        || target_state.branch.as_deref() != Some(expected_branch)
     {
         return Err(GitError::new(
             "stale",
             "Le worktree a changé. Actualisez la liste avant de fusionner.",
         ));
     }
-    let base_head = primary.head.clone();
-    require_primary_ready(&removal.rooted, &base, &base_head)?;
-    let merged =
-        base_head == expected_head || is_ancestor(&removal.rooted, &expected_head, &base_head)?;
-    let mut branch_oid = expected_head.clone();
-    if !merged {
-        let linear = is_first_parent_ancestor(&removal.rooted, &base_head, &expected_head)?;
-        let base_merge_options = merge_options_override(&removal.rooted, &base)?;
-        let merge_head = if linear || is_ancestor(&removal.rooted, &base_head, &expected_head)? {
-            expected_head.clone()
-        } else {
-            let source_merge_options = merge_options_override(&target_project, &expected_branch)?;
-            let merge_head = merge_base_into_worktree(
-                &target_project,
-                &base,
-                &base_head,
-                &expected_branch,
-                source_merge_options.as_deref(),
-            )?;
-            branch_oid = merge_head.clone();
-            merge_head
-        };
-        require_primary_ready(&removal.rooted, &base, &base_head)?;
-        if linear {
-            merge_primary(
-                &removal.rooted,
-                base_merge_options.as_deref(),
-                &[
-                    "--ff-only",
-                    "--commit",
-                    "--no-squash",
-                    "--no-autostash",
-                    "--no-overwrite-ignore",
-                    "--no-edit",
-                    &merge_head,
-                ],
-            )?;
-            verify_primary_integration(&removal.rooted, &base, &merge_head, None)?;
-        } else {
-            let message = format!("Merge branch '{expected_branch}' into {base}");
-            merge_primary(
-                &removal.rooted,
-                base_merge_options.as_deref(),
-                &[
-                    "--no-ff",
-                    "--commit",
-                    "--no-squash",
-                    "--no-autostash",
-                    "--no-overwrite-ignore",
-                    "-m",
-                    &message,
-                    &merge_head,
-                ],
-            )?;
-            let integrated_head = head_oid(&removal.rooted)?;
-            verify_primary_integration(
-                &removal.rooted,
-                &base,
-                &integrated_head,
-                Some((&base_head, &merge_head)),
-            )?;
-        }
-    } else {
-        require_primary_ready(&removal.rooted, &base, &base_head)?;
+    require_primary_ready(rooted, base, base_head)?;
+    if base_head == expected_head || is_ancestor(rooted, expected_head, base_head)? {
+        require_primary_ready(rooted, base, base_head)?;
+        return Ok(None);
     }
-    finish_worktree_removal(
-        removal,
-        &path,
-        &branch_oid,
-        Some(&base),
-        "Worktree fusionné et supprimé.",
-    )
-    .map_err(|mut error| {
-            if !merged && error.code != "registrationFailed" {
-                error.message = format!(
-                    "« {expected_branch} » a été fusionnée dans « {base} », mais le worktree n’a pas été supprimé : {}",
-                    error.message
-                );
-            }
-            error
-        })
+    let linear = is_first_parent_ancestor(rooted, base_head, expected_head)?;
+    let base_merge_options = merge_options_override(rooted, base)?;
+    let merge_head = if linear || is_ancestor(rooted, base_head, expected_head)? {
+        expected_head.to_owned()
+    } else {
+        let source_merge_options = merge_options_override(&target_project, expected_branch)?;
+        merge_base_into_worktree(
+            &target_project,
+            base,
+            base_head,
+            expected_branch,
+            source_merge_options.as_deref(),
+        )?
+    };
+    require_primary_ready(rooted, base, base_head)?;
+    if linear {
+        merge_primary(
+            rooted,
+            base_merge_options.as_deref(),
+            &[
+                "--ff-only",
+                "--commit",
+                "--no-squash",
+                "--no-autostash",
+                "--no-overwrite-ignore",
+                "--no-edit",
+                &merge_head,
+            ],
+        )?;
+        verify_primary_integration(rooted, base, &merge_head, None)?;
+    } else {
+        let message = format!("Merge branch '{expected_branch}' into {base}");
+        merge_primary(
+            rooted,
+            base_merge_options.as_deref(),
+            &[
+                "--no-ff",
+                "--commit",
+                "--no-squash",
+                "--no-autostash",
+                "--no-overwrite-ignore",
+                "-m",
+                &message,
+                &merge_head,
+            ],
+        )?;
+        let integrated_head = head_oid(rooted)?;
+        verify_primary_integration(
+            rooted,
+            base,
+            &integrated_head,
+            Some((base_head, &merge_head)),
+        )?;
+    }
+    Ok(Some(merge_head))
 }
 
 fn repository_identity(project: &AgentProject) -> Result<Option<(String, String)>, ()> {
@@ -979,7 +998,7 @@ fn result(message: &str, oid: Option<String>) -> GitMutationResult {
 mod tasks;
 #[path = "branches/worktree_layout.rs"]
 mod worktree_layout;
-pub(crate) use tasks::{create_task, delete_task};
+pub(crate) use tasks::{create_task, delete_task, merge_task_member, task_finish_status};
 #[cfg(test)]
 use worktree_layout::{parse_worktree_layout, require_worktree_list_version};
 use worktree_layout::{plausible_worktree_alias, worktree_layout};

@@ -226,6 +226,8 @@ pub fn run() {
             commands::agents::agent_delete_project_group,
             commands::agents::agent_create_task,
             commands::agents::agent_delete_task,
+            commands::agents::agent_task_finish_status,
+            commands::agents::agent_task_merge_member,
             commands::agents::agent_set_project_connected,
             commands::agents::agent_link_session_kanban_issue,
             commands::agents::agent_link_session_linear_issue,

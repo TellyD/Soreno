@@ -46,7 +46,7 @@ use validation::{validate_initial_prompt, validate_launch_args, validate_session
 mod tasks;
 pub(crate) use groups::canonical_directory;
 pub(crate) use tasks::remove_empty_task_folder;
-pub use tasks::{AgentTask, AgentTaskDeletion, AgentTaskInput};
+pub use tasks::{AgentTask, AgentTaskDeletion, AgentTaskInput, AgentTaskMemberStatus};
 mod worktrees;
 use attachments::{
     agent_local_path, attach_file_in, attach_file_to, attachment_directory, attachment_filename,
@@ -1253,13 +1253,20 @@ impl AgentSessions {
     pub(crate) fn begin_git_operation(&self, project_id: &str) -> Result<GitOperationLease<'_>> {
         id(project_id)?;
         let mut store = lock(&self.store)?;
+        self.lease_git_operation(&mut store, project_id)
+    }
+    fn lease_git_operation(
+        &self,
+        store: &mut Store,
+        project_id: &str,
+    ) -> Result<GitOperationLease<'_>> {
         if store.closing {
             return Err("L’application est en cours de fermeture.".into());
         }
         if store.git_busy {
             return Err("Une opération Git est déjà en cours.".into());
         }
-        let project = require_project_connected(&store, project_id)?;
+        let project = require_project_connected(store, project_id)?;
         validate_project(&project)?;
         store.git_busy = true;
         Ok(GitOperationLease {

@@ -72,6 +72,15 @@ it("names the repository whose uncommitted changes block a task deletion", () =>
   ).toContain("tsapi");
 });
 
+it("names the repositories that changed while a task was being removed", () => {
+  expect(format("en-US", { message: "[Git/taskChanged] Web, Api" })).toBe(
+    agentStringsForLocale("en-US").finishTaskChangedDuringRun("Web, Api"),
+  );
+  expect(format("fr-FR", { message: "[Git/taskChanged] Web" })).toBe(
+    "Modifié pendant l’opération : Web. Relancez Terminer.",
+  );
+});
+
 it("names the project a task cannot include because it is nested in a repository", () => {
   expect(format("en-US", { message: "[Git/taskNestedProject] Docs" })).toBe(
     agentStringsForLocale("en-US").taskNestedProject("Docs"),
