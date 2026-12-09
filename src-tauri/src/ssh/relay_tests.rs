@@ -585,6 +585,8 @@ fn forced_cancellation_removes_the_per_request_tmpdir() {
         .unwrap()
         .to_string_lossy()
         .starts_with("soreno-ssh-relay."));
+    // Cleanup runs in the cancellation, which the relay itself waits up to 10 s to confirm.
+    let deadline = Instant::now() + Duration::from_secs(12);
     while tmp.exists() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(10));
     }
