@@ -2288,8 +2288,9 @@ it("lists group overviews first and starts their agent without a worktree", asyn
   ).toEqual(["No project", "WebsiteLocal", "Soreno appLocal"]);
   await act(async () => dialogField("Project").click());
   await chooseOption(dialogField("Project"), "Website");
-  // The overview folder is no Git repo: the worktree option goes away.
-  expect(createDialog()!.querySelectorAll(checkbox)).toHaveLength(before - 1);
+  // The overview folder is no Git repo: the worktree option gives way to the multi-repo one.
+  expect(createDialog()!.querySelectorAll(checkbox)).toHaveLength(before);
+  await act(async () => dialogCheckbox("Create a multi-repo worktree").click());
   await act(async () => agentSubmitButton().click());
 
   // The issue can only point at the overview once its project exists.
@@ -2300,6 +2301,33 @@ it("lists group overviews first and starts their agent without a worktree", asyn
   expect(onStartIssueAgent).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ projectId: "sp2", worktree: false }),
   );
+});
+
+it("creates a group overview issue, then asks for a multi-repo worktree to host its agent", async () => {
+  const onStartIssueAgent = vi.fn().mockResolvedValue(undefined);
+  const onStartIssueTask = vi.fn().mockResolvedValue(undefined);
+  await openAgentDialog(onStartIssueAgent, {
+    overviewProjectIds: new Set(["sp2"]),
+    onStartIssueTask,
+  });
+  await chooseOption(dialogField("Project"), "Website");
+  expect(
+    dialogCheckbox("Create a multi-repo worktree").getAttribute("aria-checked"),
+  ).toBe("true");
+  await act(async () => agentSubmitButton().click());
+
+  await vi.waitFor(() =>
+    expect(onStartIssueTask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        projectId: "sp2",
+        worktree: false,
+        task: true,
+        issue: expect.objectContaining({ id: "i2" }),
+      }),
+      expect.any(Function),
+    ),
+  );
+  expect(onStartIssueAgent).not.toHaveBeenCalled();
 });
 
 it("keeps the created issue, names it and restores its state when its agent cannot start", async () => {
@@ -4022,6 +4050,7 @@ it("starts a new Linear issue's agent in a group overview and files the issue wi
   await toggleAgent();
   await chooseOption(dialogField("Project"), "Website");
   await act(async () => setInputValue(dialogTitle(), "Write the docs"));
+  await act(async () => dialogCheckbox("Create a multi-repo worktree").click());
   await act(async () => agentSubmitButton().click());
 
   expect(api.createKanbanIssue).toHaveBeenCalledExactlyOnceWith("linear", {

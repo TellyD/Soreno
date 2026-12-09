@@ -2849,6 +2849,7 @@ export function AgentWorkspace({
         new LocalizedOperationError(s.issueAgentProjectUnavailable),
       );
     return new Promise<void>((settle) => {
+      // shortcut: a second issue start while this dialog is open (e.g. « Create more » submitted twice) drops the first launch and keeps the mounted dialog's branch and picks; queue requests if users hit it.
       taskDialog?.issue?.settle(Promise.resolve());
       setError(null);
       setTaskDialog({

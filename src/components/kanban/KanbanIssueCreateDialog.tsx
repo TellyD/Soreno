@@ -102,6 +102,8 @@ type KanbanIssueCreateAgent = {
   // Null follows the last preset used on an issue.
   executable: string | null;
   worktree: boolean;
+  // A group overview target starts the agent in a new multi-repo worktree by default, as in the issue detail.
+  task: boolean;
 };
 
 type KanbanIssueCreateDialogProps = {
@@ -172,6 +174,7 @@ export function KanbanIssueCreateDialog({
     enabled: false,
     executable: null,
     worktree: true,
+    task: true,
   });
   const projects = projectChoices(destination, agent.enabled);
   const [creating, setCreating] = useState(false);
@@ -201,6 +204,8 @@ export function KanbanIssueCreateDialog({
     !fields.project ||
     (!overviewProjectIds.has(fields.project.id) &&
       !taskProjectIds.has(fields.project.id));
+  const agentTask =
+    fields.project !== null && overviewProjectIds.has(fields.project.id);
   const overviewWithoutProject =
     destinationSource === "linear" &&
     fields.project !== null &&
@@ -281,8 +286,8 @@ export function KanbanIssueCreateDialog({
               projectId: fields.project.id,
               executable: agentLaunchPreset.executable,
               presetName: agentLaunchPreset.name,
-              // shortcut: an overview starts in its folder, never in a new multi-repo task as the issue detail offers; route this start through the task dialog if users want tasks here.
               worktree: agentWorktree && agent.worktree,
+              ...(agentTask && agent.task && { task: true }),
               open: false,
             }
           : null,
@@ -488,6 +493,16 @@ export function KanbanIssueCreateDialog({
                     onCheckedChange={(worktree) => changeAgent({ worktree })}
                   />
                   {t("kanban.agent.worktree")}
+                </label>
+              ) : null}
+              {agentTask ? (
+                <label className="kanban-create-option">
+                  <Checkbox
+                    checked={agent.task}
+                    disabled={creating}
+                    onCheckedChange={(task) => changeAgent({ task })}
+                  />
+                  {t("kanban.agent.task")}
                 </label>
               ) : null}
               {agentProjectUnavailable ? (

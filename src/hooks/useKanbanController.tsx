@@ -451,36 +451,50 @@ export function useKanbanController({
 
   // The dialog may be gone by then, so failures name the issue.
   const startBoardIssueAgent = useCallback(
-    (boardIssue: KanbanIssue, target: KanbanIssueAgentTarget) =>
-      reserveAgentStart(
-        boardIssue.id,
-        async () => {
-          // The board issue lacks the branch name derived for the worktree.
-          const { id, identifier, title, description, branchName, parent } =
-            await loadKanbanIssue(boardIssue.source, boardIssue.id);
-          await startIssueAgent({
-            ...target,
-            issue: {
-              id,
-              identifier,
-              title,
-              description,
-              branchName,
-              parent,
-              source: boardIssue.source,
-            },
-          });
-        },
-        boardIssue,
-      ).catch((error: unknown) =>
+    (boardIssue: KanbanIssue, target: KanbanIssueAgentTarget) => {
+      // The board issue lacks the branch name derived for the worktree.
+      const load = async (): Promise<KanbanIssueAgentRequest> => {
+        const { id, identifier, title, description, branchName, parent } =
+          await loadKanbanIssue(boardIssue.source, boardIssue.id);
+        return {
+          ...target,
+          issue: {
+            id,
+            identifier,
+            title,
+            description,
+            branchName,
+            parent,
+            source: boardIssue.source,
+          },
+        };
+      };
+      // Like a detail start, a multi-repo worktree start opens its dialog before the issue moves.
+      const started = target.task
+        ? load().then((request) =>
+            onStartIssueTask(request, (launch) =>
+              reserveAgentStart(
+                boardIssue.id,
+                () => startIssueAgent(launch),
+                boardIssue,
+              ),
+            ),
+          )
+        : reserveAgentStart(
+            boardIssue.id,
+            async () => startIssueAgent(await load()),
+            boardIssue,
+          );
+      return started.catch((error: unknown) =>
         notifyError(
           t("kanban.error.agentStart", {
             identifier: boardIssue.identifier,
             detail: formatError(error),
           }),
         ),
-      ),
-    [formatError, reserveAgentStart, startIssueAgent, t],
+      );
+    },
+    [formatError, onStartIssueTask, reserveAgentStart, startIssueAgent, t],
   );
 
   // Latest project pick per issue: a slower overview preparation must not overwrite a later pick.
