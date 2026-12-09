@@ -148,6 +148,7 @@ type BoardProps = {
   linearProjectLinks?: AgentProjectLinearLink[];
   onOpenSession?: (sessionId: string) => void;
   onPrepareProject?: (projectId: string) => Promise<void>;
+  onEditProject?: (projectId: string, returnFocus: HTMLElement | null) => void;
   onLinkedIssueRenamed?: () => void;
   onStartIssueAgent?: (request: KanbanIssueAgentRequest) => Promise<void>;
   onStartIssueTask?: (
@@ -211,6 +212,7 @@ async function renderBoard(props: BoardProps = {}) {
           kanbanProjects={props.kanbanProjects ?? []}
           linearProjectLinks={props.linearProjectLinks ?? []}
           onOpenProject={vi.fn()}
+          onEditProject={props.onEditProject ?? vi.fn()}
           onPrepareProject={props.onPrepareProject ?? (async () => {})}
           onOpenSession={props.onOpenSession ?? vi.fn()}
           onLinkedIssueRenamed={props.onLinkedIssueRenamed}
@@ -3932,9 +3934,11 @@ it("converts the draft to Linear when the destination changes", async () => {
     members: [{ id: "u-ada", name: "Ada Lovelace" }],
   });
   vi.mocked(api.createKanbanIssue).mockResolvedValue(createdIssue);
+  const onEditProject = vi.fn();
   await remountBoard({
     kanbanProjects: sorenoProjects,
     linearProjectLinks: [{ projectId: "sp1", linearProjectId: "lp1" }],
+    onEditProject,
   });
   await openColumnDialog("In Progress");
 
@@ -3953,6 +3957,12 @@ it("converts the draft to Linear when the destination changes", async () => {
       '[role="combobox"][aria-label="Destination"]',
     )!,
     "Engineering",
+  );
+  // Website is not linked to Linear: picking it opens its settings and keeps the project.
+  await chooseOption(dialogField("Project"), "Website");
+  expect(onEditProject).toHaveBeenCalledExactlyOnceWith(
+    "sp2",
+    dialogField("Project"),
   );
   await chooseOption(dialogField("Assignee"), "Ada Lovelace");
   await act(async () => setInputValue(dialogTitle(), "Write the docs"));

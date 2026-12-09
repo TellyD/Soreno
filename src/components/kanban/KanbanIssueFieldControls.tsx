@@ -200,6 +200,12 @@ export function kanbanProjectOptions(
   }));
 }
 
+/** Soreno projects a Linear issue cannot take until linked; picking one opens its settings. */
+export type KanbanUnlinkedProjects = {
+  projects: readonly AgentProject[];
+  onEdit: (projectId: string, returnFocus: HTMLElement | null) => void;
+};
+
 export function KanbanProjectSelect({
   chip,
   disabled,
@@ -208,6 +214,7 @@ export function KanbanProjectSelect({
   onChange,
   overviewProjectIds,
   projects,
+  unlinked,
   value,
 }: FieldControlProps<KanbanProjectRef | null> & {
   emptyLabel?: string;
@@ -215,9 +222,11 @@ export function KanbanProjectSelect({
   label?: string;
   overviewProjectIds: ReadonlySet<string>;
   projects: readonly AgentProject[];
+  unlinked?: KanbanUnlinkedProjects;
 }) {
   const { t } = useI18n();
   const name = label ?? t("kanban.project.label");
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const options = withCurrent<KanbanProjectRef>(projects, value ? [value] : []);
   const projectOptions = kanbanProjectOptions(
     options,
@@ -228,17 +237,28 @@ export function KanbanProjectSelect({
   );
   return (
     <Select
+      ref={triggerRef}
       {...selectClasses(chip)}
       aria-label={name}
       disabled={disabled}
       onValueChange={(option) => {
         if (option === (value?.id ?? noneValue)) return;
+        if (unlinked?.projects.some(({ id }) => id === option)) {
+          unlinked.onEdit(option, triggerRef.current);
+          return;
+        }
         const project = options.find(({ id }) => id === option);
         onChange(project ? { id: project.id, name: project.name } : null);
       }}
       options={[
         { label: t("kanban.project.none"), value: noneValue },
         ...projectOptions,
+        ...(unlinked?.projects ?? []).map((project, index) => ({
+          ...kanbanProjectOption(project, project, ""),
+          hint: t("kanban.project.link"),
+          separated: index === 0,
+          ...(index === 0 && { section: t("kanban.project.unlinked") }),
+        })),
       ]}
       size="small"
       startIcon={

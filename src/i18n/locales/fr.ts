@@ -421,6 +421,8 @@ export const fr = {
   "kanban.project.label": "Projet",
   "kanban.project.local": "Local",
   "kanban.project.none": "Sans projet",
+  "kanban.project.link": "Lier…",
+  "kanban.project.unlinked": "Non liés à Linear",
   "kanban.pullRequest": "Ouvrir la pull request #{number}",
   "kanban.refresh": "Actualiser",
   "kanban.retry": "Réessayer",

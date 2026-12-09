@@ -38,8 +38,10 @@ type SelectOption = {
   hint?: string;
   disabled?: boolean;
   icon?: ReactNode;
-  // A rule above the option starts a new section.
+  // A rule above the option starts a new section, optionally captioned.
   separated?: boolean;
+  // shortcut: the caption is a plain div, not a Base UI GroupLabel, so screen readers skip it; group options if a caption carries meaning the option text lacks.
+  section?: string;
 };
 
 // Option texts stay on one line; the full text becomes the tooltip only when clipped.
@@ -184,6 +186,11 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
                       {option.separated ? (
                         <Combobox.Separator className="app-select-separator" />
                       ) : null}
+                      {option.section ? (
+                        <div className="app-select-section">
+                          {option.section}
+                        </div>
+                      ) : null}
                       <Combobox.Item
                         className="app-select-option"
                         value={option}
@@ -261,6 +268,9 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
                   <Fragment key={option.value}>
                     {option.separated ? (
                       <SelectPrimitive.Separator className="app-select-separator" />
+                    ) : null}
+                    {option.section ? (
+                      <div className="app-select-section">{option.section}</div>
                     ) : null}
                     <SelectPrimitive.Item
                       className="app-select-option"

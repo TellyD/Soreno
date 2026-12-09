@@ -404,6 +404,9 @@ export function KanbanIssueView({
               ? kanban.linearKanbanProjects
               : kanban.kanbanProjects
           }
+          unlinked={
+            selection.source === "linear" ? kanban.linearUnlinked : undefined
+          }
           key={detail.id}
           knownProjects={kanban.knownProjects}
           labels={sourceBoard?.labels ?? []}

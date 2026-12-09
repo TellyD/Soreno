@@ -40,6 +40,7 @@ import {
   KanbanPrioritySelect,
   KanbanProjectSelect,
   KanbanStateSelect,
+  type KanbanUnlinkedProjects,
 } from "./KanbanIssueFieldControls";
 import "./KanbanIssueCreateDialog.css";
 
@@ -57,6 +58,8 @@ type KanbanCreateDestination = {
   projects: readonly AgentProject[];
   // Where a new issue's agent can start, when wider than `projects`.
   agentProjects?: readonly AgentProject[];
+  // Linear only.
+  unlinked?: KanbanUnlinkedProjects;
   // Linear only.
   members?: readonly KanbanUserRef[];
 };
@@ -451,6 +454,7 @@ export function KanbanIssueCreateDialog({
               onChange={(project) => changeFields({ project })}
               overviewProjectIds={overviewProjectIds}
               projects={projects}
+              unlinked={destination.unlinked}
               value={fields.project}
             />
             <KanbanLabelsMenu

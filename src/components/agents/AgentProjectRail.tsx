@@ -1863,6 +1863,8 @@ export function AgentProjectRail({
     worktreeGroups,
     sectionOrder,
   }).railSections.filter((section) => section.projects.length > 0);
+  const showPriorityList =
+    priorityView && hasLoaded && orderedProjects.length > 0;
   return (
     <aside
       className={`agent-rail${embedded ? " agent-rail-embedded" : ""}`}
@@ -1875,7 +1877,9 @@ export function AgentProjectRail({
       aria-label={s.projects}
     >
       <header className="agent-rail-header section-title">
-        <h2>{embedded ? s.projects : s.title}</h2>
+        <h2>
+          {showPriorityList ? s.priorityView : embedded ? s.projects : s.title}
+        </h2>
         <div className="agent-rail-actions">
           <IconButton
             className="agent-priority-toggle"
@@ -1943,7 +1947,7 @@ export function AgentProjectRail({
           />
         </div>
       </header>
-      {priorityView && hasLoaded && orderedProjects.length > 0 ? (
+      {showPriorityList ? (
         priorityList
       ) : (
         <AgentProjectList

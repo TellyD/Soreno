@@ -138,6 +138,13 @@
   background: var(--border-muted);
 }
 
+.app-select-section {
+  padding: 4px 8px 2px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
 .app-select-option[data-highlighted] {
   outline: none;
   color: var(--text-strong);

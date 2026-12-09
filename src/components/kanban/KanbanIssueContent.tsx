@@ -53,6 +53,7 @@ import {
   KanbanLinearProjectSelect,
   KanbanProjectSelect,
   KanbanStateSelect,
+  type KanbanUnlinkedProjects,
 } from "./KanbanIssueFieldControls";
 import { KanbanIssueSidebar } from "./KanbanIssueSidebar";
 import { KanbanIssueTitle } from "./KanbanIssueTitle";
@@ -78,6 +79,8 @@ type KanbanIssueDetailProps = {
   kanbanProjects: readonly AgentProject[];
   // Where the agent may start instead of the issue's project, when that list is wider.
   agentProjects?: readonly AgentProject[];
+  // Linear only.
+  unlinked?: KanbanUnlinkedProjects;
   // Soreno projects a project chip can open or an agent can start in, by id.
   knownProjects: ReadonlyMap<string, AgentProject>;
   // Group overview projects, where agents start without a worktree.
@@ -112,6 +115,7 @@ type KanbanIssueContentProps = KanbanIssueDetailProps & {
 export function KanbanIssueContent({
   agentPreset,
   agentProjects,
+  unlinked,
   agentSession,
   agentStarting,
   besideSession,
@@ -485,6 +489,7 @@ export function KanbanIssueContent({
                 onChange={(project) => onUpdateIssue(boardIssue, { project })}
                 overviewProjectIds={overviewProjectIds}
                 projects={kanbanProjects}
+                unlinked={unlinked}
                 value={knownProject ?? boardIssue.project}
               />
               {boardIssue.project && knownProject ? (

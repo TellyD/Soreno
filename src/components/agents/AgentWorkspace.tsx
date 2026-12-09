@@ -4595,6 +4595,12 @@ export function AgentWorkspace({
         );
         if (target) void selectProject(target);
       }}
+      onEditProject={(projectId, returnFocus) => {
+        const project = workspace.projects.find(({ id }) => id === projectId);
+        if (!project) return;
+        returnFocusRef.current = returnFocus;
+        openForm({ kind: "project", project, fromMenu: true });
+      }}
       onPrepareProject={async (projectId) => {
         const group = current.current.workspace.groups?.find(
           (item) =>

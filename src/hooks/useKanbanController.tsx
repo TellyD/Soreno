@@ -114,6 +114,8 @@ type KanbanControllerOptions = {
   // The board or an issue panel is on screen; Linear refreshes only then.
   visible: boolean;
   onOpenProject: (projectId: string) => void;
+  // Opens the project's settings, where it gets linked to a Linear project.
+  onEditProject: (projectId: string, returnFocus: HTMLElement | null) => void;
   // Gives an unopened group overview its project before an issue points at it.
   onPrepareProject: (projectId: string) => Promise<void>;
   onOpenSession: (sessionId: string) => void;
@@ -155,6 +157,7 @@ export function useKanbanController({
   terminalTitles,
   visible,
   onOpenProject,
+  onEditProject,
   onPrepareProject,
   onOpenSession,
   onIssueDeleted,
@@ -219,6 +222,19 @@ export function useKanbanController({
           overviewProjectIds.has(id) || linear?.linkedProjectIds.includes(id),
       ),
     [kanbanProjects, linear, overviewProjectIds],
+  );
+  // Offered in Linear project pickers so users can link them from there.
+  const linearUnlinked = useMemo(
+    () => ({
+      projects: kanbanProjects.filter(
+        ({ id }) =>
+          !overviewProjectIds.has(id) &&
+          !taskProjectIds.has(id) &&
+          !linear?.linkedProjectIds.includes(id),
+      ),
+      onEdit: onEditProject,
+    }),
+    [kanbanProjects, linear, onEditProject, overviewProjectIds, taskProjectIds],
   );
   const linearAvailable = linearConnected && linear !== null;
 
@@ -705,6 +721,7 @@ export function useKanbanController({
                     ...linear,
                     projects: linearKanbanProjects,
                     agentProjects: linearAgentProjects,
+                    unlinked: linearUnlinked,
                   }
                 : null,
             local: { ...board, projects: kanbanProjects },
@@ -726,6 +743,7 @@ export function useKanbanController({
       linearAvailable,
       linearAgentProjects,
       linearKanbanProjects,
+      linearUnlinked,
       overviewProjectIds,
       taskProjectIds,
     ],
@@ -762,6 +780,7 @@ export function useKanbanController({
       linearError,
       linearAgentProjects,
       linearKanbanProjects,
+      linearUnlinked,
       linearWorkspaces,
       loading,
       moveBoardIssue,
@@ -812,6 +831,7 @@ export function useKanbanController({
       linearError,
       linearAgentProjects,
       linearKanbanProjects,
+      linearUnlinked,
       linearWorkspaces,
       loading,
       moveBoardIssue,
