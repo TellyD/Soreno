@@ -1341,10 +1341,21 @@ export function AgentProjectRail({
             group={!!iconGroup}
           />
         ) : null;
-      const groupSummary =
-        !!overviewGroup && !hiddenDetails.has("groupSummary");
+      const groupSummary = !hiddenDetails.has("groupSummary");
+      // A group worktree spans several repositories: its card counts them, and names them on hover.
+      const taskRepositories =
+        task && groupSummary
+          ? task.members
+              .map(
+                (member) =>
+                  workspace.projects.find(
+                    (item) => item.id === member.sourceProjectId,
+                  )?.name ?? member.sourceProjectId,
+              )
+              .join(", ")
+          : undefined;
       const context = [
-        groupSummary ? s.groupOverview : null,
+        groupSummary && overviewGroup ? s.groupOverview : null,
         project && !hiddenDetails.has("host")
           ? project.environment.kind === "ssh"
             ? s.ssh
@@ -1352,6 +1363,9 @@ export function AgentProjectRail({
           : null,
         groupSummary && overviewGroup
           ? s.groupProjectCount(groupProjectCount(overviewGroup))
+          : null,
+        task && taskRepositories
+          ? s.groupProjectCount(task.members.length)
           : null,
       ]
         .filter(Boolean)
@@ -1574,7 +1588,10 @@ export function AgentProjectRail({
             <button
               type="button"
               className="agent-priority-session"
-              title={agentProviderLabel(session.executable)}
+              // Card spans let hover through, so the button carries the group worktree's repositories.
+              title={[agentProviderLabel(session.executable), taskRepositories]
+                .filter(Boolean)
+                .join(" · ")}
               aria-current={activeSessionId === session.id ? "page" : undefined}
               disabled={navigationDisabled}
               draggable={!navigationDisabled}
