@@ -430,6 +430,7 @@ mod tests {
             models: Vec::new(),
             stale,
             expired: stale,
+            signed_out: false,
         };
         let entry = |key: &str, limits: ClaudeRateLimits| SourceUsage {
             source: source(key, "ssh", Some(key)),

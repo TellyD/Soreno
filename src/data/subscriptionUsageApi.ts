@@ -29,6 +29,7 @@ export type ClaudeRateLimits = {
   models: ClaudeModelRateLimit[];
   stale: boolean;
   expired: boolean;
+  signedOut: boolean;
 };
 
 export type UsageSource = {

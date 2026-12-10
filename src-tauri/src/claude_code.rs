@@ -42,6 +42,7 @@ pub struct ClaudeRateLimits {
     pub models: Vec<ClaudeModelRateLimit>,
     pub stale: bool,
     pub expired: bool,
+    pub signed_out: bool,
 }
 
 impl ClaudeRateLimits {
@@ -173,11 +174,14 @@ pub fn account_usage(source_key: &str, output: Option<&str>) -> Option<ClaudeAcc
         })
     };
     if probe.signed_out {
+        // A CLI never signed in on this source (no profile, no earlier reading) has no session to expire.
+        let signed_in = probe.profile.is_some();
         return stale(true).or_else(|| {
             Some(ClaudeAccountUsage {
                 profile: probe.profile,
                 limits: ClaudeRateLimits {
-                    expired: true,
+                    expired: signed_in,
+                    signed_out: !signed_in,
                     ..empty_limits()
                 },
             })
@@ -313,6 +317,7 @@ fn empty_limits() -> ClaudeRateLimits {
         models: Vec::new(),
         stale: false,
         expired: false,
+        signed_out: false,
     }
 }
 

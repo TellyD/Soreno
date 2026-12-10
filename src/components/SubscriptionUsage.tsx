@@ -37,6 +37,7 @@ type UsageProvider = {
   loading: TranslationKey;
   unavailable: TranslationKey;
   expired?: TranslationKey;
+  signedOut?: TranslationKey;
 };
 
 type ProviderUsage = {
@@ -55,6 +56,7 @@ const claude: UsageProvider = {
   loading: "status.claude.loading",
   unavailable: "status.claude.unavailable",
   expired: "status.claude.expired",
+  signedOut: "status.claude.signedOut",
 };
 
 const codex: UsageProvider = {
@@ -126,7 +128,11 @@ function usageMessage(
   isLoading: boolean,
 ): TranslationKey {
   if (isLoading) return provider.loading;
-  return (account?.limits?.expired && provider.expired) || provider.unavailable;
+  return (
+    (account?.limits?.expired && provider.expired) ||
+    (account?.limits?.signedOut && provider.signedOut) ||
+    provider.unavailable
+  );
 }
 
 function providerUsage(

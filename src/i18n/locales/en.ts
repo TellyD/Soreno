@@ -1008,6 +1008,8 @@ export const en = {
     "Claude usage unavailable. Check the installation and local account sign-in.",
   "status.claude.expired":
     "Claude session expired. Sign in again in Claude Code (/login).",
+  "status.claude.signedOut":
+    "No Claude account signed in here. Usage from SSH projects appears a few minutes after they connect.",
   "status.claude.stale": "Last known value",
   "status.usage.local": "Local",
   "status.usage.unknownAccount": "Unknown account",

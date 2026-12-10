@@ -1027,6 +1027,8 @@ export const fr = {
     "Usage Claude indisponible. Vérifiez l’installation et la connexion au compte local.",
   "status.claude.expired":
     "Session Claude expirée. Reconnectez-vous dans Claude Code (/login).",
+  "status.claude.signedOut":
+    "Aucun compte Claude connecté ici. L’usage des projets SSH apparaît quelques minutes après leur connexion.",
   "status.claude.stale": "Dernière valeur connue",
   "status.usage.local": "Local",
   "status.usage.unknownAccount": "Compte inconnu",

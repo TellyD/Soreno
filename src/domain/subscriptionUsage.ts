@@ -15,6 +15,7 @@ export type UsageLimits = {
   models?: UsageModelWindow[];
   stale?: boolean;
   expired?: boolean;
+  signedOut?: boolean;
 };
 
 export type UsageWindowEntry = {

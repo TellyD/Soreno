@@ -101,6 +101,7 @@ fn reads_account_and_usage_rows_through_login_shell_noise() {
             }],
             stale: false,
             expired: false,
+            signed_out: false,
         })
     );
 }
@@ -135,4 +136,13 @@ fn failed_or_signed_out_probes_keep_the_last_reading_of_the_same_account() {
     let no_meters = account_usage(key, Some(&format!("{}{}", auth("a@x.com"), usage("")))).unwrap();
     assert!(!no_meters.limits.has_windows() && !no_meters.limits.stale);
     assert_eq!(account_usage(key, None), None);
+
+    let never_signed_in = account_usage(key, Some("{\"loggedIn\": false}")).unwrap();
+    assert!(never_signed_in.profile.is_none() && never_signed_in.limits.signed_out);
+    assert!(!never_signed_in.limits.expired);
+    let rejected = format!(
+        "{}{{\"type\":\"assistant\",\"error\":\"authentication_failed\"}}\n",
+        auth("a@x.com")
+    );
+    assert!(account_usage(key, Some(&rejected)).unwrap().limits.expired);
 }

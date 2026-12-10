@@ -55,6 +55,7 @@ const claudeAccount = (
     models: [],
     stale: false,
     expired: false,
+    signedOut: false,
     ...limits,
   },
 });
@@ -201,6 +202,26 @@ it("never presents unavailable usage as zero and refreshes on the poll", async (
   expect(trigger().getAttribute("aria-label")).toContain(
     "Dernière valeur connue\nSession Claude expirée",
   );
+
+  vi.mocked(getClaudeUsage).mockResolvedValue([
+    {
+      id: "source:local",
+      email: null,
+      sources: local,
+      limits: {
+        primary: null,
+        secondary: null,
+        models: [],
+        stale: false,
+        expired: false,
+        signedOut: true,
+      },
+    },
+  ]);
+  await act(async () => vi.advanceTimersByTimeAsync(300_000));
+  const [signedOut] = cards();
+  expect(signedOut.textContent).toContain("Aucun compte Claude connecté ici");
+  expect(signedOut.textContent).not.toContain("Session Claude expirée");
 });
 
 it("hides unidentified empty sources and remembers the account shown in the status bar", async () => {
