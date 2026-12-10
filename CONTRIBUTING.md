@@ -16,8 +16,7 @@ commits, security): [AGENTS.md](AGENTS.md).
 - `src-tauri/crates/`: terminal grid emulator and `soreno-host`, the session
   host Soreno installs on SSH servers (embedded binaries in `src-tauri/host/bin/`).
 - `scripts/`: WSL launchers, Windows portable build, release and their tests.
-- `docs/`: feature notes, [WSL development](docs/development-wsl.md),
-  [release](docs/release.md) and changelogs (`docs/changelog/X.Y.Z.{en,fr}.md`).
+- `docs/`: changelogs (`docs/changelog/X.Y.Z.{en,fr}.md`) and README screenshots.
 
 ## Conventions
 
