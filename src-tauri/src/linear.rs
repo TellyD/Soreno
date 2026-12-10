@@ -5,6 +5,7 @@ use crate::kanban::{
     self, KanbanBoard, KanbanComment, KanbanIssue, KanbanIssueCreateInput,
     KanbanIssueDescriptionUpdate, KanbanIssueDetail, KanbanIssueInput, KanbanIssueUpdate,
     KanbanLabel, KanbanLinearProjectRef, KanbanProjectRef, KanbanSource, KanbanTeam, KanbanUserRef,
+    KanbanWorkflowState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -26,7 +27,7 @@ static OWNERS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default:
 pub(crate) const MISSING_API_KEY_MESSAGE: &str =
     "[Kanban/linearMissingKey] Aucune clé d’API Linear n’est configurée.";
 const AUTH_ERROR_MESSAGE: &str = "[Kanban/linearAuth] Linear a refusé la clé d’API.";
-const FORBIDDEN_MESSAGE: &str =
+pub(crate) const FORBIDDEN_MESSAGE: &str =
     "[Kanban/linearForbidden] La clé d’API Linear n’a pas le droit de faire cette modification.";
 const RATE_LIMIT_MESSAGE: &str =
     "[Kanban/linearRateLimit] Limite de requêtes Linear atteinte. Réessayez plus tard.";
@@ -36,7 +37,7 @@ const NO_TEAM_MESSAGE: &str =
     "[Kanban/linearNoTeam] Aucune équipe Linear n’est accessible avec cette clé.";
 const PROJECT_NOT_LINKED_MESSAGE: &str =
     "[Kanban/linearProjectNotLinked] Ce projet n’est lié à aucun projet Linear.";
-const NOT_FOUND_MESSAGE: &str =
+pub(crate) const NOT_FOUND_MESSAGE: &str =
     "[Kanban/linearNotFound] Aucun workspace Linear connecté ne contient cet élément.";
 const AMBIGUOUS_WORKSPACE_MESSAGE: &str = "[Kanban/linearWorkspaceAmbiguous] Plusieurs workspaces Linear sont connectés : liez le projet de cette session à un projet Linear.";
 
@@ -455,11 +456,12 @@ pub async fn create_requested_issue(
     create(&client, &api_key, input, &ProjectLinks::default()).await
 }
 
-/// Applies an agent's new title and/or description to its linked issue in one mutation.
+/// Applies a new title, description and/or state to an issue in one mutation.
 pub async fn update_requested_issue(
     issue_id: &str,
     title: Option<&str>,
     description: Option<&str>,
+    state_id: Option<&str>,
 ) -> Result<()> {
     let mut input = json!({});
     if let Some(title) = title {
@@ -468,6 +470,9 @@ pub async fn update_requested_issue(
     if let Some(description) = description {
         input["description"] = json!(description.trim());
     }
+    if let Some(state_id) = state_id {
+        input["stateId"] = json!(state_id);
+    }
     let client = linear_client()?;
     let api_key = api_key_for(&client, issue_id).await?;
     let variables = json!({ "id": issue_id, "input": input });
@@ -475,6 +480,22 @@ pub async fn update_requested_issue(
         .await?
         .issue_update;
     applied_issue_update(update, &ProjectLinks::default()).map(drop)
+}
+
+/// The workflow states of the issue's team, in board order.
+pub async fn issue_states(issue_id: &str) -> Result<Vec<KanbanWorkflowState>> {
+    let client = linear_client()?;
+    let api_key = api_key_for(&client, issue_id).await?;
+    let variables = json!({ "id": issue_id });
+    let mut states =
+        graphql::<IssueTeamStatesData>(&client, &api_key, ISSUE_TEAM_STATES_QUERY, variables)
+            .await?
+            .issue
+            .team
+            .states
+            .nodes;
+    kanban::sort_states(&mut states);
+    Ok(states)
 }
 
 async fn create(
@@ -526,71 +547,6 @@ pub async fn delete_comment(comment_id: &str) -> Result<()> {
     .await?
     .comment_delete;
     confirmed(payload, "Le commentaire n’a pas été supprimé.")
-}
-
-/// Replaces the session's summary comment while Linear still holds it as last posted, else creates one; `true` when created.
-pub async fn post_issue_summary(
-    issue_id: &str,
-    summary_comment: Option<(&str, &str)>,
-    summary: &str,
-) -> Result<(KanbanComment, bool)> {
-    if let Some((comment_id, recorded_body)) = summary_comment {
-        let client = linear_client()?;
-        let api_key = api_key_for(&client, issue_id).await?;
-        let existing = graphql::<IssueConnectionData<RawIssueComment>>(
-            &client,
-            &api_key,
-            ISSUE_COMMENT_QUERY,
-            json!({ "id": issue_id, "commentId": comment_id }),
-        )
-        .await?
-        .issue
-        .comments
-        .nodes
-        .pop();
-        if existing.is_some_and(|comment| comment.body == recorded_body) {
-            let body = summary.trim();
-            let payload = graphql::<CommentUpdateData>(
-                &client,
-                &api_key,
-                UPDATE_COMMENT_MUTATION,
-                json!({ "id": comment_id, "body": body }),
-            )
-            .await?
-            .comment_update;
-            return Ok((updated_comment(payload)?, false));
-        }
-    }
-    Ok((create_comment(issue_id, summary).await?, true))
-}
-
-/// Moves the issue to its team's review state, if it has one and is not already done.
-pub async fn move_issue_to_review(
-    issue_id: &str,
-    links: &ProjectLinks,
-) -> Result<Option<KanbanIssueUpdate>> {
-    let client = linear_client()?;
-    let api_key = api_key_for(&client, issue_id).await?;
-    let workflow = graphql::<IssueWorkflowData>(
-        &client,
-        &api_key,
-        ISSUE_WORKFLOW_QUERY,
-        json!({ "id": issue_id }),
-    )
-    .await?
-    .issue;
-    let Some(state_id) = kanban::review_state_id(
-        &workflow.team.states.nodes,
-        &workflow.state.id,
-        &workflow.state.r#type,
-    ) else {
-        return Ok(None);
-    };
-    let patch = KanbanIssueInput {
-        state_id: Some(state_id.into()),
-        ..KanbanIssueInput::default()
-    };
-    Ok(Some(update_issue(issue_id, patch, links).await?))
 }
 
 pub async fn delete_issue(issue_id: &str) -> Result<()> {
@@ -662,6 +618,67 @@ pub async fn load_issue(issue_id: &str, links: &ProjectLinks) -> Result<KanbanIs
     let labels = vec![(raw.label_ids.as_slice(), &mut raw.labels.nodes)];
     complete_labels(&client, &api_key, labels).await?;
     Ok(map_issue_detail(raw, more_comments, links))
+}
+
+/// An issue as the CLI names and versions it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinearIssueHeader {
+    pub id: String,
+    pub identifier: String,
+    pub title: String,
+    pub state: String,
+    /// Its revision.
+    pub updated_at: String,
+}
+
+/// The issue named by its id or identifier (`ENG-123`) in whichever connected workspace holds it;
+/// `None` when none does.
+pub async fn find_issue(id: &str) -> Result<Option<LinearIssueHeader>> {
+    // A UUID also splits on `-`: only a key of letters and digits makes an identifier.
+    let identifier = id.rsplit_once('-').and_then(|(key, number)| {
+        let key_like = !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric());
+        Some((key, number.parse::<u64>().ok().filter(|_| key_like)?))
+    });
+    let filter = match identifier {
+        Some((key, number)) => json!({
+            "team": { "key": { "eq": key.to_uppercase() } },
+            "number": { "eq": number },
+        }),
+        None => json!({ "id": { "eq": id } }),
+    };
+    let client = linear_client()?;
+    let (workspaces, _) = workspaces_for(id)?;
+    let found = try_workspaces(id, workspaces, |workspace| {
+        let (client, filter) = (&client, &filter);
+        async move {
+            let raw = graphql::<IssueHeaderData>(
+                client,
+                &workspace.api_key,
+                ISSUE_HEADER_QUERY,
+                json!({ "filter": filter }),
+            )
+            .await?
+            .issues
+            .nodes
+            .pop();
+            if let Some(raw) = &raw {
+                remember([raw.id.as_str()], &workspace.id);
+            }
+            Ok(raw)
+        }
+    })
+    .await;
+    match found {
+        Ok(raw) => Ok(Some(LinearIssueHeader {
+            id: raw.id,
+            identifier: raw.identifier,
+            title: raw.title,
+            state: raw.state.name,
+            updated_at: raw.updated_at,
+        })),
+        Err(error) if error == NOT_FOUND_MESSAGE => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// The projects of every connected workspace, each named with its workspace.
@@ -925,22 +942,20 @@ use mapping::{map_issue, map_issue_detail, map_update};
 use mutations::{
     applied_description_update, applied_issue_update, comment_create_input, confirmed,
     created_comment, created_issue, created_label, issue_create_input, issue_update_input,
-    updated_comment,
 };
 use queries::{
     CREATE_COMMENT_MUTATION, CREATE_ISSUE_MUTATION, CREATE_LABEL_MUTATION, DELETE_COMMENT_MUTATION,
-    DELETE_ISSUE_MUTATION, ISSUE_COMMENTS_QUERY, ISSUE_COMMENT_QUERY, ISSUE_DETAIL_QUERY,
-    ISSUE_PLACEMENT_QUERY, ISSUE_WORKFLOW_QUERY, LABELS_BY_ID_QUERY, ORGANIZATION_QUERY,
+    DELETE_ISSUE_MUTATION, ISSUE_COMMENTS_QUERY, ISSUE_DETAIL_QUERY, ISSUE_HEADER_QUERY,
+    ISSUE_PLACEMENT_QUERY, ISSUE_TEAM_STATES_QUERY, LABELS_BY_ID_QUERY, ORGANIZATION_QUERY,
     OWNER_QUERY, PROJECTS_QUERY, PROJECT_IDS_QUERY, PROJECT_TEAMS_QUERY, TEAMS_QUERY,
-    TEAM_BOARD_QUERY, TEAM_LABELS_QUERY, UPDATE_COMMENT_MUTATION,
-    UPDATE_ISSUE_DESCRIPTION_MUTATION, UPDATE_ISSUE_MUTATION,
+    TEAM_BOARD_QUERY, TEAM_LABELS_QUERY, UPDATE_ISSUE_DESCRIPTION_MUTATION, UPDATE_ISSUE_MUTATION,
 };
 use responses::{
-    CommentCreateData, CommentDeleteData, CommentUpdateData, IssueConnectionData, IssueCreateData,
-    IssueDeleteData, IssueDescriptionUpdateData, IssueDetailData, IssueLabelsData,
-    IssuePlacementData, IssueUpdateData, IssueWorkflowData, LabelCreateData, LabelNodesData,
-    OrganizationData, OwnerData, ProjectIdsData, ProjectTeamsData, ProjectsData, RawIssueComment,
-    RawIssueComments, RawLabel, TeamBoardData, TeamsData,
+    CommentCreateData, CommentDeleteData, IssueConnectionData, IssueCreateData, IssueDeleteData,
+    IssueDescriptionUpdateData, IssueDetailData, IssueHeaderData, IssueLabelsData,
+    IssuePlacementData, IssueTeamStatesData, IssueUpdateData, LabelCreateData, LabelNodesData,
+    OrganizationData, OwnerData, ProjectIdsData, ProjectTeamsData, ProjectsData, RawIssueComments,
+    RawLabel, TeamBoardData, TeamsData,
 };
 use storage::{cached_workspaces, load_workspaces, store_workspaces, stored_workspaces};
 use transport::{authorization_header, graphql, linear_client, request_failed, unavailable};

@@ -18,7 +18,6 @@ import type {
   KanbanBoard as KanbanBoardData,
   KanbanComment,
   KanbanIssue,
-  KanbanIssueCompletion,
   KanbanIssueDescriptionUpdate,
   KanbanIssueDetail,
   KanbanLabel,
@@ -63,7 +62,6 @@ vi.mock("../../data/kanbanApi", async (importOriginal) => ({
 }));
 vi.mock("../../data/agentSessionsApi", async (importOriginal) => ({
   ...(await importOriginal<typeof agentApi>()),
-  completeAgentKanbanIssue: vi.fn(),
   sendAgentSessionMessage: vi.fn(),
   listAgentSessionMessages: vi.fn(async () => []),
   listenAgentSessionMessages: vi.fn(async () => () => {}),
@@ -1373,54 +1371,6 @@ it("autosaves the description once typing pauses", async () => {
   );
 });
 
-it("sends the description to the issue's agent once the user's edits pause", async () => {
-  vi.mocked(api.updateKanbanIssueDescription).mockImplementation(
-    saveDescription,
-  );
-  vi.mocked(agentApi.sendAgentSessionMessage).mockResolvedValue(
-    {} as AgentSessionMessage,
-  );
-  await remountBoard({
-    issueSessions: [issueLink()],
-    sessions: [linkedSession],
-  });
-  await tapCard();
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const editor = descriptionEditor();
-
-  await act(async () => setEditorText(editor, "Draft"));
-  await act(() => vi.advanceTimersByTimeAsync(3000));
-  await act(async () => setEditorText(editor, "Final steps"));
-  await act(() => vi.advanceTimersByTimeAsync(3000));
-  expect(agentApi.sendAgentSessionMessage).not.toHaveBeenCalled();
-  await act(() => vi.advanceTimersByTimeAsync(3000));
-
-  expect(agentApi.sendAgentSessionMessage).toHaveBeenCalledOnce();
-  const [sessionId, , body] = vi.mocked(agentApi.sendAgentSessionMessage).mock
-    .calls[0];
-  expect(sessionId).toBe("s1");
-  expect(body).toContain("Final steps");
-  expect(body).not.toContain("Draft");
-
-  // The agent's own edit supersedes a notice still pending.
-  await act(async () => setEditorText(editor, "Mine"));
-  await act(() => vi.advanceTimersByTimeAsync(1000));
-  await act(async () =>
-    issueRequestListeners.forEach((listener) =>
-      listener({
-        sessionId: "s1",
-        sessionName: "ACM-1 · Codex",
-        title: "Ship",
-        updated: true,
-        issue: { id: "i1", identifier: "ACM-1", source: "local" },
-        error: null,
-      }),
-    ),
-  );
-  await act(() => vi.advanceTimersByTimeAsync(6000));
-  expect(agentApi.sendAgentSessionMessage).toHaveBeenCalledOnce();
-});
-
 it("shows an outside description received during an edit once the edit is undone", async () => {
   vi.mocked(api.createKanbanComment).mockImplementation(async (_, __, body) =>
     storeComment({ id: "c2", body, createdAt: "2026-09-27T10:00:00.000Z" }),
@@ -1904,8 +1854,8 @@ it("links an existing issue to a session from the panel, starts it and tells its
     .mock.calls[0];
   expect(sessionId).toBe("s1");
   expect(message).toContain("ACM-1");
-  expect(message).toContain("Rendered **markdown**");
-  expect(message).toContain("<soreno-summary>");
+  expect(message).toContain("soreno issue show ACM-1");
+  expect(message).not.toContain("Rendered **markdown**");
 });
 
 it("creates the session's issue in its project from the panel, then links it", async () => {
@@ -2254,7 +2204,6 @@ it("creates the issue, then starts an agent in the issue's project", async () =>
       id: "i2",
       identifier: "ACM-2",
       title: "Write the docs",
-      description: "Cover **creation**",
       branchName: "acm-2-write-the-docs",
       source: "local",
     },
@@ -2553,7 +2502,6 @@ const expectedIssue: KanbanIssueAgentRequest["issue"] = {
   id: "i1",
   identifier: "ACM-1",
   title: "Ship the detail view",
-  description: "Rendered **markdown**",
   branchName: "acm-1-ship-the-detail-view",
   source: "local",
 };
@@ -2757,197 +2705,6 @@ it("moves an issue to the started state without offering to start its agent", as
   expect(prompt).toBeNull();
   expect(onStartIssueAgent).not.toHaveBeenCalled();
   expect(detailStateSelect().textContent).toBe("In Progress");
-});
-
-const summaryStatus = (id: string): AgentSessionStatus => ({
-  sessionId: "s1",
-  state: "running",
-  exitCode: null,
-  issueSummary: { id, text: "Fixed it." },
-});
-
-const summaryComment = (id: string, body: string): KanbanComment => ({
-  id,
-  body,
-  createdAt: "2026-09-27T10:00:00.000Z",
-});
-
-it("posts an agent's pending summary once, signed, and shows it as the agent's on the open issue in the confirmed state", async () => {
-  const completion = deferred<KanbanIssueCompletion | null>();
-  vi.mocked(agentApi.completeAgentKanbanIssue).mockReturnValue(
-    completion.promise,
-  );
-  const linked = { issueSessions: [issueLink()], sessions: [linkedSession] };
-  await remountBoard({ ...linked, statuses: [summaryStatus("turn-1")] });
-  await renderBoard({ ...linked, statuses: [summaryStatus("turn-1")] });
-  await tapCard();
-
-  expect(agentApi.completeAgentKanbanIssue).toHaveBeenCalledExactlyOnceWith(
-    "s1",
-    "turn-1",
-    "Fixed it.\n\n— Codex via Soreno",
-  );
-  await act(async () =>
-    completion.resolve({
-      comment: storeComment(
-        summaryComment("c2", "Fixed it.\n\n— Codex via Soreno"),
-      ),
-      update: issueUpdate({ stateId: "doing" }),
-    }),
-  );
-  const comments = [...detailView()!.querySelectorAll(".kanban-issue-comment")];
-  expect(comments).toHaveLength(2);
-  expect(
-    comments[1].querySelector(".kanban-issue-comment-author")?.textContent,
-  ).toBe("Codex");
-  expect(comments[1].querySelector(".kanban-markdown")?.textContent).toBe(
-    "Fixed it.",
-  );
-  expect(
-    comments.map((comment) =>
-      [...comment.querySelectorAll("button")].some(
-        (button) => button.textContent === "Send to the agent",
-      ),
-    ),
-  ).toEqual([true, false]);
-  expect(
-    container
-      .querySelector('[data-kanban-state="doing"]')
-      ?.contains(cardButton()),
-  ).toBe(true);
-});
-
-it("shows the open issue's agent summary when another issue's summary is posted in the same render", async () => {
-  const completions = [
-    deferred<KanbanIssueCompletion | null>(),
-    deferred<KanbanIssueCompletion | null>(),
-  ];
-  vi.mocked(agentApi.completeAgentKanbanIssue)
-    .mockReturnValueOnce(completions[0].promise)
-    .mockReturnValueOnce(completions[1].promise);
-  await remountBoard({
-    issueSessions: [
-      issueLink(),
-      issueLink({
-        sessionId: "s2",
-        issueId: "i2",
-        issueIdentifier: "ACM-2",
-      }),
-    ],
-    sessions: [linkedSession, { ...linkedSession, id: "s2" }],
-    statuses: [
-      summaryStatus("turn-1"),
-      { ...summaryStatus("turn-2"), sessionId: "s2" },
-    ],
-  });
-  await tapCard();
-
-  await act(async () => {
-    completions[0].resolve({
-      comment: storeComment(summaryComment("c2", "Fixed it.")),
-      update: null,
-    });
-    completions[1].resolve({
-      comment: summaryComment("c3", "Other issue fixed."),
-      update: null,
-    });
-  });
-  const comments = [
-    ...detailView()!.querySelectorAll(".kanban-issue-comment"),
-  ].map((comment) => comment.textContent);
-  expect(comments).toHaveLength(2);
-  expect(comments[1]).toContain("Fixed it.");
-});
-
-async function postSummary(comment: KanbanComment, props: BoardProps) {
-  const completion = deferred<KanbanIssueCompletion | null>();
-  vi.mocked(agentApi.completeAgentKanbanIssue).mockReturnValueOnce(
-    completion.promise,
-  );
-  await renderBoard(props);
-  await act(async () =>
-    completion.resolve({ comment: storeComment(comment), update: null }),
-  );
-}
-
-const shownComments = () =>
-  [
-    ...detailView()!.querySelectorAll(".kanban-issue-comment .kanban-markdown"),
-  ].map((body) => body.textContent);
-
-it("shows the extended body when a later summary of the session appends to its comment", async () => {
-  const linked = { issueSessions: [issueLink()], sessions: [linkedSession] };
-  await tapCard();
-  await postSummary(summaryComment("c2", "Fixed it."), {
-    ...linked,
-    statuses: [summaryStatus("turn-1")],
-  });
-  expect(shownComments()).toEqual(["Looks good", "Fixed it."]);
-
-  await postSummary(summaryComment("c2", "Fixed it.\n\nReviewed."), {
-    ...linked,
-    statuses: [summaryStatus("turn-2")],
-  });
-  expect(shownComments()).toEqual(["Looks good", "Fixed it.Reviewed."]);
-});
-
-it("keeps a summary comment updated meanwhile when another summary reaches the reopened issue", async () => {
-  const linked = {
-    issueSessions: [issueLink(), issueLink({ sessionId: "s2" })],
-    sessions: [linkedSession, { ...linkedSession, id: "s2" }],
-  };
-  await tapCard();
-  await postSummary(summaryComment("c2", "Fixed it."), {
-    ...linked,
-    statuses: [summaryStatus("turn-1")],
-  });
-  await pressEscape(document.body);
-  storeComment(summaryComment("c2", "Updated meanwhile."));
-  await tapCard();
-  expect(shownComments()).toEqual(["Looks good", "Updated meanwhile."]);
-
-  await postSummary(summaryComment("c3", "Also fixed."), {
-    ...linked,
-    statuses: [
-      summaryStatus("turn-1"),
-      { ...summaryStatus("turn-2"), sessionId: "s2" },
-    ],
-  });
-  expect(shownComments()).toEqual([
-    "Looks good",
-    "Updated meanwhile.",
-    "Also fixed.",
-  ]);
-});
-
-it("shows on its card the pull request an agent summary links", async () => {
-  linkPullRequest();
-  await postSummary(summaryComment("c2", `Opened ${pullRequest.url}`), {
-    issueSessions: [issueLink()],
-    sessions: [linkedSession],
-    statuses: [summaryStatus("turn-1")],
-  });
-
-  expect(
-    cardButton()
-      .closest(".kanban-card")!
-      .querySelectorAll('button[aria-label="Open pull request #42"]'),
-  ).toHaveLength(1);
-});
-
-it("names the issue whose agent summary could not be posted", async () => {
-  vi.mocked(agentApi.completeAgentKanbanIssue).mockRejectedValue(
-    new Error("Offline."),
-  );
-  await remountBoard({
-    issueSessions: [issueLink()],
-    sessions: [linkedSession],
-    statuses: [summaryStatus("turn-2")],
-  });
-
-  expect(notifyError).toHaveBeenCalledWith(
-    "The agent summary for ACM-1 could not be posted: Offline.",
-  );
 });
 
 it("disables Start until the issue has a project, then starts the agent in it", async () => {
@@ -3301,7 +3058,8 @@ it("sends a comment to the running agent linked to the issue", async () => {
   const [sessionId, , body] = vi.mocked(agentApi.sendAgentSessionMessage).mock
     .calls[0];
   expect(sessionId).toBe("s1");
-  expect(body.split("\n")[0]).toBe("Soreno: comment on ACM-1: Looks good");
+  expect(body).toMatch(/^Soreno: comment on ACM-1: Looks good /);
+  expect(body).not.toContain("\n");
   expect(
     detailView()!.querySelector(".kanban-issue-comment-agent-status")
       ?.textContent,

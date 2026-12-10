@@ -116,8 +116,4 @@ it("lets the user choose which running agent receives the comment", async () => 
     expect.any(String),
     expect.stringContaining("Couvre WSL"),
   );
-  // Pi is not the issue's own session: its summary would land on another issue.
-  expect(
-    vi.mocked(agentApi.sendAgentSessionMessage).mock.calls[0][2],
-  ).not.toContain("<soreno-summary>");
 });

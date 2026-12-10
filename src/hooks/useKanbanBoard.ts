@@ -327,30 +327,6 @@ function useSourceBoard<B extends KanbanBoard>(
     [drainUpdate],
   );
 
-  // An update Soreno made outside the board settles like a response to one of its own.
-  const applyServerUpdate = useCallback((response: KanbanIssueUpdate) => {
-    const pending = updatesRef.current.get(response.id);
-    if (pending) {
-      if (!isNewer(pending.confirmed, response)) {
-        pending.confirmed = response;
-        confirmedRef.current.set(response.id, response);
-      }
-      const shown = pendingIssue(pending);
-      setBoard((current) => current && applyIssueUpdate(current, shown));
-      return;
-    }
-    const known = confirmedRef.current.get(response.id);
-    if (known && isNewer(known, response)) return;
-    confirmedRef.current.set(response.id, response);
-    setBoard((current) =>
-      current?.issues.some(
-        (issue) => issue.id === response.id && !isNewer(issue, response),
-      )
-        ? applyIssueUpdate(current, response)
-        : current,
-    );
-  }, []);
-
   // Captured before the request starts; the returned callback shows its created issue.
   const trackCreation = useCallback(() => {
     const epoch = epochRef.current;
@@ -434,7 +410,6 @@ function useSourceBoard<B extends KanbanBoard>(
 
   const actions = useMemo(
     () => ({
-      applyServerUpdate,
       createIssue,
       createLabel,
       deleteIssue,
@@ -443,7 +418,6 @@ function useSourceBoard<B extends KanbanBoard>(
       updateIssue,
     }),
     [
-      applyServerUpdate,
       createIssue,
       createLabel,
       deleteIssue,
@@ -597,8 +571,6 @@ export function useKanbanBoard({
   const routes = useMemo(() => {
     const sources = { local: local.actions, linear: linear.actions };
     return {
-      applyServerUpdate: (source: KanbanSource, update: KanbanIssueUpdate) =>
-        sources[source].applyServerUpdate(update),
       createIssue: (source: KanbanSource, input: KanbanIssueCreateInput) =>
         sources[source].createIssue(input),
       createLabel: (source: KanbanSource, teamId: string, name: string) =>

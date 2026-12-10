@@ -18,13 +18,15 @@ mod pull_requests;
 mod reading;
 
 use branch_name::branch_name;
-pub(crate) use comments::{create_comment, delete_comment, post_summary, replace_description};
+pub(crate) use comments::{create_comment, delete_comment, replace_description};
 pub(crate) use labels::{create_label, required_label_name};
 use labels::{label_row, team_labels};
 pub(crate) use pull_requests::extract_pull_requests;
 use pull_requests::text_pull_requests;
 use reading::{comment_row, load_summary, team_states};
-pub(crate) use reading::{default_team_id, load_board, load_issue};
+pub(crate) use reading::{
+    default_team_id, find_issue, load_board, load_issue, revision, state_name,
+};
 
 type Result<T, E = String> = std::result::Result<T, E>;
 
@@ -313,13 +315,6 @@ pub struct KanbanIssueDetail {
     pub linear: Option<KanbanLinearFields>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct KanbanIssueCompletion {
-    pub comment: KanbanComment,
-    pub update: Option<KanbanIssueUpdate>,
-}
-
 fn sql(error: rusqlite::Error) -> String {
     error.to_string()
 }
@@ -359,7 +354,7 @@ pub(crate) fn initialize(db: &mut Connection) -> Result<()> {
             .map_err(sql)?;
         }
     }
-    // Soreno 0.4.2 and older created the Linear link table without it.
+    // Agent summaries are gone; their tables and columns stay so older versions still open the database.
     if !table_column_exists(&tx, "agent_linear_issue_sessions", "summary_comment_id")
         .map_err(sql)?
     {
@@ -368,7 +363,6 @@ pub(crate) fn initialize(db: &mut Connection) -> Result<()> {
         )
         .map_err(sql)?;
     }
-    // Without the posted body a user's edit of the summary comment went unnoticed.
     if !table_column_exists(&tx, "agent_linear_issue_sessions", "summary_comment_body")
         .map_err(sql)?
     {
@@ -764,51 +758,6 @@ pub(crate) fn delete_issue(db: &Connection, issue_id: &str) -> Result<Vec<String
     db.execute("DELETE FROM kanban_issues WHERE id=?1", [issue_id])
         .map_err(sql)?;
     Ok(files)
-}
-
-/// Linear has no review state type: review is the first started state named so.
-/// Settled issues and issues already there stay put.
-pub(crate) fn review_state_id<'a>(
-    states: &'a [KanbanWorkflowState],
-    current_id: &str,
-    current_type: &str,
-) -> Option<&'a str> {
-    if matches!(current_type, "completed" | "canceled") {
-        return None;
-    }
-    states
-        .iter()
-        .filter(|state| {
-            let name = state.name.to_lowercase();
-            state.r#type == "started" && (name.contains("review") || name.contains("revue"))
-        })
-        .min_by(|left, right| left.position.total_cmp(&right.position))
-        .map(|state| state.id.as_str())
-        .filter(|id| *id != current_id)
-}
-
-pub(crate) fn move_issue_to_review(
-    db: &Connection,
-    issue_id: &str,
-) -> Result<Option<KanbanIssueUpdate>> {
-    let (team_id, state_id, state_type): (String, String, String) = db
-        .query_row(
-            "SELECT i.team_id, s.id, s.type FROM kanban_issues i JOIN kanban_states s ON s.id=i.state_id WHERE i.id=?1",
-            [issue_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()
-        .map_err(sql)?
-        .ok_or(ISSUE_NOT_FOUND)?;
-    let states = team_states(db, &team_id)?;
-    let Some(review) = review_state_id(&states, &state_id, &state_type) else {
-        return Ok(None);
-    };
-    let patch = KanbanIssueInput {
-        state_id: Some(review.to_owned()),
-        ..KanbanIssueInput::default()
-    };
-    update_issue(db, issue_id, patch).map(Some)
 }
 
 #[cfg(test)]

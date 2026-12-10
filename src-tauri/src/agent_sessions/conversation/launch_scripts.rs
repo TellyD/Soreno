@@ -1,8 +1,13 @@
 use super::{CONFIG, CONFIG_FILENAME, MISSING_EXECUTABLE_EXIT_CODE};
 
-/// `cd`, the 209 exit of a missing `omp`, then `omp` itself; no positional parameters, which
-/// fish lacks.
-pub(super) fn omp_script(directory: &str, resume: Option<&str>, launch_args: &[String]) -> String {
+/// `cd`, the 209 exit of a missing `omp`, then `omp` itself with `environment`; no positional
+/// parameters, which fish lacks.
+pub(super) fn omp_script(
+    directory: &str,
+    resume: Option<&str>,
+    launch_args: &[String],
+    environment: &[(String, String)],
+) -> String {
     let omp: String = launch_args
         .iter()
         .fold("exec omp --mode rpc-ui".into(), |omp, arg| {
@@ -17,8 +22,9 @@ pub(super) fn omp_script(directory: &str, resume: Option<&str>, launch_args: &[S
         })
         .unwrap_or_default();
     format!(
-        "cd -- {} || exit 1; command -v omp >/dev/null 2>&1 || exit {MISSING_EXECUTABLE_EXIT_CODE};{resume} {omp}",
-        crate::ssh::quote(directory)
+        "cd -- {} || exit 1; {}command -v omp >/dev/null 2>&1 || exit {MISSING_EXECUTABLE_EXIT_CODE};{resume} {omp}",
+        crate::ssh::quote(directory),
+        super::super::terminal_command::exports(environment)
     )
 }
 
@@ -26,8 +32,9 @@ pub(super) fn launch_script(
     directory: &str,
     resume: Option<&str>,
     launch_args: &[String],
+    environment: &[(String, String)],
 ) -> String {
-    crate::ssh::login_shell_script(&omp_script(directory, resume, launch_args))
+    crate::ssh::login_shell_script(&omp_script(directory, resume, launch_args, environment))
 }
 
 /// `omp_script` for a soreno-host run; the config overlay goes into the run's `session`
@@ -38,6 +45,7 @@ pub(super) fn detachable_script(
     directory: &str,
     resume: Option<&str>,
     launch_args: &[String],
+    environment: &[(String, String)],
 ) -> String {
     let mut launch_args = launch_args.to_vec();
     let config = session
@@ -52,5 +60,8 @@ pub(super) fn detachable_script(
             write
         })
         .unwrap_or_default();
-    format!("{config}{}", omp_script(directory, resume, &launch_args))
+    format!(
+        "{config}{}",
+        omp_script(directory, resume, &launch_args, environment)
+    )
 }

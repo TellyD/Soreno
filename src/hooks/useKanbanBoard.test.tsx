@@ -73,10 +73,6 @@ function updated(
 let root: Root;
 let container: HTMLDivElement;
 let kanban: {
-  applyServerUpdate: (
-    source: KanbanSource,
-    response: KanbanIssueUpdate,
-  ) => void;
   board: KanbanBoard | null;
   connectLinear: (apiKey: string) => Promise<void>;
   createIssue: (
@@ -305,42 +301,6 @@ it("keeps a move when a reload started before it resolves afterwards", async () 
   expect(issue()).toMatchObject({
     stateId: "done",
     updatedAt: "2026-09-27T10:00:02.000Z",
-  });
-});
-
-it("keeps a server update applied during an update when a stale reload resolves afterwards", async () => {
-  const staleReload = deferred<KanbanBoard>();
-  const request = deferred<KanbanIssueUpdate>();
-  vi.mocked(api.loadKanbanBoard).mockReturnValueOnce(staleReload.promise);
-  vi.mocked(api.updateKanbanIssue).mockReturnValueOnce(request.promise);
-
-  act(() => kanban.reload());
-  let change!: Promise<void>;
-  act(() => {
-    change = kanban.updateIssue(issue(), { priority: 2 });
-  });
-  act(() =>
-    kanban.applyServerUpdate(
-      "local",
-      updated({
-        stateId: "doing",
-        priority: 2,
-        updatedAt: "2026-09-27T10:00:05.000Z",
-      }),
-    ),
-  );
-  await act(async () => {
-    request.resolve(
-      updated({ priority: 2, updatedAt: "2026-09-27T10:00:01.000Z" }),
-    );
-    await change;
-  });
-  expect(issue().stateId).toBe("doing");
-
-  await act(async () => staleReload.resolve(structuredClone(board)));
-  expect(issue()).toMatchObject({
-    stateId: "doing",
-    updatedAt: "2026-09-27T10:00:05.000Z",
   });
 });
 

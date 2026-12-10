@@ -1,22 +1,19 @@
-//! Design boards: HTML frames that a hidden agent session writes into its private directory.
+//! Design boards: HTML frames that a hidden agent session writes with the `soreno` CLI.
+mod cli_frames;
 pub(super) mod frame_file;
 mod frame_layout;
-pub(super) mod frame_mirror;
 pub(super) mod launch_policy;
 
 use super::{
-    agent_local_path, attachments::MIRROR_SUFFIX, conversations, conversations::Provider, get, id,
-    issue_requests::Run, lock, require_project, require_session, runtime_status, text,
-    validate_project, AgentEnvironment, AgentProject, AgentSession, AgentSessionMessage,
-    AgentSessions, PromptAttachment, RemoteClipboard, Result,
+    conversations, conversations::Provider, get, id, lock, require_project, require_session,
+    runtime_status, text, validate_project, AgentEnvironment, AgentProject, AgentSession,
+    AgentSessionMessage, AgentSessions, PromptAttachment, Result,
 };
 use crate::sqlite::table_column_exists;
 use frame_file::{meta_after, meta_size, parse_frame};
 use frame_layout::{place_after, reading_rows};
-use frame_mirror::{clear_mirror, mirror_name, windows_reserved, write_private};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, sync::Mutex};
 
 /// Local project of the boards attached to no project.
 pub(super) const PROJECT_ID: &str = "design";
@@ -34,10 +31,9 @@ const COORDINATE_LIMIT: f64 = 10_000_000.0;
 const FRAME_GAP: f64 = 80.0;
 const DUPLICATE_OFFSET: f64 = 40.0;
 const INSTRUCTIONS_FILENAME: &str = "instructions.md";
-const BOARD_INDEX_FILENAME: &str = "design-board.md";
 const INSTRUCTIONS_LIMIT: usize = 16 * 1024;
-/// The full design instruction, in the private directory: a native Windows Codex launch line
-/// cannot hold it with Codex's hooks and the restriction overrides.
+/// The design instruction of a native Windows Codex designer, in its private directory: its
+/// launch line, which repeats Codex's hook runners, cannot hold it under Windows' limit.
 const INSTRUCTION_FILENAME: &str = "design-instructions.md";
 const BOARD_NOT_FOUND: &str = "Tableau introuvable.";
 const FRAME_NOT_FOUND: &str = "Cadre introuvable.";
@@ -97,23 +93,31 @@ pub(super) struct FrameFile {
     pub html: String,
 }
 
-/// `designer`: the board's hidden session, confined to its frames; else a linked coding agent.
-pub(super) fn instruction(directory: &str, designer: bool) -> String {
-    let confined = if designer {
-        " Do not modify project files."
-    } else {
-        ""
+/// `directory`: the designer's private directory, the only place it writes; `None` for a linked
+/// coding agent. No quote: a native Windows Codex launch passes it as a TOML literal string.
+pub(super) fn instruction(directory: Option<&str>) -> String {
+    let (draft, confined) = match directory {
+        Some(directory) => (
+            format!("a draft file in {directory}"),
+            " Run no command but soreno design frame, and do not modify project files.",
+        ),
+        None => ("a temporary draft file".to_owned(), ""),
     };
     format!(
-        "Soreno design board. You design UI as standalone HTML documents (inline CSS; optional lightweight inline JavaScript for interactive prototypes when helpful or asked, keeping the initial state rendered in HTML/CSS; no external resources: no remote fonts, images, scripts, network requests, storage or alert/confirm dialogs; use inline SVG or CSS for visuals; no meta http-equiv). Soreno renders the frames itself: do not render, screenshot or preview them, and do not run scripts or servers. A frame is the file design-frame-<id>.html in {directory} (id: letters, digits, . - _; an existing id replaces that frame, a new id creates one). Soreno keeps the current HTML of every frame in {directory}{MIRROR_SUFFIX}/<id>.html (read only). To change a frame, copy {directory}{MIRROR_SUFFIX}/<id>.html to a draft in {directory} (for example draft-<id>.tmp; without a copy command, read it and write the draft), edit only what is asked with targeted edits and keep everything else identical, then rename the draft to design-frame-<id>.html (without a rename command, write the finished draft to that name in one write). To create a frame, write the whole document into a draft, then rename it the same way. Every frame is a whole document ending with </html>. Put the frame title in <title>; optionally <meta name=soreno-frame content=width=1440,height=900> for the frame size (120 to 4096). A new frame goes to the right of the others; to place a frame right after another one in its row, add after=<id of that frame> to that meta content (content=width=1440,height=900,after=home): Soreno shifts the next frames of the row. When a change no longer fits the frame, set that meta to a new size. Soreno resizes or moves an existing frame only when these values change.{confined} Soreno replies only on error."
+        "Soreno design board. You design UI as standalone HTML documents (inline CSS; optional lightweight inline JavaScript for interactive prototypes when helpful or asked, keeping the initial state rendered in HTML/CSS; no external resources: no remote fonts, images, scripts, network requests, storage or alert/confirm dialogs; use inline SVG or CSS for visuals; no meta http-equiv). Soreno renders the frames itself: do not render, screenshot or preview them, and do not run scripts or servers. Frames go through the soreno CLI: `soreno design frame list` lists them, `soreno design frame show <id>` prints the current HTML of one, `soreno design frame put <id> --file <draft>` saves a draft as that frame (id: letters, digits, . - _; an existing id replaces that frame, a new id creates one). To change a frame, put its current HTML into {draft} (for example `soreno design frame show <id> > <draft>`), edit only what is asked with targeted edits and keep everything else identical, then put the draft. To create a frame, write the whole document into {draft}, then put it. Every frame is a whole document ending with </html>. Put the frame title in <title>; optionally <meta name=soreno-frame content=width=1440,height=900> for the frame size (120 to 4096). A new frame goes to the right of the others; to place a frame right after another one in its row, add after=<id of that frame> to that meta content (content=width=1440,height=900,after=home): Soreno shifts the next frames of the row. When a change no longer fits the frame, set that meta to a new size. Soreno resizes or moves an existing frame only when these values change.{confined}"
     )
 }
 
-/// The launch instruction of a design Codex agent, which reads the full one from its file.
-pub(super) fn instruction_pointer(directory: &str) -> String {
-    format!(
-        "Soreno design board. Before any other step, read {directory}/{INSTRUCTION_FILENAME} and follow it for every request; Soreno rewrites it at each start."
-    )
+/// Writes the designer's instruction into its local private `directory`, freshly created by the
+/// launch, and returns the launch-line pointer to it.
+pub(super) fn instruction_file(directory: &str) -> Result<String> {
+    let path = std::path::Path::new(directory).join(INSTRUCTION_FILENAME);
+    std::fs::write(&path, instruction(Some(directory)))
+        .map_err(|error| format!("Impossible d’écrire la consigne Design : {error}"))?;
+    Ok(format!(
+        "Soreno design board. Before any other step, read {} and follow it for every request.",
+        path.display()
+    ))
 }
 
 pub(super) fn initialize(db: &Connection) -> Result<()> {
@@ -204,11 +208,6 @@ fn selected_frames(
     Ok((found, frames))
 }
 
-// shortcut: frames differing only by case (home/Home) collide in one launch directory on case-insensitive volumes and fail the launch; suffix colliding names if agents produce such ids.
-fn handoff_filename(frame: &DesignFrame) -> String {
-    format!("design-{}.html", frame.id)
-}
-
 fn screen_title(frame: &DesignFrame) -> &str {
     match frame.title.trim() {
         "" => &frame.id,
@@ -216,16 +215,7 @@ fn screen_title(frame: &DesignFrame) -> &str {
     }
 }
 
-/// `instructions`: the agent-visible directory holding the instruction file, once written.
-fn board_index(name: &str, screens: &str, instructions: Option<&str>) -> String {
-    let screens = if screens.is_empty() {
-        "No screens yet.\n"
-    } else {
-        screens
-    };
-    let pointer = instructions.map_or(String::new(), |directory| format!("\nTo create or change this board's screens, only when the user asks, read {directory}/{INSTRUCTION_FILENAME} and follow it.\n"));
-    format!("# Design board \"{name}\"\n\nSelf-contained HTML/CSS/JS mockups, one file per screen. Reproduce their layout, styles, content and interactions with this project's stack and conventions; do not copy the HTML files or prototype scripts into the project.\n\n{screens}{pointer}")
-}
+const MOCKUPS: &str = "Its screens are self-contained HTML/CSS/JS mockups: reproduce their layout, styles, content and interactions with this project's stack and conventions; do not copy the HTML or prototype scripts into the project.";
 
 pub(super) fn valid_frame_id(value: &str) -> bool {
     (1..=FRAME_ID_LIMIT).contains(&value.len())
@@ -283,7 +273,7 @@ pub(super) fn ingest_frame(
         .optional()
         .map_err(|error| error.to_string())?;
     if let Some(previous) = previous {
-        // A draft copied from the mirror keeps the old meta: only a new size overrides a user resize.
+        // A draft taken from `frame show` keeps the old meta: only a new size overrides a user resize.
         let resized = frame
             .size
             .filter(|size| meta_size(&previous) != Some(*size));
@@ -676,7 +666,6 @@ impl AgentSessions {
             touch_board(db, &frame.board_id)?;
             self::frame(db, &frame.board_id, &frame.id)
         })?;
-        self.sync_design_frame(&restored.board_id, &restored.id);
         Ok(restored)
     }
 
@@ -720,7 +709,6 @@ impl AgentSessions {
             touch_board(db, board_id)?;
             frame(db, board_id, &copy_id)
         })?;
-        self.sync_design_frame(board_id, &copy.id);
         Ok(copy)
     }
 
@@ -738,7 +726,6 @@ impl AgentSessions {
             touch_board(db, board_id)?;
             Ok(deleted)
         })?;
-        self.sync_design_frame(board_id, frame_id);
         Ok(deleted)
     }
 }
@@ -792,8 +779,8 @@ impl AgentSessions {
         })
     }
 
-    /// `instructions.md` when the user wrote some, the `design-board.md` index, then one
-    /// `design-<frame id>.html` launch attachment per selected frame.
+    /// One `instructions.md` launch attachment naming the selected frames, with the user's
+    /// instructions; the agent reads the frames with the CLI.
     pub fn design_prompt_attachments(
         &self,
         selection: &DesignFrameSelection,
@@ -816,39 +803,33 @@ impl AgentSessions {
         if frames.is_empty() {
             return Err("Ce tableau ne contient aucun cadre.".into());
         }
-        // shortcut: a `]` in a frame title breaks its Markdown link, the file name still shows the frame; escape titles if agents write such titles.
         let screens = frames
             .iter()
             .map(|frame| {
                 format!(
-                    "- [{}]({}) ({:.0}×{:.0})\n",
+                    "- {} (`{}`, {:.0}×{:.0})\n",
                     screen_title(frame),
-                    handoff_filename(frame),
+                    frame.id,
                     frame.width,
                     frame.height
                 )
             })
             .collect::<String>();
-        Ok(instructions
-            .map(|instructions| PromptAttachment {
-                filename: INSTRUCTIONS_FILENAME.into(),
-                bytes: instructions.as_bytes().to_vec(),
-            })
-            .into_iter()
-            .chain([PromptAttachment {
-                filename: BOARD_INDEX_FILENAME.into(),
-                bytes: board_index(&found.name, &screens, None).into_bytes(),
-            }])
-            .chain(frames.into_iter().map(|frame| PromptAttachment {
-                filename: handoff_filename(&frame),
-                bytes: frame.html.into_bytes(),
-            }))
-            .collect())
+        let instructions = instructions.map_or(String::new(), |instructions| {
+            format!("\n## User instructions\n\n{instructions}\n")
+        });
+        let text = format!(
+            "# Design board \"{}\"\n\nThe user picked these screens of the design board linked to this session. {MOCKUPS} Read one with `soreno design frame show <id>`; `soreno design frame list` lists every screen of the board.\n\n{screens}{instructions}\n## Changing the board\n\nOnly when the user asks to create or change screens, and after reading `soreno design guide`.\n",
+            found.name,
+        );
+        Ok(vec![PromptAttachment {
+            filename: INSTRUCTIONS_FILENAME.into(),
+            bytes: text.into_bytes(),
+        }])
     }
 
-    /// Mirrors the session's board and drops the frames into the running session's private
-    /// directory, then queues a message naming them; `true` asks the caller to start the
-    /// session's delivery worker. An empty board still tells the agent how to draw in it.
+    /// Queues a message telling the running session to read the board with the CLI, naming the
+    /// selected frames if any; `true` asks the caller to start the session's delivery worker.
     pub fn send_design_to_session(
         &self,
         session_id: &str,
@@ -857,7 +838,7 @@ impl AgentSessions {
         update: bool,
     ) -> Result<(AgentSessionMessage, bool)> {
         id(session_id)?;
-        let (found, frames, message_id, run) = {
+        let (found, frames, message_id) = {
             let store = lock(&self.store)?;
             if require_session(&store, session_id)?.design {
                 return Err("Seul un agent de code peut recevoir un tableau Design.".into());
@@ -865,164 +846,33 @@ impl AgentSessions {
             if runtime_status(&store, session_id)?.state != "running" {
                 return Err(NOT_RUNNING.into());
             }
-            let run = Run::current(&store, session_id).ok_or(NOT_RUNNING)?;
             let (found, frames) = selected_frames(&store.db, board_id, frame_ids)?;
             let message_id =
                 crate::sqlite::random_id(&store.db).map_err(|error| error.to_string())?;
-            (found, frames, message_id, run)
+            (found, frames, message_id)
         };
-        let (local, remote) = run.files();
-        let instructions = self.write_design_mirror(session_id, local, remote)?;
-        let screens = frames
-            .iter()
-            .map(|frame| {
-                let path =
-                    self.attach_file(session_id, &handoff_filename(frame), frame.html.as_bytes())?;
-                Ok(format!(
-                    "- {} ({:.0}×{:.0}): `{path}`\n",
-                    screen_title(frame),
-                    frame.width,
-                    frame.height
-                ))
-            })
-            .collect::<Result<String>>()?;
-        let index = board_index(&found.name, &screens, instructions.as_deref());
-        let index = self.attach_file(session_id, BOARD_INDEX_FILENAME, index.as_bytes())?;
+        let picked = match frame_ids {
+            Some(_) => format!(
+                " (the user picked {})",
+                frames
+                    .iter()
+                    .map(|frame| format!("`{}` {}", frame.id, screen_title(frame)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            None => String::new(),
+        };
         let body = if update {
             format!(
-                "Soreno: design board \"{}\" was updated; its screens are listed in {index}. Use this version as the reference. Reply with one short acknowledgement; do not read the files or change your work until the user asks.",
+                "Soreno: design board \"{}\" was updated{picked}; re-read the screens you need with `soreno design frame list` and `soreno design frame show <id>`, and do not change your work until the user asks.",
                 found.name
             )
         } else {
-            let how = if instructions.is_some() {
-                ", which also says how to create or change them when the user asks"
-            } else {
-                ""
-            };
             format!(
-                "Soreno: this session is now linked to design board \"{}\"; its screens are listed in {index}{how}. These self-contained HTML/CSS/JS mockups are context for your current work. Reply with one short acknowledgement; do not read the files or start implementing until the user asks.",
+                "Soreno: this session is now linked to design board \"{}\"{picked}, context for your current work: do not implement it until the user asks; read its screens with `soreno design frame list` and `soreno design frame show <id>` when you need them.",
                 found.name
             )
         };
-        // shortcut: a run ending between the deposit and this call queues the message for the next start with paths its cleanup removed; bind both to one run if users get dead paths.
         self.send_message(session_id, &message_id, &body)
-    }
-}
-
-impl AgentSessions {
-    /// Writes the run's design instruction file, then mirrors every frame of the session's board,
-    /// dropping the mirror of frames deleted since; any frame left unwritten fails it, after the
-    /// others are written, so the caller retries. Returns the agent-visible directory holding the
-    /// instruction file; `None` for a session without a board or a run without a directory.
-    pub(super) fn write_design_mirror(
-        &self,
-        session_id: &str,
-        local: &Mutex<Option<PathBuf>>,
-        remote: Option<&RemoteClipboard>,
-    ) -> Result<Option<String>> {
-        // An unlinked session never waits behind another session's slow SSH mirror.
-        if session_board(&lock(&self.store)?.db, session_id)?.is_none() {
-            return Ok(None);
-        }
-        let _mirror = lock(&self.design_mirror)?;
-        let (frames, environment, designer) = {
-            let store = lock(&self.store)?;
-            let session = require_session(&store, session_id)?;
-            let Some(board_id) = session_board(&store.db, session_id)? else {
-                return Ok(None);
-            };
-            (
-                query_frames(&store.db, &board_id, None)?,
-                require_project(&store, &session.project_id)?.environment,
-                session.design,
-            )
-        };
-        let directory = match lock(local)?.clone() {
-            Some(directory) => agent_local_path(
-                &environment,
-                directory
-                    .into_os_string()
-                    .into_string()
-                    .map_err(|_| "Chemin temporaire local non UTF-8.".to_string())?,
-            )?,
-            None => match remote {
-                Some(remote) => remote.ensure_directory()?,
-                None => return Ok(None),
-            },
-        };
-        write_private(
-            local,
-            remote,
-            false,
-            INSTRUCTION_FILENAME,
-            Some(instruction(&directory, designer).as_bytes()),
-        )?;
-        clear_mirror(local, remote)?;
-        let windows_local = cfg!(windows) && lock(local)?.is_some();
-        let mut failed = false;
-        for frame in frames {
-            if windows_local && windows_reserved(&frame.id) {
-                continue;
-            }
-            let name = mirror_name(&frame.id);
-            let content = Some(frame.html.as_bytes());
-            if let Err(error) = write_private(local, remote, true, &name, content) {
-                eprintln!("Miroir du cadre Design {} : {error}", frame.id);
-                failed = true;
-            }
-        }
-        if failed {
-            return Err(
-                "Miroir des cadres Design incomplet, nouvel essai au prochain passage.".into(),
-            );
-        }
-        Ok(Some(directory))
-    }
-
-    /// Mirrors the stored state of one frame into the running runs of the board's designer and
-    /// linked sessions; a failure is only logged: the next start rewrites the mirror.
-    pub(super) fn sync_design_frame(&self, board_id: &str, frame_id: &str) {
-        let sync = || -> Result<()> {
-            let _mirror = lock(&self.design_mirror)?;
-            let (runs, html) = {
-                let store = lock(&self.store)?;
-                let mut statement = store
-                    .db
-                    .prepare("SELECT session_id FROM design_boards WHERE id=?1 UNION ALL SELECT session_id FROM design_board_sessions WHERE board_id=?1")
-                    .map_err(|error| error.to_string())?;
-                let sessions = statement
-                    .query_map([board_id], |row| row.get::<_, String>(0))
-                    .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
-                    .map_err(|error| error.to_string())?;
-                let runs = sessions
-                    .iter()
-                    .filter_map(|session_id| Run::current(&store, session_id))
-                    .collect::<Vec<_>>();
-                let html = query_frames(&store.db, board_id, Some(frame_id))?
-                    .pop()
-                    .map(|frame| frame.html);
-                (runs, html)
-            };
-            for run in runs {
-                if run.exited()? {
-                    continue;
-                }
-                let (local, remote) = run.files();
-                let written = write_private(
-                    local,
-                    remote,
-                    true,
-                    &mirror_name(frame_id),
-                    html.as_deref().map(str::as_bytes),
-                );
-                if let Err(error) = written {
-                    eprintln!("Miroir du cadre Design {frame_id} : {error}");
-                }
-            }
-            Ok(())
-        };
-        if let Err(error) = sync() {
-            eprintln!("Miroir du cadre Design {frame_id} : {error}");
-        }
     }
 }

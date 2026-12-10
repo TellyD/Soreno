@@ -1,8 +1,8 @@
 use super::{
     clean_name,
-    message::{has_role, message_text, reply, turn_id},
-    message_preview, AgentTurn, Conversation, Gate, Handling, State, Titling, DIALOGS, HIDDEN_UI,
-    HOST_PREFIX, STATE_PREFIX, STDERR_LIMIT, TITLE_PREFIX,
+    message::{has_role, message_text},
+    message_preview, Conversation, Gate, Handling, State, Titling, DIALOGS, HIDDEN_UI, HOST_PREFIX,
+    STATE_PREFIX, STDERR_LIMIT, TITLE_PREFIX,
 };
 use serde_json::Value;
 
@@ -152,7 +152,7 @@ impl State {
             "message_end" => {
                 let message = record.get("message").unwrap_or(&Value::Null);
                 if has_role(message, "assistant") {
-                    self.last_assistant = reply(message);
+                    self.last_assistant = message_text(message);
                 }
             }
             // A loop awaiting background work has answered the user (OMP 18.21.0).
@@ -171,13 +171,9 @@ impl State {
                             .rev()
                             .find(|message| has_role(message, "assistant"))
                     })
-                    .and_then(reply)
+                    .and_then(message_text)
                     .or_else(|| self.last_assistant.take());
-                self.last_message = last.as_ref().and_then(|(text, _)| message_preview(text));
-                self.turn = last.map(|(text, timestamp)| AgentTurn {
-                    id: turn_id(&timestamp, &text),
-                    message: Some(text),
-                });
+                self.last_message = last.as_deref().and_then(message_preview);
             }
             "extension_ui_request" => match field("method") {
                 Some(method) if HIDDEN_UI.contains(&method) => handling.forward = false,

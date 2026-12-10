@@ -7,12 +7,12 @@ import {
   type AgentWorkspace,
 } from "../../domain/agentSessions";
 import type { DesignLaunchFrames } from "../../domain/design";
-import type { KanbanIssueLaunch } from "../../domain/kanbanAgent";
 import { useAgentStrings } from "./agentStrings";
 import { LocalizedOperationError } from "./operationError";
 
-/** A launch prompt with its attachments: issue images or Design frames. */
-export type AgentLaunch = KanbanIssueLaunch & {
+/** A launch prompt with its Design frames, attached as instructions.md. */
+export type AgentLaunch = {
+  prompt: string;
   designFrames?: DesignLaunchFrames | null;
 };
 export type StartAgentSession = (
@@ -71,11 +71,7 @@ export function useAgentSessionLifecycle({
           undefined,
           undefined,
           launch.prompt,
-          launch.imageNames,
-          launch.issueFile,
-          launch.imageUrls,
-          launch.imageTargets,
-          ...(launch.designFrames ? [launch.designFrames] : []),
+          launch.designFrames,
         )
       : api.startAgentSession(id));
     const runningStatus: AgentSessionStatus = {

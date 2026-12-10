@@ -58,7 +58,7 @@ export function KanbanCommentToAgent({
       const message = await sendAgentSessionMessage(
         target.sessionId,
         crypto.randomUUID(),
-        kanbanCommentRequest(issue, comment, target.linkedToIssue),
+        kanbanCommentRequest(issue, comment),
       );
       setSent({ name: target.name, message });
     } catch (error) {

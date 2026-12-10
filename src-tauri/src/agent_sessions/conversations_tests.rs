@@ -1226,7 +1226,7 @@ fn compact_session_start_preserves_active_turn_and_updates_identity() {
 #[cfg(unix)]
 #[test]
 fn hooks_publish_bounded_turns_and_awaited_replies() {
-    let root = root("hook-summary");
+    let root = root("hook-turns");
     let links = root.join("links");
     let (db, project, session) = fixture(&root, "codex");
     prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
@@ -1263,12 +1263,12 @@ fn hooks_publish_bounded_turns_and_awaited_replies() {
         &[],
     );
 
-    let message = "Done.\n<soreno-summary>Fixed \"it\" in `a.rs`</soreno-summary>";
+    let message = "Done.\nFixed \"it\" in `a.rs`";
     let first = stop(message);
     assert_eq!(first.working, Some(false));
     let turn = first.turn.unwrap();
     assert_eq!(turn.message.as_deref(), Some(message));
-    // summary_id is a global key: remote hosts can share second and PID.
+    // Prefixed by the run id: remote hosts can share second and PID.
     assert!(turn
         .id
         .starts_with(&format!("{}-", record.run_id.as_ref().unwrap())));
@@ -1288,7 +1288,7 @@ fn hooks_publish_bounded_turns_and_awaited_replies() {
     let ordinary = stop(question).turn.unwrap();
     assert_eq!(ordinary.message.as_deref(), Some(question));
     assert_ne!(ordinary.id, turn.id);
-    let oversized = format!("{}<soreno-summary>x</soreno-summary>", "a".repeat(40_000));
+    let oversized = "a".repeat(40_000);
     let skipped = stop(&oversized);
     assert_eq!(skipped.working, Some(false));
     assert_eq!(skipped.turn, None);
@@ -1683,124 +1683,6 @@ fn initial_prompt_is_appended_only_to_a_launch_starting_a_new_conversation() {
         );
         assert!(!resumed.args.iter().any(|arg| arg == prompt));
     }
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-/// Mirrors `PROMPT_COST_LIMIT` and `charCost` in src/domain/kanbanAgent.ts.
-const KANBAN_PROMPT_COST_LIMIT: usize = 1000;
-
-fn kanban_prompt_cost(text: &str) -> usize {
-    text.chars()
-        .map(|ch| match ch {
-            '"' | '\\' => 3,
-            '\n' | '\r' | '\t' => 2,
-            ch if ch < ' ' => 6,
-            ch => ch.len_utf8(),
-        })
-        .sum()
-}
-
-#[test]
-fn initial_prompt_of_a_full_kanban_issue_fits_the_native_windows_codex_launch() {
-    let root = root("windows-prompt-budget");
-    let links = root.join("links");
-    let posix_hooks = codex_hook_args(&hook_commands(false), false);
-    let windows_hooks = codex_hook_args(&hook_commands(true), true);
-    let json = "{\"path\": \"C:\\\\dev\\\\\", \"ok\": true}\n";
-    // Shape of `attachment_directory` under `attachment_root` and an `instance-<pid>-<ns>-<n>`
-    // directory, with a 32-char user name and the widest pid and timestamp.
-    let private_directory = format!(
-        r"C:\Users\{}\AppData\Roaming\com.soreno.notes\agent-attachments\instance-4294967295-{}-1\{}",
-        "u".repeat(32),
-        u128::from(u64::MAX),
-        "f".repeat(32)
-    );
-    for (index, unit) in ["a", "é", "界", "\n", "\"", "\\", "\u{1}", json]
-        .into_iter()
-        .enumerate()
-    {
-        let cost = kanban_prompt_cost(unit);
-        // Leading padding keeps the expensive unit at the end, where CRT quoting doubles backslashes.
-        let prompt = "a".repeat(KANBAN_PROMPT_COST_LIMIT % cost)
-            + &unit.repeat(KANBAN_PROMPT_COST_LIMIT / cost);
-        assert_eq!(kanban_prompt_cost(&prompt), KANBAN_PROMPT_COST_LIMIT);
-        let case_root = root.join(index.to_string());
-        std::fs::create_dir(&case_root).unwrap();
-        let (db, project, mut session) = fixture(&case_root, "codex");
-        session.args.clear();
-        let mut fresh = prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-        if cfg!(windows) {
-            assert_eq!(fresh.args[..windows_hooks.len()], windows_hooks);
-        } else {
-            // Native Windows swaps the POSIX hook commands for longer in-memory runners.
-            assert_eq!(fresh.args[..posix_hooks.len()], posix_hooks);
-            fresh
-                .session
-                .args
-                .splice(..posix_hooks.len(), windows_hooks.clone());
-        }
-        crate::agent_sessions::issue_requests::add_instruction(
-            &mut fresh.session.args,
-            Provider::Codex,
-            &private_directory,
-            false,
-            true,
-        )
-        .unwrap();
-        fresh.append_initial_prompt(&prompt).unwrap();
-        let command = crate::agent_sessions::windows_command(&fresh.session).unwrap();
-        assert!(
-            crate::agent_sessions::ensure_windows_command_line(&command, false).is_ok(),
-            "{unit:?}"
-        );
-    }
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn a_design_agent_fits_the_native_windows_codex_launch() {
-    let root = root("windows-design-budget");
-    let links = root.join("links");
-    let posix_hooks = codex_hook_args(&hook_commands(false), false);
-    let windows_hooks = codex_hook_args(&hook_commands(true), true);
-    let private_directory = format!(
-        r"C:\Users\{}\AppData\Roaming\com.soreno.notes\agent-attachments\instance-4294967295-{}-1\{}",
-        "u".repeat(32),
-        u128::from(u64::MAX),
-        "f".repeat(32)
-    );
-    let (db, project, mut session) = fixture(&root, "codex");
-    session.args.clear();
-    session.design = true;
-    let mut fresh = prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-    if !cfg!(windows) {
-        fresh
-            .session
-            .args
-            .splice(..posix_hooks.len(), windows_hooks);
-    }
-    crate::agent_sessions::issue_requests::add_instruction(
-        &mut fresh.session.args,
-        Provider::Codex,
-        &private_directory,
-        true,
-        true,
-    )
-    .unwrap();
-    let command = crate::agent_sessions::windows_command(&fresh.session).unwrap();
-    let length = command
-        .get_argv()
-        .iter()
-        .skip(1)
-        .map(|arg| {
-            crate::agent_sessions::windows_quote(&arg.to_string_lossy())
-                .encode_utf16()
-                .count()
-                + 1
-        })
-        .sum::<usize>();
-    // Margin for a longer private directory and a few user arguments.
-    assert!(length + 260 + 4096 < 32_767, "{length}");
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -2835,4 +2717,52 @@ fn deleting_a_history_removes_its_artifacts_and_backups_only() {
         remaining(&remote);
     }
     std::fs::remove_dir_all(project_root).unwrap();
+}
+
+#[test]
+fn a_design_agent_fits_the_native_windows_codex_launch() {
+    let root = root("windows-design-budget");
+    let links = root.join("links");
+    let posix_hooks = codex_hook_args(&hook_commands(false), false);
+    let windows_hooks = codex_hook_args(&hook_commands(true), true);
+    // As long as a Windows private directory: the instruction file is written into it.
+    let private_directory = root
+        .join("u".repeat(32))
+        .join(r"AppData\Roaming\com.soreno.notes\agent-attachments")
+        .join(format!("instance-4294967295-{}-1", u128::from(u64::MAX)))
+        .join("f".repeat(32));
+    std::fs::create_dir_all(&private_directory).unwrap();
+    let (db, project, mut session) = fixture(&root, "codex");
+    session.args.clear();
+    session.design = true;
+    let mut fresh = prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
+    if !cfg!(windows) {
+        fresh
+            .session
+            .args
+            .splice(..posix_hooks.len(), windows_hooks);
+    }
+    crate::agent_sessions::issue_requests::add_instruction(
+        &mut fresh.session.args,
+        Provider::Codex,
+        private_directory.to_str().unwrap(),
+        true,
+        true,
+    )
+    .unwrap();
+    let command = crate::agent_sessions::windows_command(&fresh.session).unwrap();
+    let length = command
+        .get_argv()
+        .iter()
+        .skip(1)
+        .map(|arg| {
+            crate::agent_sessions::windows_quote(&arg.to_string_lossy())
+                .encode_utf16()
+                .count()
+                + 1
+        })
+        .sum::<usize>();
+    // Margin for a longer private directory and a few user arguments.
+    assert!(length + 260 + 4096 < 32_767, "{length}");
+    std::fs::remove_dir_all(root).unwrap();
 }

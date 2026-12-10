@@ -213,22 +213,17 @@ export function useLinkedAgentLaunch({
     instructions,
     ...target
   }: DesignAgentRequest) {
-    const asked = instructions.trim() || null;
     await startLinkedAgent({
       ...target,
       name: designAgentSessionName(board.name, target.presetName),
       branchName: designBranchName(board.name),
       link: (sessionId) => designApi.linkDesignSession(sessionId, board.id),
       launch: {
-        prompt: designLaunchPrompt(board.name, asked !== null),
-        imageNames: [],
-        imageUrls: [],
-        imageTargets: [],
-        issueFile: null,
+        prompt: designLaunchPrompt(board.name),
         designFrames: {
           boardId: board.id,
           frameIds: frames.map((frame) => frame.id),
-          instructions: asked,
+          instructions: instructions.trim() || null,
         },
       },
     });

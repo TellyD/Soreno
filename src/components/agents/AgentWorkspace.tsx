@@ -370,12 +370,6 @@ export function AgentWorkspace({
   const [kanbanIssueRequest, setKanbanIssueRequest] = useState<{
     issue: KanbanIssueSelection;
   }>();
-  // The board posts pending issue summaries, so it mounts for them even while never shown.
-  if (
-    !kanbanOpened &&
-    workspace.statuses.some(({ issueSummary }) => issueSummary)
-  )
-    setKanbanOpened(true);
   const [projectOrder, setProjectOrder] = useState(readProjectOrder);
   const [projectSectionOrder, setProjectSectionOrder] = useState(
     readProjectSectionOrder,

@@ -151,6 +151,21 @@ pub(super) struct RawIssuePlacement {
 }
 
 #[derive(Debug, Deserialize)]
+pub(super) struct IssueTeamStatesData {
+    pub(super) issue: RawIssueTeamStates,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct RawIssueTeamStates {
+    pub(super) team: RawTeamStates,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct RawTeamStates {
+    pub(super) states: Connection<KanbanWorkflowState>,
+}
+
+#[derive(Debug, Deserialize)]
 pub(super) struct ProjectTeamsData {
     pub(super) project: RawProjectTeams,
 }
@@ -231,28 +246,6 @@ pub(super) struct RawIssueComments {
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct IssueWorkflowData {
-    pub(super) issue: RawIssueWorkflow,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct RawIssueWorkflow {
-    pub(super) state: RawWorkflowStateRef,
-    pub(super) team: RawTeamStates,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct RawWorkflowStateRef {
-    pub(super) id: String,
-    pub(super) r#type: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct RawTeamStates {
-    pub(super) states: Connection<KanbanWorkflowState>,
-}
-
-#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct IssueUpdateData {
     pub(super) issue_update: RawIssueUpdate,
@@ -310,25 +303,9 @@ pub(super) struct CommentCreateData {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct CommentUpdateData {
-    pub(super) comment_update: RawCommentPayload,
-}
-
-#[derive(Debug, Deserialize)]
 pub(super) struct RawCommentPayload {
     pub(super) success: bool,
     pub(super) comment: Option<RawComment>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct RawCommentBody {
-    pub(super) body: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct RawIssueComment {
-    pub(super) comments: Connection<RawCommentBody>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -407,4 +384,24 @@ pub(super) struct LabelCreateData {
 pub(super) struct RawLabelCreate {
     pub(super) success: bool,
     pub(super) issue_label: Option<KanbanLabel>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct IssueHeaderData {
+    pub(super) issues: Connection<RawIssueHeader>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RawIssueHeader {
+    pub(super) id: String,
+    pub(super) identifier: String,
+    pub(super) title: String,
+    pub(super) updated_at: String,
+    pub(super) state: RawStateName,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct RawStateName {
+    pub(super) name: String,
 }

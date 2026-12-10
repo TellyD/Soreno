@@ -169,7 +169,6 @@ impl Output {
             conversation: None,
             resume: "unsupported".into(),
             conversation_error: None,
-            issue_summary: None,
             last_message: None,
             missing_executable: false,
             reattached: self.reattached,
@@ -323,7 +322,7 @@ pub(super) fn repaints_after_replay(spawned: bool, start: u64, keyframe: Option<
 pub(super) fn read_host(
     mut stream: std::process::ChildStdout,
     mut errors: std::process::ChildStderr,
-    input: &host_client::HostInput,
+    input: &Arc<host_client::HostInput>,
     size: (u16, u16),
     spawned: bool,
     pipeline: &mut OutputPipeline,
@@ -404,6 +403,7 @@ pub(super) fn read_host(
                 }
             }
             Ok(Some(Frame::Error(message))) => show(&message),
+            Ok(Some(Frame::Request { id, payload })) => input.respond(id, payload),
             Ok(Some(_)) => {}
             Ok(None) => break,
             Err(error) => {

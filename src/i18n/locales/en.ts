@@ -229,14 +229,10 @@ export const en = {
   "kanban.created": "Created {date}",
   "kanban.error.agentAssign":
     "{identifier} is linked, but its agent could not be told: {detail}",
-  "kanban.error.agentDescription":
-    "The new description of {identifier} could not be sent to its agent: {detail}",
   "kanban.error.agentRelease":
     "{identifier} is unlinked, but its agent could not be told: {detail}",
   "kanban.error.agentStart":
     "The agent for {identifier} could not start: {detail}",
-  "kanban.error.agentSummary":
-    "The agent summary for {identifier} could not be posted: {detail}",
   "kanban.error.desktopOnly":
     "The Kanban is only available in the desktop app.",
   "kanban.error.emptyComment": "The comment is empty.",

@@ -63,6 +63,11 @@ query LinearIssuePlacement($id: String!) {
   issue(id: $id) { team { id } project { id } }
 }
 "#;
+pub(super) const ISSUE_TEAM_STATES_QUERY: &str = r#"
+query LinearIssueTeamStates($id: String!) {
+  issue(id: $id) { team { states(first: 250) { nodes { id name type color position } } } }
+}
+"#;
 pub(super) const PROJECT_TEAMS_QUERY: &str = r#"
 query LinearProjectTeams($id: String!) {
   project(id: $id) { teams(first: 1) { nodes { id } } }
@@ -117,29 +122,6 @@ mutation LinearCreateComment($input: CommentCreateInput!) {
 pub(super) const DELETE_COMMENT_MUTATION: &str = r#"
 mutation LinearDeleteComment($id: String!) {
   commentDelete(id: $id) { success }
-}
-"#;
-pub(super) const ISSUE_COMMENT_QUERY: &str = r#"
-query LinearIssueComment($id: String!, $commentId: ID!) {
-  issue(id: $id) {
-    comments(first: 1, filter: { id: { eq: $commentId } }) { nodes { body } }
-  }
-}
-"#;
-pub(super) const UPDATE_COMMENT_MUTATION: &str = r#"
-mutation LinearUpdateComment($id: String!, $body: String!) {
-  commentUpdate(id: $id, input: { body: $body }) {
-    success
-    comment { id body createdAt user { id name avatarUrl } }
-  }
-}
-"#;
-pub(super) const ISSUE_WORKFLOW_QUERY: &str = r#"
-query LinearIssueWorkflow($id: String!) {
-  issue(id: $id) {
-    state { id type }
-    team { states(first: 250) { nodes { id name type color position } } }
-  }
 }
 "#;
 pub(super) const DELETE_ISSUE_MUTATION: &str = r#"
@@ -213,6 +195,14 @@ query LinearIssueComments($id: String!, $after: String!) {
       nodes { id body createdAt user { id name avatarUrl } }
       pageInfo { hasNextPage endCursor }
     }
+  }
+}
+"#;
+// `issues` rather than `issue(id:)`: an empty page, not an error, tells a workspace without it.
+pub(super) const ISSUE_HEADER_QUERY: &str = r#"
+query LinearIssueHeader($filter: IssueFilter!) {
+  issues(filter: $filter, includeArchived: true, first: 1) {
+    nodes { id identifier title updatedAt state { name } }
   }
 }
 "#;

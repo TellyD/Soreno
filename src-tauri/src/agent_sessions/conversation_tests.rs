@@ -200,7 +200,6 @@ fn a_yielded_agent_end_gives_the_last_assistant_text() {
             .unwrap()
             .extend(intermediate.as_object().unwrap().clone());
         handle(&mut state, end);
-        assert_eq!(state.turn, None);
         assert_eq!(state.last_message, None);
     }
     handle(
@@ -224,30 +223,6 @@ fn a_yielded_agent_end_gives_the_last_assistant_text() {
         json!({ "type": "agent_end", "isTerminal": false, "yielded": true, "awaitingAsyncWork": true, "messages": [reply] }),
     );
     assert_eq!(state.last_message.as_deref(), Some("Fait."));
-}
-
-#[test]
-fn a_turn_keeps_its_id_when_a_reattached_client_reads_it_again() {
-    let end = |timestamp: u64| {
-        json!({ "type": "agent_end", "messages": [{
-            "role": "assistant",
-            "timestamp": timestamp,
-            "content": [{ "type": "text", "text": "Fait.\n<soreno-summary>Ajouté.</soreno-summary>" }],
-        }] })
-    };
-    let mut first = State::default();
-    handle(&mut first, end(1));
-    let turn = first.turn.clone().unwrap();
-    assert_eq!(
-        turn.message.as_deref(),
-        Some("Fait.\n<soreno-summary>Ajouté.</soreno-summary>")
-    );
-    let mut reattached = State::default();
-    reattached.handle(&end(1), &end(1).to_string(), true);
-    assert_eq!(reattached.turn, Some(turn.clone()));
-    // The same words in a later reply are another summary.
-    handle(&mut first, end(2));
-    assert_ne!(first.turn.unwrap().id, turn.id);
 }
 
 #[test]
@@ -690,15 +665,22 @@ mod processes {
         let history = root.join("a 'b'.jsonl");
         std::fs::write(&history, "").unwrap();
         let history_text = history.to_str().unwrap();
+        // `omp` is only found through the `soreno` CLI's directory, which leads `PATH`.
+        let environment = [("SORENO_BIN".to_owned(), bin.to_str().unwrap().to_owned())];
         let run = |shell: &str, resume: &str| {
-            let output = script(&launch_script(directory_text, Some(resume), &group))
-                .env("SHELL", shell)
-                .env("HOME", &root)
-                .env_remove("ENV")
-                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
-                .stdin(Stdio::null())
-                .output()
-                .unwrap();
+            let output = script(&launch_script(
+                directory_text,
+                Some(resume),
+                &group,
+                &environment,
+            ))
+            .env("SHELL", shell)
+            .env("HOME", &root)
+            .env_remove("ENV")
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
             String::from_utf8(output.stdout).unwrap()
         };
         let start = format!(
@@ -727,7 +709,7 @@ mod processes {
             );
         }
         assert!(group[1].contains("- api: /srv/l'api"));
-        let missing = script(&launch_script(directory_text, None, &[]))
+        let missing = script(&launch_script(directory_text, None, &[], &[]))
             .env("SHELL", "/bin/sh")
             .env("HOME", &root)
             .env("PATH", "/usr/bin:/bin")
@@ -753,7 +735,7 @@ mod processes {
         .unwrap();
         std::fs::set_permissions(&omp, std::fs::Permissions::from_mode(0o755)).unwrap();
         let session_text = session.to_str().unwrap();
-        let inner = detachable_script(Some(session_text), root.to_str().unwrap(), None, &[]);
+        let inner = detachable_script(Some(session_text), root.to_str().unwrap(), None, &[], &[]);
         let shells = ["/bin/sh", "/bin/bash", "/usr/bin/zsh", "/usr/bin/fish"];
         for shell in shells
             .into_iter()
@@ -1027,7 +1009,7 @@ read line"#,
         let sink = Sink::default();
         process.read_host(
             frames(host).as_slice(),
-            &HostInput::new(sink.clone()),
+            &Arc::new(HostInput::new(sink.clone())),
             spawned,
             snapshot,
         );
@@ -1177,7 +1159,6 @@ read line"#,
             run: RUN.into(),
             offset: 40,
             dialogs: vec![("d1".into(), dialog("d1").to_string())],
-            turn: None,
             last_message: Some("Fait.".into()),
             working: true,
             last_assistant: None,
@@ -1302,10 +1283,6 @@ read line"#,
         assert_eq!(state.gate, Gate::Opening);
         assert!(state.working);
         assert_eq!(state.last_message.as_deref(), Some("Fait."));
-        assert_eq!(
-            state.turn.as_ref().unwrap().message.as_deref(),
-            Some("Fait.")
-        );
         let dialogs: Vec<&str> = state.dialogs.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(dialogs, ["d0"]);
         assert_eq!(state.stderr, "boom\n");

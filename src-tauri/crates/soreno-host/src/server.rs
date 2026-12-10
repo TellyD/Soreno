@@ -33,6 +33,11 @@ const LINGER: Duration = Duration::from_secs(30);
 const FIRST_ATTACH: Duration = Duration::from_secs(5);
 /// `siginfo_t::si_code` of a normal exit: 1 on Linux and macOS, missing from `libc` on Apple.
 const CLD_EXITED: libc::c_int = 1;
+/// How long a CLI call waits for the serving client's answer.
+const CALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// How often a waiting call checks that its CLI is still connected.
+const CALLER_CHECK: Duration = Duration::from_secs(1);
+const DISCONNECTED: &str = "Soreno is not connected to this session.";
 const TOO_SLOW: &str =
     "Connexion trop lente pour suivre la sortie : rouvrez la session, le programme continue.";
 
@@ -162,6 +167,8 @@ fn daemon(listener: UnixListener, mut report: UnixStream, launch: Launch) -> ! {
         stderr: Vec::new(),
         clients: HashMap::new(),
         next_id: 0,
+        calls: HashMap::new(),
+        next_call: 0,
         sizes: Sizes::default(),
         size: (launch.cols, launch.rows),
         leader: None,
@@ -220,6 +227,9 @@ fn start(launch: &Launch) -> io::Result<Program> {
         .program
         .split_first()
         .ok_or_else(|| io::Error::other("Programme manquant."))?;
+    // The `soreno` CLI the program runs reaches Soreno through this master.
+    let mut socket = OsString::from("host:");
+    socket.push(launch.dir.join(SOCKET));
     let failed = |error: &dyn std::fmt::Display| {
         io::Error::other(format!(
             "Impossible de lancer {} : {error}",
@@ -240,6 +250,7 @@ fn start(launch: &Launch) -> io::Result<Program> {
             command.args(args);
             command.cwd(&launch.cwd);
             command.env("SORENO_HOST_SESSION", &launch.dir);
+            command.env("SORENO_SOCKET", &socket);
             command.env("TERM", "xterm-256color");
             let child = pair
                 .slave
@@ -274,6 +285,7 @@ fn start(launch: &Launch) -> io::Result<Program> {
                 .args(args)
                 .current_dir(&launch.cwd)
                 .env("SORENO_HOST_SESSION", &launch.dir)
+                .env("SORENO_SOCKET", &socket)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
@@ -312,6 +324,16 @@ struct Client {
     stream: UnixStream,
     /// It was sent `Exit`.
     finished: bool,
+    /// It answers CLI calls.
+    serving: bool,
+    /// `Request`s not sent yet.
+    requests: Vec<(u64, Vec<u8>)>,
+}
+
+/// A CLI call waiting for the `Response` of `client`.
+struct Pending {
+    client: u64,
+    response: Option<Vec<u8>>,
 }
 
 struct State {
@@ -321,6 +343,8 @@ struct State {
     stderr: Vec<u8>,
     clients: HashMap<u64, Client>,
     next_id: u64,
+    calls: HashMap<u64, Pending>,
+    next_call: u64,
     sizes: Sizes,
     size: (u16, u16),
     /// Exit code of the program and when it ended.
@@ -358,6 +382,15 @@ struct Master {
 
 fn shutdown(stream: &UnixStream) {
     let _ = stream.shutdown(Shutdown::Both);
+}
+
+/// The peer closed its end: a CLI that gave up on its call.
+fn closed(stream: &UnixStream) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut byte = 0u8;
+    let flags = libc::MSG_PEEK | libc::MSG_DONTWAIT;
+    let read = unsafe { libc::recv(stream.as_raw_fd(), (&mut byte as *mut u8).cast(), 1, flags) };
+    read == 0 || (read < 0 && io::Error::last_os_error().kind() != io::ErrorKind::WouldBlock)
 }
 
 fn keep_tail(buffer: &mut Vec<u8>, bytes: &[u8]) {
@@ -563,6 +596,7 @@ impl Master {
             run: self.run.clone(),
         };
         let mut id = None;
+        let mut can_serve = false;
         if protocol::write_frame(&mut &stream, &hello).is_ok() {
             while let Ok(Some(frame)) = protocol::read_frame(&mut &stream) {
                 match frame {
@@ -584,6 +618,29 @@ impl Master {
                             break;
                         };
                         id = Some(attached);
+                        can_serve = version >= 2;
+                    }
+                    Frame::Call(payload) if id.is_none() => {
+                        let answer = self.call(&stream, payload);
+                        let _ = protocol::write_frame(&mut &stream, &answer);
+                        break;
+                    }
+                    Frame::Serve if can_serve => {
+                        let mut state = self.lock();
+                        if let Some(client) = id.and_then(|id| state.clients.get_mut(&id)) {
+                            client.serving = true;
+                        }
+                    }
+                    Frame::Response { id: call, payload } => {
+                        let mut state = self.lock();
+                        if let Some(pending) = state
+                            .calls
+                            .get_mut(&call)
+                            .filter(|pending| Some(pending.client) == id)
+                        {
+                            pending.response = Some(payload);
+                            self.changed.notify_all();
+                        }
                     }
                     Frame::Input(bytes) if id.is_some() => {
                         // shortcut: a write the program does not read blocks here, so a client leaving meanwhile keeps its slot and size until the program reads; make it interruptible if seen.
@@ -621,6 +678,55 @@ impl Master {
             self.changed.notify_all();
         }
         shutdown(&stream);
+    }
+
+    /// Forwards a CLI call to the most recently attached serving client and waits for its answer.
+    fn call(&self, caller: &UnixStream, payload: Vec<u8>) -> Frame {
+        let mut state = self.lock();
+        let call = state.next_call;
+        state.next_call += 1;
+        let Some((&client, target)) = state
+            .clients
+            .iter_mut()
+            .filter(|(_, client)| client.serving)
+            .max_by_key(|(&id, _)| id)
+        else {
+            return Frame::Error(DISCONNECTED.into());
+        };
+        target.requests.push((call, payload));
+        state.calls.insert(
+            call,
+            Pending {
+                client,
+                response: None,
+            },
+        );
+        self.changed.notify_all();
+        let deadline = Instant::now() + CALL_TIMEOUT;
+        let answer = loop {
+            if let Some(payload) = state
+                .calls
+                .get_mut(&call)
+                .and_then(|pending| pending.response.take())
+            {
+                break Frame::Reply(payload);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() || !state.clients.contains_key(&client) || closed(caller) {
+                break Frame::Error(DISCONNECTED.into());
+            }
+            state = self
+                .changed
+                .wait_timeout(state, left.min(CALLER_CHECK))
+                .unwrap_or_else(|poison| poison.into_inner())
+                .0;
+        };
+        state.calls.remove(&call);
+        // Never delivered after the CLI was told it failed: a retry would run it twice.
+        if let Some(target) = state.clients.get_mut(&client) {
+            target.requests.retain(|&(id, _)| id != call);
+        }
+        answer
     }
 
     /// Registers the client and answers `Attached` before anything else reaches it.
@@ -663,6 +769,8 @@ impl Master {
                 stderr: Vec::new(),
                 stream: stream.try_clone().ok()?,
                 finished: false,
+                serving: false,
+                requests: Vec::new(),
             };
             state.clients.insert(id, client);
             if self.pty.is_some() && size.0 > 0 && size.1 > 0 {
@@ -698,6 +806,10 @@ impl Master {
                 terminal, clients, ..
             } = &mut *state;
             let client = clients.get_mut(&id)?;
+            if !client.requests.is_empty() {
+                let (id, payload) = client.requests.remove(0);
+                return Some(Next::Frame(Frame::Request { id, payload }));
+            }
             if !client.stderr.is_empty() {
                 return Some(Next::Frame(Frame::Stderr(std::mem::take(
                     &mut client.stderr,

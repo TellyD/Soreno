@@ -9,7 +9,8 @@ mod state;
 
 use super::{
     attachments::{cleanup_attachment_directory, write_local_prompt_attachments},
-    conversations::{delete_history, history_files, AgentTurn, HistoryFile},
+    cli_install,
+    conversations::{delete_history, history_files, HistoryFile},
     host_client::{self, HostInput, InputWriter},
     host_install, idle, lock, message_preview,
     remote_host::{self, RemoteHost},
@@ -134,14 +135,13 @@ pub(super) struct Snapshot {
     offset: u64,
     /// Pending dialog requests, by id.
     dialogs: Vec<(String, String)>,
-    turn: Option<AgentTurn>,
     last_message: Option<String>,
     /// A turn in progress: shown at once, before OMP answers the reattach's `get_state`.
     #[serde(default)]
     working: bool,
     /// The reply an `agent_end` without its messages falls back to.
     #[serde(default)]
-    last_assistant: Option<(String, Value)>,
+    last_assistant: Option<String>,
 }
 
 pub(super) fn snapshot(db: &Connection, session_id: &str) -> Result<Option<Snapshot>> {
@@ -262,7 +262,6 @@ fn save_snapshot(db: &Connection, session_id: &str, state: &mut State) -> Result
         run,
         offset: state.offset,
         dialogs: state.dialogs.clone(),
-        turn: state.turn.clone(),
         last_message: state.last_message.clone(),
         working: state.working,
         last_assistant: state.last_assistant.clone(),
@@ -290,13 +289,6 @@ pub(super) fn status(
         Some(runtime) => runtime.run_status(session_id)?,
         None => idle(session_id),
     };
-    let turn = match runtime {
-        Some(runtime) => lock(&runtime.state)?.turn.clone(),
-        None => None,
-    };
-    if let Some(turn) = turn {
-        status.issue_summary = super::kanban_issue_sessions::pending_summary(db, session_id, turn)?;
-    }
     let linked = conversation
         .as_ref()
         .is_some_and(|conversation| conversation.session_file.is_some());
@@ -323,11 +315,11 @@ fn with_instruction(
     initial_prompt: Option<&str>,
     attachments: &[PromptAttachment],
 ) -> Result<(Vec<String>, Option<String>)> {
-    let files = |directory: &str| {
+    let files = || {
         let mut files = vec![PromptAttachment {
             filename: INSTRUCTION_FILENAME.into(),
             bytes: super::conversations::system_append_extension(
-                &super::issue_requests::instruction(directory),
+                super::issue_requests::INSTRUCTION,
             )
             .into_bytes(),
         }];
@@ -340,21 +332,14 @@ fn with_instruction(
         files
     };
     let prompt = match (local, remote) {
-        (Some(directory), _) => directory
-            .to_str()
-            .ok_or_else(|| "Chemin temporaire local non UTF-8.".to_string())
-            .and_then(|path| super::agent_local_path(environment, path.to_owned()))
-            .and_then(|agent_directory| {
-                write_local_prompt_attachments(
-                    directory,
-                    files(&agent_directory).iter().chain(attachments),
-                )
-            })
-            .and_then(|prompt| super::agent_local_path(environment, prompt)),
+        (Some(directory), _) => {
+            write_local_prompt_attachments(directory, files().iter().chain(attachments))
+                .and_then(|prompt| super::agent_local_path(environment, prompt))
+        }
         // Beside, not inside, the directory: a new run recreates that one.
-        (None, Some(remote)) => remote.ensure_directory().and_then(|directory| {
-            remote.upload_prompt_files(files(&directory).iter().chain(attachments))
-        }),
+        (None, Some(remote)) => remote
+            .ensure_directory()
+            .and_then(|_| remote.upload_prompt_files(files().iter().chain(attachments))),
         (None, None) => Err("Dossier temporaire indisponible.".into()),
     };
     let initial_prompt = match (&prompt, initial_prompt) {
@@ -420,19 +405,26 @@ pub(super) fn start(
         "ssh" => {
             crate::ssh::validate_path(directory)?;
             let connection = project.environment.ssh_connection()?;
-            // An unsupported server keeps a run that ends with the connection.
-            if let Ok(host) = host_install::ensure(connection) {
-                return start_detachable(
-                    project,
-                    session_id,
-                    &host,
-                    conversation,
-                    snapshot,
-                    initial_prompt,
-                    attachments,
-                    launch_args,
-                    run_token,
-                );
+            // An unsupported server keeps a run that ends with the connection; any other install
+            // failure is reported, since that run would start without the `soreno` CLI.
+            // shortcut: that run gets no `soreno` CLI (no install, environment or request relay);
+            // relay requests over the plain SSH run if unsupported servers need the Kanban.
+            match host_install::ensure(connection) {
+                Ok(host) => {
+                    return start_detachable(
+                        project,
+                        session_id,
+                        &host,
+                        conversation,
+                        snapshot,
+                        initial_prompt,
+                        attachments,
+                        launch_args,
+                        run_token,
+                    )
+                }
+                Err(error) if !error.starts_with(host_install::INCOMPATIBLE) => return Err(error),
+                Err(_) => {}
             }
             let access = crate::ssh::begin_access(connection)?;
             let files = RemoteClipboard::new(connection.clone(), None);
@@ -451,7 +443,7 @@ pub(super) fn start(
                 .map_err(|error| error.to_string())?;
             let script = format!(
                 "printf '{GROUP_MARKER}{nonce}:%s\\n' \"$(ps -o pgid= -p $$)\" >&2; {}",
-                launch_script(directory, resume, &launch_args)
+                launch_script(directory, resume, &launch_args, &[])
             );
             let command = crate::ssh::command(connection, &script)?;
             let process = ConversationProcess::spawn(
@@ -475,6 +467,7 @@ pub(super) fn start(
             )?;
             #[cfg(windows)]
             {
+                let environment = cli_install::environment(project, session_id, None)?;
                 let wsl = super::WslRun::prepare(project, directory)?;
                 let mut command = crate::subscription_usage::wsl_command(
                     &wsl.distribution,
@@ -483,7 +476,7 @@ pub(super) fn start(
                 command.args([
                     "soreno",
                     &wsl.directory,
-                    &omp_script(directory, resume, &launch_args),
+                    &omp_script(directory, resume, &launch_args, &environment),
                 ]);
                 (
                     ConversationProcess::spawn(command, Some(wsl), (), None)?,
@@ -507,10 +500,14 @@ pub(super) fn start(
                 initial_prompt,
                 attachments,
             )?;
+            let environment = cli_install::environment(project, session_id, None)?;
             #[cfg(unix)]
             let mut command = Command::new("/bin/sh");
             #[cfg(unix)]
-            command.args(["-c", &launch_script(directory, resume, &launch_args)]);
+            command.args([
+                "-c",
+                &launch_script(directory, resume, &launch_args, &environment),
+            ]);
             #[cfg(windows)]
             let mut command = Command::new("powershell.exe");
             #[cfg(windows)]
@@ -527,6 +524,7 @@ pub(super) fn start(
                     .collect::<Vec<String>>();
                 let launcher = super::windows_launcher("omp", &args, true)?;
                 command.args(["-NoLogo", "-EncodedCommand", &launcher]);
+                command.envs(environment);
             }
             command.current_dir(directory);
             (
@@ -604,8 +602,9 @@ fn start_detachable(
             initial_prompt,
             attachments,
         )?;
+        let environment = cli_install::environment(project, session_id, Some(host))?;
         (
-            detachable_script(session, &project.path, resume, &launch_args),
+            detachable_script(session, &project.path, resume, &launch_args, &environment),
             initial_prompt,
         )
     };
@@ -746,11 +745,9 @@ struct State {
     titles: HashMap<String, String>,
     /// The listed history the view asked to switch to, with its title.
     resuming: Option<(String, String)>,
-    /// Text and timestamp of the latest assistant `message_end`: an oversized `agent_end` drops it.
-    last_assistant: Option<(String, Value)>,
+    /// Text of the latest assistant `message_end`: an oversized `agent_end` drops it.
+    last_assistant: Option<String>,
     last_message: Option<String>,
-    /// The last finished turn, which may carry a Kanban issue summary.
-    turn: Option<AgentTurn>,
     subscriber: Option<Channel<String>>,
     /// Unanswered dialog requests, by id, as received.
     dialogs: Vec<(String, String)>,
@@ -1088,7 +1085,7 @@ impl ConversationProcess {
     fn read_host(
         self: &Arc<Self>,
         mut output: impl Read,
-        input: &HostInput,
+        input: &Arc<HostInput>,
         spawned: bool,
         snapshot: Option<Snapshot>,
     ) {
@@ -1123,7 +1120,6 @@ impl ConversationProcess {
             match snapshot.filter(|snapshot| snapshot.run == attached.run) {
                 Some(snapshot) => {
                     state.dialogs = snapshot.dialogs;
-                    state.turn = snapshot.turn;
                     state.last_message = snapshot.last_message;
                     state.working = snapshot.working;
                     state.last_assistant = snapshot.last_assistant;
@@ -1173,6 +1169,7 @@ impl ConversationProcess {
                     }
                 }
                 Ok(Some(Frame::Error(message))) => self.log(&message),
+                Ok(Some(Frame::Request { id, payload })) => input.respond(id, payload),
                 Ok(Some(_)) => {}
                 Ok(None) => break,
                 Err(error) => {

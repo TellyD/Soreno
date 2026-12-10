@@ -42,22 +42,18 @@ import {
 import {
   kanbanIssueAgents,
   kanbanIssueAssignment,
-  kanbanIssueDescriptionUpdate,
   kanbanIssueRelease,
   type KanbanIssueAgentRequest,
   type KanbanIssueAgentTarget,
 } from "../domain/kanbanAgent";
 import { useI18n } from "../i18n";
 import { notifyError } from "../notifications";
-import { useKanbanAgentSummaries } from "./useKanbanAgentSummaries";
 import { useKanbanBoard } from "./useKanbanBoard";
 import { useKanbanErrorFormatter } from "./useKanbanErrorFormatter";
 import { useKanbanIssueRequests } from "./useKanbanIssueRequests";
 import { useStoredPreference } from "./useStoredPreference";
 
 const keepStored = (stored: string | null) => stored;
-// Autosave fires while typing; one notice per pause keeps the agent from a turn per keystroke burst.
-const DESCRIPTION_NOTICE_DELAY_MS = 5000;
 /** Last agent preset started on an issue, a Design board or a new task, shared by all three. */
 export const useLastAgentPreset = () =>
   useStoredPreference(
@@ -174,7 +170,6 @@ export function useKanbanController({
   );
   const kanban = useKanbanBoard({ linearTeamId, visible });
   const {
-    applyServerUpdate,
     board,
     connectLinear,
     createIssue,
@@ -379,15 +374,6 @@ export function useKanbanController({
     linkKeyRef.current = linkKey;
     reloadBoard("linear");
   }, [linkKey, reloadBoard]);
-  const agentComments = useKanbanAgentSummaries({
-    statuses,
-    issueSessions,
-    sessions,
-    applyServerUpdate,
-    reloadBoard,
-    formatError,
-    t,
-  });
 
   const [agentPreset, setAgentPreset] = useLastAgentPreset();
   // A start resolves after reloads, so moves read the latest board seen.
@@ -470,17 +456,17 @@ export function useKanbanController({
     (boardIssue: KanbanIssue, target: KanbanIssueAgentTarget) => {
       // The board issue lacks the branch name derived for the worktree.
       const load = async (): Promise<KanbanIssueAgentRequest> => {
-        const { id, identifier, title, description, branchName, parent } =
-          await loadKanbanIssue(boardIssue.source, boardIssue.id);
+        const { id, identifier, title, branchName } = await loadKanbanIssue(
+          boardIssue.source,
+          boardIssue.id,
+        );
         return {
           ...target,
           issue: {
             id,
             identifier,
             title,
-            description,
             branchName,
-            parent,
             source: boardIssue.source,
           },
         };
@@ -589,8 +575,6 @@ export function useKanbanController({
   // Takes a session started without an issue onto it, as if the agent had been started from it.
   const attachSessionIssue = useCallback(
     async (sessionId: string, issue: KanbanIssue) => {
-      // Loaded first: an unlink during a later load would precede the assignment.
-      const { description } = await loadKanbanIssue(issue.source, issue.id);
       await onLinkSessionIssue(sessionId, {
         id: issue.id,
         identifier: issue.identifier,
@@ -605,7 +589,7 @@ export function useKanbanController({
         await sendAgentSessionMessage(
           sessionId,
           crypto.randomUUID(),
-          kanbanIssueAssignment({ ...shown, description }),
+          kanbanIssueAssignment(shown),
         );
       } catch (error) {
         notifyError(
@@ -619,7 +603,7 @@ export function useKanbanController({
     [formatError, onLinkSessionIssue, t, updateBoardIssue],
   );
 
-  // The issue keeps its state; the agent is told its summaries no longer go anywhere.
+  // The issue keeps its state; the agent is told the link is gone.
   const detachSessionIssue = useCallback(
     async (sessionId: string, identifier: string) => {
       await onUnlinkSessionIssue(sessionId);
@@ -650,57 +634,9 @@ export function useKanbanController({
     [bumpIssueRevision, reloadBoard],
   );
 
-  // The agent edits the description from its own copy: it gets the user's text once they pause.
-  const descriptionTimers = useRef(new Map<string, number>());
-  useEffect(() => {
-    const timers = descriptionTimers.current;
-    return () => timers.forEach((timer) => window.clearTimeout(timer));
-  }, []);
-  // shortcut: a pending notice is dropped if Soreno closes within the delay; send it on close if users lose updates.
-  // shortcut: a notice already queued in the backend (agent busy), or scheduled by a save whose response arrives after an agent edit, still lands after that edit; check the description revision at delivery if agents get confused.
-  const issueDescriptionSaved = useCallback(
-    (
-      issue: { id: string; identifier: string; title: string },
-      description: string | null,
-    ) => {
-      const sessionId = issueAgentsRef.current.live.get(issue.id)?.session.id;
-      if (!sessionId) return;
-      const timers = descriptionTimers.current;
-      window.clearTimeout(timers.get(issue.id));
-      timers.set(
-        issue.id,
-        window.setTimeout(() => {
-          timers.delete(issue.id);
-          // Unlinked meanwhile: the text is no longer its issue's.
-          if (
-            issueAgentsRef.current.live.get(issue.id)?.session.id !== sessionId
-          )
-            return;
-          // shortcut: catch covers queuing only; a queued notice lost because the session stopped is unreported (like attach/release); follow it with useAgentSessionMessage if users miss it.
-          sendAgentSessionMessage(
-            sessionId,
-            crypto.randomUUID(),
-            kanbanIssueDescriptionUpdate({ ...issue, description }),
-          ).catch((error: unknown) =>
-            notifyError(
-              t("kanban.error.agentDescription", {
-                identifier: issue.identifier,
-                detail: formatError(error),
-              }),
-            ),
-          );
-        }, DESCRIPTION_NOTICE_DELAY_MS),
-      );
-    },
-    [formatError, t],
-  );
   useKanbanIssueRequests(({ issue, updated }) => {
     if (!issue) return;
     if (updated) {
-      // The agent's edit supersedes the user's pending description notice.
-      // shortcut: a title-only agent edit cancels it too, the event not telling what changed; report description changes in the event if notices go missing.
-      window.clearTimeout(descriptionTimers.current.get(issue.id));
-      descriptionTimers.current.delete(issue.id);
       issueContentSaved(issue);
       if (issue.source === "local" && issueAgentsRef.current.live.has(issue.id))
         onLinkedIssueRenamed?.();
@@ -751,7 +687,6 @@ export function useKanbanController({
 
   return useMemo(
     () => ({
-      agentComments,
       agentPreset,
       board,
       connectLinear,
@@ -769,7 +704,6 @@ export function useKanbanController({
       issueAgents,
       issueSessions,
       issueContentSaved,
-      issueDescriptionSaved,
       issueRevisions,
       issues,
       kanbanProjects,
@@ -802,7 +736,6 @@ export function useKanbanController({
       transferBoardIssue,
     }),
     [
-      agentComments,
       agentPreset,
       board,
       connectLinear,
@@ -820,7 +753,6 @@ export function useKanbanController({
       issueAgents,
       issueSessions,
       issueContentSaved,
-      issueDescriptionSaved,
       issueRevisions,
       issues,
       kanbanProjects,

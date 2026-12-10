@@ -1,21 +1,25 @@
-//! Kanban issues that agents request by writing a JSON file into their private directory, and
-//! the HTML frames that design board agents, or coding agents linked to a board, write there.
+//! Launch instructions pointing agents to the `soreno` CLI, and the legacy file protocol: Kanban
+//! issues that agents request by writing a JSON file into their private directory, and the HTML
+//! frames that design board agents, or coding agents linked to a board, write there.
 mod local_files;
 mod payload;
 
 use super::{
-    codex_overrides::{add_developer_instructions, add_writable_roots},
+    codex_overrides::{add_developer_instructions, add_network_access, add_writable_roots},
     conversation::{self, ConversationProcess},
     conversations::{self, Provider},
-    design, groups, kanban_issue_sessions, lock, require_session, AgentSessions, RemoteClipboard,
-    Result, Runtime, Store,
+    design, groups, kanban_issue_sessions, lock, require_session, AgentSession, AgentSessions,
+    RemoteClipboard, Result, Runtime, Store,
 };
 use crate::{
     kanban::{self, KanbanIssueCreateInput, KanbanIssueInput, KanbanSource},
     linear,
 };
 use local_files::{read_local_file, read_local_request};
-use payload::{parse_request, resolve_image_placeholders, IssueContent, IssueEdit, Request};
+pub(super) use payload::IssueContent;
+use payload::{
+    has_image_placeholder, parse_request, IssueEdit, Request, IMAGE_PLACEHOLDER_REFUSED,
+};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use std::{
@@ -34,18 +38,15 @@ const APPEND_SYSTEM_PROMPT: &str = "--append-system-prompt";
 const STOPPED: &str = "Session arrêtée avant le traitement de la demande.";
 const NOT_REGULAR: &str = "[Kanban/requestNotRegular] La demande n’est pas un fichier ordinaire.";
 
-/// Launch-time instruction telling the agent how to ask Soreno to create or edit a Kanban issue.
-pub(super) fn instruction(directory: &str) -> String {
-    format!(
-        "Soreno: only on explicit user request, never on your own initiative: to create a Kanban issue, write kanban-issue-<name>.json (name: letters, digits, . - _) into {directory} with title, optional description (Markdown), optional linear (true if user asks); update: true with title and/or description edits the linked issue (description replaces all text; keep image-N refs; summary: what changed, one sentence). Soreno replies with the result; report it to the user."
-    )
-}
+/// Launch-time pointer to the CLI; no quote: a native Windows Codex launch passes it as a TOML
+/// literal string.
+pub(super) const INSTRUCTION: &str = "Soreno: the soreno CLI reads and edits the Kanban issues and design boards of the Soreno app (run soreno --help). Change issues only when the user explicitly asks.";
 
 pub(super) fn agent_instruction(design: bool, directory: &str) -> String {
     if design {
-        design::instruction(directory, true)
+        design::instruction(Some(directory))
     } else {
-        instruction(directory)
+        INSTRUCTION.to_owned()
     }
 }
 
@@ -60,7 +61,7 @@ pub(super) fn add_instruction(
     windows_local: bool,
 ) -> Result<()> {
     let text = match provider {
-        Provider::Codex if design => design::instruction_pointer(directory),
+        Provider::Codex if design && windows_local => design::instruction_file(directory)?,
         _ => agent_instruction(design, directory),
     };
     let options = args
@@ -74,6 +75,10 @@ pub(super) fn add_instruction(
                 add_writable_roots(args, [directory.to_owned()], windows_local);
             } else if design {
                 return Err("Impossible de transmettre la consigne Design à Codex : le chemin du dossier privé ou une option developer_instructions contient un caractère non pris en charge.".into());
+            }
+            // The designer's permission profile opens its own network access.
+            if !design {
+                add_network_access(args);
             }
         }
         Provider::Pi | Provider::Omp => {}
@@ -146,6 +151,7 @@ impl Requests {
 }
 
 /// Follows one run of a session; failure counts belong to that run only.
+// shortcut: the file protocol only serves sessions launched with its old instruction; remove the watcher and its request files in the next version.
 pub struct IssueRequestWatcher {
     session_id: String,
     run: WatchedRun,
@@ -154,19 +160,9 @@ pub struct IssueRequestWatcher {
     failures: HashMap<String, u8>,
     /// Requests whose file could not be claimed: handling them again would duplicate the issue.
     skipped: HashSet<String>,
-    /// Original target of `image-N` at index N-1, as the launch prompt replaced it.
-    image_targets: Vec<String>,
-    /// A run whose design board mirror is not written yet.
-    mirror_pending: bool,
 }
 
 impl IssueRequestWatcher {
-    /// Lets the run's description edits keep the issue images its launch prompt named `image-N`.
-    pub fn with_image_targets(mut self, image_targets: Vec<String>) -> Self {
-        self.image_targets = image_targets;
-        self
-    }
-
     /// Moves the file out of the scanned names, then reads it; `None` when another watcher
     /// sharing the directory claimed it first.
     fn claim(&mut self, request: &IssueRequest, message_id: &str) -> Option<Result<Vec<u8>>> {
@@ -422,8 +418,17 @@ pub(super) fn request_linear_project(
     }
 }
 
+/// Signs the agent's comments as the frontend reads them.
+pub(super) fn agent_name(session: &AgentSession) -> &'static str {
+    if session.kind == conversation::KIND {
+        conversation::EXECUTABLE
+    } else {
+        conversations::provider(&session.executable).map_or("agent", Provider::as_str)
+    }
+}
+
 /// The issue the session works on, local or Linear.
-fn linked_issue(db: &Connection, session_id: &str) -> Result<CreatedIssue> {
+pub(super) fn linked_issue(db: &Connection, session_id: &str) -> Result<Option<CreatedIssue>> {
     db.query_row(
         "SELECT 0, link.issue_id, team.key || '-' || issue.number
         FROM agent_kanban_issue_sessions link
@@ -448,8 +453,7 @@ fn linked_issue(db: &Connection, session_id: &str) -> Result<CreatedIssue> {
         },
     )
     .optional()
-    .map_err(|error| error.to_string())?
-    .ok_or_else(|| kanban_issue_sessions::NOT_LINKED_MESSAGE.into())
+    .map_err(|error| error.to_string())
 }
 
 fn reply(title: &str, updated: bool, result: &Result<CreatedIssue>) -> String {
@@ -627,6 +631,18 @@ fn claim_request(
     }
 }
 
+/// Deletes a request file of the run, never following a link.
+fn remove_request(run: &Run, name: &str) -> Result<()> {
+    let (local, remote) = run.files();
+    if let Some(directory) = lock(local)?.clone() {
+        return match std::fs::remove_file(directory.join(name)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
+            _ => Ok(()),
+        };
+    }
+    remote.map_or(Ok(()), |remote| remote.remove_private(name))
+}
+
 impl AgentSessions {
     /// Watches the session's current run when it is an agent; `None` for terminals and services.
     pub fn issue_request_watcher(&self, session_id: &str) -> Result<Option<IssueRequestWatcher>> {
@@ -653,25 +669,7 @@ impl AgentSessions {
             design: session.design,
             failures: HashMap::new(),
             skipped: HashSet::new(),
-            image_targets: Vec::new(),
-            mirror_pending: true,
         }))
-    }
-
-    /// Writes the run's design board mirror once; retried on each scan until it succeeds, since an
-    /// SSH launch only creates its directory once its remote script ran.
-    pub fn sync_design_mirror(&self, watcher: &mut IssueRequestWatcher) {
-        if !watcher.mirror_pending {
-            return;
-        }
-        let Some(run) = watcher.run.upgrade() else {
-            return;
-        };
-        let (local, remote) = run.files();
-        match self.write_design_mirror(&watcher.session_id, local, remote) {
-            Ok(_) => watcher.mirror_pending = false,
-            Err(error) => eprintln!("Miroir des cadres Design : {error}"),
-        }
     }
 
     /// Removes the design frame files the session's live run left unclaimed; bounded so an agent
@@ -683,14 +681,13 @@ impl AgentSessions {
         if run.exited()? {
             return Ok(());
         }
-        let (local, remote) = run.files();
         for _ in 0..design::FRAME_CAPACITY {
             let Some((_, name, _)) =
                 read_request(&run, &[Requests::DesignFrames], &HashSet::new())?
             else {
                 return Ok(());
             };
-            design::frame_mirror::write_private(local, remote, false, &name, None)?;
+            remove_request(&run, &name)?;
         }
         if read_request(&run, &[Requests::DesignFrames], &HashSet::new())?.is_some() {
             return Err(
@@ -711,7 +708,6 @@ impl AgentSessions {
         if !self.is_watched_run(&watcher.session_id, &run)? {
             return Ok(IssueRequestScan::Stopped);
         }
-        self.sync_design_mirror(watcher);
         // A coding session draws in its linked board, if any, beside its Kanban requests.
         let board_id = design::session_board(&lock(&self.store)?.db, &watcher.session_id)?;
         let kinds: &[Requests] = match (watcher.design, &board_id) {
@@ -764,12 +760,7 @@ impl AgentSessions {
             let session = require_session(&store, &watcher.session_id)?;
             let message_id =
                 crate::sqlite::random_id(&store.db).map_err(|error| error.to_string())?;
-            // Signs the agent's comments as the front reads them; watched runs are always agents.
-            let agent = if session.kind == conversation::KIND {
-                conversation::EXECUTABLE
-            } else {
-                conversations::provider(&session.executable).map_or("agent", Provider::as_str)
-            };
+            let agent = agent_name(&session);
             (
                 session.display_name().to_owned(),
                 session.project_id,
@@ -799,13 +790,9 @@ impl AgentSessions {
                 content,
                 linear,
             ),
-            Request::Update(edit) => self.update_linked_issue(
-                &watcher.session_id,
-                agent,
-                edit,
-                &watcher.image_targets,
-                linear,
-            ),
+            Request::Update(edit) => {
+                self.update_linked_issue(&watcher.session_id, agent, edit, linear)
+            }
         });
         let sent = self.send_message(
             &watcher.session_id,
@@ -857,10 +844,7 @@ impl AgentSessions {
                 Ok(board_id)
             });
         let (board_id, sent) = match result {
-            Ok(board_id) => {
-                self.sync_design_frame(&board_id, &frame_id);
-                (Some(board_id), None)
-            }
+            Ok(board_id) => (Some(board_id), None),
             Err(error) => (
                 None,
                 Some(self.send_message(
@@ -881,7 +865,9 @@ impl AgentSessions {
         }))
     }
 
-    fn create_requested_issue(
+    /// Creates the issue an agent asks for: in Linear when asked or when the session works on a
+    /// Linear issue, else locally.
+    pub(super) fn create_requested_issue(
         &self,
         session_id: &str,
         project_id: &str,
@@ -933,14 +919,19 @@ impl AgentSessions {
         session_id: &str,
         agent: &str,
         edit: IssueEdit,
-        image_targets: &[String],
         update_linear: Result<Option<LinearIssueCreator<'_>>>,
     ) -> Result<CreatedIssue> {
-        let description = edit
+        if edit
             .description
-            .map(|description| resolve_image_placeholders(&description, image_targets))
-            .transpose()?;
-        let issue = self.kanban(|db, _| linked_issue(db, session_id))?;
+            .as_deref()
+            .is_some_and(has_image_placeholder)
+        {
+            return Err(IMAGE_PLACEHOLDER_REFUSED.into());
+        }
+        let description = edit.description;
+        let issue = self
+            .kanban(|db, _| linked_issue(db, session_id))?
+            .ok_or(kanban_issue_sessions::NOT_LINKED_MESSAGE)?;
         if issue.source == KanbanSource::Linear {
             let update_linear = update_linear?.ok_or(linear::MISSING_API_KEY_MESSAGE)?;
             return update_linear(LinearIssueRequest::Update {

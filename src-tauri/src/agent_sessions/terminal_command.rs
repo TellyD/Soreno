@@ -6,16 +6,24 @@ use super::{
 };
 use portable_pty::{CommandBuilder, PtySize};
 
+/// `export`s for a posix launch, run after its login profile; `SORENO_BIN` leads its `PATH`.
+pub(super) fn exports(environment: &[(String, String)]) -> String {
+    // shortcut: a manifest env naming a readonly shell variable (UID, EUID, PPID under Bash) fails its export and the service keeps the shell's value; reject those names if a manifest needs them.
+    let mut exports = environment
+        .iter()
+        .map(|(key, value)| format!("export {key}={}; ", crate::ssh::quote(value)))
+        .collect::<String>();
+    if environment.iter().any(|(key, _)| key == "SORENO_BIN") {
+        exports.push_str("export PATH=\"$SORENO_BIN:$PATH\"; ");
+    }
+    exports
+}
 pub(super) fn posix_command_with_environment(
     session: &AgentSession,
     environment: &[(String, String)],
     keep_screen: bool,
 ) -> String {
-    // shortcut: a manifest env naming a readonly shell variable (UID, EUID, PPID under Bash) fails its export and the service keeps the shell's value; reject those names if a manifest needs them.
-    let exports = environment
-        .iter()
-        .map(|(key, value)| format!("export {key}={}; ", crate::ssh::quote(value)))
-        .collect::<String>();
+    let exports = exports(environment);
     // Clear the startup display after login/cd hooks, before any CLI output; the grid moves a
     // cleared screen into history, so `3J` drops it too (no scrollbar while the CLI starts).
     // A restored history stays on screen above the new run instead.

@@ -1,8 +1,9 @@
 //! Agent runs scheduled on an SSH server by a systemd user timer; the desktop attaches later.
 use super::{
-    closed_sessions, conversations, environment_dormant, get, groups, host_install, id, list, lock,
-    posix_command_in_with_environment, project_disconnected, remote_host, require_project,
-    require_session, wake_project, AgentProject, AgentSession, AgentSessions, Result, Store,
+    cli_install, closed_sessions, conversations, environment_dormant, get, groups, host_install,
+    id, list, lock, posix_command_in_with_environment, project_disconnected, remote_host,
+    require_project, require_session, wake_project, AgentProject, AgentSession, AgentSessions,
+    Result, Store,
 };
 use crate::ssh::{quote, SshConnection};
 use rusqlite::{params, Connection};
@@ -149,14 +150,26 @@ fn unit_text(text: &str) -> String {
         .replace('%', "%%")
 }
 
-/// The agent's own command with the prompt as its first message, as `PreparedLaunch` sends it.
-fn launch_command(project: &AgentProject, session: &AgentSession, prompt: &str) -> Result<String> {
+/// The agent's own command with the prompt as its first message, as `PreparedLaunch` sends it,
+/// with the `soreno` CLI's `environment`.
+fn launch_command(
+    project: &AgentProject,
+    session: &AgentSession,
+    prompt: &str,
+    environment: &[(String, String)],
+) -> Result<String> {
     let directory = session
         .working_directory
         .as_deref()
         .unwrap_or(&project.path);
     crate::ssh::validate_path(directory)?;
     let mut launch = session.clone();
+    // As interactive launches: workspace-write commands reach the `soreno` CLI socket.
+    if conversations::provider(&launch.executable) == Some(conversations::Provider::Codex)
+        && !launch.design
+    {
+        super::codex_overrides::add_network_access(&mut launch.args);
+    }
     if !launch.args.iter().any(|arg| arg == "--") {
         launch.args.push("--".into());
     }
@@ -165,7 +178,7 @@ fn launch_command(project: &AgentProject, session: &AgentSession, prompt: &str) 
     Ok(posix_command_in_with_environment(
         directory,
         &launch,
-        &[],
+        environment,
         false,
     ))
 }
@@ -233,9 +246,14 @@ fn host_line(host: &str) -> String {
     )
 }
 
-fn run_script(project: &AgentProject, session: &AgentSession, prompt: &str) -> Result<String> {
+fn run_script(
+    project: &AgentProject,
+    session: &AgentSession,
+    prompt: &str,
+    environment: &[(String, String)],
+) -> Result<String> {
     let (_, key) = names(&session.id);
-    let inner = launch_command(project, session, prompt)?;
+    let inner = launch_command(project, session, prompt, environment)?;
     // The TUI gets a terminal type as over SSH; the login shell of the wrapper sets PATH.
     Ok(format!(
         r#"#!/bin/sh
@@ -292,7 +310,12 @@ systemctl --user daemon-reload >/dev/null 2>&1 || exit 34
 {activation}
 "#,
         host_line(host),
-        quote(&run_script(project, session, &input.prompt)?),
+        quote(&run_script(
+            project,
+            session,
+            &input.prompt,
+            &cli_install::environment(project, &session.id, Some(host))?,
+        )?),
         quote(&service),
         quote(&timer),
     ))
@@ -325,7 +348,7 @@ fn run_now_script(session_id: &str, host: &str) -> String {
 }
 
 /// One line per session: key, probe, a legacy dtach run's status, the `last` record, and
-/// `dtach` while its `run` script still launches dtach.
+/// `stale` while its `run` script still launches dtach or lacks the `soreno` CLI environment.
 fn state_script(session_ids: &[&str]) -> String {
     let mut script = String::new();
     for session_id in session_ids {
@@ -334,7 +357,8 @@ fn state_script(session_ids: &[&str]) -> String {
             r#"printf '%s\t%s\t' {key} "$( ( {} ) )"
 s=; IFS= read -r s 2>/dev/null < "$HOME/.cache/soreno/sessions/{key}/status"
 l=; IFS= read -r l 2>/dev/null < "$HOME/.config/soreno/automations/{key}/last"
-m=; grep -q 'automations/dtach' "$HOME/.config/soreno/automations/{key}/run" 2>/dev/null && m=dtach
+r="$HOME/.config/soreno/automations/{key}/run"
+m=; [ -f "$r" ] && {{ grep -q 'automations/dtach' "$r" || ! grep -q SORENO_SESSION_TOKEN "$r"; }} 2>/dev/null && m=stale
 printf '%s\t%s\t%s\n' "$s" "$l" "$m"
 "#,
             remote_host::probe_body(remote_host::TERMINALS, session_id)
@@ -343,7 +367,7 @@ printf '%s\t%s\t%s\n' "$s" "$l" "$m"
     script
 }
 
-/// The last run of each session, if any, and whether its timer still launches dtach.
+/// The last run of each session, if any, and whether its timer needs its `run` rewritten.
 fn parse_state(output: &[u8]) -> Vec<(String, Option<AgentAutomationRun>, bool)> {
     String::from_utf8_lossy(output)
         .lines()
@@ -353,8 +377,8 @@ fn parse_state(output: &[u8]) -> Vec<(String, Option<AgentAutomationRun>, bool)>
             let probe = fields.next()?;
             let legacy_status = fields.next()?;
             let last = fields.next()?;
-            let launches_dtach = fields.next() == Some("dtach");
-            Some((key, last_run(probe, legacy_status, last), launches_dtach))
+            let stale = fields.next() == Some("stale");
+            Some((key, last_run(probe, legacy_status, last), stale))
         })
         .collect()
 }
@@ -548,7 +572,7 @@ impl AgentSessions {
         let _connection_change = lock(&self.connection_changes)?;
         require(&lock(&self.store)?.db, session_id)?;
         let target = self.automation_target(session_id)?;
-        // A timer still launching dtach moves to soreno-host before it fires.
+        // A timer still launching dtach or without the CLI environment is rewritten before it fires.
         self.read_states(&target.connection, &[session_id])?;
         let host = host_install::ensure(&target.connection)?;
         run(&target.connection, &run_now_script(session_id, &host))?;
@@ -583,7 +607,7 @@ impl AgentSessions {
         self.automations()
     }
 
-    /// Also moves the timers that still launch dtach to soreno-host.
+    /// Also rewrites the timers that still launch dtach or lack the `soreno` CLI environment.
     pub(super) fn read_states(
         &self,
         connection: &SshConnection,
@@ -595,8 +619,7 @@ impl AgentSessions {
             let store = lock(&self.store)?;
             for session_id in session_ids {
                 let key = remote_host::key(session_id);
-                let Some((_, run, launches_dtach)) =
-                    states.iter().find(|(found, _, _)| *found == key)
+                let Some((_, run, stale)) = states.iter().find(|(found, _, _)| *found == key)
                 else {
                     continue;
                 };
@@ -609,7 +632,7 @@ impl AgentSessions {
                     automation.last_run = Some(run.clone());
                     put(&store.db, &automation)?;
                 }
-                if *launches_dtach {
+                if *stale {
                     migrations.push(automation.input);
                 }
             }
@@ -645,7 +668,12 @@ impl AgentSessions {
         let script = format!(
             "set -u\nbase=\"$HOME/.config/soreno/automations\"\na=\"$base/{key}\"\n(umask 077 && mkdir -p -- \"$a\") || exit 32\n{}printf '%s' {} > \"$a/run\" || exit 32",
             host_line(&host),
-            quote(&run_script(&target.project, &target.session, &input.prompt)?)
+            quote(&run_script(
+                &target.project,
+                &target.session,
+                &input.prompt,
+                &cli_install::environment(&target.project, &target.session.id, Some(&host))?,
+            )?)
         );
         run(&target.connection, &script)?;
         put(

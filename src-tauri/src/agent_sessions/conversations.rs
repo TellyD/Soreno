@@ -167,7 +167,7 @@ impl ConversationFields {
     }
 }
 
-/// A finished turn and its final assistant message, which may carry an issue summary; `id` is unique per turn.
+/// A finished turn and its final assistant message; `id` is unique per turn.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct AgentTurn {
@@ -665,7 +665,23 @@ pub(super) fn prepare_launch(
             .chain(group_directories.iter().map(String::as_str))
             .collect::<Vec<_>>();
         if !directories.is_empty() {
-            settings["permissions"] = serde_json::json!({ "additionalDirectories": directories });
+            settings["permissions"]["additionalDirectories"] = serde_json::json!(directories);
+        }
+        settings["permissions"]["allow"] = serde_json::json!(["Bash(soreno *)"]);
+        // Claude's sandbox lets `soreno` reach Soreno's local socket or the session's host master.
+        let socket = match &remote_dir {
+            Some(directory) => directory.rsplit_once('/').map(|(base, _)| {
+                format!(
+                    "{base}/{}/{}/socket",
+                    super::remote_host::TERMINALS,
+                    super::remote_host::key(&session.id)
+                )
+            }),
+            None => crate::cli_bridge::socket_address()
+                .and_then(|socket| socket.strip_prefix("unix:").map(str::to_owned)),
+        };
+        if let Some(socket) = socket {
+            settings["sandbox"]["network"]["allowUnixSockets"] = serde_json::json!([socket]);
         }
         if windows_local {
             let path = run_dir.join("claude-settings.json");

@@ -465,3 +465,52 @@ fn spawn_reports_a_program_that_cannot_start_and_status_absent() {
         Some(Frame::Error("Session absente.".into()))
     );
 }
+
+#[test]
+fn cli_call_reaches_the_serving_client_and_fails_without_one() {
+    let session = Session::new("call");
+    session.spawn("pipes", "printf '%s' \"$SORENO_SOCKET\"; sleep 1000");
+    let call = |payload: &[u8]| {
+        let mut cli = UnixStream::connect(session.0.join("socket")).unwrap();
+        cli.set_read_timeout(Some(DEADLINE)).unwrap();
+        assert!(matches!(
+            next(&mut cli),
+            Frame::Hello {
+                version: VERSION,
+                ..
+            }
+        ));
+        protocol::write_frame(&mut cli, &Frame::Call(payload.to_vec())).unwrap();
+        next(&mut cli)
+    };
+    let (mut app, _) = session.attach(0, 0, 0);
+    let socket = format!("host:{}/socket", session.path());
+    read_until(&mut app, &mut Vec::new(), socket.as_bytes());
+    // Attached without `Serve`, like the tty client.
+    let refused = Frame::Error("Soreno is not connected to this session.".into());
+    assert_eq!(call(b"ping"), refused);
+
+    protocol::write_frame(&mut app, &Frame::Serve).unwrap();
+    std::thread::scope(|scope| {
+        let cli = scope.spawn(|| {
+            // `Serve` is read concurrently with the call's connection.
+            let deadline = Instant::now() + DEADLINE;
+            loop {
+                match call(b"ping") {
+                    frame if frame == refused && Instant::now() < deadline => {}
+                    frame => return frame,
+                }
+            }
+        });
+        let id = match next(&mut app) {
+            Frame::Request { id, payload } if payload == b"ping" => id,
+            frame => panic!("unexpected {frame:?}"),
+        };
+        let response = Frame::Response {
+            id,
+            payload: b"pong".to_vec(),
+        };
+        protocol::write_frame(&mut app, &response).unwrap();
+        assert_eq!(cli.join().unwrap(), Frame::Reply(b"pong".to_vec()));
+    });
+}

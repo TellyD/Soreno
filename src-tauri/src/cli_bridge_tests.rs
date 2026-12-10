@@ -1,0 +1,459 @@
+use super::*;
+use crate::agent_sessions::{AgentEnvironment, AgentProject, AgentSession};
+use crate::kanban::KanbanIssueCreateInput;
+
+const FILES_DIR: &str = "/tmp/soreno-cli-files/";
+const IMAGE_NAME: &str = "0123456789abcdef0123456789abcdef.png";
+
+struct Fixture {
+    sessions: AgentSessions,
+    directory: std::path::PathBuf,
+    issue_id: String,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}
+
+/// A Claude session and a local issue whose description shows a Kanban image.
+fn fixture() -> Fixture {
+    let directory = std::env::temp_dir().join(format!(
+        "soreno-cli-bridge-{}-{}",
+        std::process::id(),
+        chrono::Utc::now().timestamp_nanos_opt().unwrap()
+    ));
+    let sessions = AgentSessions::open(&directory).unwrap();
+    sessions
+        .save_project(AgentProject {
+            id: "project".into(),
+            name: "Projet".into(),
+            path: std::env::temp_dir().to_string_lossy().into(),
+            environment: AgentEnvironment {
+                kind: "local".into(),
+                distribution: None,
+                ssh: None,
+            },
+            icon_data_url: None,
+            icon: None,
+            color: None,
+        })
+        .unwrap();
+    sessions
+        .save_session(AgentSession {
+            id: "session".into(),
+            project_id: "project".into(),
+            name: "Agent".into(),
+            custom_name: None,
+            kind: "terminal".into(),
+            service_id: None,
+            working_directory: None,
+            executable: "claude".into(),
+            args: Vec::new(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            favorite: false,
+            design: false,
+            env: Default::default(),
+        })
+        .unwrap();
+    let images = sessions.kanban_images_directory().to_owned();
+    std::fs::create_dir_all(&images).unwrap();
+    std::fs::write(images.join(IMAGE_NAME), b"\x89PNG image").unwrap();
+    let issue_id = sessions
+        .kanban(|db, _| {
+            kanban::create_issue(
+                db,
+                KanbanIssueCreateInput {
+                    team_id: kanban::default_team_id(db)?,
+                    title: "Écran".into(),
+                    description: Some(format!(
+                        "Voir ![capture](asset://localhost/data/kanban-images/{IMAGE_NAME})"
+                    )),
+                    ..KanbanIssueCreateInput::default()
+                },
+            )
+        })
+        .unwrap()
+        .id;
+    Fixture {
+        sessions,
+        directory,
+        issue_id,
+    }
+}
+
+fn call(fixture: &Fixture, token: &str, command: Value) -> Response {
+    let payload = json!({
+        "version": MESSAGE_VERSION,
+        "token": token,
+        "filesDir": FILES_DIR,
+        "command": command,
+    });
+    handle(&fixture.sessions, payload.to_string().as_bytes()).0
+}
+
+fn agent_call(fixture: &Fixture, command: Value) -> Response {
+    call(fixture, &session_token("session"), command)
+}
+
+fn description(fixture: &Fixture) -> Option<String> {
+    let id = fixture.issue_id.clone();
+    fixture
+        .sessions
+        .kanban(move |db, _| kanban::load_issue(db, &id))
+        .unwrap()
+        .description
+}
+
+#[test]
+fn tokens_of_other_or_unknown_sessions_are_denied() {
+    let fixture = fixture();
+    let show = json!({ "name": "issue-show", "id": "SOR-1" });
+    let token = session_token("session");
+    let last = if token.ends_with('0') { '1' } else { '0' };
+    let forged = format!("{}{last}", &token[..token.len() - 1]);
+    for token in [forged, session_token("deleted"), "session".into()] {
+        assert_eq!(
+            call(&fixture, &token, show.clone()).status,
+            Status::Denied,
+            "{token}"
+        );
+    }
+    assert_eq!(agent_call(&fixture, show).status, Status::Ok);
+}
+
+#[test]
+fn a_designer_only_reaches_its_board_frames() {
+    let designer = Caller {
+        session_id: "designer".into(),
+        session_name: "Design".into(),
+        project_id: "design".into(),
+        designer: true,
+        agent: "claude",
+        board_id: Some("board".into()),
+        linked_issue: None,
+    };
+    for command in [
+        Command::IssueShow { id: None },
+        Command::IssueList {
+            status: None,
+            project: None,
+        },
+        Command::IssueComment {
+            id: Some("SOR-1".into()),
+            body: "ok".into(),
+        },
+        Command::BoardList,
+    ] {
+        assert!(refusal(&designer, &command).is_some(), "{command:?}");
+    }
+    assert_eq!(
+        refusal(&designer, &Command::FrameList { board: None }),
+        None
+    );
+    let coder = Caller {
+        designer: false,
+        board_id: None,
+        ..designer
+    };
+    assert_eq!(refusal(&coder, &Command::IssueShow { id: None }), None);
+    assert_eq!(board(&coder).unwrap_err().status, Status::Denied);
+}
+
+#[test]
+fn an_agent_reads_any_board_but_a_designer_only_its_own() {
+    let fixture = fixture();
+    for (session, board, frame) in [
+        ("designer-a", "board-a", "home"),
+        ("designer-b", "board-b", "list"),
+    ] {
+        fixture
+            .sessions
+            .save_session(AgentSession {
+                id: session.into(),
+                project_id: "project".into(),
+                name: board.into(),
+                custom_name: None,
+                kind: "terminal".into(),
+                service_id: None,
+                working_directory: None,
+                executable: "claude".into(),
+                args: Vec::new(),
+                created_at: "2026-01-01T00:00:00Z".into(),
+                favorite: false,
+                design: true,
+                env: Default::default(),
+            })
+            .unwrap();
+        fixture
+            .sessions
+            .kanban(|db, _| {
+                db.execute(
+                    "INSERT INTO design_boards(id,name,session_id,created_at,updated_at) VALUES (?1,?1,?2,'t','t')",
+                    [board, session],
+                )
+                .and_then(|_| db.execute(
+                    "INSERT INTO design_frames(board_id,id,title,html,x,y,width,height,z,updated_at) VALUES (?1,?2,?2,'<p>x</p>',0,0,800,600,1,'t')",
+                    [board, frame],
+                ))
+                .map_err(|error| error.to_string())
+            })
+            .unwrap();
+    }
+    let boards = agent_call(&fixture, json!({ "name": "board-list" }));
+    assert_eq!(
+        boards.json.as_array().map(Vec::len),
+        Some(2),
+        "{}",
+        boards.text
+    );
+    let show = |token: &str, board: &str, frame: &str| {
+        call(
+            &fixture,
+            token,
+            json!({ "name": "frame-show", "id": frame, "board": board }),
+        )
+    };
+    // The agent is linked to no board, yet reads both; a shown frame stays raw HTML for drafts.
+    assert_eq!(
+        show(&session_token("session"), "board-b", "list").text,
+        "<p>x</p>"
+    );
+    let list = |token: &str, board: &str| {
+        call(
+            &fixture,
+            token,
+            json!({ "name": "frame-list", "board": board }),
+        )
+        .text
+    };
+    // Only a coding agent is told how to implement the mockups.
+    let note = AgentSessions::cli_mockups_note();
+    assert!(list(&session_token("session"), "board-b").contains(note));
+    assert!(!list(&session_token("designer-a"), "board-a").contains(note));
+    assert_eq!(
+        show(&session_token("session"), "missing", "list").status,
+        Status::NotFound
+    );
+    let designer = session_token("designer-a");
+    assert_eq!(show(&designer, "board-a", "home").status, Status::Ok);
+    assert_eq!(show(&designer, "board-b", "list").status, Status::Denied);
+    assert_eq!(
+        call(&fixture, &designer, json!({ "name": "board-list" })).status,
+        Status::Denied
+    );
+}
+
+#[test]
+fn an_update_from_a_stale_revision_is_refused_and_a_current_one_applied() {
+    let fixture = fixture();
+    let shown = agent_call(&fixture, json!({ "name": "issue-show", "id": "sor-1" }));
+    let revision = shown.json["revision"].as_str().unwrap().to_owned();
+    let before = description(&fixture);
+    let update = |revision: &str| {
+        agent_call(
+            &fixture,
+            json!({
+                "name": "issue-update",
+                "id": "SOR-1",
+                "description": "Nouveau texte",
+                "expectRevision": revision,
+                "summary": "Texte remplacé.",
+            }),
+        )
+    };
+    let stale = update("2000-01-01T00:00:00.000Z");
+    assert_eq!(stale.status, Status::Conflict, "{}", stale.text);
+    assert_eq!(description(&fixture), before);
+
+    let applied = update(&revision);
+    assert_eq!(applied.status, Status::Ok, "{}", applied.text);
+    assert_eq!(description(&fixture).as_deref(), Some("Nouveau texte"));
+    assert_ne!(applied.json["revision"], revision.as_str());
+    // The revision `show` gave is spent: a second edit from it would overwrite this one.
+    assert_eq!(update(&revision).status, Status::Conflict);
+}
+
+#[test]
+fn update_moves_the_issue_to_a_status_named_in_any_case() {
+    let fixture = fixture();
+    let id = fixture.issue_id.clone();
+    let (state_id, states) = fixture
+        .sessions
+        .kanban(move |db, _| {
+            Ok((
+                kanban::load_issue(db, &id)?.state_id,
+                kanban::load_board(db)?.states,
+            ))
+        })
+        .unwrap();
+    let target = states.iter().find(|state| state.id != state_id).unwrap();
+    let current_state = || {
+        let id = fixture.issue_id.clone();
+        fixture
+            .sessions
+            .kanban(move |db, _| kanban::load_issue(db, &id))
+            .unwrap()
+            .state_id
+    };
+    let update = |status: &str| {
+        let shown = agent_call(&fixture, json!({ "name": "issue-show", "id": "SOR-1" }));
+        agent_call(
+            &fixture,
+            json!({
+                "name": "issue-update",
+                "id": "SOR-1",
+                "status": status,
+                "expectRevision": shown.json["revision"],
+            }),
+        )
+    };
+
+    let unknown = update("Nowhere");
+    assert_eq!(unknown.status, Status::Usage, "{}", unknown.text);
+    assert!(unknown.text.contains(&target.name), "{}", unknown.text);
+    assert_eq!(current_state(), state_id);
+
+    let moved = update(&format!(" {} ", target.name.to_uppercase()));
+    assert_eq!(moved.status, Status::Ok, "{}", moved.text);
+    assert_eq!(current_state(), target.id);
+    assert_eq!(moved.json["status"], target.name.as_str());
+}
+
+#[test]
+fn shown_image_paths_turn_back_into_their_original_url_on_write() {
+    let fixture = fixture();
+    let original = description(&fixture).unwrap();
+    let shown = agent_call(&fixture, json!({ "name": "issue-show" , "id": "SOR-1" }));
+    assert_eq!(shown.files.len(), 1, "{}", shown.text);
+    let shown_description = shown.json["description"].as_str().unwrap().to_owned();
+    let path = format!("{FILES_DIR}{}", shown.files[0].name);
+    assert!(shown_description.contains(&path), "{shown_description}");
+    assert!(
+        !shown_description.contains("asset://"),
+        "{shown_description}"
+    );
+
+    let unknown = agent_call(
+        &fixture,
+        json!({
+            "name": "issue-update",
+            "id": "SOR-1",
+            "description": format!("{shown_description}\n![autre]({FILES_DIR}SOR-1-000000000000.png)"),
+            "expectRevision": shown.json["revision"],
+            "summary": "Image ajoutée.",
+        }),
+    );
+    assert_eq!(unknown.status, Status::Error, "{}", unknown.text);
+    assert_eq!(description(&fixture).as_deref(), Some(original.as_str()));
+
+    let updated = agent_call(
+        &fixture,
+        json!({
+            "name": "issue-update",
+            "id": "SOR-1",
+            "description": format!("{shown_description}\nSuite."),
+            "expectRevision": shown.json["revision"],
+            "summary": "Suite ajoutée.",
+        }),
+    );
+    assert_eq!(updated.status, Status::Ok, "{}", updated.text);
+    assert_eq!(description(&fixture), Some(format!("{original}\nSuite.")));
+}
+
+#[test]
+fn agent_comments_and_description_edits_are_signed() {
+    let fixture = fixture();
+    let commented = agent_call(
+        &fixture,
+        json!({ "name": "issue-comment", "id": "SOR-1", "body": "  Fait.  " }),
+    );
+    assert_eq!(commented.status, Status::Ok, "{}", commented.text);
+    let updated = agent_call(
+        &fixture,
+        json!({
+            "name": "issue-update",
+            "id": "SOR-1",
+            "description": "Autre",
+            "expectRevision": commented.json["revision"],
+            "summary": "Description réécrite.",
+        }),
+    );
+    assert_eq!(updated.status, Status::Ok, "{}", updated.text);
+    let id = fixture.issue_id.clone();
+    let comments = fixture
+        .sessions
+        .kanban(move |db, _| kanban::load_issue(db, &id))
+        .unwrap()
+        .comments
+        .into_iter()
+        .map(|comment| comment.body)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        comments,
+        [
+            "Fait.\n\n— claude via Soreno",
+            "Description réécrite.\n\n— claude via Soreno"
+        ]
+    );
+}
+
+#[test]
+fn a_local_issue_sharing_the_linked_linear_identifier_is_named_by_its_id() {
+    let fixture = fixture();
+    let caller = Caller {
+        session_id: "session".into(),
+        session_name: "Agent".into(),
+        project_id: "project".into(),
+        designer: false,
+        agent: "claude",
+        board_id: None,
+        linked_issue: Some(CreatedIssue {
+            id: "linear-uuid".into(),
+            identifier: "SOR-1".into(),
+            source: kanban::KanbanSource::Linear,
+        }),
+    };
+    let shown = issues::show(
+        &fixture.sessions,
+        &caller,
+        Some(&fixture.issue_id),
+        FILES_DIR,
+    )
+    .unwrap_or_else(|failure| panic!("{}", failure.text));
+    assert_eq!(shown.json["identifier"], "SOR-1");
+    // `SOR-1` would reach the linked Linear issue: the hint must lead back to this one.
+    assert!(
+        shown
+            .text
+            .contains(&format!("soreno issue update {} ", fixture.issue_id)),
+        "{}",
+        shown.text
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn socket_directory_cleanup_removes_only_dead_sockets_and_refuses_a_link() {
+    let root = std::env::temp_dir().join(format!(
+        "soreno-cli-listener-{}-{}",
+        std::process::id(),
+        chrono::Utc::now().timestamp_nanos_opt().unwrap()
+    ));
+    let directory = root.join("cli");
+    std::fs::create_dir_all(&directory).unwrap();
+    let dead = directory.join("1.sock");
+    drop(std::os::unix::net::UnixListener::bind(&dead).unwrap());
+    let file = directory.join("notes.sock");
+    std::fs::write(&file, "keep").unwrap();
+
+    listener::prepare_directory(&directory).unwrap();
+    assert!(!dead.exists());
+    assert!(file.exists());
+
+    let link = root.join("link");
+    std::os::unix::fs::symlink(&directory, &link).unwrap();
+    assert!(listener::prepare_directory(&link).is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}

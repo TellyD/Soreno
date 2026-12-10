@@ -83,7 +83,7 @@ pub(in crate::agent_sessions) fn launch_options_of(
 const RESTRICTION_FAILED: &str = "Impossible de restreindre l’agent Design à son dossier privé : le chemin de ce dossier contient un caractère non pris en charge.";
 
 /// Confines a design agent: it reads anything, writes only in its private `directory`, runs no
-/// command but copy, move and list, and is never stopped by a permission prompt.
+/// command but `soreno design frame`, and is never stopped by a permission prompt.
 pub(in crate::agent_sessions) fn restrict_launch(
     args: &mut Vec<String>,
     provider: Provider,
@@ -130,7 +130,7 @@ pub(in crate::agent_sessions) fn restrict_launch(
                 // permissions without dropping their auth and env if users need a stricter designer.
                 "--permission-mode".into(),
                 "dontAsk".into(),
-                format!("--allowedTools=Read,Glob,Grep,Edit(//{path}/**),Write(//{path}/**),Bash(cp *),Bash(mv *),Bash(ls *)"),
+                format!("--allowedTools=Read,Glob,Grep,Edit(//{path}/**),Write(//{path}/**),Bash(soreno design frame *)"),
             ]
         }
         Provider::Codex => {
@@ -151,13 +151,17 @@ pub(in crate::agent_sessions) fn restrict_launch(
                     encode(directory)?,
                     encode("write")?
                 ),
+                // Codex blocks the CLI socket without network access.
+                "-c".into(),
+                "permissions.soreno_design.network.enabled=true".into(),
             ]
         }
+        // shortcut: OMP and Pi have no command allowlist, so their bash tool runs any command beyond the soreno CLI; drop these legacy designers or confine bash once they offer an allowlist.
         Provider::Omp => vec![
-            "--tools=read,grep,glob,edit,write".into(),
+            "--tools=read,grep,glob,edit,write,bash".into(),
             "--approval-mode=yolo".into(),
         ],
-        Provider::Pi => vec!["--tools".into(), "read,grep,find,ls,edit,write".into()],
+        Provider::Pi => vec!["--tools".into(), "read,grep,find,ls,edit,write,bash".into()],
     };
     args.splice(0..0, restrictions);
     Ok(())

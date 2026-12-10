@@ -6,6 +6,7 @@ use appearance::{PNG_DATA_URL_PREFIX, PROJECT_ICON_DATA_URL_LIMIT};
 mod automations;
 pub(crate) use automations::{AgentAutomation, AgentAutomationInput, HAS_AUTOMATION};
 mod attachments;
+mod cli_install;
 mod closed_sessions;
 mod codex_overrides;
 #[cfg(windows)]
@@ -87,8 +88,8 @@ pub use groups::{
 pub use issue_requests::{
     CreatedIssue, IssueRequestScan, IssueRequestWatcher, LinearIssueCreator, LinearIssueRequest,
 };
+pub use kanban_issue_sessions::AgentSessionKanbanIssue;
 pub(crate) use kanban_issue_sessions::{transfer_incomplete, SessionEnd, TransferredComment};
-pub use kanban_issue_sessions::{AgentIssueSummary, AgentSessionKanbanIssue};
 pub use linear_links::AgentProjectLinearLink;
 pub use messages::{AgentSessionMessage, MessageDelivery};
 #[cfg(test)]
@@ -316,8 +317,6 @@ pub struct AgentSessionStatus {
     pub conversation: Option<AgentConversation>,
     pub resume: String,
     pub conversation_error: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub issue_summary: Option<AgentIssueSummary>,
     /// Preview of the final assistant message of the last finished turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_message: Option<String>,
@@ -689,8 +688,6 @@ pub struct AgentSessions {
     store: Mutex<Store>,
     connection_changes: Mutex<()>,
     kanban_images_directory: PathBuf,
-    /// Orders design mirror writes: each reads the stored HTML under it, so the latest wins.
-    design_mirror: Mutex<()>,
 }
 pub(crate) struct GitOperationLease<'a> {
     owner: &'a AgentSessions,
@@ -1008,7 +1005,6 @@ impl AgentSessions {
             }),
             connection_changes: Mutex::new(()),
             kanban_images_directory,
-            design_mirror: Mutex::new(()),
         })
     }
     pub(crate) fn usage_environments(&self) -> Result<Vec<AgentEnvironment>> {
@@ -1911,6 +1907,12 @@ impl AgentSessions {
                 },
             )
             .and_then(|directory| directory.ok());
+        let cli_environment = match agent_provider {
+            Some(_) => {
+                cli_install::environment(&prepared_project, session_id, remote_binary.as_deref())?
+            }
+            None => Vec::new(),
+        };
         let initial_prompt = match initial_prompt {
             Some(prompt) if !attachments.is_empty() => {
                 validate_initial_prompt(&prepared_session, prompt, remote_host)?;
@@ -2026,6 +2028,7 @@ impl AgentSessions {
                 private_directory.as_deref(),
                 &group_directories,
             )?;
+            prepared.environment.extend(cli_environment);
             let windows_local = cfg!(windows) && project.environment.kind == "local";
             if let Some((provider, name, members, task)) = &group_launch {
                 groups::add_launch_args(

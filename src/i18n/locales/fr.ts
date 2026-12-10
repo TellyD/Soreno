@@ -231,14 +231,10 @@ export const fr = {
   "kanban.created": "Créée le {date}",
   "kanban.error.agentAssign":
     "{identifier} est liée, mais son agent n’a pas pu être prévenu : {detail}",
-  "kanban.error.agentDescription":
-    "La nouvelle description de {identifier} n’a pas pu être envoyée à son agent : {detail}",
   "kanban.error.agentRelease":
     "{identifier} est déliée, mais son agent n’a pas pu être prévenu : {detail}",
   "kanban.error.agentStart":
     "L’agent de {identifier} n’a pas pu démarrer : {detail}",
-  "kanban.error.agentSummary":
-    "Le résumé de l’agent n’a pas pu être publié sur {identifier} : {detail}",
   "kanban.error.desktopOnly":
     "Le Kanban n’est disponible que dans l’application de bureau.",
   "kanban.error.emptyComment": "Le commentaire est vide.",

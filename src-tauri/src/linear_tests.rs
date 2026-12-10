@@ -828,27 +828,3 @@ fn project_pages_are_merged_and_sorted_by_name_case_insensitively() {
         ["p-api", "p-auth", "p-mobile", "p-web"]
     );
 }
-
-#[test]
-fn completion_targets_the_first_review_state_unless_the_issue_is_settled() {
-    let states = [
-        state("In Progress", "started", 1.0),
-        state("Code Review", "started", 3.0),
-        state("Revue", "started", 2.0),
-        state("Review later", "backlog", 0.0),
-        state("Done", "completed", 4.0),
-    ];
-    for (current, current_type, expected) in [
-        ("Todo", "unstarted", Some("Revue")),
-        ("In Progress", "started", Some("Revue")),
-        ("Revue", "started", None),
-        ("Done", "completed", None),
-        ("Canceled", "canceled", None),
-    ] {
-        assert_eq!(
-            kanban::review_state_id(&states, current, current_type),
-            expected,
-            "{current}"
-        );
-    }
-}

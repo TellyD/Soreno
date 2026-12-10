@@ -126,10 +126,6 @@ export function useRecoveryAgentLaunch({
       try {
         await start(session.id, undefined, {
           prompt: mergeConflictPrompt(conflict),
-          imageNames: [],
-          imageUrls: [],
-          imageTargets: [],
-          issueFile: null,
         });
       } catch (reason) {
         // Its prompt is never persisted: reopening it would start a bare agent.

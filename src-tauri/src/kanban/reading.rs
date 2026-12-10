@@ -27,6 +27,73 @@ pub(crate) fn default_team_id(db: &Connection) -> Result<String> {
     Ok(default_team(db)?.id)
 }
 
+/// The id and identifier of the local issue `identifier` names (`sor-12` too, or its id), and
+/// whether a local team has its key.
+pub(crate) fn find_issue(
+    db: &Connection,
+    identifier: &str,
+) -> Result<(Option<(String, String)>, bool)> {
+    let by_id = db
+        .query_row(
+            "SELECT i.id, t.key || '-' || i.number FROM kanban_issues i
+            JOIN kanban_teams t ON t.id=i.team_id WHERE i.id=?1",
+            [identifier],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(sql)?;
+    if by_id.is_some() {
+        return Ok((by_id, true));
+    }
+    let Some((key, number)) = identifier.rsplit_once('-') else {
+        return Ok((None, false));
+    };
+    let team: Option<(String, String)> = db
+        .query_row(
+            "SELECT id, key FROM kanban_teams WHERE key=?1 COLLATE NOCASE",
+            [key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(sql)?;
+    let Some((team_id, key)) = team else {
+        return Ok((None, false));
+    };
+    let Ok(number) = number.parse::<i64>() else {
+        return Ok((None, true));
+    };
+    let issue: Option<String> = db
+        .query_row(
+            "SELECT id FROM kanban_issues WHERE team_id=?1 AND number=?2",
+            rusqlite::params![team_id, number],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(sql)?;
+    Ok((issue.map(|id| (id, format!("{key}-{number}"))), true))
+}
+
+/// The issue's `updated_at`, which versions it.
+pub(crate) fn revision(db: &Connection, issue_id: &str) -> Result<String> {
+    db.query_row(
+        "SELECT updated_at FROM kanban_issues WHERE id=?1",
+        [issue_id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(sql)?
+    .ok_or_else(|| ISSUE_NOT_FOUND.into())
+}
+
+pub(crate) fn state_name(db: &Connection, state_id: &str) -> Result<String> {
+    db.query_row(
+        "SELECT name FROM kanban_states WHERE id=?1",
+        [state_id],
+        |row| row.get(0),
+    )
+    .map_err(sql)
+}
+
 pub(super) fn team_states(db: &Connection, team_id: &str) -> Result<Vec<KanbanWorkflowState>> {
     let mut states = db
         .prepare("SELECT id, name, type, color, position FROM kanban_states WHERE team_id=?1")

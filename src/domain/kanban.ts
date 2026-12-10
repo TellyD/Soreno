@@ -147,12 +147,6 @@ export type KanbanComment = {
   user?: KanbanUserRef | null;
 };
 
-export type KanbanIssueCompletion = {
-  comment: KanbanComment;
-  /** Null when the summary comment was updated in place. */
-  update: KanbanIssueUpdate | null;
-};
-
 export type KanbanIssueSelection = {
   id: string;
   identifier: string;

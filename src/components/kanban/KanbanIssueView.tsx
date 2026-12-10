@@ -32,8 +32,6 @@ import { KanbanLinearBadge } from "./KanbanIssueCard";
 import { KanbanIssueContent } from "./KanbanIssueContent";
 import "./KanbanIssueView.css";
 
-const noAgentComments: readonly KanbanComment[] = [];
-
 type KanbanIssueViewProps = {
   kanban: KanbanController;
   selection: KanbanIssueSelection;
@@ -65,8 +63,6 @@ export function KanbanIssueView({
   const sourceBoard =
     selection.source === "linear" ? kanban.linear : kanban.board;
   const agentSession = kanban.issueAgents.live.get(selection.id);
-  const agentComments =
-    kanban.agentComments.get(selection.id) ?? noAgentComments;
   // shortcut: a Linear issue past the board's 500 loaded cards has no board copy, so its properties are read-only here; edit from the loaded detail if large teams report it.
   const boardIssue = kanban.issues.find(
     ({ id, source }) => id === selection.id && source === selection.source,
@@ -81,7 +77,6 @@ export function KanbanIssueView({
     deleteComment: deleteIssueComment,
     detail,
     error,
-    receiveComment,
     reload,
     updateDescription,
   } = useKanbanIssue(selection);
@@ -153,16 +148,6 @@ export function KanbanIssueView({
       reload();
     // Keyed on the timestamps only: an unchanged reloaded detail must not reload again.
   }, [linearBoardUpdatedAt, detailUpdatedAt]);
-
-  // A replayed cached version would overwrite a newer body loaded from the backend.
-  const deliveredCommentsRef = useRef(new WeakSet<KanbanComment>());
-  useEffect(() => {
-    for (const comment of agentComments) {
-      if (deliveredCommentsRef.current.has(comment)) continue;
-      deliveredCommentsRef.current.add(comment);
-      receiveComment(selection.id, comment);
-    }
-  }, [agentComments, receiveComment, selection.id]);
 
   const confirming =
     confirmingDelete ||
@@ -427,7 +412,6 @@ export function KanbanIssueView({
           onSaveDescription={async (description) => {
             const stored = await updateDescription(description);
             contentSaved(selection);
-            kanban.issueDescriptionSaved(boardIssue ?? detail, stored);
             return stored;
           }}
           onOpenIssue={onOpenIssue}

@@ -46,7 +46,6 @@ let issue: {
   detail: KanbanIssueDetail | null;
   error: unknown;
   loading: boolean;
-  receiveComment: (issueId: string, comment: KanbanComment) => void;
   reload: () => void;
   updateDescription: (description: string) => Promise<string | null>;
 };
@@ -132,7 +131,7 @@ it("appends a created comment after the existing ones", async () => {
   expect(issue.detail?.comments.map(({ id }) => id)).toEqual(["c1", "c2"]);
 });
 
-it("keeps a deleted comment out despite an older reload or a replayed agent summary", async () => {
+it("keeps a deleted comment out despite an older reload", async () => {
   const stale = deferred<KanbanIssueDetail>();
   const both = {
     ...detail("a"),
@@ -151,7 +150,6 @@ it("keeps a deleted comment out despite an older reload or a replayed agent summ
   expect(issue.detail?.comments.map(({ id }) => id)).toEqual(["c1"]);
 
   await act(async () => stale.resolve(both));
-  act(() => issue.receiveComment("a", comment("c2", "Summary")));
   expect(issue.detail?.comments.map(({ id }) => id)).toEqual(["c1"]);
 });
 
@@ -216,31 +214,6 @@ it("does not append a comment to an issue selected meanwhile", async () => {
     await adding;
   });
   expect(issue.detail).toMatchObject({ id: "b", comments: [] });
-});
-
-it("lists a comment posted elsewhere once, only on its own issue", async () => {
-  vi.mocked(api.loadKanbanIssue).mockResolvedValueOnce(detail("a"));
-  await act(async () => root.render(<Harness issueId="a" />));
-
-  act(() => issue.receiveComment("b", comment("c1", "Other issue")));
-  act(() => issue.receiveComment("a", comment("c2", "Summary")));
-  act(() => issue.receiveComment("a", comment("c2", "Summary")));
-  expect(issue.detail?.comments.map(({ id }) => id)).toEqual(["c2"]);
-});
-
-it("shows an extended agent summary in place of its earlier version", async () => {
-  vi.mocked(api.loadKanbanIssue).mockResolvedValueOnce(detail("a"));
-  await act(async () => root.render(<Harness issueId="a" />));
-
-  act(() => issue.receiveComment("a", comment("c1", "Fixed it.")));
-  act(() => issue.receiveComment("a", comment("c2", "Question")));
-  act(() =>
-    issue.receiveComment("a", comment("c1", "Fixed it.\n\n---\n\nReviewed.")),
-  );
-  expect(issue.detail?.comments.map(({ id, body }) => [id, body])).toEqual([
-    ["c1", "Fixed it.\n\n---\n\nReviewed."],
-    ["c2", "Question"],
-  ]);
 });
 
 it("rejects and keeps the comments when the backend refuses the comment", async () => {

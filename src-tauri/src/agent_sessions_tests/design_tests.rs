@@ -244,7 +244,7 @@ fn ingested_frames_are_placed_once_then_keep_their_geometry() {
     state
         .update_design_frame(&board.id, "home", -50.0, 30.0, 800.0, 600.0, 7)
         .unwrap();
-    // The draft copied from the mirror keeps the meta: the user's resize stays.
+    // The draft taken from `frame show` keeps the meta: the user's resize stays.
     ingest(
         &state,
         &board,
@@ -315,7 +315,7 @@ fn after_moves_a_frame_behind_its_anchor_within_the_row() {
     )
     .unwrap();
     assert_eq!(row(), ["new@0,0", "b@1360,0", "a@2720,0", "c@4080,0"]);
-    // A draft copied from the mirror keeps `after`: the user's move stays.
+    // A draft taken from `frame show` keeps `after`: the user's move stays.
     state
         .update_design_frame(&board.id, "a", 2720.0, 2000.0, 1280.0, 800.0, 1)
         .unwrap();
@@ -499,16 +499,18 @@ fn a_design_agent_gets_the_design_instruction_and_its_frames_are_ingested() {
         .find(|pair| pair[0] == "--append-system-prompt")
         .map(|pair| pair[1])
         .unwrap();
-    assert_eq!(prompt, design::instruction(private.to_str().unwrap(), true));
+    assert_eq!(prompt, design::instruction(Some(private.to_str().unwrap())));
     assert!(argv.contains(&"--model=fable"));
     assert!(argv
         .windows(2)
         .any(|pair| pair == ["--permission-mode", "dontAsk"]));
-    assert!(argv.contains(&format!(
-        "--allowedTools=Read,Glob,Grep,Edit(/{0}/**),Write(/{0}/**),Bash(cp *),Bash(mv *),Bash(ls *)",
+    assert!(argv.contains(
+        &format!(
+        "--allowedTools=Read,Glob,Grep,Edit(/{0}/**),Write(/{0}/**),Bash(soreno design frame *)",
         private.to_str().unwrap()
     )
-    .as_str()));
+        .as_str()
+    ));
 
     std::fs::write(private.join("kanban-issue-a.json"), r#"{"title": "A"}"#).unwrap();
     let frame = private.join("design-frame-home.html");
@@ -615,7 +617,7 @@ fn a_coding_session_follows_one_board_until_either_is_deleted() {
 }
 
 #[test]
-fn launch_attachments_hold_the_selected_frames_of_the_board_only() {
+fn launch_attachments_name_the_selected_frames_of_the_board_only() {
     let (state, directory) = board_state();
     let board = create_board(&state, Some("project"), &directory);
     let other = create_board(&state, Some("project"), &directory);
@@ -627,64 +629,42 @@ fn launch_attachments_hold_the_selected_frames_of_the_board_only() {
         frame_ids: frame_ids.iter().map(|id| (*id).into()).collect(),
         instructions: instructions.map(Into::into),
     };
-    let attachments = state
+    let attachment = state
         .design_prompt_attachments(&selection(&["card", "home"], Some("  Use Tailwind.\n")))
         .unwrap();
-    assert_eq!(
-        attachments
-            .iter()
-            .map(|file| (file.filename.as_str(), String::from_utf8_lossy(&file.bytes)))
-            .collect::<Vec<_>>(),
-        [
-            ("instructions.md", "Use Tailwind.".into()),
-            (
-                "design-board.md",
-                "# Design board \"Maquettes\"\n\nSelf-contained HTML/CSS/JS mockups, one file per screen. Reproduce their layout, styles, content and interactions with this project's stack and conventions; do not copy the HTML files or prototype scripts into the project.\n\n- [Card](design-card.html) (1280×800)\n- [Home](design-home.html) (1280×800)\n".into()
-            ),
-            ("design-card.html", "<title>Card</title></html>".into()),
-            ("design-home.html", "<title>Home</title></html>".into()),
-        ]
+    assert_eq!(attachment.len(), 1);
+    assert_eq!(attachment[0].filename, "instructions.md");
+    let text = String::from_utf8_lossy(&attachment[0].bytes);
+    assert!(text.starts_with("# Design board \"Maquettes\"\n"), "{text}");
+    assert!(
+        text.contains("- Card (`card`, 1280×800)\n- Home (`home`, 1280×800)\n"),
+        "{text}"
     );
-    assert_eq!(
-        state
-            .design_prompt_attachments(&selection(&["home"], Some(" \n")))
-            .unwrap()
-            .len(),
-        2
+    assert!(
+        text.contains("\n## User instructions\n\nUse Tailwind.\n"),
+        "{text}"
     );
+    assert!(text.contains("`soreno design frame show <id>`"), "{text}");
+    assert!(!text.contains("<title>Card"), "{text}");
+    let blank = state
+        .design_prompt_attachments(&selection(&["home"], Some(" \n")))
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&blank[0].bytes).contains("User instructions"));
     assert!(state
         .design_prompt_attachments(&selection(&["home"], Some(&"a".repeat(16 * 1024 + 1))))
         .is_err());
     assert!(state
         .design_prompt_attachments(&selection(&["elsewhere"], None))
         .is_err());
-    // A Windows launch line is bounded: many frames still take one short entry.
-    let many = std::iter::once(PromptAttachment {
-        filename: "instructions.md".into(),
-        bytes: Vec::new(),
-    })
-    .chain((0..100).map(|index| PromptAttachment {
-        filename: format!("design-{index:036}.html"),
-        bytes: Vec::new(),
-    }))
-    .collect::<Vec<_>>();
-    assert_eq!(
-        prompt_with_attachments("Build it.", "/tmp/prompt", &many),
-        "Build it.\n\nAttached files in /tmp/prompt: instructions.md, 100 design-*.html files"
-    );
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[cfg(unix)]
 #[test]
-fn a_running_agent_receives_the_frames_and_a_message_naming_them() {
+fn a_running_agent_is_told_to_read_the_board_with_the_cli() {
     let (state, directory) = board_state();
     let board = create_board(&state, Some("project"), &directory);
     ingest(&state, &board, "home", "<title>Home</title>").unwrap();
-    ingest(&state, &board, "card", "<title>Card</title>").unwrap();
-    state
-        .update_design_frame(&board.id, "card", -2000.0, 0.0, 1280.0, 800.0, 9)
-        .unwrap();
     coder(&state);
     assert!(state
         .send_design_to_session("coder", &board.id, None, false)
@@ -694,42 +674,18 @@ fn a_running_agent_receives_the_frames_and_a_message_naming_them() {
     let (message, _) = state
         .send_design_to_session("coder", &board.id, None, false)
         .unwrap();
-    let runtime = state.runtime("coder").unwrap().unwrap();
-    let private = lock(&runtime.local_attachment_directory)
-        .unwrap()
-        .clone()
-        .unwrap();
-    let index = message
-        .body
-        .strip_prefix(
-            "Soreno: this session is now linked to design board \"Maquettes\"; its screens are listed in ",
-        )
-        .and_then(|rest| rest.split_once(". These self-contained HTML/CSS/JS mockups are context for your current work. Reply with one short acknowledgement; do not read the files or start implementing until the user asks."))
-        .map(|(path, _)| PathBuf::from(path.trim_matches('\'')))
-        .unwrap();
-    assert!(index.starts_with(&private) && index.ends_with("design-board.md"));
-    let index = std::fs::read_to_string(&index).unwrap();
-    // Reading order on the board, not stacking order.
-    assert!(index.find("- Card").unwrap() < index.find("- Home").unwrap());
-    let path = index
-        .split_once("- Home (1280×800): `")
-        .and_then(|(_, rest)| rest.split_once('`'))
-        .map(|(path, _)| PathBuf::from(path.trim_matches('\'')))
-        .unwrap();
-    assert!(path.starts_with(&private) && path.ends_with("design-home.html"));
-    assert_eq!(
-        std::fs::read_to_string(&path).unwrap(),
-        "<title>Home</title></html>"
-    );
+    // One line, typed into the agent's prompt as is: the board and the CLI, no rules or HTML.
+    assert!(!message.body.contains('\n'));
+    assert!(message.body.contains("design board \"Maquettes\""));
+    assert!(message.body.contains("`soreno design frame show <id>`"));
+    let picked = vec!["home".to_owned()];
     let (update, _) = state
-        .send_design_to_session("coder", &board.id, None, true)
+        .send_design_to_session("coder", &board.id, Some(&picked), true)
         .unwrap();
+    assert!(!update.body.contains('\n'));
     assert!(update
         .body
-        .starts_with("Soreno: design board \"Maquettes\" was updated; its screens are listed in "));
-    assert!(update.body.ends_with(
-        ". Use this version as the reference. Reply with one short acknowledgement; do not read the files or change your work until the user asks."
-    ));
+        .contains("was updated (the user picked `home` Home)"));
     state.stop("coder").unwrap();
     state.shutdown();
     std::fs::remove_dir_all(&directory).unwrap();
@@ -762,26 +718,6 @@ fn a_linked_coding_agent_draws_in_an_empty_board() {
         .unwrap();
     let mut watcher = state.issue_request_watcher("coder").unwrap().unwrap();
 
-    let (message, _) = state
-        .send_design_to_session("coder", &board.id, None, false)
-        .unwrap();
-    assert_eq!(
-        std::fs::read_to_string(private.join("design-instructions.md")).unwrap(),
-        design::instruction(private.to_str().unwrap(), false)
-    );
-    // The index names the instruction file where the mirror wrote it, not beside the index.
-    let index = message
-        .body
-        .split_once("its screens are listed in ")
-        .and_then(|(_, rest)| rest.split_once(", which also says how to create or change them"))
-        .map(|(path, _)| PathBuf::from(path.trim_matches('\'')))
-        .unwrap();
-    let instructions = private.join("design-instructions.md");
-    assert!(std::fs::read_to_string(index).unwrap().contains(&format!(
-        "read {} and follow it.",
-        instructions.to_str().unwrap()
-    )));
-    assert!(instructions.is_file());
     std::fs::write(
         private.join("design-frame-home.html"),
         "<title>Home</title></html>",
@@ -796,11 +732,6 @@ fn a_linked_coding_agent_draws_in_an_empty_board() {
         .unwrap();
     assert_eq!(outcome.board_id.as_deref(), Some(board.id.as_str()));
     assert_eq!(state.design_frames(&board.id).unwrap()[0].title, "Home");
-    let mirror = PathBuf::from(format!("{}-frames", private.to_str().unwrap()));
-    assert_eq!(
-        std::fs::read_to_string(mirror.join("home.html")).unwrap(),
-        "<title>Home</title></html>"
-    );
 
     // A relink drops the frame the agent wrote for the previous board before Soreno read it.
     let second = create_board(&state, Some("project"), &directory);
@@ -838,127 +769,6 @@ fn a_linked_coding_agent_draws_in_an_empty_board() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
-#[cfg(unix)]
-#[test]
-fn the_running_design_agent_sees_every_frame_in_its_mirror() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let (state, directory) = board_state();
-    let executable = directory.join("claude");
-    std::fs::write(&executable, "#!/bin/sh\nexec sleep 30\n").unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let board = state
-        .create_design_board_with(
-            "Maquettes",
-            false,
-            Some("project"),
-            executable.to_str().unwrap(),
-            DesignLaunch::default(),
-            || unreachable!(),
-        )
-        .unwrap();
-    ingest(&state, &board, "home", "<title>Home</title>").unwrap();
-    // The mirror follows the board only while its agent runs.
-    state.duplicate_design_frame(&board.id, "home").unwrap();
-    state.delete_design_frame(&board.id, "home-copy").unwrap();
-
-    state.start(&board.session_id, 80, 24, None).unwrap();
-    let runtime = state.runtime(&board.session_id).unwrap().unwrap();
-    let private = lock(&runtime.local_attachment_directory)
-        .unwrap()
-        .clone()
-        .unwrap();
-    // Beside the private directory, which is all a confined agent may write.
-    let mirror = PathBuf::from(format!("{}-frames", private.to_str().unwrap()));
-    let mirrored =
-        |frame_id: &str| std::fs::read_to_string(mirror.join(format!("{frame_id}.html"))).ok();
-    let mut watcher = state
-        .issue_request_watcher(&board.session_id)
-        .unwrap()
-        .unwrap();
-    // A mirror left by an earlier run loses the frames deleted since, hidden ids included.
-    std::fs::create_dir_all(&mirror).unwrap();
-    std::fs::write(mirror.join("stale.html"), "old").unwrap();
-    std::fs::write(mirror.join(".stale.html"), "old").unwrap();
-    // A frame that cannot be written yet keeps the sync pending for the next scan.
-    std::fs::create_dir_all(mirror.join("home.html/blocked")).unwrap();
-    state.sync_design_mirror(&mut watcher);
-    assert_eq!(mirrored("home"), None);
-    std::fs::remove_dir_all(mirror.join("home.html")).unwrap();
-    state.sync_design_mirror(&mut watcher);
-    assert_eq!(
-        mirrored("home").as_deref(),
-        Some("<title>Home</title></html>")
-    );
-    assert_eq!((mirrored("stale"), mirrored(".stale")), (None, None));
-    assert_eq!(
-        std::fs::read_to_string(private.join("design-instructions.md")).unwrap(),
-        design::instruction(private.to_str().unwrap(), true)
-    );
-
-    std::fs::write(
-        private.join("design-frame-card.html"),
-        "<title>Card</title></html>",
-    )
-    .unwrap();
-    let IssueRequestScan::Request(found) = state.scan_issue_request(&mut watcher).unwrap() else {
-        panic!("frame expected");
-    };
-    state
-        .handle_design_frame(&mut watcher, found)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        mirrored("card").as_deref(),
-        Some("<title>Card</title></html>")
-    );
-
-    std::fs::write(mirror.join("home.html"), "kept").unwrap();
-    state
-        .update_design_frame(&board.id, "home", 10.0, 10.0, 800.0, 600.0, 5)
-        .unwrap();
-    assert_eq!(mirrored("home").as_deref(), Some("kept"));
-    state.duplicate_design_frame(&board.id, "card").unwrap();
-    assert_eq!(
-        mirrored("card-copy").as_deref(),
-        Some("<title>Card</title></html>")
-    );
-    let deleted = state.delete_design_frame(&board.id, "card").unwrap();
-    assert_eq!(mirrored("card"), None);
-    state.restore_design_frame(deleted).unwrap();
-    assert_eq!(
-        mirrored("card").as_deref(),
-        Some("<title>Card</title></html>")
-    );
-
-    // Links the agent plants are replaced, never written through.
-    let outside = directory.join("outside.html");
-    std::fs::write(&outside, "project file").unwrap();
-    let deleted = state.delete_design_frame(&board.id, "card").unwrap();
-    std::os::unix::fs::symlink(&outside, mirror.join("card.html")).unwrap();
-    state.restore_design_frame(deleted).unwrap();
-    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "project file");
-    assert!(!std::fs::symlink_metadata(mirror.join("card.html"))
-        .unwrap()
-        .file_type()
-        .is_symlink());
-    let elsewhere = directory.join("elsewhere");
-    std::fs::create_dir(&elsewhere).unwrap();
-    std::fs::rename(&mirror, directory.join("frames-before")).unwrap();
-    std::os::unix::fs::symlink(&elsewhere, &mirror).unwrap();
-    state.duplicate_design_frame(&board.id, "home").unwrap();
-    let mut restarted = state
-        .issue_request_watcher(&board.session_id)
-        .unwrap()
-        .unwrap();
-    state.sync_design_mirror(&mut restarted);
-    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
-
-    state.stop(&board.session_id).unwrap();
-    state.shutdown();
-    std::fs::remove_dir_all(&directory).unwrap();
-}
-
 #[test]
 fn a_design_agent_launches_confined_to_its_private_directory() {
     use conversations::Provider;
@@ -973,13 +783,13 @@ fn a_design_agent_launches_confined_to_its_private_directory() {
         [
             "--permission-mode",
             "dontAsk",
-            "--allowedTools=Read,Glob,Grep,Edit(//tmp/soreno/private/**),Write(//tmp/soreno/private/**),Bash(cp *),Bash(mv *),Bash(ls *)",
+            "--allowedTools=Read,Glob,Grep,Edit(//tmp/soreno/private/**),Write(//tmp/soreno/private/**),Bash(soreno design frame *)",
         ]
     );
     let windows = launch(Provider::Claude, r"C:\Users\Ann[work]\private", true, true).unwrap();
     assert_eq!(
         windows[2],
-        r"--allowedTools=Read,Glob,Grep,Edit(//c/Users/Ann\[work\]/private/**),Write(//c/Users/Ann\[work\]/private/**),Bash(cp *),Bash(mv *),Bash(ls *)"
+        r"--allowedTools=Read,Glob,Grep,Edit(//c/Users/Ann\[work\]/private/**),Write(//c/Users/Ann\[work\]/private/**),Bash(soreno design frame *)"
     );
     let posix = launch(Provider::Claude, r"/tmp/!a/b*?\c", true, false).unwrap();
     assert!(
@@ -990,7 +800,7 @@ fn a_design_agent_launches_confined_to_its_private_directory() {
 
     let codex = launch(Provider::Codex, "/tmp/p", true, false).unwrap();
     assert_eq!(
-        codex[..6],
+        codex[..8],
         [
             "--ask-for-approval",
             "never",
@@ -998,22 +808,34 @@ fn a_design_agent_launches_confined_to_its_private_directory() {
             "default_permissions=\"soreno_design\"",
             "-c",
             "permissions.soreno_design.filesystem={\":root\"=\"read\",\"/tmp/p\"=\"write\"}",
+            "-c",
+            "permissions.soreno_design.network.enabled=true",
         ]
     );
-    assert!(codex
-        .iter()
-        .any(|arg| arg.contains("design-instructions.md")));
-    assert!(!codex.iter().any(|arg| arg.contains("frames/<id>.html")));
-    let codex = launch(Provider::Codex, r"C:\Users\Ann\p", true, true).unwrap();
+    // A native Windows line cannot hold the whole instruction: it goes into the private directory.
+    let private = unique_temp_path("design-windows-codex");
+    std::fs::create_dir_all(&private).unwrap();
+    let path = private.to_str().unwrap();
+    let codex = launch(Provider::Codex, path, true, true).unwrap();
     assert_eq!(
         codex[5],
-        r"permissions.soreno_design.filesystem={':root'='read','C:\Users\Ann\p'='write'}"
+        format!("permissions.soreno_design.filesystem={{':root'='read','{path}'='write'}}")
     );
+    let file = private.join("design-instructions.md");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        design::instruction(Some(path))
+    );
+    assert!(codex.contains(&format!(
+        "developer_instructions='Soreno design board. Before any other step, read {} and follow it for every request.'",
+        file.display()
+    )));
+    std::fs::remove_dir_all(&private).unwrap();
 
     assert_eq!(
         launch(Provider::Omp, "/tmp/p", true, false).unwrap(),
         [
-            "--tools=read,grep,glob,edit,write",
+            "--tools=read,grep,glob,edit,write,bash",
             "--approval-mode=yolo",
             "--model",
             "m"
@@ -1021,7 +843,12 @@ fn a_design_agent_launches_confined_to_its_private_directory() {
     );
     assert_eq!(
         launch(Provider::Pi, "/tmp/p", true, false).unwrap(),
-        ["--tools", "read,grep,find,ls,edit,write", "--model", "m"]
+        [
+            "--tools",
+            "read,grep,find,ls,edit,write,bash",
+            "--model",
+            "m"
+        ]
     );
 
     // Coding agents keep their own permissions.

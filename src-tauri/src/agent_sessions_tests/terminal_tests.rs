@@ -383,6 +383,24 @@ fn posix_environment_executes_paths_containing_equals() {
     assert!(String::from_utf8(output.stdout)
         .unwrap()
         .ends_with("from path"));
+    // The `soreno` CLI's directory leads the PATH of an agent launch.
+    let command = posix_command_with_environment(
+        &agent,
+        &[
+            ("SORENO_BIN".into(), root.to_string_lossy().into_owned()),
+            ("SORENO_TEST_VALUE".into(), "from soreno bin".into()),
+        ],
+        false,
+    );
+    let output = std::process::Command::new("sh")
+        .args(["-c", &command])
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8(output.stdout)
+        .unwrap()
+        .ends_with("from soreno bin"));
     std::fs::remove_dir_all(root).unwrap();
 }
 #[cfg(unix)]

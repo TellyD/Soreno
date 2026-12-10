@@ -1,13 +1,11 @@
 use super::{
-    closed_sessions, conversations::AgentTurn, id, lock, require_project, require_session, text,
-    AgentSession, AgentSessions, Result,
+    closed_sessions, id, lock, require_project, require_session, text, AgentSession, AgentSessions,
+    Result,
 };
-use crate::kanban::{self, KanbanIssueCompletion, KanbanSource};
+use crate::kanban::{self, KanbanSource};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-const SUMMARY_OPEN: &str = "<soreno-summary>";
-const SUMMARY_CLOSE: &str = "</soreno-summary>";
 pub(super) const NOT_LINKED_MESSAGE: &str =
     "[Kanban/sessionNotLinked] Cette session d’agent n’est liée à aucune issue.";
 const ISSUE_HAS_SESSION_MESSAGE: &str =
@@ -20,23 +18,6 @@ const TRANSFER_DESCRIPTION_CHANGED_MESSAGE: &str =
     "la description a été modifiée pendant l’envoi, l’issue locale est conservée.";
 /// Local links first, then Linear ones, each table in link order.
 const LINK_TABLES: [&str; 2] = ["agent_kanban_issue_sessions", "agent_linear_issue_sessions"];
-
-/// A summary the agent ended a turn with, not yet posted to its Kanban issue.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentIssueSummary {
-    pub id: String,
-    pub text: String,
-}
-
-/// A Linear summary reserved for posting: the session's earlier comment, if any and unedited, receives it.
-#[derive(Debug, PartialEq)]
-pub struct ClaimedIssueSummary {
-    pub issue_id: String,
-    pub comment_id: Option<String>,
-    /// The comment's body as Linear returned it when last posted.
-    pub comment_body: Option<String>,
-}
 
 /// A local comment as the transfer copied it to Linear.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -243,37 +224,6 @@ fn ensure_linkable(
     }
 }
 
-/// The block must end the message, so a marker quoted or discussed earlier is ignored.
-fn summary_text(message: &str) -> Option<&str> {
-    let body = message.trim_end().strip_suffix(SUMMARY_CLOSE)?;
-    let start = body.rfind(SUMMARY_OPEN)? + SUMMARY_OPEN.len();
-    Some(body[start..].trim()).filter(|text| !text.is_empty())
-}
-
-pub(super) fn pending_summary(
-    db: &Connection,
-    session_id: &str,
-    turn: AgentTurn,
-) -> Result<Option<AgentIssueSummary>> {
-    let Some(text) = turn.message.as_deref().and_then(summary_text) else {
-        return Ok(None);
-    };
-    let pending: bool = db
-        .query_row(
-            "SELECT (EXISTS(SELECT 1 FROM agent_kanban_issue_sessions WHERE session_id=?1)
-                    OR EXISTS(SELECT 1 FROM agent_linear_issue_sessions WHERE session_id=?1))
-                AND NOT EXISTS(SELECT 1 FROM agent_kanban_issue_summaries WHERE summary_id=?2)
-                AND NOT EXISTS(SELECT 1 FROM agent_linear_issue_summaries WHERE summary_id=?2)",
-            [session_id, &turn.id],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
-    Ok(pending.then(|| AgentIssueSummary {
-        text: text.into(),
-        id: turn.id,
-    }))
-}
-
 impl AgentSessions {
     pub fn link_session_kanban_issue(&self, session_id: &str, issue_id: &str) -> Result<()> {
         id(session_id)?;
@@ -306,7 +256,7 @@ impl AgentSessions {
                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                 ON CONFLICT(issue_id) DO UPDATE SET session_id=excluded.session_id,
                     session_name=excluded.session_name, executable=excluded.executable, project_name=excluded.project_name, started_at=excluded.started_at,
-                    ended_at=NULL, end_reason=NULL, merged_into=NULL, summary_comment_id=NULL",
+                    ended_at=NULL, end_reason=NULL, merged_into=NULL",
                 params![
                     issue_id,
                     session_id,
@@ -350,7 +300,7 @@ impl AgentSessions {
                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                 ON CONFLICT(linear_issue_id) DO UPDATE SET linear_issue_identifier=excluded.linear_issue_identifier, linear_issue_title=excluded.linear_issue_title, session_id=excluded.session_id,
                     session_name=excluded.session_name, executable=excluded.executable, project_name=excluded.project_name, started_at=excluded.started_at,
-                    ended_at=NULL, end_reason=NULL, merged_into=NULL, summary_comment_id=NULL, summary_comment_body=NULL",
+                    ended_at=NULL, end_reason=NULL, merged_into=NULL",
                 params![
                     issue_id,
                     issue_identifier,
@@ -366,24 +316,16 @@ impl AgentSessions {
         Ok(())
     }
 
-    // shortcut: a summary the agent ends its current turn with after an unlink and relink goes to the new issue; tie summaries to the link if users relink mid-turn.
-    // shortcut: deleting (or forgetting) the old issue cascades its summary claims away, so after a restart its last summary can reach the relinked issue; keep claims per session if users hit it.
-    /// Detaches the session from its live link, local or Linear; the issue, its comments and its
-    /// claimed summaries stay, so a summary already posted is never offered to the next issue.
+    /// Detaches the session from its live link, local or Linear; the issue and its comments stay.
     pub fn unlink_session_issue(&self, session_id: &str) -> Result<()> {
         id(session_id)?;
         let store = lock(&self.store)?;
         let mut removed = 0;
         for table in LINK_TABLES {
-            let body = if table == "agent_linear_issue_sessions" {
-                ", summary_comment_body=NULL"
-            } else {
-                ""
-            };
             removed += store
                 .db
                 .execute(
-                    &format!("UPDATE {table} SET session_id=NULL, summary_comment_id=NULL{body} WHERE session_id=?1"),
+                    &format!("UPDATE {table} SET session_id=NULL WHERE session_id=?1"),
                     [session_id],
                 )
                 .map_err(|error| error.to_string())?;
@@ -428,7 +370,7 @@ impl AgentSessions {
         late_comments(&lock(&self.store)?.db, issue_id, known)
     }
 
-    /// Moves the issue's session link and claimed summaries to the Linear issue created from it,
+    /// Moves the issue's session link to the Linear issue created from it,
     /// then deletes it like `delete_kanban_issue`, unless it has a comment outside `known` (those
     /// the Linear issue holds) or a description other than `source_description` (the one copied).
     /// Returns the image files to remove; any error leaves it intact.
@@ -452,7 +394,7 @@ impl AgentSessions {
                 )
                 .optional()
                 .map_err(|error| error.to_string())?;
-            // shortcut: a state change during the transfer (e.g. a first agent summary moving it to review) is not checked, so the Linear issue keeps the state sent; compare the source state too if it happens.
+            // shortcut: a state change during the transfer is not checked, so the Linear issue keeps the state sent; compare the source state too if it happens.
             if stored.is_some_and(|stored| stored.as_deref() != source_description) {
                 return Err(TRANSFER_DESCRIPTION_CHANGED_MESSAGE.into());
             }
@@ -461,13 +403,6 @@ impl AgentSessions {
                 SELECT ?2, ?3, issue.title, link.session_id, link.session_name, link.executable, link.project_name, link.started_at, link.ended_at, link.end_reason, link.merged_into
                 FROM agent_kanban_issue_sessions link JOIN kanban_issues issue ON issue.id=link.issue_id WHERE link.issue_id=?1",
                 params![issue_id, linear_issue_id, linear_issue_identifier],
-            )
-            .map_err(|error| error.to_string())?;
-            db.execute(
-                "INSERT INTO agent_linear_issue_summaries(summary_id, linear_issue_id)
-                SELECT summary_id, ?2 FROM agent_kanban_issue_summaries WHERE issue_id=?1
-                ON CONFLICT(summary_id) DO NOTHING",
-                params![issue_id, linear_issue_id],
             )
             .map_err(|error| error.to_string())?;
             let files = kanban::delete_issue(db, issue_id)?;
@@ -487,112 +422,5 @@ impl AgentSessions {
             .map_err(|error| error.to_string())?;
             closed_sessions::reopen_unkept_sessions(db)
         })
-    }
-
-    pub fn session_linear_issue(&self, session_id: &str) -> Result<Option<String>> {
-        id(session_id)?;
-        linked_linear_issue(&lock(&self.store)?.db, session_id)
-    }
-
-    /// Posts the summary only for its first claim, so polls and restarts never post twice; the
-    /// session's first summary comment receives the later ones and moves the issue to review.
-    pub fn complete_kanban_issue(
-        &self,
-        session_id: &str,
-        summary_id: &str,
-        summary: &str,
-    ) -> Result<Option<KanbanIssueCompletion>> {
-        id(session_id)?;
-        text(summary_id, "Identifiant du résumé", 64)?;
-        let mut store = lock(&self.store)?;
-        let tx = store.db.transaction().map_err(|error| error.to_string())?;
-        let (issue_id, comment_id): (String, Option<String>) = tx
-            .query_row(
-                "SELECT issue_id, summary_comment_id FROM agent_kanban_issue_sessions WHERE session_id=?1",
-                [session_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .map_err(|error| error.to_string())?
-            .ok_or(NOT_LINKED_MESSAGE)?;
-        let claimed = tx
-            .execute(
-                "INSERT INTO agent_kanban_issue_summaries(summary_id, issue_id) VALUES (?1, ?2)
-                ON CONFLICT(summary_id) DO NOTHING",
-                params![summary_id, issue_id],
-            )
-            .map_err(|error| error.to_string())?;
-        if claimed == 0 {
-            return Ok(None);
-        }
-        let (comment, created) =
-            kanban::post_summary(&tx, &issue_id, comment_id.as_deref(), summary)?;
-        let update = if created {
-            tx.execute(
-                "UPDATE agent_kanban_issue_sessions SET summary_comment_id=?2 WHERE session_id=?1",
-                params![session_id, comment.id],
-            )
-            .map_err(|error| error.to_string())?;
-            kanban::move_issue_to_review(&tx, &issue_id)?
-        } else {
-            None
-        };
-        tx.commit().map_err(|error| error.to_string())?;
-        Ok(Some(KanbanIssueCompletion { comment, update }))
-    }
-
-    /// Returns the Linear issue to complete only for the first claim: polls and restarts never post twice.
-    pub fn claim_linear_issue_summary(
-        &self,
-        session_id: &str,
-        summary_id: &str,
-    ) -> Result<Option<ClaimedIssueSummary>> {
-        id(session_id)?;
-        text(summary_id, "Identifiant du résumé", 64)?;
-        let store = lock(&self.store)?;
-        let (issue_id, comment_id, comment_body): (String, Option<String>, Option<String>) = store
-            .db
-            .query_row(
-                "SELECT linear_issue_id, summary_comment_id, summary_comment_body FROM agent_linear_issue_sessions WHERE session_id=?1",
-                [session_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .optional()
-            .map_err(|error| error.to_string())?
-            .ok_or(NOT_LINKED_MESSAGE)?;
-        let claimed = store
-            .db
-            .execute(
-                "INSERT INTO agent_linear_issue_summaries(summary_id, linear_issue_id) VALUES (?1, ?2)
-                ON CONFLICT(summary_id) DO NOTHING",
-                params![summary_id, issue_id],
-            )
-            .map_err(|error| error.to_string())?;
-        Ok((claimed == 1).then_some(ClaimedIssueSummary {
-            issue_id,
-            comment_id,
-            comment_body,
-        }))
-    }
-
-    /// Ignored once the session left the issue: a later session starts its own comment.
-    pub fn record_linear_issue_summary_comment(
-        &self,
-        session_id: &str,
-        issue_id: &str,
-        comment_id: &str,
-        comment_body: &str,
-    ) -> Result<()> {
-        id(session_id)?;
-        text(comment_id, "Identifiant du commentaire", 128)?;
-        let store = lock(&self.store)?;
-        store
-            .db
-            .execute(
-                "UPDATE agent_linear_issue_sessions SET summary_comment_id=?3, summary_comment_body=?4 WHERE session_id=?1 AND linear_issue_id=?2",
-                params![session_id, issue_id, comment_id, comment_body],
-            )
-            .map_err(|error| error.to_string())?;
-        Ok(())
     }
 }

@@ -356,10 +356,7 @@ it("starts a linked agent on the chosen project with the issue prompt, then open
     undefined,
     undefined,
     kanbanIssueLaunch(issue).prompt,
-    kanbanIssueLaunch(issue).imageNames,
-    kanbanIssueLaunch(issue).issueFile,
-    kanbanIssueLaunch(issue).imageUrls,
-    kanbanIssueLaunch(issue).imageTargets,
+    undefined,
   );
   const order = [
     api.saveAgentSession,
@@ -591,10 +588,7 @@ it("starts a group issue agent in a new multi-repo task only once its dialog is 
     undefined,
     undefined,
     kanbanIssueLaunch(issue).prompt,
-    kanbanIssueLaunch(issue).imageNames,
-    kanbanIssueLaunch(issue).issueFile,
-    kanbanIssueLaunch(issue).imageUrls,
-    kanbanIssueLaunch(issue).imageTargets,
+    undefined,
   );
   expect(gitApi.createGitWorktree).not.toHaveBeenCalled();
   // The session opens in its task, whose services ask to be trusted before starting.

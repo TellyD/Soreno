@@ -4,6 +4,18 @@ use crate::kanban;
 const DIRECTORY: &str = "/tmp/soreno/session";
 const WRITABLE_ROOTS: &str = "sandbox_workspace_write.writable_roots=";
 
+const NETWORK_ACCESS: &str = "sandbox_workspace_write.network_access=true";
+
+fn without_network_access(mut args: Vec<String>) -> Vec<String> {
+    if let Some(index) = args
+        .windows(2)
+        .position(|pair| pair[0] == "-c" && pair[1] == NETWORK_ACCESS)
+    {
+        args.drain(index..index + 2);
+    }
+    args
+}
+
 fn instruction_args(
     provider: conversations::Provider,
     args: &[&str],
@@ -11,7 +23,7 @@ fn instruction_args(
 ) -> Vec<String> {
     let mut args = args.iter().map(|arg| (*arg).to_owned()).collect();
     issue_requests::add_instruction(&mut args, provider, DIRECTORY, false, windows_local).unwrap();
-    args
+    without_network_access(args)
 }
 
 fn codex_override(value: &str) -> String {
@@ -36,8 +48,7 @@ fn without_writable_roots(mut args: Vec<String>) -> Vec<String> {
 
 #[test]
 fn claude_receives_the_instruction_while_pi_and_omp_launch_flags_stay_untouched() {
-    let instruction = issue_requests::instruction(DIRECTORY);
-    assert!(instruction.contains(&format!("into {DIRECTORY} ")));
+    let instruction = issue_requests::INSTRUCTION.to_owned();
     assert_eq!(
         instruction_args(conversations::Provider::Claude, &["--model", "opus"], false),
         vec![
@@ -55,7 +66,7 @@ fn claude_receives_the_instruction_while_pi_and_omp_launch_flags_stay_untouched(
 
 #[test]
 fn the_instruction_joins_the_last_claude_prompt_since_only_it_applies() {
-    let instruction = issue_requests::instruction(DIRECTORY);
+    let instruction = issue_requests::INSTRUCTION;
     let args = instruction_args(
         conversations::Provider::Claude,
         &[
@@ -113,6 +124,7 @@ fn codex_receives_an_escaped_instruction_and_write_access_to_the_directory() {
         false,
     )
     .unwrap();
+    let args = without_network_access(args);
     assert_eq!(args[0], "-c");
     // TOML basic strings share JSON's escapes for these characters.
     let roots = args[1]
@@ -125,9 +137,35 @@ fn codex_receives_an_escaped_instruction_and_write_access_to_the_directory() {
     assert_eq!(args[2], "-c");
     assert_eq!(
         serde_json::from_str::<String>(&codex_override(&args[3])).unwrap(),
-        issue_requests::instruction(directory)
+        issue_requests::INSTRUCTION
     );
     assert_eq!(args[4..], ["resume"]);
+}
+
+#[test]
+fn codex_coding_sessions_reach_the_cli_unless_the_user_set_network_access() {
+    let launch = |args: &[&str]| {
+        let mut args = args.iter().map(|arg| (*arg).to_owned()).collect();
+        issue_requests::add_instruction(
+            &mut args,
+            conversations::Provider::Codex,
+            DIRECTORY,
+            false,
+            false,
+        )
+        .unwrap();
+        args
+    };
+    let granted = NETWORK_ACCESS.to_owned();
+    assert!(launch(&[]).contains(&granted));
+    let own = ["-c", "sandbox_workspace_write.network_access=false"];
+    assert!(!launch(&own).contains(&granted));
+    assert!(!launch(&["-c", "sandbox_workspace_write={network_access=false}"]).contains(&granted));
+    // A table override replaces the whole table: the access follows it.
+    let table = "sandbox_workspace_write={exclude_slash_tmp=true}";
+    let args = launch(&["-c", table]);
+    let at = args.iter().position(|arg| arg == table).unwrap();
+    assert_eq!(args[at + 1..at + 3], ["-c".to_owned(), granted]);
 }
 
 #[test]
@@ -217,10 +255,7 @@ fn windows_local_codex_gets_a_literal_string_or_no_instruction() {
             "-c".to_owned(),
             format!("{WRITABLE_ROOTS}['{DIRECTORY}']"),
             "-c".into(),
-            format!(
-                "developer_instructions='{}'",
-                issue_requests::instruction(DIRECTORY)
-            ),
+            format!("developer_instructions='{}'", issue_requests::INSTRUCTION),
         ]
     );
     assert!(args.iter().all(|arg| !arg.contains('"')));
@@ -236,14 +271,23 @@ fn windows_local_codex_gets_a_literal_string_or_no_instruction() {
         );
         (result.is_ok(), args)
     };
-    assert_eq!(quoted(false), (true, Vec::new()));
+    // The instruction names no directory: a directory Windows cannot quote only stays unwritable.
+    let (ok, args) = quoted(false);
+    assert!(ok);
+    assert!(
+        args.iter()
+            .any(|arg| arg.starts_with("developer_instructions="))
+            && args.contains(&NETWORK_ACCESS.to_owned())
+            && !args.iter().any(|arg| arg.starts_with(WRITABLE_ROOTS)),
+        "{args:?}"
+    );
     // A design agent without its protocol would only ignore the board: the launch is refused.
     assert_eq!(quoted(true), (false, Vec::new()));
 }
 
 #[test]
 fn the_instruction_joins_the_last_codex_developer_instructions_override() {
-    let instruction = issue_requests::instruction(DIRECTORY);
+    let instruction = issue_requests::INSTRUCTION;
     let args = without_writable_roots(instruction_args(
         conversations::Provider::Codex,
         &[
@@ -444,7 +488,7 @@ impl Drop for FakeAgent {
 
 #[cfg(unix)]
 #[test]
-fn an_agent_is_told_to_write_requests_into_its_own_private_directory() {
+fn an_agent_gets_write_access_to_its_private_directory_and_the_cli_instruction() {
     let agent = FakeAgent::start("launch");
     let argv = agent.argv();
     let value_of = |flag: &str| {
@@ -461,7 +505,7 @@ fn an_agent_is_told_to_write_requests_into_its_own_private_directory() {
     assert_eq!(granted, agent.private_directory().to_str().unwrap());
     assert_eq!(
         value_of("--append-system-prompt"),
-        issue_requests::instruction(&granted)
+        issue_requests::INSTRUCTION
     );
 }
 
@@ -749,8 +793,7 @@ fn an_update_request_edits_the_linked_issue_and_never_creates_one() {
         .unwrap()
     };
     write();
-    let shot = "http://asset.localhost/O'Connor/shot.png";
-    let mut watcher = agent.watcher().with_image_targets(vec![shot.into()]);
+    let mut watcher = agent.watcher();
     let unlinked = agent.handle(&mut watcher);
     assert_eq!(
         unlinked.event.error.as_deref(),
@@ -832,34 +875,26 @@ fn an_update_request_edits_the_linked_issue_and_never_creates_one() {
         ("Renamed", Some("New steps"))
     );
 
-    // The agent's `image-N` placeholders get their original images back.
-    let load_description = || {
-        agent
-            .state
-            .kanban(|db, _| kanban::load_issue(db, &linked.id))
-            .unwrap()
-            .description
-    };
+    // An `image-N` placeholder of the old launch prompt is refused: the CLI keeps the images.
     std::fs::write(
         &request,
-        r#"{"update": true, "summary": "Linked the shot.", "description": "See ![x](image-1) and ![x](<image-1.png> \"t\") ![x](image-1\u00a0\"t\")"}"#,
+        r#"{"update": true, "title": "Lost", "summary": "Lost.", "description": "See ![x](<image-1.png> \"t\")"}"#,
     )
     .unwrap();
-    assert!(agent.handle(&mut watcher).event.error.is_none());
-    let resolved = format!("See ![x](<{shot}>) and ![x](<{shot}> \"t\") ![x](<{shot}>\u{a0}\"t\")");
-    assert_eq!(load_description().as_deref(), Some(resolved.as_str()));
-    std::fs::write(
-        &request,
-        r#"{"update": true, "title": "Lost", "summary": "Lost.", "description": "![y](image-2)"}"#,
-    )
-    .unwrap();
-    let unknown = agent.handle(&mut watcher).event.error.unwrap();
+    let refused = agent.handle(&mut watcher).event.error.unwrap();
     assert!(
-        unknown.starts_with("[Kanban/requestImagePlaceholder] "),
-        "{unknown}"
+        refused.starts_with("[Kanban/requestImagePlaceholder] ")
+            && refused.contains("soreno issue update"),
+        "{refused}"
     );
-    assert_eq!(load_description().as_deref(), Some(resolved.as_str()));
-    assert_eq!(agent.board_issues()[0].title, "Renamed");
+    let unchanged = agent
+        .state
+        .kanban(|db, _| kanban::load_issue(db, &linked.id))
+        .unwrap();
+    assert_eq!(
+        (unchanged.title.as_str(), unchanged.description.as_deref()),
+        ("Renamed", Some("New steps"))
+    );
 }
 
 #[cfg(unix)]
@@ -1169,13 +1204,10 @@ fn every_agent_provider_is_told_about_issue_requests() {
             .and_then(|line| line.strip_suffix(';'))
             .unwrap();
         let config: serde_json::Value = serde_json::from_str(config).unwrap();
-        assert_eq!(
-            config["systemAppend"],
-            issue_requests::instruction(agent.private_directory().to_str().unwrap())
-        );
+        assert_eq!(config["systemAppend"], issue_requests::INSTRUCTION);
     }
     let agent = FakeAgent::start_as("codex", "codex");
-    let instruction = issue_requests::instruction(agent.private_directory().to_str().unwrap());
+    let instruction = issue_requests::INSTRUCTION;
     let argv = agent.argv();
     assert!(
         argv.iter().any(|arg| arg

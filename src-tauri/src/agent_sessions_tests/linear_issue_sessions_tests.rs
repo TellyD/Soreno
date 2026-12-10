@@ -1,6 +1,6 @@
 use super::kanban_issue_sessions_tests::{issues, save_session, state};
 use super::*;
-use crate::agent_sessions::kanban_issue_sessions::{ClaimedIssueSummary, TransferredComment};
+use crate::agent_sessions::kanban_issue_sessions::TransferredComment;
 use crate::kanban::{self, KanbanSource};
 
 fn linear_links(state: &AgentSessions) -> Vec<(String, String, Option<String>)> {
@@ -111,7 +111,9 @@ fn a_linear_link_survives_reinitialization_and_reopening_the_store() {
     assert_eq!(linear_links(&state), [live("lin-1", "ENG-1", "a")]);
     assert_eq!(state.workspace().unwrap().linear_project_links.len(), 1);
     assert_eq!(
-        state.session_linear_issue("a").unwrap().as_deref(),
+        kanban_issue_sessions::linked_linear_issue(&lock(&state.store).unwrap().db, "a")
+            .unwrap()
+            .as_deref(),
         Some("lin-1")
     );
     drop(state);
@@ -137,7 +139,10 @@ fn deleting_the_session_ends_its_linear_link() {
         (record.session_id, record.end_reason.as_deref()),
         (None, Some("session"))
     );
-    assert_eq!(state.session_linear_issue("a").unwrap(), None);
+    assert_eq!(
+        kanban_issue_sessions::linked_linear_issue(&lock(&state.store).unwrap().db, "a").unwrap(),
+        None
+    );
 }
 
 #[test]
@@ -156,71 +161,13 @@ fn a_linear_link_keeps_its_session_closed_until_the_issue_is_forgotten() {
 }
 
 #[test]
-fn a_linear_summary_is_claimed_once_and_its_comment_recorded_for_the_live_session() {
-    let state = state();
-    save_session(&state, "a");
-    state
-        .link_session_linear_issue("a", "lin-1", "ENG-1", "Issue")
-        .unwrap();
-
-    assert_eq!(
-        state.claim_linear_issue_summary("a", "turn-1").unwrap(),
-        Some(ClaimedIssueSummary {
-            issue_id: "lin-1".into(),
-            comment_id: None,
-            comment_body: None,
-        })
-    );
-    assert_eq!(
-        state.claim_linear_issue_summary("a", "turn-1").unwrap(),
-        None
-    );
-    state
-        .record_linear_issue_summary_comment("a", "lin-1", "comment-1", "Fait.")
-        .unwrap();
-    assert_eq!(
-        state.claim_linear_issue_summary("a", "turn-2").unwrap(),
-        Some(ClaimedIssueSummary {
-            issue_id: "lin-1".into(),
-            comment_id: Some("comment-1".into()),
-            comment_body: Some("Fait.".into()),
-        })
-    );
-    save_session(&state, "b");
-    assert_eq!(
-        state.claim_linear_issue_summary("b", "turn-3").unwrap_err(),
-        "[Kanban/sessionNotLinked] Cette session d’agent n’est liée à aucune issue."
-    );
-
-    // The session leaves the issue: its comment is no longer the issue's summary comment.
-    state.unlink_session_issue("a").unwrap();
-    state
-        .record_linear_issue_summary_comment("a", "lin-1", "comment-2", "Encore.")
-        .unwrap();
-    state
-        .link_session_linear_issue("b", "lin-1", "ENG-1", "Issue")
-        .unwrap();
-    assert_eq!(
-        state.claim_linear_issue_summary("b", "turn-4").unwrap(),
-        Some(ClaimedIssueSummary {
-            issue_id: "lin-1".into(),
-            comment_id: None,
-            comment_body: None,
-        })
-    );
-}
-
-#[test]
-fn a_transferred_issue_moves_its_session_link_and_claimed_summaries_to_linear() {
+fn a_transferred_issue_moves_its_session_link_to_linear() {
     let state = state();
     let local = issues(&state, 2);
     save_session(&state, "a");
     save_session(&state, "b");
     state.link_session_kanban_issue("a", &local[0]).unwrap();
     state.link_session_kanban_issue("b", &local[1]).unwrap();
-    state
-        .complete_kanban_issue("a", "turn-1", "Fixed it.")
-        .unwrap();
     state.delete_session("b").unwrap();
     let before = state.workspace().unwrap().kanban_issue_sessions;
 
@@ -245,20 +192,6 @@ fn a_transferred_issue_moves_its_session_link_and_claimed_summaries_to_linear() 
         .collect();
     assert_eq!(moved[1].end_reason.as_deref(), Some("session"));
     assert_eq!(state.workspace().unwrap().kanban_issue_sessions, moved);
-    let pending = |turn_id: &str| {
-        kanban_issue_sessions::pending_summary(
-            &lock(&state.store).unwrap().db,
-            "a",
-            conversations::AgentTurn {
-                id: turn_id.into(),
-                message: Some("<soreno-summary>Fixed it.</soreno-summary>".into()),
-            },
-        )
-        .unwrap()
-        .map(|summary| summary.id)
-    };
-    assert_eq!(pending("turn-1"), None);
-    assert_eq!(pending("turn-2").as_deref(), Some("turn-2"));
     let comments: i64 = lock(&state.store)
         .unwrap()
         .db
@@ -281,10 +214,8 @@ fn local_comments(state: &AgentSessions, issue_id: &str) -> Vec<TransferredComme
 fn late_comments_are_the_new_or_edited_ones() {
     let state = state();
     let local = issues(&state, 1);
-    save_session(&state, "a");
-    state.link_session_kanban_issue("a", &local[0]).unwrap();
     state
-        .complete_kanban_issue("a", "turn-1", "Fixed it.")
+        .kanban(|db, _| kanban::create_comment(db, &local[0], "Fixed it."))
         .unwrap();
     let provided = local_comments(&state, &local[0]);
 
@@ -292,8 +223,10 @@ fn late_comments_are_the_new_or_edited_ones() {
         state.late_kanban_issue_comments(&local[0], &provided),
         Ok(Vec::new())
     );
-    state
-        .complete_kanban_issue("a", "turn-2", "Tested it.")
+    lock(&state.store)
+        .unwrap()
+        .db
+        .execute("UPDATE kanban_comments SET body='Tested it.'", [])
         .unwrap();
     state
         .kanban(|db, _| kanban::create_comment(db, &local[0], "Late"))

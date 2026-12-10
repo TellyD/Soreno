@@ -80,11 +80,11 @@ it("does not break Pi conversation identity if the optional subagent manager fai
 it("publishes the final assistant message of each terminal loop as a finished turn", () => {
   const run = bridge("omp");
   run.emit("session_start");
-  const summary = "Done.\n<soreno-summary>Fixed it.</soreno-summary>";
+  const done = "Done.\nFixed it.";
   const assistant = (text) => ({ role: "assistant", content: [{ type: "thinking", thinking: "…" }, { type: "text", text }] });
-  run.emit("agent_end", { isTerminal: false, messages: [assistant(summary)] });
+  run.emit("agent_end", { isTerminal: false, messages: [assistant(done)] });
   expect(run.read().turn).toBeNull();
-  run.emit("agent_end", { willContinue: true, messages: [assistant(summary)] });
+  run.emit("agent_end", { willContinue: true, messages: [assistant(done)] });
   expect(run.read().turn).toBeNull();
   const waiting = assistant("Waiting.");
   run.emit("agent_end", { willContinue: true, awaitingAsyncWork: true, messages: [waiting] });
@@ -92,10 +92,10 @@ it("publishes the final assistant message of each terminal loop as a finished tu
   expect(paused).toEqual({ id: expect.any(String), message: "Waiting." });
   run.emit("agent_end", { messages: [waiting] });
   expect(run.read().turn).toEqual(paused);
-  run.emit("agent_end", { messages: [assistant("Draft"), { role: "user", content: "Go" }, assistant(summary)] });
+  run.emit("agent_end", { messages: [assistant("Draft"), { role: "user", content: "Go" }, assistant(done)] });
   const { turn } = run.read();
-  expect(turn).toEqual({ id: expect.any(String), message: summary });
-  const reply = assistant(summary);
+  expect(turn).toEqual({ id: expect.any(String), message: done });
+  const reply = assistant(done);
   run.emit("agent_end", { messages: [reply] });
   expect(run.read().turn.id).not.toBe(turn.id);
   run.emit("agent_end", { messages: [reply, { role: "user", content: "next" }] });
@@ -107,7 +107,7 @@ it("publishes the final assistant message of each terminal loop as a finished tu
   expect(run.read().turn).toBeNull();
   run.emit("agent_end", { messages: [assistant("Which file should I edit?")] });
   expect(run.read().turn).toEqual({ id: expect.any(String), message: "Which file should I edit?" });
-  run.emit("agent_end", { messages: [assistant(`${"é".repeat(20_000)}${summary}`)] });
+  run.emit("agent_end", { messages: [assistant(`${"é".repeat(20_000)}${done}`)] });
   expect(run.read().turn).toBeNull();
 });
 
@@ -136,10 +136,10 @@ it.each(["pi", "omp"])("%s awaits the user while a question tool runs", (provide
   expect(run.read().awaiting).toBe(false);
 });
 
-it("keeps a pending summary across /reload", () => {
+it("keeps a finished turn across /reload", () => {
   const run = bridge("omp");
   run.emit("session_start");
-  run.emit("agent_end", { messages: [{ role: "assistant", content: [{ type: "text", text: "<soreno-summary>Fixed it.</soreno-summary>" }] }] });
+  run.emit("agent_end", { messages: [{ role: "assistant", content: [{ type: "text", text: "Fixed it." }] }] });
   const { turn } = run.read();
   expect(turn).toEqual({ id: expect.any(String), message: expect.any(String) });
   const reload = bridge("omp");
@@ -384,30 +384,30 @@ describe.each(["pi", "omp"])("%s conversation bridge", (provider) => {
   });
 
   it("appends Soreno's run instruction to the system prompt of every agent turn", () => {
-    const run = bridge(provider, { systemAppend: "Soreno: write kanban-issue-<name>.json" });
+    const run = bridge(provider, { systemAppend: "Soreno: run soreno --help" });
     const start = run.handlers.get("before_agent_start");
     expect(start({ systemPrompt: "Base prompt\nwith APPEND_SYSTEM.md" }, run.context)).toEqual({
-      systemPrompt: "Base prompt\nwith APPEND_SYSTEM.md\n\nSoreno: write kanban-issue-<name>.json",
+      systemPrompt: "Base prompt\nwith APPEND_SYSTEM.md\n\nSoreno: run soreno --help",
     });
   });
 
   it("adds the run instruction to structured prompt options once, keeping discovered text", () => {
-    const run = bridge(provider, { systemAppend: "Soreno: write kanban-issue-<name>.json" });
+    const run = bridge(provider, { systemAppend: "Soreno: run soreno --help" });
     const start = run.handlers.get("before_agent_start");
     const systemPromptOptions = { appendSystemPrompt: "From APPEND_SYSTEM.md" };
     for (let turn = 0; turn < 2; turn += 1) {
       expect(start({ systemPrompt: "Base", systemPromptOptions }, run.context)).toBeUndefined();
     }
     expect(systemPromptOptions.appendSystemPrompt).toBe(
-      "From APPEND_SYSTEM.md\n\nSoreno: write kanban-issue-<name>.json",
+      "From APPEND_SYSTEM.md\n\nSoreno: run soreno --help",
     );
   });
 
   it("adds the run instruction as its own block when the prompt is split in blocks", () => {
-    const run = bridge(provider, { systemAppend: "Soreno: write kanban-issue-<name>.json" });
+    const run = bridge(provider, { systemAppend: "Soreno: run soreno --help" });
     const start = run.handlers.get("before_agent_start");
     expect(start({ systemPrompt: ["Static prefix", "<project-context>…</project-context>"] }, run.context)).toEqual({
-      systemPrompt: ["Static prefix", "<project-context>…</project-context>", "Soreno: write kanban-issue-<name>.json"],
+      systemPrompt: ["Static prefix", "<project-context>…</project-context>", "Soreno: run soreno --help"],
     });
   });
 

@@ -1,6 +1,6 @@
 use super::{
-    conversation, conversations, kanban_issue_sessions, lock, require_project, AgentProject,
-    AgentSession, AgentSessionStatus, Result, Store, MISSING_EXECUTABLE_EXIT_CODE,
+    conversation, conversations, lock, require_project, AgentProject, AgentSession,
+    AgentSessionStatus, Result, Store, MISSING_EXECUTABLE_EXIT_CODE,
 };
 use std::sync::Arc;
 
@@ -29,10 +29,6 @@ pub(super) fn session_status(
         .as_ref()
         .and_then(|turn| turn.message.as_deref())
         .and_then(message_preview);
-    if let Some(turn) = activity.turn.take() {
-        status.issue_summary =
-            kanban_issue_sessions::pending_summary(&store.db, &session.id, turn)?;
-    }
     // shortcut: an `error` then an exit, without `clear`, before the next poll reads as a finished
     // turn; keep the turn end of exited sessions if programs that exit on error show up.
     if status.state == "running" {
@@ -74,7 +70,6 @@ pub(super) fn idle(session_id: &str) -> AgentSessionStatus {
         conversation: None,
         resume: "unsupported".into(),
         conversation_error: None,
-        issue_summary: None,
         last_message: None,
         missing_executable: false,
         reattached: false,

@@ -28,7 +28,6 @@ import type {
 } from "../../domain/agentConversation";
 import { splitAgentConversationPrompt } from "../../domain/agentConversationAttachments";
 import { sorenoNotices } from "../../domain/agentSessions";
-import { withoutIssueSummaryTags } from "../../domain/kanbanAgent";
 import { MarkdownContent } from "../MarkdownContent";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
@@ -367,7 +366,7 @@ function Block({
     return (
       <MarkdownContent
         className="agent-conversation-prose"
-        content={withoutIssueSummaryTags(block.text)}
+        content={block.text}
       />
     );
   if (block.type === "thinking")

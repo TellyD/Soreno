@@ -241,7 +241,6 @@ export type AgentSessionStatus = {
   resume?: "new" | "linked" | "select" | "approval" | "unsupported";
   conversationError?: string | null;
   /** Summary the agent ended its turn with, not yet posted to its Kanban issue. */
-  issueSummary?: { id: string; text: string };
 };
 
 export type AgentSessionMessage = {

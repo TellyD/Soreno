@@ -1,0 +1,420 @@
+//! The `soreno` CLI's adapter, like `commands/`: answers the agents' JSON requests with the same
+//! domain calls as the interface.
+mod issues;
+mod listener;
+mod token;
+
+use crate::agent_sessions::{AgentSessions, CreatedIssue};
+use crate::commands::agents::DESIGN_FRAMES_EVENT;
+use crate::{kanban, linear};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use soreno_cli::message::{Command, OutputFile, Request, Response, Status, MESSAGE_VERSION};
+use std::sync::OnceLock;
+use tauri::{AppHandle, Emitter, Manager};
+
+static APP: OnceLock<AppHandle> = OnceLock::new();
+static ADDRESS: OnceLock<String> = OnceLock::new();
+
+/// The session a CLI token names.
+pub(crate) struct Caller {
+    pub(crate) session_id: String,
+    pub(crate) session_name: String,
+    pub(crate) project_id: String,
+    /// A design board's own session, confined to its frames.
+    pub(crate) designer: bool,
+    /// The agent name signing its comments.
+    pub(crate) agent: &'static str,
+    /// The board its frame commands work on.
+    pub(crate) board_id: Option<String>,
+    pub(crate) linked_issue: Option<CreatedIssue>,
+}
+
+/// A failed command: the CLI prints `text` and exits per `status`.
+#[derive(Debug)]
+struct Failure {
+    status: Status,
+    text: String,
+}
+
+impl Failure {
+    fn new(status: Status, text: impl Into<String>) -> Self {
+        Self {
+            status,
+            text: text.into(),
+        }
+    }
+}
+
+/// A domain error: its localization tag is useless to the agent, but some tell the exit status.
+/// A refused key (`linearAuth`) is a broken connection, not denied rights: it stays an error.
+impl From<String> for Failure {
+    fn from(error: String) -> Self {
+        let status = match error.as_str() {
+            linear::FORBIDDEN_MESSAGE => Status::Denied,
+            kanban::ISSUE_NOT_FOUND | linear::NOT_FOUND_MESSAGE => Status::NotFound,
+            _ => Status::Error,
+        };
+        Self::new(status, kanban::untagged_error(&error))
+    }
+}
+
+struct Success {
+    text: String,
+    json: Value,
+    files: Vec<OutputFile>,
+    /// Interface events to emit: name and payload.
+    events: Vec<(&'static str, Value)>,
+}
+
+impl Success {
+    fn new(text: String, json: Value) -> Self {
+        Self {
+            text,
+            json,
+            files: Vec::new(),
+            events: Vec::new(),
+        }
+    }
+}
+
+type Outcome = Result<Success, Failure>;
+
+/// HMAC-SHA256 token of the session: `<session_id>.<hex>`; never touches `AgentSessions` locks.
+pub(crate) fn session_token(session_id: &str) -> String {
+    token::session_token(session_id)
+}
+
+/// `unix:...` / `pipe:...` of the running local listener; `None` before `start` or when it failed.
+pub(crate) fn socket_address() -> Option<String> {
+    ADDRESS.get().cloned()
+}
+
+/// Blocking: answers one JSON `Request` payload with a JSON `Response` payload.
+pub(crate) fn respond(payload: &[u8]) -> Vec<u8> {
+    let response = match APP.get() {
+        Some(app) => {
+            let (response, events) = handle(&app.state::<AgentSessions>(), payload);
+            for (event, value) in events {
+                let _ = app.emit(event, value);
+            }
+            response
+        }
+        None => Response::failure(Status::Error, "Soreno is still starting: try again."),
+    };
+    serde_json::to_vec(&response).expect("a response serializes")
+}
+
+/// Called once from setup, once `AgentSessions` is managed.
+pub(crate) fn start(app: &AppHandle) {
+    let _ = APP.set(app.clone());
+    let directory = match app.path().app_data_dir() {
+        Ok(directory) => directory,
+        Err(error) => {
+            eprintln!("CLI soreno : {error}");
+            return;
+        }
+    };
+    if let Err(error) = token::load(&directory) {
+        eprintln!("Secret du CLI soreno : {error}");
+    }
+    match listener::listen(&directory) {
+        Ok(address) => {
+            let _ = ADDRESS.set(address);
+        }
+        Err(error) => eprintln!("Écoute du CLI soreno : {error}"),
+    }
+}
+
+fn handle(sessions: &AgentSessions, payload: &[u8]) -> (Response, Vec<(&'static str, Value)>) {
+    let outcome = serde_json::from_slice::<Request>(payload)
+        .map_err(|error| Failure::new(Status::Usage, format!("Invalid request: {error}.")))
+        .and_then(|request| run(sessions, request));
+    match outcome {
+        Ok(success) => (
+            Response {
+                status: Status::Ok,
+                text: success.text,
+                json: success.json,
+                files: success.files,
+            },
+            success.events,
+        ),
+        Err(failure) => (Response::failure(failure.status, failure.text), Vec::new()),
+    }
+}
+
+fn run(sessions: &AgentSessions, request: Request) -> Outcome {
+    if request.version != MESSAGE_VERSION {
+        return Err(Failure::new(
+            Status::Usage,
+            format!(
+                "This soreno CLI speaks message version {}, Soreno version {MESSAGE_VERSION}: run the soreno CLI Soreno installs.",
+                request.version
+            ),
+        ));
+    }
+    let caller = match token::verify(&request.token) {
+        Some(session_id) => sessions.cli_caller(session_id)?,
+        None => None,
+    }
+    .ok_or_else(|| {
+        Failure::new(
+            Status::Denied,
+            "Invalid session token: run soreno from a Soreno agent session.",
+        )
+    })?;
+    if let Some(reason) = refusal(&caller, &request.command) {
+        return Err(Failure::new(Status::Denied, reason));
+    }
+    let files_dir = request.files_dir.as_str();
+    match request.command {
+        Command::IssueShow { id } => issues::show(sessions, &caller, id.as_deref(), files_dir),
+        Command::IssueList { status, project } => {
+            issues::list(sessions, status.as_deref(), project.as_deref())
+        }
+        Command::IssueCreate {
+            title,
+            description,
+            linear,
+            project,
+        } => issues::create(
+            sessions,
+            &caller,
+            issues::NewIssue {
+                title,
+                description,
+                linear,
+                project,
+            },
+            files_dir,
+        ),
+        Command::IssueUpdate {
+            id,
+            title,
+            description,
+            status,
+            expect_revision,
+            summary,
+        } => issues::update(
+            sessions,
+            &caller,
+            id.as_deref(),
+            issues::IssueEdit {
+                title,
+                description,
+                status,
+                expect_revision,
+                summary,
+            },
+            files_dir,
+        ),
+        Command::IssueComment { id, body } => {
+            issues::comment(sessions, &caller, id.as_deref(), &body, files_dir)
+        }
+        Command::BoardList => board_list(sessions, &caller),
+        Command::DesignGuide => {
+            let guide = AgentSessions::cli_design_guide();
+            Ok(Success::new(guide.clone(), Value::String(guide)))
+        }
+        Command::FrameList { board } => {
+            let board_id = read_board(sessions, &caller, board.as_deref())?;
+            frame_list(sessions, &board_id, board.is_some(), !caller.designer)
+        }
+        Command::FrameShow { id, board } => frame_show(
+            sessions,
+            &read_board(sessions, &caller, board.as_deref())?,
+            &id,
+        ),
+        Command::FramePut { id, html } => frame_put(sessions, &caller, board(&caller)?, &id, &html),
+    }
+}
+
+/// Why `caller` may not run `command`: a designer only reaches its board's frames.
+fn refusal(caller: &Caller, command: &Command) -> Option<&'static str> {
+    let frames = matches!(
+        command,
+        Command::DesignGuide
+            | Command::FrameList { .. }
+            | Command::FrameShow { .. }
+            | Command::FramePut { .. }
+    );
+    (caller.designer && !frames)
+        .then_some("A design session can only read and write its board's frames.")
+}
+
+fn board(caller: &Caller) -> Result<&str, Failure> {
+    caller.board_id.as_deref().ok_or_else(|| {
+        Failure::new(
+            Status::Denied,
+            "This session is linked to no design board: read any board with `soreno design board list` and `--board <id>`; only the user can link one, from the Design view, to let you save frames.",
+        )
+    })
+}
+
+/// The board a frame read works on: `board` when given, else the session's own; any session
+/// but a designer reads every board.
+fn read_board(
+    sessions: &AgentSessions,
+    caller: &Caller,
+    board_id: Option<&str>,
+) -> Result<String, Failure> {
+    let Some(board_id) = board_id else {
+        return board(caller).map(str::to_owned);
+    };
+    if caller.designer && caller.board_id.as_deref() != Some(board_id) {
+        return Err(Failure::new(
+            Status::Denied,
+            "A design session only reads its own board.",
+        ));
+    }
+    if !sessions
+        .design_boards()?
+        .iter()
+        .any(|found| found.id == board_id)
+    {
+        return Err(Failure::new(
+            Status::NotFound,
+            format!("No design board {board_id}: `soreno design board list` names them."),
+        ));
+    }
+    Ok(board_id.to_owned())
+}
+
+fn board_list(sessions: &AgentSessions, caller: &Caller) -> Outcome {
+    let boards = sessions.design_boards()?;
+    let linked = |id: &str| caller.board_id.as_deref() == Some(id);
+    let text = if boards.is_empty() {
+        "No design board yet.".to_owned()
+    } else {
+        let lines = boards
+            .iter()
+            .map(|board| {
+                let mark = if linked(&board.id) {
+                    "  (linked to this session)"
+                } else {
+                    ""
+                };
+                format!(
+                    "{}  {}  updated {}{mark}",
+                    board.id, board.name, board.updated_at
+                )
+            })
+            .collect::<Vec<_>>();
+        format!(
+            "{}\n\nList a board's frames with `soreno design frame list --board <id>`.",
+            lines.join("\n")
+        )
+    };
+    let json = boards
+        .iter()
+        .map(|board| {
+            json!({
+                "id": board.id,
+                "name": board.name,
+                "projectId": board.project_id,
+                "updatedAt": board.updated_at,
+                "linked": linked(&board.id),
+            })
+        })
+        .collect();
+    Ok(Success::new(text, json))
+}
+
+/// `named`: the board came from `--board`, which reading one of its frames needs again.
+/// `implementing`: a coding agent, told how to use the mockups; not on `frame show`, whose
+/// output goes into drafts.
+fn frame_list(
+    sessions: &AgentSessions,
+    board_id: &str,
+    named: bool,
+    implementing: bool,
+) -> Outcome {
+    let frames = sessions.cli_frames(board_id)?;
+    let text = if frames.is_empty() {
+        "The board has no frame yet. Add one with `soreno design frame put <id> --file frame.html`."
+            .to_owned()
+    } else {
+        let lines = frames
+            .iter()
+            .map(|frame| {
+                format!(
+                    "{}  {}  {}x{}  updated {}",
+                    frame.id, frame.title, frame.width, frame.height, frame.updated_at
+                )
+            })
+            .collect::<Vec<_>>();
+        let board = if named {
+            format!(" --board {board_id}")
+        } else {
+            String::new()
+        };
+        let mockups = if implementing {
+            format!(" {}", AgentSessions::cli_mockups_note())
+        } else {
+            String::new()
+        };
+        format!(
+            "{}\n\nRead one with `soreno design frame show <id>{board}`.{mockups}",
+            lines.join("\n")
+        )
+    };
+    let json = frames
+        .iter()
+        .map(|frame| {
+            json!({
+                "id": frame.id,
+                "title": frame.title,
+                "width": frame.width,
+                "height": frame.height,
+                "updatedAt": frame.updated_at,
+            })
+        })
+        .collect();
+    Ok(Success::new(text, json))
+}
+
+fn frame_show(sessions: &AgentSessions, board_id: &str, frame_id: &str) -> Outcome {
+    let frame = sessions.cli_frame(board_id, frame_id)?.ok_or_else(|| {
+        Failure::new(
+            Status::NotFound,
+            format!(
+                "No frame \"{frame_id}\" on this board: `soreno design frame list` names them."
+            ),
+        )
+    })?;
+    Ok(Success::new(
+        frame.html.clone(),
+        serde_json::to_value(frame).unwrap_or_default(),
+    ))
+}
+
+fn frame_put(
+    sessions: &AgentSessions,
+    caller: &Caller,
+    board_id: &str,
+    frame_id: &str,
+    html: &str,
+) -> Outcome {
+    sessions.cli_put_frame(&caller.session_id, board_id, frame_id, html)?;
+    let mut success = Success::new(
+        format!("Frame \"{frame_id}\" saved to the design board."),
+        json!({ "id": frame_id, "boardId": board_id }),
+    );
+    success
+        .events
+        .push((DESIGN_FRAMES_EVENT, json!({ "boardId": board_id })));
+    Ok(success)
+}
+
+fn sha256_hex(text: &str) -> String {
+    hex(&Sha256::digest(text))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+#[path = "cli_bridge_tests.rs"]
+mod tests;

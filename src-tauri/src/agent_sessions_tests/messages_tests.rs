@@ -95,6 +95,34 @@ fn queued_message_is_written_to_a_private_file_and_submitted_as_one_terminal_lin
 
 #[cfg(unix)]
 #[test]
+fn a_short_single_line_is_typed_as_is_and_a_command_like_one_goes_through_a_file() {
+    let state = running_state();
+    state
+        .send_message(
+            "session",
+            "m1",
+            "Soreno: lis SOR-1 avec `soreno issue show`.",
+        )
+        .unwrap();
+    state.deliver_messages("session").unwrap();
+    wait_for(|| output(&state).contains("received:Soreno:"));
+    assert!(
+        output(&state).ends_with("received:Soreno: lis SOR-1 avec `soreno issue show`."),
+        "{}",
+        output(&state)
+    );
+    state.shutdown();
+
+    // A leading `/` would run a CLI command instead of reaching the agent.
+    let state = running_state();
+    state.send_message("session", "m1", "/compact").unwrap();
+    state.deliver_messages("session").unwrap();
+    wait_for(|| output(&state).contains("received:Soreno: new message for you in '"));
+    state.shutdown();
+}
+
+#[cfg(unix)]
+#[test]
 fn linked_kanban_images_reach_the_agent_as_readable_copies() {
     let state = running_state();
     let nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap();
@@ -423,6 +451,47 @@ fn claude_may_read_the_directory_that_receives_its_messages() {
         "{message} is outside {granted}"
     );
     state.stop("session").unwrap();
+    state.shutdown();
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn agents_get_the_soreno_cli_and_plain_terminals_do_not() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = unique_temp_path("soreno-cli-environment");
+    std::fs::create_dir_all(&directory).unwrap();
+    let report = "#!/bin/sh\nprintf '%s|%s' \"$SORENO_SESSION_TOKEN\" \"$(command -v soreno)\" > \"$0.env\"\nexec sleep 30\n";
+    let state = memory_state();
+    state.save_project(project()).unwrap();
+    for (id, name) in [("session", "claude"), ("plain", "tool")] {
+        let executable = directory.join(name);
+        std::fs::write(&executable, report).unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        state
+            .save_session(AgentSession {
+                id: id.into(),
+                executable: executable.to_str().unwrap().into(),
+                args: Vec::new(),
+                ..session()
+            })
+            .unwrap();
+        state.start(id, 80, 24, None).unwrap();
+    }
+    let written = |name: &str| {
+        std::fs::read_to_string(directory.join(name)).is_ok_and(|text| text.contains('|'))
+    };
+    wait_for(|| written("claude.env") && written("tool.env"));
+    let agent = std::fs::read_to_string(directory.join("claude.env")).unwrap();
+    let (token, cli) = agent.split_once('|').unwrap();
+    assert!(token.starts_with("session."), "{agent}");
+    assert!(cli.ends_with("/soreno"), "{agent}");
+    // Only the agent receives a session token.
+    let plain = std::fs::read_to_string(directory.join("tool.env")).unwrap();
+    assert!(plain.starts_with('|'), "{plain}");
+    state.stop("session").unwrap();
+    state.stop("plain").unwrap();
     state.shutdown();
     std::fs::remove_dir_all(directory).unwrap();
 }

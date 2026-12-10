@@ -2,10 +2,12 @@
 //! `Hello` keeps its layout in every version, so any client can read the master's version.
 use std::io::{self, Read, Write};
 
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 /// Versions a client talks to: the current one and the one before.
-pub const SUPPORTED: &[u16] = &[VERSION];
+pub const SUPPORTED: &[u16] = &[VERSION, 1];
 pub const PAYLOAD_LIMIT: usize = 1024 * 1024;
+/// Largest `Call`, `Reply`, `Request` or `Response` payload: a Design frame or an issue with images.
+pub const MESSAGE_LIMIT: usize = 64 * 1024 * 1024;
 /// Largest `Input` or `Output` payload a sender emits.
 pub const CHUNK: usize = 64 * 1024;
 pub const RUN_LENGTH: usize = 32;
@@ -79,6 +81,22 @@ pub enum Frame {
     },
     /// Client: terminates the program's process group, TERM then KILL.
     Stop,
+    /// CLI: a JSON request of `soreno-cli`, answered by `Reply` or `Error`.
+    Call(Vec<u8>),
+    /// Listener: the JSON response to a `Call`; the last frame.
+    Reply(Vec<u8>),
+    /// Client, version 2 and later: after `Attached`, it answers the `Request`s of CLI calls.
+    Serve,
+    /// Host: a CLI call for a serving client.
+    Request {
+        id: u64,
+        payload: Vec<u8>,
+    },
+    /// Serving client: the answer to `Request` `id`.
+    Response {
+        id: u64,
+        payload: Vec<u8>,
+    },
 }
 
 mod tag {
@@ -88,10 +106,15 @@ mod tag {
     pub const STDERR: u8 = 4;
     pub const EXIT: u8 = 5;
     pub const ERROR: u8 = 6;
+    pub const REPLY: u8 = 7;
+    pub const REQUEST: u8 = 8;
     pub const ATTACH: u8 = 0x11;
     pub const INPUT: u8 = 0x12;
     pub const RESIZE: u8 = 0x13;
     pub const STOP: u8 = 0x14;
+    pub const CALL: u8 = 0x15;
+    pub const SERVE: u8 = 0x16;
+    pub const RESPONSE: u8 = 0x17;
 }
 
 pub fn encode(frame: &Frame) -> Vec<u8> {
@@ -159,6 +182,25 @@ pub fn encode(frame: &Frame) -> Vec<u8> {
             tag::RESIZE
         }
         Frame::Stop => tag::STOP,
+        Frame::Call(bytes) => {
+            payload.extend(bytes);
+            tag::CALL
+        }
+        Frame::Reply(bytes) => {
+            payload.extend(bytes);
+            tag::REPLY
+        }
+        Frame::Serve => tag::SERVE,
+        Frame::Request { id, payload: bytes } => {
+            payload.extend(id.to_be_bytes());
+            payload.extend(bytes);
+            tag::REQUEST
+        }
+        Frame::Response { id, payload: bytes } => {
+            payload.extend(id.to_be_bytes());
+            payload.extend(bytes);
+            tag::RESPONSE
+        }
     };
     let mut bytes = Vec::with_capacity(5 + payload.len());
     bytes.push(tag);
@@ -267,6 +309,20 @@ pub fn decode(tag: u8, payload: &[u8]) -> io::Result<Frame> {
             fields.end()?;
             Frame::Stop
         }
+        tag::CALL => Frame::Call(payload.to_vec()),
+        tag::REPLY => Frame::Reply(payload.to_vec()),
+        tag::SERVE => {
+            fields.end()?;
+            Frame::Serve
+        }
+        tag::REQUEST => Frame::Request {
+            id: fields.u64()?,
+            payload: fields.0.to_vec(),
+        },
+        tag::RESPONSE => Frame::Response {
+            id: fields.u64()?,
+            payload: fields.0.to_vec(),
+        },
         _ => return Err(invalid("trame inconnue")),
     };
     Ok(frame)
@@ -286,7 +342,11 @@ pub fn read_frame(reader: &mut impl Read) -> io::Result<Option<Frame>> {
         }
     }
     let length = u32::from_be_bytes([header[1], header[2], header[3], header[4]]) as usize;
-    if length > PAYLOAD_LIMIT {
+    let limit = match header[0] {
+        tag::CALL | tag::REPLY | tag::REQUEST | tag::RESPONSE => MESSAGE_LIMIT,
+        _ => PAYLOAD_LIMIT,
+    };
+    if length > limit {
         return Err(invalid("trame trop grande"));
     }
     let mut payload = vec![0; length];
@@ -329,6 +389,17 @@ mod tests {
             Frame::Input(Vec::new()),
             Frame::Resize { cols: 1, rows: 2 },
             Frame::Stop,
+            Frame::Call(b"{}".to_vec()),
+            Frame::Reply(vec![b'x'; PAYLOAD_LIMIT + 1]),
+            Frame::Serve,
+            Frame::Request {
+                id: u64::MAX,
+                payload: b"{}".to_vec(),
+            },
+            Frame::Response {
+                id: 0,
+                payload: Vec::new(),
+            },
         ];
         let stream: Vec<u8> = frames.iter().flat_map(encode).collect();
         let mut reader = stream.as_slice();
@@ -349,6 +420,9 @@ mod tests {
         assert!(read_frame(&mut long.as_slice()).is_err());
         let mut huge = vec![tag::INPUT];
         huge.extend((PAYLOAD_LIMIT as u32 + 1).to_be_bytes());
+        assert!(read_frame(&mut huge.as_slice()).is_err());
+        let mut huge = vec![tag::CALL];
+        huge.extend((MESSAGE_LIMIT as u32 + 1).to_be_bytes());
         assert!(read_frame(&mut huge.as_slice()).is_err());
         let mut hello = encode(&Frame::Hello {
             version: 1,

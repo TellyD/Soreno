@@ -133,13 +133,6 @@ pub(super) fn created_comment(payload: RawCommentPayload) -> Result<KanbanCommen
     }
 }
 
-pub(super) fn updated_comment(payload: RawCommentPayload) -> Result<KanbanComment> {
-    match payload.comment {
-        Some(comment) if payload.success => Ok(comment.into()),
-        _ => Err(request_failed("Le commentaire n’a pas été modifié.")),
-    }
-}
-
 pub(super) fn confirmed(payload: RawSuccess, refusal: &str) -> Result<()> {
     if payload.success {
         Ok(())

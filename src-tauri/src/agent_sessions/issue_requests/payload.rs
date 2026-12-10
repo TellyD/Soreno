@@ -5,10 +5,11 @@ use serde::Deserialize;
 use std::sync::LazyLock;
 
 const MISSING_SUMMARY: &str = "[Kanban/requestSummary] Une modification de description demande summary, une phrase courte sur ce qui a changé : rien n’a été modifié.";
-// `![alt](image-N)`, `![alt](image-N.ext)` or `![alt](<image-N>)`, as the agent's prompt names
+pub(super) const IMAGE_PLACEHOLDER_REFUSED: &str = "[Kanban/requestImagePlaceholder] La description garde une image « image-N » de l’ancien protocole : rien n’a été modifié. Relisez le ticket avec `soreno issue show` puis modifiez-le avec `soreno issue update`.";
+// `![alt](image-N)`, `![alt](image-N.ext)` or `![alt](<image-N>)`, as the old launch prompt named
 // the issue's images; the alt text may hold escaped brackets.
 static IMAGE_PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(!\[(?:\\.|[^\\\]])*\]\()(?:<image-(\d+)(?:\.\w+)?>|image-(\d+)(?:\.\w+)?)([\s)])")
+    Regex::new(r"!\[(?:\\.|[^\\\]])*\]\((?:<image-\d+(?:\.\w+)?>|image-\d+(?:\.\w+)?)[\s)]")
         .unwrap()
 });
 
@@ -28,12 +29,12 @@ struct RequestFile {
     summary: Option<String>,
 }
 
-pub(super) struct IssueContent {
-    pub(super) title: String,
-    pub(super) description: Option<String>,
-    pub(super) linear: bool,
+pub(in crate::agent_sessions) struct IssueContent {
+    pub(in crate::agent_sessions) title: String,
+    pub(in crate::agent_sessions) description: Option<String>,
+    pub(in crate::agent_sessions) linear: bool,
     /// The group member the issue concerns, as the group prompt names it.
-    pub(super) project: Option<String>,
+    pub(in crate::agent_sessions) project: Option<String>,
 }
 
 /// New title and/or description of the session's linked issue; an empty description clears it.
@@ -85,30 +86,7 @@ pub(super) fn parse_request(bytes: &[u8]) -> Result<Request> {
     }))
 }
 
-/// Puts back the original target of each image placeholder the agent kept from its prompt.
-pub(super) fn resolve_image_placeholders(text: &str, targets: &[String]) -> Result<String> {
-    let mut resolved = String::with_capacity(text.len());
-    let mut copied = 0;
-    for found in IMAGE_PLACEHOLDER.captures_iter(text) {
-        let number = found.get(2).or_else(|| found.get(3)).unwrap();
-        let target = number
-            .as_str()
-            .parse::<usize>()
-            .ok()
-            .and_then(|number| targets.get(number.checked_sub(1)?))
-            .ok_or_else(|| {
-                format!(
-                    "[Kanban/requestImagePlaceholder] L’image « image-{} » est inconnue de cette session : rien n’a été modifié.",
-                    number.as_str()
-                )
-            })?;
-        let start = found.get(1).unwrap().end();
-        resolved.push_str(&text[copied..start]);
-        // Always bracketed, as the front writes images: bare targets stop at `'` or `(`.
-        resolved.push_str(&format!("<{target}>"));
-        // The closing character after the target stays in place.
-        copied = found.get(4).unwrap().start();
-    }
-    resolved.push_str(&text[copied..]);
-    Ok(resolved)
+/// A placeholder of the old launch prompt, whose image targets Soreno no longer keeps.
+pub(super) fn has_image_placeholder(text: &str) -> bool {
+    IMAGE_PLACEHOLDER.is_match(text)
 }

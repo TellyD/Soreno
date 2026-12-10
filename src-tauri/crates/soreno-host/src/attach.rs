@@ -159,12 +159,17 @@ pub fn tty(dir: &Path) -> Result<i32, String> {
         return Err("attach --tty demande un terminal.".into());
     }
     session::enter(dir).map_err(|error| error.to_string())?;
-    let Some((stream, Frame::Hello { kind, .. })) = session::connect() else {
+    let Some((stream, Frame::Hello { version, kind, .. })) = session::connect() else {
         return Err(match session::read_code() {
             Some(code) => format!("La session est terminée (code {code})."),
             None => "Session absente.".into(),
         });
     };
+    if !SUPPORTED.contains(&version) {
+        return Err(format!(
+            "Version du protocole {version} de la session non prise en charge."
+        ));
+    }
     if kind != Kind::Terminal {
         return Err("Cette session n'est pas un terminal.".into());
     }
@@ -198,7 +203,7 @@ pub fn tty(dir: &Path) -> Result<i32, String> {
     send(
         &writer,
         &Frame::Attach {
-            version: VERSION,
+            version,
             offset: 0,
             cols,
             rows,

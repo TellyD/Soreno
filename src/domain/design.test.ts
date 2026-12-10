@@ -20,11 +20,6 @@ import {
   takeDesignHistory,
   type DesignHistoryEntry,
 } from "./designHistory";
-import {
-  ATTACHMENT_NOTE_COST,
-  launchCost,
-  PROMPT_COST_LIMIT,
-} from "./kanbanAgent";
 
 const frame = (id: string, html = `<p>${id}</p>`): DesignFrame => ({
   boardId: "b",
@@ -53,7 +48,7 @@ it("offers each design CLI's models, keeping a saved one the CLI no longer lists
   expect(designModelOptions("omp", codex, null)).toBeNull();
 });
 
-it("lists every frame in board reading order and targets the whole board without frame HTML", () => {
+it("leaves the frame list to the CLI and targets the whole board on one line", () => {
   const body = designPrompt(
     "  Ajoute un pied de page  ",
     [frame("home"), { ...frame("login"), x: -2000 }],
@@ -61,28 +56,23 @@ it("lists every frame in board reading order and targets the whole board without
   );
 
   expect(body).toContain("Ajoute un pied de page");
-  expect(body.indexOf('- login "Title login" 1280x800')).toBeGreaterThan(-1);
-  expect(body.indexOf('- home "Title home" 1280x800')).toBeGreaterThan(
-    body.indexOf("- login"),
-  );
   expect(body).toContain("the whole board");
-  expect(body).toContain("keep everything else identical");
+  expect(body).not.toContain("\n");
   expect(body).not.toContain("<p>home</p>");
 });
 
-it("points a frame target at its mirrored file instead of sending its HTML", () => {
+it("points a frame target at the CLI instead of sending its HTML", () => {
   const body = designPrompt("Plus sombre", frames, {
     kind: "frame",
     frameId: "login",
   });
 
   expect(body).toContain("Target: frame login");
-  expect(body).toContain("login.html of the Soreno frames folder");
-  expect(body).toContain("keep everything else identical");
+  expect(body).toContain("soreno design frame show login");
   expect(body).not.toContain("<p>login</p>");
 });
 
-it("sends an element's selector and outerHTML, its frame by file reference", () => {
+it("sends an element's selector and outerHTML, its frame through the CLI", () => {
   const body = designPrompt("Bouton vert", frames, {
     kind: "element",
     frameId: "home",
@@ -91,7 +81,7 @@ it("sends an element's selector and outerHTML, its frame by file reference", () 
   });
 
   expect(body).toContain("`main > button` in frame home");
-  expect(body).toContain("home.html of the Soreno frames folder");
+  expect(body).toContain("soreno design frame show home");
   expect(body).toContain("<button>Go</button>");
   expect(body).not.toContain("<p>home</p>");
 });
@@ -164,19 +154,12 @@ it("keeps only the latest actions within the history limit", () => {
   expect(history.undo[0]).toEqual({ kind: "delete", frame: frame("1") });
 });
 
-it("points the launch prompt at the attached index, within the budget even for a long name", () => {
-  const prompt = designLaunchPrompt("設計".repeat(50), true);
-  // The backend appends this note, its directory within ATTACHMENT_NOTE_COST.
-  const note = "instructions.md, design-board.md, 300 design-*.html files";
+it("points the launch prompt at the attached instructions and the CLI", () => {
+  const prompt = designLaunchPrompt("Accueil");
 
-  expect(prompt.split("\n")[1]).toBe(
-    "User instructions: see the attached instructions.md and follow them.",
-  );
-  expect(prompt).toContain("design-board.md");
-  expect(
-    launchCost(prompt) + ATTACHMENT_NOTE_COST + launchCost(note),
-  ).toBeLessThanOrEqual(PROMPT_COST_LIMIT);
-  expect(designLaunchPrompt("Board")).not.toContain("instructions.md");
+  expect(prompt).toContain("Accueil");
+  expect(prompt).toContain("instructions.md");
+  expect(prompt).toContain("soreno design frame show");
 });
 
 it("keeps double quotes out of the launch prompt, which PowerShell launchers reject", () => {

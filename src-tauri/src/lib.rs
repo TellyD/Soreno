@@ -2,6 +2,7 @@ mod agent_sessions;
 mod app_state;
 mod attachments;
 mod claude_code;
+mod cli_bridge;
 mod codex_cli;
 mod commands;
 mod desktop_attention;
@@ -168,6 +169,7 @@ pub fn run() {
                 agent_sessions::AgentSessions::open(&app_data_dir)
                     .map_err(std::io::Error::other)?,
             );
+            cli_bridge::start(app.handle());
             let saving = app.handle().clone();
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(10));
@@ -234,7 +236,6 @@ pub fn run() {
             commands::agents::agent_unlink_session_issue,
             commands::agents::agent_set_project_linear_link,
             commands::agents::agent_set_session_closed,
-            commands::agents::agent_complete_kanban_issue,
             commands::agents::agent_save_session,
             commands::agents::agent_delete_session,
             commands::agents::agent_automations,

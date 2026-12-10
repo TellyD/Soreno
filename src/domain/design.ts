@@ -1,7 +1,5 @@
 import { agentProviderOf } from "./agentSessions";
 import { compareDate } from "./dateTime";
-import { designReadingOrder } from "./designCanvas";
-import { fitTitle } from "./kanbanAgent";
 
 export type DesignBoard = {
   id: string;
@@ -122,48 +120,36 @@ export function designDraftText(text: string, paths: readonly string[]) {
   return [inline.trim(), ...rest].filter(Boolean).join(" ");
 }
 
+/** The designer reads the board with the CLI; a one-line request is typed into its prompt as is. */
 export function designPrompt(
   text: string,
   frames: readonly DesignFrame[],
   target: DesignTarget,
 ): string {
+  const request = text.trim();
   const frame =
     target.kind === "board"
       ? undefined
       : frames.find((item) => item.id === target.frameId);
-  const lines = [
-    "Soreno design request:",
-    text.trim(),
-    "",
-    "Frames on the board:",
-    ...(frames.length
-      ? designReadingOrder(frames).map(
-          (item) =>
-            `- ${item.id} "${item.title}" ${Math.round(item.width)}x${Math.round(item.height)}`,
-        )
-      : ["(none yet)"]),
-    "",
-    "Change only what is asked and keep everything else identical; for an existing frame, start from its current HTML in <id>.html of the Soreno frames folder named in your instructions and edit a copy.",
-  ];
-  if (!frame) lines.push("Target: the whole board.");
+  const parts = [`Soreno design request: ${request}`];
+  if (!frame) parts.push("Target: the whole board.");
   else if (target.kind === "element")
-    lines.push(
-      `Target: the element \`${target.selector}\` in frame ${frame.id} (current HTML in ${frame.id}.html of the Soreno frames folder). Its outerHTML:`,
-      "```html",
-      target.outerHTML,
-      "```",
+    parts.push(
+      `Target: the element \`${target.selector}\` in frame ${frame.id} (current HTML: \`soreno design frame show ${frame.id}\`). Its outerHTML:\n\`\`\`html\n${target.outerHTML}\n\`\`\``,
     );
   else
-    lines.push(
-      `Target: frame ${frame.id} (current HTML in ${frame.id}.html of the Soreno frames folder).`,
+    parts.push(
+      `Target: frame ${frame.id} (current HTML: \`soreno design frame show ${frame.id}\`).`,
     );
-  const body = lines.join("\n");
+  const body = parts.join(
+    request.includes("\n") || target.kind === "element" ? "\n\n" : " ",
+  );
   if (new TextEncoder().encode(body).length > DESIGN_PROMPT_MAX_BYTES)
     throw new DesignPromptTooLargeError();
   return body;
 }
 
-/** Frames attached to an agent's launch as `design-<frameId>.html`, the user's instructions as `instructions.md`. */
+/** Turned by the backend into an `instructions.md` attachment: the frames to implement and the user's instructions. */
 export type DesignLaunchFrames = {
   boardId: string;
   frameIds: string[];
@@ -247,23 +233,9 @@ export function designInstructionsAccepted(instructions: string): boolean {
   return !text.includes("\0") && utf8Length(text) <= INSTRUCTIONS_MAX_BYTES;
 }
 
-const BOARD_NAME_COST_LIMIT = 120;
-
-const INSTRUCTIONS_LINE =
-  "\nUser instructions: see the attached instructions.md and follow them.";
-
-/**
- * Within the Kanban launch budget: the screens and their files are listed in the attached
- * `design-board.md`, the user's instructions travel as `instructions.md`.
- */
-export function designLaunchPrompt(
-  boardName: string,
-  withInstructions = false,
-): string {
+/** The screens and the user's instructions travel in the attached `instructions.md`. */
+export function designLaunchPrompt(boardName: string): string {
   // Windows PowerShell launchers reject arguments holding `"` (legacy_powershell_args_safe).
-  const name = fitTitle(
-    boardName.trim().replace(/"/g, "'"),
-    BOARD_NAME_COST_LIMIT,
-  );
-  return `Design board “${name}” from Soreno: implement its screens in this project.${withInstructions ? INSTRUCTIONS_LINE : ""}\nStart from the attached design-board.md: it lists the screens, links their HTML/CSS/JS mockups and says how to implement them.`;
+  const name = boardName.trim().replace(/"/g, "'");
+  return `Design board “${name}” from Soreno: implement its screens in this project. Start from the attached instructions.md: it lists the screens to implement; read each with \`soreno design frame show <id>\`.`;
 }

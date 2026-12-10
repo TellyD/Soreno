@@ -1432,10 +1432,7 @@ it("hands a worktree merge conflict to the worktree's agent from the error notif
       undefined,
       undefined,
       expect.stringMatching(/feature[\s\S]*main/),
-      [],
-      null,
-      [],
-      [],
+      undefined,
     ),
   );
   const [sessionId] = vi.mocked(api.startAgentSession).mock.calls[1];
@@ -2167,7 +2164,7 @@ it("hands a Design board to a coding agent: saved, linked, started with the fram
     .mock.calls.find(([id]) => id === saved.id)!;
   expect(start[3]).toContain("Design board “Accueil”");
   expect(start[3]).toContain("instructions.md");
-  expect(start[8]).toEqual({
+  expect(start[4]).toEqual({
     boardId: "board-1",
     frameIds: ["home"],
     instructions: "Seulement l'écran Notes, garder le thème.",

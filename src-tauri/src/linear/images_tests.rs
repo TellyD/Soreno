@@ -135,11 +135,6 @@ fn redirects_keep_the_key_only_on_the_linear_upload_host() {
 }
 
 #[test]
-fn prompt_images_without_urls_need_no_key() {
-    assert!(tauri::async_runtime::block_on(download_prompt_images(&[])).is_empty());
-}
-
-#[test]
 fn linked_images_keep_the_first_distinct_kanban_images_only() {
     let directory =
         std::env::temp_dir().join(format!("soreno-linked-images-{}", std::process::id()));

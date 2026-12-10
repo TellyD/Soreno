@@ -28,6 +28,8 @@ const DRAFT_PENDING: &str = "saisie en cours dans le terminal de l’agent";
 /// Marks messages sent to a stopped session, kept for its next start.
 const START_PENDING: &str = "prochain démarrage de la session";
 const MESSAGE_SEPARATOR: &str = "\n\n---\n\n";
+/// Longest text typed as is into the agent's prompt; longer ones go through a file.
+const DIRECT_LIMIT: usize = 1024;
 const IMAGE_COPIES_NOTE: &str =
     "Readable copies of the images linked above (keep their URLs in any text you write back):";
 
@@ -177,6 +179,14 @@ fn batch_len(messages: &[AgentSessionMessage], limit: usize) -> usize {
 
 fn nudge(path: &str) -> String {
     format!("Soreno: new message for you in {path} — read it and act on it.")
+}
+
+/// A short single line typed as is reads like any prompt; a leading `/`, `!` or `#` would
+/// trigger a CLI command instead.
+fn typed_as_is(text: &str) -> bool {
+    text.len() <= DIRECT_LIMIT
+        && text.chars().next().is_some_and(char::is_alphanumeric)
+        && !text.chars().any(char::is_control)
 }
 
 /// Whether the agent's prompt still holds the user's text after their terminal `input`: Enter
@@ -448,6 +458,9 @@ impl AgentSessions {
             .as_ref()
             .map_err(Clone::clone)
             .and_then(|(runtime, environment)| {
+                if typed_as_is(text) {
+                    return submit_line(runtime, text);
+                }
                 let path = attach_file_to(runtime, environment, MESSAGE_FILENAME, text.as_bytes())?;
                 submit_line(runtime, &nudge(&path))
             });

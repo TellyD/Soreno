@@ -1,6 +1,7 @@
 //! `-c key=value` overrides that Soreno adds to or merges into Codex launch arguments.
 
 const WRITABLE_ROOTS: &str = "sandbox_workspace_write.writable_roots";
+const NETWORK_ACCESS: &str = "sandbox_workspace_write.network_access";
 
 /// Grants write access to `directories` without choosing the sandbox mode: `--sandbox` would
 /// override the user's configured mode, and Codex exits when `--add-dir` meets a read-only
@@ -71,6 +72,35 @@ pub(super) fn add_writable_roots(
             );
         }
     }
+}
+
+/// Lets workspace-write commands reach the `soreno` CLI socket, which Codex blocks without network
+/// access; the user's own `network_access`, or a later table override holding one, wins.
+pub(super) fn add_network_access(args: &mut Vec<String>) {
+    let options = args
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(args.len());
+    let child = last_override(&args[..options], NETWORK_ACCESS);
+    let insert_at = match (
+        child,
+        last_override(&args[..options], "sandbox_workspace_write"),
+    ) {
+        (Some(child), Some((table, _))) if child.0 > table => return,
+        (_, Some((index, value_start))) => {
+            if args[index][value_start..].contains("network_access") {
+                return;
+            }
+            // A later table override replaces the whole table, so the access follows it.
+            index + 1
+        }
+        (Some(_), None) => return,
+        (None, None) => 0,
+    };
+    args.splice(
+        insert_at..insert_at,
+        ["-c".to_owned(), format!("{NETWORK_ACCESS}=true")],
+    );
 }
 
 /// Codex applies `-c` overrides in order, so `text` joins the last `developer_instructions`

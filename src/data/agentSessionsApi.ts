@@ -33,10 +33,7 @@ import {
   AgentAttachmentTooLargeError,
 } from "../domain/agentSessions";
 import type { DesignLaunchFrames } from "../domain/design";
-import type {
-  KanbanIssueCompletion,
-  KanbanIssueSelection,
-} from "../domain/kanban";
+import type { KanbanIssueSelection } from "../domain/kanban";
 
 export const loadAgentWorkspace = () =>
   invoke<AgentWorkspace>("agent_workspace");
@@ -107,17 +104,6 @@ export const unlinkAgentSessionIssue = (sessionId: string) =>
   invoke<void>("agent_unlink_session_issue", { sessionId });
 export const setAgentSessionClosed = (sessionId: string, closed: boolean) =>
   invoke<void>("agent_set_session_closed", { sessionId, closed });
-/** Resolves to null when the summary was already claimed by an earlier call. */
-export const completeAgentKanbanIssue = (
-  sessionId: string,
-  summaryId: string,
-  summary: string,
-) =>
-  invoke<KanbanIssueCompletion | null>("agent_complete_kanban_issue", {
-    sessionId,
-    summaryId,
-    summary,
-  });
 type AgentProjectGroupInput = {
   id: string;
   name: string;
@@ -189,10 +175,6 @@ export const startAgentSession = (
   cols = 100,
   rows = 30,
   initialPrompt: string | null = null,
-  issueImageNames: readonly string[] = [],
-  issueFile: string | null = null,
-  issueImageUrls: readonly string[] = [],
-  issueImageTargets: readonly string[] = [],
   designFrames: DesignLaunchFrames | null = null,
 ) =>
   invoke<void>("agent_start", {
@@ -200,10 +182,6 @@ export const startAgentSession = (
     cols,
     rows,
     initialPrompt,
-    issueImageNames,
-    issueFile,
-    issueImageUrls,
-    issueImageTargets,
     designFrames,
   });
 export const stopAgentSession = (sessionId: string) =>

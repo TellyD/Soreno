@@ -74,25 +74,6 @@ fn ended(identifier: &str, reason: &str, merged_into: Option<&str>) -> Link {
         merged_into.map(Into::into),
     )
 }
-fn comment_bodies(state: &AgentSessions, issue_id: &str) -> Vec<String> {
-    state
-        .kanban(|db, _| kanban::load_issue(db, issue_id))
-        .unwrap()
-        .comments
-        .into_iter()
-        .map(|comment| comment.body)
-        .collect()
-}
-fn state_name(state: &AgentSessions, state_id: &str) -> String {
-    state
-        .kanban(|db, _| kanban::load_board(db))
-        .unwrap()
-        .states
-        .into_iter()
-        .find(|state| state.id == state_id)
-        .unwrap()
-        .name
-}
 
 #[test]
 fn linked_sessions_are_listed_with_a_snapshot_of_the_session() {
@@ -297,9 +278,7 @@ fn deleting_the_issue_removes_its_agent_link_but_keeps_the_session() {
     assert!(links(&state).is_empty());
     assert_eq!(state.workspace().unwrap().sessions.len(), 1);
     assert_eq!(
-        state
-            .complete_kanban_issue("a", "turn-1", "Done.")
-            .unwrap_err(),
+        state.unlink_session_issue("a").unwrap_err(),
         "[Kanban/sessionNotLinked] Cette session d’agent n’est liée à aucune issue."
     );
 }
@@ -315,10 +294,6 @@ fn unlinking_frees_the_session_and_the_issue_and_reopens_a_closed_session() {
         .link_session_linear_issue("b", "lin-1", "ENG-1", "Issue")
         .unwrap();
     state.set_session_closed("a", true).unwrap();
-    assert!(state
-        .complete_kanban_issue("a", "turn-1", "Done.")
-        .unwrap()
-        .is_some());
 
     state.unlink_session_issue("a").unwrap();
     state.unlink_session_issue("b").unwrap();
@@ -329,189 +304,7 @@ fn unlinking_frees_the_session_and_the_issue_and_reopens_a_closed_session() {
         state.unlink_session_issue("a").unwrap_err(),
         "[Kanban/sessionNotLinked] Cette session d’agent n’est liée à aucune issue."
     );
-    assert!(state.complete_kanban_issue("a", "turn-2", "Done.").is_err());
     state.link_session_kanban_issue("a", &issues[1]).unwrap();
     state.link_session_kanban_issue("b", &issues[0]).unwrap();
     assert_eq!(links(&state), [live("SOR-1", "b"), live("SOR-2", "a")]);
-    // After a restart the sidecar still ends with turn-1: it was posted on SOR-1, never on SOR-2.
-    let pending = kanban_issue_sessions::pending_summary(
-        &lock(&state.store).unwrap().db,
-        "a",
-        conversations::AgentTurn {
-            id: "turn-1".into(),
-            message: Some("<soreno-summary>Done.</soreno-summary>".into()),
-        },
-    )
-    .unwrap();
-    assert_eq!(pending, None);
-}
-
-#[test]
-fn a_summary_claimed_on_one_source_is_never_offered_after_relinking_to_the_other() {
-    let state = state();
-    let issues = issues(&state, 1);
-    save_session(&state, "a");
-    save_session(&state, "b");
-    let pending = |session_id: &str, turn_id: &str| {
-        kanban_issue_sessions::pending_summary(
-            &lock(&state.store).unwrap().db,
-            session_id,
-            conversations::AgentTurn {
-                id: turn_id.into(),
-                message: Some("<soreno-summary>Done.</soreno-summary>".into()),
-            },
-        )
-        .unwrap()
-    };
-    state.link_session_kanban_issue("a", &issues[0]).unwrap();
-    state.complete_kanban_issue("a", "turn-1", "Done.").unwrap();
-    state.unlink_session_issue("a").unwrap();
-    state
-        .link_session_linear_issue("a", "lin-1", "ENG-1", "Issue")
-        .unwrap();
-    state
-        .link_session_linear_issue("b", "lin-2", "ENG-2", "Issue")
-        .unwrap();
-    state.claim_linear_issue_summary("b", "turn-3").unwrap();
-    state.unlink_session_issue("b").unwrap();
-    state.link_session_kanban_issue("b", &issues[0]).unwrap();
-
-    // After a restart both sidecars still end with the summary already posted on the other source.
-    assert_eq!(pending("a", "turn-1"), None);
-    assert_eq!(pending("b", "turn-3"), None);
-    assert!(pending("a", "turn-2").is_some());
-    assert!(pending("b", "turn-4").is_some());
-}
-
-#[test]
-fn a_summary_ending_the_turn_is_offered_until_its_first_claim() {
-    let state = state();
-    let issues = issues(&state, 1);
-    save_session(&state, "a");
-    save_session(&state, "unlinked");
-    state.link_session_kanban_issue("a", &issues[0]).unwrap();
-    let pending = |session_id: &str, message: &str| {
-        kanban_issue_sessions::pending_summary(
-            &lock(&state.store).unwrap().db,
-            session_id,
-            conversations::AgentTurn {
-                id: "turn-1".into(),
-                message: Some(message.into()),
-            },
-        )
-        .unwrap()
-    };
-    let message = "<soreno-summary>draft</soreno-summary> Then:\n<soreno-summary>\n  Fixed it.\n</soreno-summary>\n";
-    assert_eq!(
-        pending("a", message),
-        Some(AgentIssueSummary {
-            id: "turn-1".into(),
-            text: "Fixed it.".into(),
-        })
-    );
-    for ignored in [
-        "I will end with <soreno-summary>…</soreno-summary> once done. Which file?",
-        "<soreno-summary> </soreno-summary>",
-        "</soreno-summary>",
-    ] {
-        assert_eq!(pending("a", ignored), None, "{ignored}");
-    }
-    assert_eq!(pending("unlinked", message), None);
-
-    assert!(state
-        .complete_kanban_issue("a", "turn-1", "Fixed it.")
-        .unwrap()
-        .is_some());
-    assert_eq!(
-        state
-            .complete_kanban_issue("a", "turn-1", "Fixed it.")
-            .unwrap(),
-        None
-    );
-    assert_eq!(pending("a", message), None);
-    assert_eq!(comment_bodies(&state, &issues[0]), ["Fixed it."]);
-    assert_eq!(
-        state
-            .complete_kanban_issue("unlinked", "turn-2", "Fixed it.")
-            .unwrap_err(),
-        "[Kanban/sessionNotLinked] Cette session d’agent n’est liée à aucune issue."
-    );
-}
-
-#[test]
-fn a_failed_post_leaves_the_summary_unclaimed() {
-    let state = state();
-    let issues = issues(&state, 1);
-    save_session(&state, "a");
-    state.link_session_kanban_issue("a", &issues[0]).unwrap();
-
-    assert!(state.complete_kanban_issue("a", "turn-1", " \n").is_err());
-    assert!(state
-        .complete_kanban_issue("a", "turn-1", "Fixed it.")
-        .unwrap()
-        .is_some());
-}
-
-#[test]
-fn the_first_summary_moves_to_review_and_later_ones_replace_its_comment() {
-    let state = state();
-    let issues = issues(&state, 1);
-    save_session(&state, "a");
-    save_session(&state, "b");
-    state.link_session_kanban_issue("a", &issues[0]).unwrap();
-
-    let first = state
-        .complete_kanban_issue("a", "turn-1", "Fixed it.\n\n— Codex via Soreno")
-        .unwrap()
-        .unwrap();
-    let update = first.update.expect("moved to review");
-    assert_eq!(state_name(&state, &update.state_id), "In Review");
-    let second = state
-        .complete_kanban_issue("a", "turn-2", "Reviewed it.\n\n— Codex via Soreno")
-        .unwrap()
-        .unwrap();
-    assert_eq!(second.update, None);
-    assert_eq!(second.comment.id, first.comment.id);
-    assert_eq!(
-        comment_bodies(&state, &issues[0]),
-        ["Reviewed it.\n\n— Codex via Soreno"]
-    );
-
-    // A new session on the issue starts its own comment.
-    state.delete_session("a").unwrap();
-    state.link_session_kanban_issue("b", &issues[0]).unwrap();
-    let third = state
-        .complete_kanban_issue("b", "turn-3", "Again.")
-        .unwrap()
-        .unwrap();
-    assert_ne!(third.comment.id, first.comment.id);
-    assert_eq!(third.update, None, "already in review");
-    assert_eq!(comment_bodies(&state, &issues[0]).len(), 2);
-}
-
-#[test]
-fn a_deleted_summary_comment_is_replaced_by_a_new_one() {
-    let state = state();
-    let issues = issues(&state, 1);
-    save_session(&state, "a");
-    state.link_session_kanban_issue("a", &issues[0]).unwrap();
-    let first = state
-        .complete_kanban_issue("a", "turn-1", "Fixed it.")
-        .unwrap()
-        .unwrap();
-    lock(&state.store)
-        .unwrap()
-        .db
-        .execute(
-            "DELETE FROM kanban_comments WHERE id=?1",
-            [&first.comment.id],
-        )
-        .unwrap();
-
-    let second = state
-        .complete_kanban_issue("a", "turn-2", "Again.")
-        .unwrap()
-        .unwrap();
-    assert_ne!(second.comment.id, first.comment.id);
-    assert_eq!(comment_bodies(&state, &issues[0]), ["Again."]);
 }

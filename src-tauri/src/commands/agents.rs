@@ -7,10 +7,10 @@ use crate::agent_sessions::{
     AgentServiceDirectory, AgentSession, AgentSessionMessage, AgentSessionStatus, AgentSessions,
     AgentTask, AgentTaskDeletion, AgentTaskInput, AgentTaskMemberStatus, AgentWorkspace,
     ConversationHistoryPage, CreatedIssue, DesignFrameSelection, IssueRequestScan,
-    IssueRequestWatcher, LinearIssueCreator, LinearIssueRequest, MessageDelivery, PromptAttachment,
+    IssueRequestWatcher, LinearIssueCreator, LinearIssueRequest, MessageDelivery,
     AGENT_ATTACHMENT_LIMIT,
 };
-use crate::kanban::{images, KanbanIssueCompletion, KanbanSource};
+use crate::kanban::KanbanSource;
 use crate::linear;
 use crate::project_git::GitError;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -23,12 +23,10 @@ use tauri_plugin_dialog::DialogExt;
 
 const MESSAGES_EVENT: &str = "agent-session-messages";
 const MESSAGE_POLL: Duration = Duration::from_secs(1);
-const ISSUE_REQUESTS_EVENT: &str = "kanban-issue-request";
-const DESIGN_FRAMES_EVENT: &str = "design-frames-changed";
+pub(crate) const ISSUE_REQUESTS_EVENT: &str = "kanban-issue-request";
+pub(crate) const DESIGN_FRAMES_EVENT: &str = "design-frames-changed";
 const ISSUE_REQUEST_POLL: Duration = Duration::from_secs(2);
 const GRID_LOG_FILE: &str = "terminal-grid.log";
-// Mirrors ISSUE_FILENAME in src/domain/kanbanAgent.ts.
-const KANBAN_ISSUE_FILENAME: &str = "issue.md";
 
 pub(super) async fn blocking<T: Send + 'static>(
     app: AppHandle,
@@ -384,66 +382,6 @@ pub(crate) async fn agent_set_session_closed(
     })
     .await
 }
-/// Serializes Linear summary completions so concurrent ones never read the same stored comment id.
-static LINEAR_SUMMARY_LOCK: tauri::async_runtime::Mutex<()> =
-    tauri::async_runtime::Mutex::const_new(());
-/// Routes by the session's link. A Linear summary is claimed before posting: a failed Linear call
-/// is reported, never retried into a duplicate comment.
-#[tauri::command]
-pub(crate) async fn agent_complete_kanban_issue(
-    app: AppHandle,
-    session_id: String,
-    summary_id: String,
-    summary: String,
-) -> Result<Option<KanbanIssueCompletion>, String> {
-    let linked = blocking(app.clone(), {
-        let session_id = session_id.clone();
-        move |state| state.session_linear_issue(&session_id)
-    })
-    .await?;
-    if linked.is_none() {
-        return blocking(app, move |state| {
-            state.complete_kanban_issue(&session_id, &summary_id, &summary)
-        })
-        .await;
-    }
-    let _guard = LINEAR_SUMMARY_LOCK.lock().await;
-    let claimed = blocking(app.clone(), {
-        let session_id = session_id.clone();
-        move |state| state.claim_linear_issue_summary(&session_id, &summary_id)
-    })
-    .await?;
-    let Some(claim) = claimed else {
-        return Ok(None);
-    };
-    let recorded = claim
-        .comment_id
-        .as_deref()
-        .zip(claim.comment_body.as_deref());
-    let (comment, created) =
-        linear::post_issue_summary(&claim.issue_id, recorded, &summary).await?;
-    let (comment_id, comment_body) = (comment.id.clone(), comment.body.clone());
-    let issue_id = claim.issue_id.clone();
-    // Recorded before the state move: a failed move must not orphan the posted comment.
-    if let Err(error) = blocking(app.clone(), move |state| {
-        state.record_linear_issue_summary_comment(
-            &session_id,
-            &issue_id,
-            &comment_id,
-            &comment_body,
-        )
-    })
-    .await
-    {
-        eprintln!("Résumé Linear : {error}");
-    }
-    let mut update = None;
-    if created {
-        let links = super::linear::project_links(&app).await?;
-        update = linear::move_issue_to_review(&claim.issue_id, &links).await?;
-    }
-    Ok(Some(KanbanIssueCompletion { comment, update }))
-}
 #[tauri::command]
 pub(crate) async fn agent_save_session(
     app: AppHandle,
@@ -495,40 +433,20 @@ pub(crate) async fn agent_mark_automation_seen(
     blocking(app, move |state| state.mark_automation_seen(&session_id)).await
 }
 #[tauri::command]
-// Each argument is one IPC key the frontend sends.
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn agent_start(
     app: AppHandle,
     session_id: String,
     cols: u16,
     rows: u16,
     initial_prompt: Option<String>,
-    issue_image_names: Vec<String>,
-    issue_file: Option<String>,
-    mut issue_image_urls: Vec<String>,
-    mut issue_image_targets: Vec<String>,
     design_frames: Option<DesignFrameSelection>,
 ) -> Result<(), String> {
-    let local_images = issue_image_names.len().min(images::MAX_PROMPT_IMAGES);
-    issue_image_urls.truncate(images::MAX_PROMPT_IMAGES - local_images);
-    issue_image_targets.truncate(images::MAX_PROMPT_IMAGES);
-    let linear_images = linear::images::download_prompt_images(&issue_image_urls).await;
     let watcher_app = app.clone();
     let (watcher, start_worker) = blocking(app, move |state| {
-        let mut attachments = kanban_prompt_attachments(
-            state.kanban_images_directory(),
-            &issue_image_names,
-            linear_images,
-        );
-        if let Some(issue) = issue_file {
-            attachments.push(PromptAttachment {
-                filename: KANBAN_ISSUE_FILENAME.into(),
-                bytes: issue.into_bytes(),
-            });
-        }
-        if let Some(selection) = &design_frames {
-            attachments.extend(state.design_prompt_attachments(selection)?);
-        }
+        let attachments = match &design_frames {
+            Some(selection) => state.design_prompt_attachments(selection)?,
+            None => Vec::new(),
+        };
         match initial_prompt.as_deref() {
             Some(prompt) if !attachments.is_empty() => {
                 state.start_with_attachments(&session_id, cols, rows, prompt, &attachments)
@@ -536,11 +454,7 @@ pub(crate) async fn agent_start(
             prompt => state.start(&session_id, cols, rows, prompt),
         }?;
         Ok((
-            state.issue_request_watcher(&session_id)?.map(|watcher| {
-                let mut watcher = watcher.with_image_targets(issue_image_targets);
-                state.sync_design_mirror(&mut watcher);
-                watcher
-            }),
+            state.issue_request_watcher(&session_id)?,
             state
                 .release_start_messages(&session_id)?
                 .then_some(session_id),
@@ -660,47 +574,22 @@ fn linear_issue_request(
             title,
             description,
         } => tauri::async_runtime::block_on(async {
-            // shortcut: after a mid-session transfer to Linear, a kept `image-N` still names the deleted local file, so the edit is refused (nothing lost); map targets to the transferred uploads if users hit it.
             let description = match description {
                 Some(description) => {
                     Some(super::linear::with_linear_images(app, &issue.id, &description).await?)
                 }
                 None => None,
             };
-            linear::update_requested_issue(&issue.id, title.as_deref(), description.as_deref())
-                .await
+            linear::update_requested_issue(
+                &issue.id,
+                title.as_deref(),
+                description.as_deref(),
+                None,
+            )
+            .await
         })
         .map(|()| issue),
     }
-}
-/// `image-N` matches the placeholder the prompt gives the N-th Kanban image (local ones, then
-/// Linear ones); failed ones are left out without shifting the others.
-fn kanban_prompt_attachments(
-    directory: &std::path::Path,
-    names: &[String],
-    linear_images: Vec<Result<(&'static str, Vec<u8>), String>>,
-) -> Vec<PromptAttachment> {
-    let local = names
-        .iter()
-        .map(|name| images::read_prompt_image(directory, name));
-    let linear = linear_images
-        .into_iter()
-        .map(|image| image.map(|(extension, bytes)| (extension.to_owned(), bytes)));
-    local
-        .chain(linear)
-        .take(images::MAX_PROMPT_IMAGES)
-        .enumerate()
-        .filter_map(|(index, image)| match image {
-            Ok((extension, bytes)) => Some(PromptAttachment {
-                filename: format!("image-{}.{extension}", index + 1),
-                bytes,
-            }),
-            Err(error) => {
-                eprintln!("Image Kanban {} ignorée : {error}", index + 1);
-                None
-            }
-        })
-        .collect()
 }
 #[tauri::command]
 pub(crate) async fn agent_stop(app: AppHandle, session_id: String) -> Result<(), String> {

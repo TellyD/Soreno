@@ -3,7 +3,7 @@ use super::Result;
 use soreno_host::protocol::{self, Frame, Kind, CHUNK, SUPPORTED};
 use std::{
     io::{Read, Write},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 /// The session as the host described it on attach.
@@ -82,10 +82,19 @@ impl HostInput {
             input.queued = None;
         }
     }
+
+    /// Answers a `soreno` CLI request off the reader thread: it may wait on Linear.
+    pub(super) fn respond(self: &Arc<Self>, id: u64, payload: Vec<u8>) {
+        let input = Arc::clone(self);
+        std::thread::spawn(move || {
+            let payload = crate::cli_bridge::respond(&payload);
+            let _ = input.send(&Frame::Response { id, payload });
+        });
+    }
 }
 
 /// A `Write` over the session's input, for the terminal runtime.
-pub(super) struct InputWriter(pub(super) std::sync::Arc<HostInput>);
+pub(super) struct InputWriter(pub(super) Arc<HostInput>);
 
 impl Write for InputWriter {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -130,23 +139,30 @@ pub(super) fn handshake(
             rows,
         })
         .map_err(|error| format!("Rattachement à soreno-host impossible : {error}"))?;
-    match read(output)? {
-        None => Ok(None),
+    let attached = match read(output)? {
+        None => return Ok(None),
         Some(Frame::Attached {
             start,
             end,
             prelude,
             ..
-        }) => Ok(Some(Attached {
+        }) => Attached {
             kind,
             run,
             start,
             end,
             prelude,
-        })),
-        Some(Frame::Error(message)) => Err(message),
-        Some(_) => Err("Réponse inattendue de soreno-host.".into()),
+        },
+        Some(Frame::Error(message)) => return Err(message),
+        Some(_) => return Err("Réponse inattendue de soreno-host.".into()),
+    };
+    // Version 1 masters know no `soreno` CLI requests.
+    if version >= 2 {
+        input
+            .send(&Frame::Serve)
+            .map_err(|error| format!("Rattachement à soreno-host impossible : {error}"))?;
     }
+    Ok(Some(attached))
 }
 
 #[cfg(test)]
@@ -217,6 +233,39 @@ mod tests {
             protocol::read_frame(&mut sent).unwrap(),
             Some(Frame::Input(b"early".to_vec()))
         );
+        // Serves the `soreno` CLI of the session once attached.
+        assert_eq!(protocol::read_frame(&mut sent).unwrap(), Some(Frame::Serve));
+        assert_eq!(protocol::read_frame(&mut sent).unwrap(), None);
+    }
+
+    #[test]
+    fn handshake_with_a_version_1_master_serves_no_cli_requests() {
+        let sink = Sink::default();
+        let input = HostInput::new(sink.clone());
+        let host = stream(&[
+            Frame::Hello {
+                version: 1,
+                kind: Kind::Terminal,
+                run: RUN.into(),
+            },
+            Frame::Attached {
+                start: 0,
+                end: 0,
+                cols: 0,
+                rows: 0,
+                prelude: Vec::new(),
+            },
+        ]);
+        assert!(handshake(&input, &mut host.as_slice(), None, |_| 0)
+            .unwrap()
+            .is_some());
+        let sent = sink.0.lock().unwrap().clone();
+        let mut sent = sent.as_slice();
+        assert!(matches!(
+            protocol::read_frame(&mut sent).unwrap(),
+            Some(Frame::Attach { version: 1, .. })
+        ));
+        assert_eq!(protocol::read_frame(&mut sent).unwrap(), None);
     }
 
     #[test]

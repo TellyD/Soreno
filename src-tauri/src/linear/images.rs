@@ -213,34 +213,60 @@ pub async fn load_image(url: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Results keep the order of `urls` with the extension of each image; each download fails on its own.
-pub async fn download_prompt_images(urls: &[String]) -> Vec<Result<(&'static str, Vec<u8>)>> {
-    // Reading the key can prompt on macOS: never for an issue without Linear images.
-    if urls.is_empty() {
-        return Vec::new();
-    }
-    let client = download_client();
-    let mut downloads = Vec::with_capacity(urls.len());
-    for url in urls {
-        downloads.push(download_prompt_image(&client, url).await);
-    }
-    downloads
-}
-
 /// A Kanban image or Linear upload URL of a text, with the image's extension and bytes.
 pub type LinkedImage = (String, Result<(String, Vec<u8>)>);
 
 /// The Kanban images and Linear uploads `text` links to, at most `MAX_PROMPT_IMAGES` first
 /// ones; each read or download fails on its own.
 pub async fn linked_images(directory: &Path, text: &str) -> Vec<LinkedImage> {
+    let mut linked = linked_urls(text);
+    linked.truncate(images::MAX_PROMPT_IMAGES);
+    let mut client = None;
+    let mut resolved = Vec::with_capacity(linked.len());
+    for (url, local) in linked {
+        let image = read_linked(directory, &mut client, url, local).await;
+        resolved.push((url.to_owned(), image));
+    }
+    resolved
+}
+
+/// Every Kanban image and Linear upload `text` links to, read in order while their total stays
+/// within `byte_limit`; the ones past it are `None`, unread.
+pub async fn issue_images(
+    directory: &Path,
+    text: &str,
+    byte_limit: usize,
+) -> Vec<(String, Option<Result<(String, Vec<u8>)>>)> {
+    let mut client = None;
+    let mut total = 0;
+    let mut resolved = Vec::new();
+    for (url, local) in linked_urls(text) {
+        let image = if total < byte_limit {
+            match read_linked(directory, &mut client, url, local).await {
+                Ok((_, bytes)) if total + bytes.len() > byte_limit => {
+                    total = byte_limit;
+                    None
+                }
+                image => {
+                    total += image.as_ref().map_or(0, |(_, bytes)| bytes.len());
+                    Some(image)
+                }
+            }
+        } else {
+            None
+        };
+        resolved.push((url.to_owned(), image));
+    }
+    resolved
+}
+
+/// The distinct image URLs of `text`, with the Kanban image name of local ones.
+fn linked_urls(text: &str) -> Vec<(&str, Option<String>)> {
     let mut linked: Vec<(&str, Option<String>)> = Vec::new();
     for found in LINKED_IMAGE_URL
         .captures_iter(text)
         .filter_map(|captures| captures.get(1).or_else(|| captures.get(0)))
     {
-        if linked.len() == images::MAX_PROMPT_IMAGES {
-            break;
-        }
         let url = found.as_str();
         // shortcut: a crafted Linear URL holding `localhost/kanban-images/<name>` reads that local Kanban image instead; check the asset origin if such links appear.
         let local = local_image_name(url);
@@ -250,18 +276,21 @@ pub async fn linked_images(directory: &Path, text: &str) -> Vec<LinkedImage> {
             linked.push((url, local));
         }
     }
-    let mut client = None;
-    let mut resolved = Vec::with_capacity(linked.len());
-    for (url, local) in linked {
-        let image = match local {
-            Some(name) => images::read_prompt_image(directory, &name),
-            None => download_prompt_image(client.get_or_insert_with(download_client), url)
-                .await
-                .map(|(extension, bytes)| (extension.to_owned(), bytes)),
-        };
-        resolved.push((url.to_owned(), image));
+    linked
+}
+
+async fn read_linked(
+    directory: &Path,
+    client: &mut Option<Result<reqwest::Client>>,
+    url: &str,
+    local: Option<String>,
+) -> Result<(String, Vec<u8>)> {
+    match local {
+        Some(name) => images::read_prompt_image(directory, &name),
+        None => download_prompt_image(client.get_or_insert_with(download_client), url)
+            .await
+            .map(|(extension, bytes)| (extension.to_owned(), bytes)),
     }
-    resolved
 }
 
 async fn download_prompt_image(

@@ -106,19 +106,8 @@ pub(super) fn uploaded_attachment_path(
     }
     Ok(path)
 }
-/// A design session's frame mirror sits beside its private directory, out of its agent's reach.
-pub(super) const MIRROR_SUFFIX: &str = "-frames";
-pub(super) fn mirror_directory(directory: &Path) -> PathBuf {
-    let mut mirror = directory.as_os_str().to_owned();
-    mirror.push(MIRROR_SUFFIX);
-    PathBuf::from(mirror)
-}
 pub(super) fn remote_clipboard_cleanup_script(directory: &str) -> String {
-    format!(
-        "rm -rf -- {} {}",
-        crate::ssh::quote(directory),
-        crate::ssh::quote(&format!("{directory}{MIRROR_SUFFIX}"))
-    )
+    format!("rm -rf -- {}", crate::ssh::quote(directory))
 }
 pub(super) fn attachment_filename(filename: &str) -> Result<()> {
     if filename.is_empty()
@@ -240,17 +229,12 @@ pub(super) fn reset_session_attachment_directory(directory: &Path) -> Result<()>
     Ok(())
 }
 pub(super) fn cleanup_attachment_directory(directory: &Path) -> Result<()> {
-    for directory in [directory.to_owned(), mirror_directory(directory)] {
-        match std::fs::remove_dir_all(&directory) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                return Err(format!(
-                    "Impossible de supprimer les pièces jointes : {error}"
-                ))
-            }
-            _ => {}
-        }
+    match std::fs::remove_dir_all(directory) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(format!(
+            "Impossible de supprimer les pièces jointes : {error}"
+        )),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 pub(super) struct RemoteClipboardState {
@@ -288,7 +272,6 @@ impl RemoteClipboard {
         let mut state = lock(&self.state)?;
         let directory = Self::directory(&mut state)?;
         // A launch recreates its directory before `soreno-host` creates its socket.
-        // shortcut: a socket left by a SIGKILLed master can pass this test before the new launch purges the directory, losing the first mirror; check a per-launch marker if agents miss frames after a crash.
         let launched = if state.persistent.is_some() {
             "test -S ../socket; "
         } else {
@@ -305,37 +288,9 @@ impl RemoteClipboard {
         )
         .map(|_| ())
     }
-    /// Writes, or removes without `content`, `name` in the session's directory, or with `mirror`
-    /// in its frame mirror beside it; `mktemp` then a rename never follows a planted link.
-    pub(super) fn write_private(
-        &self,
-        mirror: bool,
-        name: &str,
-        content: Option<&[u8]>,
-    ) -> Result<()> {
-        let parent = if mirror {
-            crate::ssh::quote(&format!("{}{MIRROR_SUFFIX}", self.ensure_directory()?))
-        } else {
-            ".".into()
-        };
-        let path = format!("\"$d\"/{}", crate::ssh::quote(name));
-        let action = match content {
-            Some(_) => format!(
-                "d={parent}; [ -e \"$d\" ] || [ -L \"$d\" ] || mkdir -- \"$d\"; test ! -L \"$d\"; test -d \"$d\"; test -O \"$d\"; t=$(mktemp \"$d/.soreno-XXXXXXXXXX\"); trap 'rm -f -- \"$t\"' 0; cat > \"$t\"; f={path}; if [ -L \"$f\" ]; then rm -f -- \"$f\"; fi; test ! -d \"$f\"; mv -f -- \"$t\" \"$f\"; trap - 0"
-            ),
-            None => format!(
-                "d={parent}; if [ -d \"$d\" ] && [ ! -L \"$d\" ]; then rm -f -- {path}; fi"
-            ),
-        };
-        self.run_in_directory(&action, content)
-    }
-    /// Removes every mirrored frame, hidden ones included, never through a linked folder.
-    pub(super) fn clear_design_mirror(&self) -> Result<()> {
-        let mirror = crate::ssh::quote(&format!("{}{MIRROR_SUFFIX}", self.ensure_directory()?));
-        self.run_in_directory(
-            &format!("d={mirror}; if [ -d \"$d\" ] && [ ! -L \"$d\" ]; then find \"$d\" -maxdepth 1 \\( -type f -o -type l \\) -name '*.html' -exec rm -f -- {{}} +; fi"),
-            None,
-        )
+    /// Removes `name` from the session's directory; `rm` deletes a link, never its target.
+    pub(super) fn remove_private(&self, name: &str) -> Result<()> {
+        self.run_in_directory(&format!("rm -f -- {}", crate::ssh::quote(name)), None)
     }
     pub(super) fn directory(state: &mut RemoteClipboardState) -> Result<String> {
         if state.closed {
@@ -594,26 +549,14 @@ pub(super) fn write_prompt_attachments(
         _ => Err("Environnement inconnu.".into()),
     }
 }
-// src/domain/kanbanAgent.ts reserves launch budget for this suffix; design frames get one
-// constant-size entry, src/domain/design.ts budgets it: a Windows launch line is bounded.
 pub(super) fn prompt_with_attachments(
     prompt: &str,
     directory: &str,
     attachments: &[PromptAttachment],
 ) -> String {
-    let (frames, files): (Vec<_>, Vec<_>) = attachments
+    let names = attachments
         .iter()
         .map(|attachment| attachment.filename.as_str())
-        .partition(|name| name.starts_with("design-") && name.ends_with(".html"));
-    let frames = match frames.len() {
-        0 => None,
-        1 => Some("1 design-*.html file".into()),
-        count => Some(format!("{count} design-*.html files")),
-    };
-    let names = files
-        .into_iter()
-        .map(str::to_owned)
-        .chain(frames)
         .collect::<Vec<_>>()
         .join(", ");
     format!("{prompt}\n\nAttached files in {directory}: {names}")

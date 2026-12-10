@@ -112,23 +112,12 @@ fn the_migration_keeps_linear_links_drops_the_legacy_table_and_seeds_the_default
             count(&db, "SELECT COUNT(*) FROM agent_project_linear_links"),
             1
         );
-        assert_eq!(
-            count(&db, "SELECT COUNT(*) FROM agent_linear_issue_summaries"),
-            1
-        );
         // Closing moved from the link to the session.
         assert_eq!(
             count(&db, "SELECT COUNT(*) FROM agent_sessions WHERE closed=1"),
             1
         );
         assert!(!table_column_exists(&db, "agent_linear_issue_sessions", "closed").unwrap());
-        assert!(
-            table_column_exists(&db, "agent_linear_issue_sessions", "summary_comment_id").unwrap()
-        );
-        assert!(
-            table_column_exists(&db, "agent_linear_issue_sessions", "summary_comment_body")
-                .unwrap()
-        );
         assert!(
             table_column_exists(&db, "agent_linear_issue_sessions", "linear_issue_title").unwrap()
         );
@@ -176,11 +165,7 @@ fn the_migration_keeps_linear_links_drops_the_legacy_table_and_seeds_the_default
 fn linear_tables_are_created_empty_without_seeding_again() {
     let mut db = database();
     initialize(&mut db).unwrap();
-    for table in [
-        "agent_linear_issue_sessions",
-        "agent_linear_issue_summaries",
-        "agent_project_linear_links",
-    ] {
+    for table in ["agent_linear_issue_sessions", "agent_project_linear_links"] {
         assert_eq!(count(&db, &format!("SELECT COUNT(*) FROM {table}")), 0);
     }
     assert_eq!(count(&db, "SELECT COUNT(*) FROM kanban_teams"), 1);
@@ -515,34 +500,6 @@ fn pull_requests_come_from_the_description_then_the_comments_once() {
 }
 
 #[test]
-fn a_summary_replaces_its_comment_while_it_exists_else_starts_a_new_one() {
-    let db = database();
-    let issue = create(&db, "Issue");
-    let (first, created) =
-        post_summary(&db, &issue.id, None, "Fixed it.\n\n— Codex via Soreno").unwrap();
-    assert!(created);
-    let (second, created) = post_summary(
-        &db,
-        &issue.id,
-        Some(&first.id),
-        "Reviewed it.\n\n— Codex via Soreno\n",
-    )
-    .unwrap();
-    assert!(!created);
-    assert_eq!(second.id, first.id);
-    assert_eq!(second.body, "Reviewed it.\n\n— Codex via Soreno");
-
-    let other = create(&db, "Other");
-    let (moved, created) = post_summary(&db, &other.id, Some(&first.id), "Elsewhere").unwrap();
-    assert!(created);
-    assert_ne!(moved.id, first.id);
-    delete_comment(&db, &issue.id, &first.id).unwrap();
-    let (recreated, created) = post_summary(&db, &issue.id, Some(&first.id), "Again").unwrap();
-    assert!(created);
-    assert_eq!(recreated.body, "Again");
-}
-
-#[test]
 fn deleting_a_comment_removes_only_it_from_its_own_issue() {
     let db = database();
     let issue = create(&db, "Issue");
@@ -575,53 +532,6 @@ fn deleting_a_comment_removes_only_it_from_its_own_issue() {
 }
 
 #[test]
-fn completion_moves_to_the_first_review_state_unless_the_issue_is_settled() {
-    let db = database();
-    let review = state_named(&db, "In Review");
-    let issue = create(&db, "Issue");
-    let update = move_issue_to_review(&db, &issue.id).unwrap().unwrap();
-    assert_eq!(update.state_id, review);
-    assert_eq!(move_issue_to_review(&db, &issue.id).unwrap(), None);
-
-    for settled in ["Done", "Canceled"] {
-        let issue = create(&db, settled);
-        let state = state_named(&db, settled);
-        update_issue(
-            &db,
-            &issue.id,
-            patch(serde_json::json!({ "stateId": state })),
-        )
-        .unwrap();
-        assert_eq!(move_issue_to_review(&db, &issue.id).unwrap(), None);
-    }
-    db.execute(
-        "UPDATE kanban_states SET name='Revue de code', position=-1 WHERE id=?1",
-        [&review],
-    )
-    .unwrap();
-    db.execute(
-        "INSERT INTO kanban_states(id, team_id, name, type, color, position) VALUES ('s-late', ?1, 'Late review', 'started', '#000000', 9)",
-        [team_id(&db)],
-    )
-    .unwrap();
-    let issue = create(&db, "French");
-    assert_eq!(
-        move_issue_to_review(&db, &issue.id)
-            .unwrap()
-            .unwrap()
-            .state_id,
-        review
-    );
-    db.execute(
-        "UPDATE kanban_states SET name='Checks' WHERE type='started' AND (name LIKE '%review%' OR id=?1)",
-        [&review],
-    )
-    .unwrap();
-    let issue = create(&db, "No review");
-    assert_eq!(move_issue_to_review(&db, &issue.id).unwrap(), None);
-}
-
-#[test]
 fn deleting_an_issue_removes_what_it_owns() {
     let db = database();
     let issue = create(&db, "Issue");
@@ -633,7 +543,7 @@ fn deleting_an_issue_removes_what_it_owns() {
         patch(serde_json::json!({ "addedLabelIds": [label.id] })),
     )
     .unwrap();
-    let comment = create_comment(&db, &issue.id, "Note").unwrap();
+    create_comment(&db, &issue.id, "Note").unwrap();
     db.execute_batch(
         "INSERT INTO kanban_images VALUES ('i-1', NULL, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png', 'image/png', 1, '2026-01-01T00:00:00Z');
         INSERT INTO kanban_images VALUES ('i-2', NULL, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.gif', 'image/gif', 1, '2026-01-01T00:00:00Z');",
@@ -647,13 +557,8 @@ fn deleting_an_issue_removes_what_it_owns() {
     .unwrap();
     create_comment(&db, &other.id, "![b](bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.gif)").unwrap();
     db.execute(
-        "INSERT INTO agent_kanban_issue_sessions(issue_id, session_name, executable, project_name, started_at, summary_comment_id)
-        VALUES (?1, 'Agent', 'codex', 'Projet', '2026-01-01T00:00:00Z', ?2)",
-        [&issue.id, &comment.id],
-    )
-    .unwrap();
-    db.execute(
-        "INSERT INTO agent_kanban_issue_summaries VALUES ('turn-1', ?1)",
+        "INSERT INTO agent_kanban_issue_sessions(issue_id, session_name, executable, project_name, started_at)
+        VALUES (?1, 'Agent', 'codex', 'Projet', '2026-01-01T00:00:00Z')",
         [&issue.id],
     )
     .unwrap();
@@ -667,11 +572,7 @@ fn deleting_an_issue_removes_what_it_owns() {
         1,
         "the other issue keeps its comment"
     );
-    for table in [
-        "kanban_issue_labels",
-        "agent_kanban_issue_sessions",
-        "agent_kanban_issue_summaries",
-    ] {
+    for table in ["kanban_issue_labels", "agent_kanban_issue_sessions"] {
         assert_eq!(
             count(&db, &format!("SELECT COUNT(*) FROM {table}")),
             0,

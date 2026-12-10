@@ -219,7 +219,7 @@ fn a_group_overview_agent_is_scheduled_with_the_group_repositories() {
     let db = &lock(&state.store).unwrap().db;
 
     let launch = scheduled_session(db, &overview, &agent).unwrap().unwrap();
-    let command = launch_command(&overview, &launch, "/revue").unwrap();
+    let command = launch_command(&overview, &launch, "/revue", &[]).unwrap();
     assert!(
         command
             .contains(r#"'--settings' '{"permissions":{"additionalDirectories":["/srv/api"]}}'"#),
@@ -231,16 +231,34 @@ fn a_group_overview_agent_is_scheduled_with_the_group_repositories() {
 }
 
 #[test]
+fn a_scheduled_codex_in_workspace_write_may_reach_the_soreno_cli() {
+    let codex = session("session", "codex", &["--sandbox", "workspace-write"]);
+    let command = launch_command(&project("/tmp"), &codex, "/revue", &[]).unwrap();
+    assert!(
+        command.contains("'-c' 'sandbox_workspace_write.network_access=true'"),
+        "{command}"
+    );
+    // The user's own choice wins.
+    let closed = session(
+        "session",
+        "codex",
+        &["-c", "sandbox_workspace_write.network_access=false"],
+    );
+    let command = launch_command(&project("/tmp"), &closed, "/revue", &[]).unwrap();
+    assert!(!command.contains("network_access=true"), "{command}");
+}
+
+#[test]
 fn states_report_the_run_code_from_soreno_host_or_a_legacy_status() {
     let output = [
         "live\t{\"state\":\"live\",\"kind\":\"terminal\",\"run\":\"r\",\"clients\":0}\t\t100 started\t",
         "ended\t{\"state\":\"exited\",\"kind\":\"terminal\",\"run\":\"r\",\"code\":3}\t\t101 started\t",
-        "legacy\tabsent\t4\t102 started\tdtach",
-        "running-legacy\tlegacy\t\t103 started\tdtach",
+        "legacy\tabsent\t4\t102 started\tstale",
+        "running-legacy\tlegacy\t\t103 started\tstale",
         "failed\tabsent\t\t104 failed 127\t",
         "skipped\t{\"state\":\"live\",\"kind\":\"terminal\",\"run\":\"r\",\"clients\":1}\t\t105 skipped\t",
         "never\tabsent\t\t\t",
-        "never-legacy\tabsent\t\t\tdtach",
+        "never-legacy\tabsent\t\t\tstale",
         "garbled\tabsent\t\t106 exploded\t",
     ]
     .join("\n");
@@ -314,7 +332,8 @@ mod server {
                 .join(".config/soreno/automations")
                 .join(remote_host::key(&session.id));
             std::fs::create_dir_all(&directory).unwrap();
-            let script = run_script(&project("/tmp"), session, "/revue").unwrap();
+            let token = [("SORENO_SESSION_TOKEN".to_owned(), "token".to_owned())];
+            let script = run_script(&project("/tmp"), session, "/revue", &token).unwrap();
             std::fs::write(directory.join("run"), script).unwrap();
             self.sh(&format!("/bin/sh {}", directory.join("run").display()));
         }
@@ -385,29 +404,32 @@ mod server {
         server.wait_for("missing", |run| run.exit_code == Some(209));
         assert_eq!(server.state("missing").outcome, "started");
 
-        // Timers installed before soreno-host are flagged for their rewrite, even never run.
-        for (session_id, last) in [("old", Some("100 started\n")), ("unrun", None)] {
+        // Timers installed before soreno-host or the `soreno` CLI are flagged for their rewrite,
+        // even never run.
+        let pre_host = "d=$(cat \"$HOME/.config/soreno/automations/dtach\")\n";
+        let pre_cli = "exec claude -- /revue\n";
+        for (session_id, last, script) in [
+            ("old", Some("100 started\n"), pre_host),
+            ("unrun", None, pre_host),
+            ("no-cli", None, pre_cli),
+        ] {
             let old = server
                 .home
                 .join(".config/soreno/automations")
                 .join(remote_host::key(session_id));
             std::fs::create_dir_all(&old).unwrap();
-            std::fs::write(
-                old.join("run"),
-                "d=$(cat \"$HOME/.config/soreno/automations/dtach\")\n",
-            )
-            .unwrap();
+            std::fs::write(old.join("run"), script).unwrap();
             if let Some(last) = last {
                 std::fs::write(old.join("last"), last).unwrap();
             }
         }
-        let states = parse_state(&server.sh(&state_script(&["old", "unrun", "agent"])));
+        let states = parse_state(&server.sh(&state_script(&["old", "unrun", "no-cli", "agent"])));
         assert_eq!(
             states
                 .iter()
-                .map(|(_, _, dtach)| *dtach)
+                .map(|(_, _, stale)| *stale)
                 .collect::<Vec<_>>(),
-            [true, true, false]
+            [true, true, true, false]
         );
     }
 }

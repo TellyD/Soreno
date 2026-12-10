@@ -62,28 +62,3 @@ pub(crate) fn replace_description(
     }
     Ok(())
 }
-
-/// Replaces the session's summary comment while it still exists, else creates one; `true` when created.
-pub(crate) fn post_summary(
-    db: &Connection,
-    issue_id: &str,
-    summary_comment_id: Option<&str>,
-    summary: &str,
-) -> Result<(KanbanComment, bool)> {
-    let Some(comment_id) = summary_comment_id else {
-        return Ok((create_comment(db, issue_id, summary)?, true));
-    };
-    let body = trimmed(Some(summary)).ok_or(EMPTY_COMMENT_MESSAGE)?;
-    let replaced = db
-        .execute(
-            "UPDATE kanban_comments SET body=?3 WHERE id=?1 AND issue_id=?2",
-            [comment_id, issue_id, body],
-        )
-        .map_err(sql)?;
-    if replaced == 0 {
-        return Ok((create_comment(db, issue_id, summary)?, true));
-    }
-    touch(db, issue_id)?;
-    claim_images(db, issue_id, body)?;
-    Ok((comment(db, comment_id)?, false))
-}

@@ -5,11 +5,7 @@ import {
   loadKanbanIssue,
   updateKanbanIssueDescription,
 } from "../data/kanbanApi";
-import type {
-  KanbanComment,
-  KanbanIssueDetail,
-  KanbanSource,
-} from "../domain/kanban";
+import type { KanbanIssueDetail, KanbanSource } from "../domain/kanban";
 
 type IssueLoad = {
   issueId: string;
@@ -28,8 +24,6 @@ export function useKanbanIssue(
   const requestRef = useRef(0);
   // A save resolving after another issue was opened must not load its own issue over it.
   const shownRef = useRef({ issueId, source });
-  // Agent summaries are replayed from a cache that still holds the deleted ones.
-  const deletedIdsRef = useRef(new Set<string>());
 
   const load = useCallback(async (id: string, source: KanbanSource) => {
     const request = ++requestRef.current;
@@ -77,45 +71,33 @@ export function useKanbanIssue(
     [load],
   );
 
-  // Lists a comment posted elsewhere, e.g. an agent's summary, if it targets the shown issue; a known id is an edit.
-  const receiveComment = useCallback(
-    (id: string, comment: KanbanComment) => {
-      if (id !== issueId || deletedIdsRef.current.has(comment.id)) return;
-      setIssueLoad((current) => {
-        const detail = current?.issueId === id ? current.detail : null;
-        if (!current || !detail) return current;
-        const known = detail.comments.find(({ id }) => id === comment.id);
-        if (known?.body === comment.body) return current;
-        return {
-          ...current,
-          detail: {
-            ...detail,
-            comments: known
-              ? detail.comments.map((shown) =>
-                  shown.id === comment.id ? comment : shown,
-                )
-              : [...detail.comments, comment],
-          },
-        };
-      });
-      refresh(id);
-    },
-    [issueId, refresh],
-  );
-
   const addComment = useCallback(
     async (body: string) => {
       if (issueId === null) throw new Error("No Kanban issue is selected.");
-      receiveComment(issueId, await createKanbanComment(source, issueId, body));
+      const comment = await createKanbanComment(source, issueId, body);
+      setIssueLoad((current) => {
+        const detail = current?.issueId === issueId ? current.detail : null;
+        // A reload may already list it.
+        if (
+          !current ||
+          !detail ||
+          detail.comments.some(({ id }) => id === comment.id)
+        )
+          return current;
+        return {
+          ...current,
+          detail: { ...detail, comments: [...detail.comments, comment] },
+        };
+      });
+      refresh(issueId);
     },
-    [issueId, receiveComment, source],
+    [issueId, refresh, source],
   );
 
   const deleteComment = useCallback(
     async (commentId: string) => {
       if (issueId === null) throw new Error("No Kanban issue is selected.");
       await deleteKanbanComment(source, issueId, commentId);
-      deletedIdsRef.current.add(commentId);
       setIssueLoad((current) => {
         const detail = current?.issueId === issueId ? current.detail : null;
         if (!current || !detail) return current;
@@ -165,7 +147,6 @@ export function useKanbanIssue(
     detail: current?.detail ?? null,
     error: current?.error ?? null,
     loading: issueId !== null && (current?.loading ?? true),
-    receiveComment,
     reload,
     updateDescription,
   };

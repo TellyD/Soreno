@@ -576,9 +576,7 @@ export function KanbanIssueContent({
                 id: detail.id,
                 identifier: detail.identifier,
                 title: issue.title,
-                description: detail.description,
                 branchName: detail.branchName,
-                parent: detail.parent,
                 source: detail.source,
               },
             })

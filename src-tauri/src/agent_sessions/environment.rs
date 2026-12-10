@@ -5,7 +5,10 @@ use super::{text, AgentEnvironment, AgentEnvironments, AgentProjectDirectory, Re
 use rusqlite::{params, Connection};
 use std::path::{Path, PathBuf};
 #[cfg(windows)]
-use std::{io::Read, thread};
+use std::{
+    io::{Read, Write},
+    thread,
+};
 
 impl AgentEnvironment {
     pub(super) fn ssh_connection(&self) -> Result<&crate::ssh::SshConnection> {
@@ -471,11 +474,24 @@ pub(crate) fn wsl_root_script<'a>(
 pub(crate) fn probe_output(command: std::process::Command) -> Result<Vec<u8>> {
     probe_output_limited(command, 64 * 1024)
 }
+/// `probe_output` with `input` on the command's stdin.
+#[cfg(windows)]
+pub(super) fn probe_output_with_input(
+    command: std::process::Command,
+    input: &'static [u8],
+) -> Result<Vec<u8>> {
+    probe(command, 64 * 1024, Some(input))
+}
 /// Output beyond `limit` is never read: the command then stalls until the deadline.
 #[cfg(windows)]
-pub(crate) fn probe_output_limited(
+pub(crate) fn probe_output_limited(command: std::process::Command, limit: u64) -> Result<Vec<u8>> {
+    probe(command, limit, None)
+}
+#[cfg(windows)]
+fn probe(
     mut command: std::process::Command,
     limit: u64,
+    input: Option<&'static [u8]>,
 ) -> Result<Vec<u8>> {
     use std::{
         process::Stdio,
@@ -492,12 +508,22 @@ pub(crate) fn probe_output_limited(
             .creation_flags(CREATE_NO_WINDOW);
     }
     command
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = command
         .spawn()
         .map_err(|e| format!("Commande indisponible : {e}. Vérifiez qu’elle est installée."))?;
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        // A failed write shows in the command's status.
+        thread::spawn(move || {
+            let _ = stdin.write_all(input);
+        });
+    }
     let stdout = child
         .stdout
         .take()

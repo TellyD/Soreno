@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Builds the soreno-host binaries that Soreno embeds, from any host: static musl for Linux
-// (linked by rust-lld), macOS through cargo-zigbuild. Pass `linux` or `macos` to build only those.
+// Builds the binaries Soreno embeds, from any host: soreno-host and the agents' `soreno` CLI as
+// static musl for Linux (linked by rust-lld) and through cargo-zigbuild for macOS, and the CLI
+// for Windows with MinGW. Pass `linux`, `macos` or `windows` to build only those.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -17,15 +18,16 @@ const targetsByOs = {
     ["x86_64-apple-darwin", "macos-x86_64"],
     ["aarch64-apple-darwin", "macos-arm64"],
   ],
+  windows: [["x86_64-pc-windows-gnu", "windows-x86_64"]],
 };
 const selected = process.argv[2];
 if (selected !== undefined && !targetsByOs[selected]) {
-  console.error("Usage: node scripts/build-host.mjs [linux|macos]");
+  console.error("Usage: node scripts/build-host.mjs [linux|macos|windows]");
   process.exit(2);
 }
 const targets = selected
   ? targetsByOs[selected]
-  : [...targetsByOs.linux, ...targetsByOs.macos];
+  : Object.values(targetsByOs).flat();
 
 function run(command, args, env = process.env) {
   const result = spawnSync(command, args, {
@@ -76,6 +78,14 @@ const rustflags = [
 
 for (const [target, dir] of targets) {
   const darwin = target.endsWith("-apple-darwin");
+  const windows = target.endsWith("-windows-gnu");
+  // [package, built binary, embedded name]; soreno-host only runs on SSH hosts.
+  const binaries = windows
+    ? [["soreno-cli", "soreno-cli.exe", "soreno.exe"]]
+    : [
+        ["soreno-host", "soreno-host", "soreno-host"],
+        ["soreno-cli", "soreno-cli", "soreno"],
+      ];
   run(
     "cargo",
     [
@@ -84,8 +94,7 @@ for (const [target, dir] of targets) {
       "src-tauri/Cargo.toml",
       "--release",
       "--locked",
-      "-p",
-      "soreno-host",
+      ...binaries.flatMap(([name]) => ["-p", name]),
       "--target",
       target,
     ],
@@ -94,6 +103,7 @@ for (const [target, dir] of targets) {
       // musl targets are self-contained: rust-lld links them without a cross toolchain.
       CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: "rust-lld",
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: "rust-lld",
+      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: "x86_64-w64-mingw32-gcc",
       CARGO_PROFILE_RELEASE_STRIP: "symbols",
       // Separated by 0x1f, unlike RUSTFLAGS, so a path with spaces stays one argument. Without
       // debug notes, the Mach-O UUID no longer depends on the object files' paths.
@@ -103,14 +113,16 @@ for (const [target, dir] of targets) {
       ).join("\x1f"),
     },
   );
-  const built = resolve(targetDir, target, "release/soreno-host");
-  const embedded = resolve(projectDir, "src-tauri/host/bin", dir, "soreno-host");
-  // An unchanged copy keeps its date: rewriting it would make Cargo rebuild Soreno.
-  if (
-    existsSync(embedded) &&
-    readFileSync(embedded).equals(readFileSync(built))
-  )
-    continue;
-  mkdirSync(dirname(embedded), { recursive: true });
-  copyFileSync(built, embedded);
+  for (const [, file, name] of binaries) {
+    const built = resolve(targetDir, target, "release", file);
+    const embedded = resolve(projectDir, "src-tauri/host/bin", dir, name);
+    // An unchanged copy keeps its date: rewriting it would make Cargo rebuild Soreno.
+    if (
+      existsSync(embedded) &&
+      readFileSync(embedded).equals(readFileSync(built))
+    )
+      continue;
+    mkdirSync(dirname(embedded), { recursive: true });
+    copyFileSync(built, embedded);
+  }
 }
