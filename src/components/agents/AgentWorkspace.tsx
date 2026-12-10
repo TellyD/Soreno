@@ -3428,7 +3428,6 @@ export function AgentWorkspace({
   const sessionActions = (session: AgentSession) => (
     <AgentSessionActions
       session={session}
-      tabs={projectTabs(session.projectId)}
       pinnedSessionIds={pinnedSessionIds}
       running={statusOf(session.id)?.state === "running"}
       ssh={
@@ -3438,7 +3437,6 @@ export function AgentWorkspace({
       onRename={(item) =>
         openForm({ kind: "session", session: item, fromMenu: true })
       }
-      onReorder={reorderSession}
       onTogglePin={toggleSessionPin}
       onToggleFavorite={toggleSessionFavorite}
       onAsk={ask}

@@ -320,41 +320,6 @@ it.each(["close", "plus"])(
   },
 );
 
-it("reorders through the keyboard context menu, preserving focus and selection", async () => {
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
-  await render();
-  let menu = await context("Codex tests", true);
-  expect(button("Déplacer à droite", menu).getAttribute("aria-disabled")).toBe(
-    "true",
-  );
-  await click("Déplacer à gauche", menu);
-  expect(tabNames()).toEqual(["Codex tests", "Pi notes"]);
-  await act(async () =>
-    vi.waitFor(
-      () => expect(document.activeElement).toBe(button("Codex tests")),
-      { timeout: 500 },
-    ),
-  );
-  expect(button("Pi notes").getAttribute("aria-current")).toBe("page");
-  menu = await context("Codex tests", true);
-  expect(button("Déplacer à gauche", menu).getAttribute("aria-disabled")).toBe(
-    "true",
-  );
-  await click("Déplacer à droite", menu);
-  expect(tabNames()).toEqual(["Pi notes", "Codex tests"]);
-  await act(async () =>
-    vi.waitFor(
-      () => expect(document.activeElement).toBe(button("Codex tests")),
-      { timeout: 500 },
-    ),
-  );
-  expect(api.startAgentSession).not.toHaveBeenCalled();
-  expect(runtime.unmounts).not.toHaveBeenCalled();
-});
-
 it("keeps pinned tabs first, compact and protected until they are unpinned", async () => {
   data.sessions.push({ ...session, id: "s3", name: "Third" });
   await render();
@@ -390,20 +355,11 @@ it("keeps pinned tabs first, compact and protected until they are unpinned", asy
   expect(
     button("Supprimer la session", menu).getAttribute("aria-disabled"),
   ).toBe("true");
-  expect(button("Déplacer à droite", menu).getAttribute("aria-disabled")).toBe(
-    "true",
-  );
   await escape();
-  menu = await context("Pi notes", true);
-  expect(button("Déplacer à gauche", menu).getAttribute("aria-disabled")).toBe(
-    "true",
-  );
-  await click("Déplacer à droite", menu);
-  expect(tabNames()).toEqual(["Codex tests", "Pi notes"]);
 
   await action(pinnedLabel, "Désépingler l’onglet");
   expect(pinnedTab()).toBeNull();
-  expect(tabNames()).toEqual(["Third", "Codex tests", "Pi notes"]);
+  expect(tabNames()).toEqual(["Third", "Pi notes", "Codex tests"]);
   expect(JSON.parse(localStorage.getItem(pinnedTabsKey)!)).toEqual([]);
   await click("Fermer l’onglet · Third");
   expect(api.deleteAgentSession).toHaveBeenCalledExactlyOnceWith("s3");
@@ -457,9 +413,6 @@ it("offers the session menu on sidebar rows of another project", async () => {
     ),
   );
   const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
-  expect(button("Déplacer à droite", menu).getAttribute("aria-disabled")).toBe(
-    "true",
-  );
   await click("Épingler l’onglet", menu);
   expect(JSON.parse(localStorage.getItem(pinnedTabsKey)!)).toEqual(["s4"]);
   expect(JSON.parse(localStorage.getItem(tabOrderKey)!)).toEqual({

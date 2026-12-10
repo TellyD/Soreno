@@ -585,6 +585,80 @@ export function AgentProjectRail({
       </>
     );
   };
+  const taskRepositoryNames = (task: AgentTask) =>
+    task.members
+      .map(
+        (member) =>
+          workspace.projects.find(
+            (project) => project.id === member.sourceProjectId,
+          )?.name ?? member.sourceProjectId,
+      )
+      .join(", ");
+  const taskActions = (task: AgentTask) => {
+    const servicesRunning = workspace.sessions.some(
+      (session) =>
+        session.projectId === task.projectId &&
+        session.kind === "service" &&
+        statusOf(session.id)?.state === "running",
+    );
+    return (
+      <>
+        {servicesRunning || tasksWithServices.has(task.id) ? (
+          <ContextMenu.Item
+            nativeButton
+            render={
+              <MenuItem leading={servicesRunning ? <Square /> : <Play />} />
+            }
+            onClick={() =>
+              servicesRunning ? stopTaskServices(task) : startTaskServices(task)
+            }
+          >
+            {servicesRunning ? s.stopTaskServices : s.startTaskServices}
+          </ContextMenu.Item>
+        ) : null}
+        <ContextMenu.Item
+          nativeButton
+          render={<MenuItem leading={<CircleCheck />} />}
+          onClick={() => finishTask(task)}
+        >
+          {s.finishTask}
+        </ContextMenu.Item>
+        <ContextMenu.Item
+          nativeButton
+          render={<MenuItem danger leading={<Trash2 />} />}
+          onClick={() =>
+            ask({
+              kind: "task",
+              task,
+              repositories: taskRepositoryNames(task),
+              fromMenu: true,
+            })
+          }
+        >
+          {s.deleteTaskMenu}
+        </ContextMenu.Item>
+      </>
+    );
+  };
+  // An inbox card offers its checkout's actions; the main checkout has none.
+  const checkoutActions = (projectId: string, task: AgentTask | undefined) => {
+    let items = task ? taskActions(task) : null;
+    for (const group of task ? [] : worktreeGroups) {
+      const worktree = group.worktrees.find(
+        (item, index) => index > 0 && item.projectIds.includes(projectId),
+      );
+      if (worktree) {
+        items = worktreeActions(group, worktree, true);
+        break;
+      }
+    }
+    return items ? (
+      <>
+        <ContextMenu.Separator className="agent-menu-separator" />
+        {items}
+      </>
+    ) : null;
+  };
   const activityList = (project: AgentProject) => {
     const sessions = visibleSessions.filter(
       (session) => session.projectId === project.id,
@@ -1211,71 +1285,13 @@ export function AgentProjectRail({
                 (project) => project.id === task.projectId,
               );
               if (!taskProject) return null;
-              const repositories = task.members
-                .map(
-                  (member) =>
-                    workspace.projects.find(
-                      (project) => project.id === member.sourceProjectId,
-                    )?.name ?? member.sourceProjectId,
-                )
-                .join(", ");
-              const servicesRunning = workspace.sessions.some(
-                (session) =>
-                  session.projectId === task.projectId &&
-                  session.kind === "service" &&
-                  statusOf(session.id)?.state === "running",
-              );
+              const repositories = taskRepositoryNames(task);
               return (
                 <div className="agent-worktree" key={task.id}>
                   <RowContextMenu
                     disabled={disabled}
                     returnFocusRef={returnFocusRef}
-                    actions={() => (
-                      <>
-                        {servicesRunning || tasksWithServices.has(task.id) ? (
-                          <ContextMenu.Item
-                            nativeButton
-                            render={
-                              <MenuItem
-                                leading={
-                                  servicesRunning ? <Square /> : <Play />
-                                }
-                              />
-                            }
-                            onClick={() =>
-                              servicesRunning
-                                ? stopTaskServices(task)
-                                : startTaskServices(task)
-                            }
-                          >
-                            {servicesRunning
-                              ? s.stopTaskServices
-                              : s.startTaskServices}
-                          </ContextMenu.Item>
-                        ) : null}
-                        <ContextMenu.Item
-                          nativeButton
-                          render={<MenuItem leading={<CircleCheck />} />}
-                          onClick={() => finishTask(task)}
-                        >
-                          {s.finishTask}
-                        </ContextMenu.Item>
-                        <ContextMenu.Item
-                          nativeButton
-                          render={<MenuItem danger leading={<Trash2 />} />}
-                          onClick={() =>
-                            ask({
-                              kind: "task",
-                              task,
-                              repositories,
-                              fromMenu: true,
-                            })
-                          }
-                        >
-                          {s.deleteTaskMenu}
-                        </ContextMenu.Item>
-                      </>
-                    )}
+                    actions={() => taskActions(task)}
                   >
                     <div className="agent-worktree-row">
                       <NavItem
@@ -1361,16 +1377,7 @@ export function AgentProjectRail({
       const groupSummary = !hiddenDetails.has("groupSummary");
       // A group worktree spans several repositories: its card counts them, and names them on hover.
       const taskRepositories =
-        task && groupSummary
-          ? task.members
-              .map(
-                (member) =>
-                  workspace.projects.find(
-                    (item) => item.id === member.sourceProjectId,
-                  )?.name ?? member.sourceProjectId,
-              )
-              .join(", ")
-          : undefined;
+        task && groupSummary ? taskRepositoryNames(task) : undefined;
       const context = [
         project && !hiddenDetails.has("host")
           ? project.environment.kind === "ssh"
@@ -1594,6 +1601,7 @@ export function AgentProjectRail({
                   }
                 />
                 {sessionActions(session)}
+                {checkoutActions(session.projectId, task)}
               </>
             )}
           >

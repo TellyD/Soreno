@@ -2,8 +2,6 @@ import { ContextMenu } from "@base-ui/react/context-menu";
 import {
   AlarmClock,
   AlarmClockOff,
-  ArrowLeft,
-  ArrowRight,
   Check,
   ChevronRight,
   CircleCheck,
@@ -33,34 +31,25 @@ import { formatOperationError } from "./operationError";
 
 export function AgentSessionActions({
   session,
-  tabs,
   pinnedSessionIds,
   running,
   ssh,
   onRename,
-  onReorder,
   onTogglePin,
   onToggleFavorite,
   onAsk: ask,
 }: {
   session: AgentSession;
-  /** Tabs of the session's project, pinned first. */
-  tabs: readonly AgentSession[];
   pinnedSessionIds: ReadonlySet<string>;
   running: boolean;
   ssh: boolean;
   onRename: (session: AgentSession) => void;
-  onReorder: (id: string, index: number) => void;
   onTogglePin: (session: AgentSession) => void;
   onToggleFavorite: (session: AgentSession) => void;
   onAsk: (confirmation: Confirmation) => void;
 }) {
   const s = useAgentStrings();
-  const index = tabs.findIndex((tab) => tab.id === session.id);
   const pinned = pinnedSessionIds.has(session.id);
-  const pinnedTabCount = tabs.filter((tab) =>
-    pinnedSessionIds.has(tab.id),
-  ).length;
   const copyAttachCommand = async () => {
     const key = "agent-session:attach-command";
     try {
@@ -80,26 +69,6 @@ export function AgentSessionActions({
         onClick={() => onRename(session)}
       >
         {s.rename}
-      </ContextMenu.Item>
-      <ContextMenu.Item
-        nativeButton
-        disabled={index <= 0 || (!pinned && index === pinnedTabCount)}
-        render={<MenuItem leading={<ArrowLeft />} />}
-        onClick={() => onReorder(session.id, index - 1)}
-      >
-        {s.moveTabLeft}
-      </ContextMenu.Item>
-      <ContextMenu.Item
-        nativeButton
-        disabled={
-          index < 0 ||
-          index === tabs.length - 1 ||
-          (pinned && index === pinnedTabCount - 1)
-        }
-        render={<MenuItem leading={<ArrowRight />} />}
-        onClick={() => onReorder(session.id, index + 1)}
-      >
-        {s.moveTabRight}
       </ContextMenu.Item>
       <ContextMenu.Item
         nativeButton

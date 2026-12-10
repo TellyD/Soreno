@@ -664,8 +664,6 @@ const en = {
   deleteSessionDescription:
     "Delete this launcher and its displayed terminal? Project files are kept. Stop the session first if it is running. For an SSH project, a session kept on the server is stopped when the project is connected, but not while offline.",
   closeSession: "Close tab",
-  moveTabLeft: "Move left",
-  moveTabRight: "Move right",
   pinTab: "Pin tab",
   unpinTab: "Unpin tab",
   addSessionFavorite: "Add to favorites",
@@ -1379,8 +1377,6 @@ const fr: typeof en = {
   deleteSessionDescription:
     "Supprimer ce lanceur et son terminal affiché ? Les fichiers du projet sont conservés. Arrêtez d’abord la session si elle est en cours. Pour un projet SSH, une session conservée sur le serveur est arrêtée lorsque le projet est connecté, mais pas hors connexion.",
   closeSession: "Fermer l’onglet",
-  moveTabLeft: "Déplacer à gauche",
-  moveTabRight: "Déplacer à droite",
   pinTab: "Épingler l’onglet",
   unpinTab: "Désépingler l’onglet",
   addSessionFavorite: "Ajouter aux favoris",
