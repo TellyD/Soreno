@@ -195,7 +195,6 @@ fn run(sessions: &AgentSessions, request: Request) -> Outcome {
             description,
             status,
             expect_revision,
-            summary,
         } => issues::update(
             sessions,
             &caller,
@@ -205,7 +204,6 @@ fn run(sessions: &AgentSessions, request: Request) -> Outcome {
                 description,
                 status,
                 expect_revision,
-                summary,
             },
             files_dir,
         ),

@@ -259,7 +259,6 @@ fn an_update_from_a_stale_revision_is_refused_and_a_current_one_applied() {
                 "id": "SOR-1",
                 "description": "Nouveau texte",
                 "expectRevision": revision,
-                "summary": "Texte remplacé.",
             }),
         )
     };
@@ -342,7 +341,6 @@ fn shown_image_paths_turn_back_into_their_original_url_on_write() {
             "id": "SOR-1",
             "description": format!("{shown_description}\n![autre]({FILES_DIR}SOR-1-000000000000.png)"),
             "expectRevision": shown.json["revision"],
-            "summary": "Image ajoutée.",
         }),
     );
     assert_eq!(unknown.status, Status::Error, "{}", unknown.text);
@@ -355,7 +353,6 @@ fn shown_image_paths_turn_back_into_their_original_url_on_write() {
             "id": "SOR-1",
             "description": format!("{shown_description}\nSuite."),
             "expectRevision": shown.json["revision"],
-            "summary": "Suite ajoutée.",
         }),
     );
     assert_eq!(updated.status, Status::Ok, "{}", updated.text);
@@ -363,7 +360,7 @@ fn shown_image_paths_turn_back_into_their_original_url_on_write() {
 }
 
 #[test]
-fn agent_comments_and_description_edits_are_signed() {
+fn agent_comments_are_signed_and_description_edits_add_none() {
     let fixture = fixture();
     let commented = agent_call(
         &fixture,
@@ -377,7 +374,6 @@ fn agent_comments_and_description_edits_are_signed() {
             "id": "SOR-1",
             "description": "Autre",
             "expectRevision": commented.json["revision"],
-            "summary": "Description réécrite.",
         }),
     );
     assert_eq!(updated.status, Status::Ok, "{}", updated.text);
@@ -390,13 +386,7 @@ fn agent_comments_and_description_edits_are_signed() {
         .into_iter()
         .map(|comment| comment.body)
         .collect::<Vec<_>>();
-    assert_eq!(
-        comments,
-        [
-            "Fait.\n\n— claude via Soreno",
-            "Description réécrite.\n\n— claude via Soreno"
-        ]
-    );
+    assert_eq!(comments, ["Fait.\n\n— claude via Soreno"]);
 }
 
 #[test]

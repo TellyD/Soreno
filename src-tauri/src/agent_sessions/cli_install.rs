@@ -50,6 +50,7 @@ fi"#
     )
 }
 
+// shortcut: one CLI copy per account, local or SSH, so two Soreno versions running at once share the last one installed and a protocol change breaks the other's commands; install per version if users run several versions side by side.
 /// Installs the CLI read on stdin as `$HOME/.cache/soreno/bin/soreno`, beside `soreno-attach`.
 pub(super) fn remote_install_script(hash: &str) -> String {
     format!(

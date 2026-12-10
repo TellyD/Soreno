@@ -36,7 +36,6 @@ pub(super) struct IssueEdit {
     pub(super) description: Option<String>,
     pub(super) status: Option<String>,
     pub(super) expect_revision: String,
-    pub(super) summary: Option<String>,
 }
 
 enum Target {
@@ -353,7 +352,7 @@ pub(super) fn show(
     }
     let _ = write!(
         text,
-        "\nRevision: {revision}\nEdit with: soreno issue update {handle} --expect-revision {revision} [--title T] [--description-file F --summary S]"
+        "\nRevision: {revision}\nEdit with: soreno issue update {handle} --expect-revision {revision} [--title T] [--description-file F]"
     );
     let json = json!({
         "id": detail.id,
@@ -582,13 +581,6 @@ pub(super) fn update(
             "Nothing to update: give --title, --description-file and/or --status.",
         ));
     }
-    let summary = kanban::trimmed(edit.summary.as_deref());
-    if edit.description.is_some() && summary.is_none() {
-        return Err(Failure::new(
-            Status::Usage,
-            "--summary is required with --description-file: one short sentence on what changed. Nothing was written.",
-        ));
-    }
     let description = edit
         .description
         .as_deref()
@@ -635,13 +627,7 @@ pub(super) fn update(
                     )?;
                 }
                 if let Some(description) = &description {
-                    // A local issue keeps no history: the signed comment says what the agent changed.
-                    kanban::replace_description(
-                        db,
-                        id,
-                        description,
-                        &signed(summary.unwrap_or_default(), caller),
-                    )?;
+                    kanban::update_description(db, id, description)?;
                 }
                 Ok(Ok(kanban::revision(db, id)?))
             })?
