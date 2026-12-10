@@ -111,7 +111,7 @@ function GitCommitGraph({
       ))}
       {row.incoming ? (
         <path
-          className={`git-history-graph-line is-incoming ${colorClass(row.incoming.color)}`}
+          className={`git-history-graph-line ${colorClass(row.incoming.color)}`}
           d={graphPath(row.incoming, x, 0, middle)}
           data-from={row.incoming.from}
           data-to={row.incoming.to}
@@ -120,7 +120,7 @@ function GitCommitGraph({
       ) : null}
       {row.outgoing.map((line, index) => (
         <path
-          className={`git-history-graph-line is-outgoing ${colorClass(line.color)}`}
+          className={`git-history-graph-line ${colorClass(line.color)}`}
           d={graphPath(line, x, middle, height)}
           data-from={line.from}
           data-to={line.to}

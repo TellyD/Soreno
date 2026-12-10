@@ -40,6 +40,7 @@ import {
   linearWorkspaceName,
   type LinearWorkspace,
 } from "../../domain/kanban";
+import { isModalOpen } from "../../domain/keyboard";
 import {
   useKanbanControllerContext,
   type KanbanController,
@@ -618,9 +619,7 @@ function KanbanBoardContent({
                 >
                   <Menu.Popup
                     render={<MenuSurface className="agent-actions-menu" />}
-                    finalFocus={() =>
-                      !document.querySelector('[aria-modal="true"]')
-                    }
+                    finalFocus={() => !isModalOpen()}
                   >
                     {linearWorkspaces.map((workspace) => (
                       <Menu.Item

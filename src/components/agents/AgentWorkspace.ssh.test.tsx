@@ -35,6 +35,7 @@ import * as api from "../../data/agentSessionsApi";
 import * as gitApi from "../../data/projectGitApi";
 import * as automationsApi from "../../data/automationsApi";
 import { getNotifications } from "../../notifications";
+import { deferred } from "../../testing/deferred";
 
 vi.mock("../../data/automationsApi", () => ({
   loadAgentAutomations: vi.fn(),
@@ -242,9 +243,9 @@ it("never reaches a disconnected SSH project to name its sessions", async () => 
 it("sends a renamed SSH session label only after the previous push finishes", async () => {
   vi.useFakeTimers();
   sshStatusHost();
-  let finishFirst!: () => void;
+  const finishFirst = deferred<void>();
   vi.mocked(api.setAgentRemoteLabel).mockImplementationOnce(
-    () => new Promise<void>((resolve) => (finishFirst = resolve)),
+    () => finishFirst.promise,
   );
   await render();
   await act(async () => vi.advanceTimersByTimeAsync(2000));
@@ -254,7 +255,7 @@ it("sends a renamed SSH session label only after the previous push finishes", as
   await act(async () => vi.advanceTimersByTimeAsync(5000));
   expect(api.setAgentRemoteLabel).toHaveBeenCalledTimes(1);
 
-  await act(async () => finishFirst());
+  await act(async () => finishFirst.resolve());
   expect(api.setAgentRemoteLabel).toHaveBeenCalledTimes(2);
   expect(api.setAgentRemoteLabel).toHaveBeenLastCalledWith(
     "s1",
@@ -502,12 +503,9 @@ it("reserves disconnection before its guard and disables cancellation", async ()
   const host = sshStatusHost();
   setGitPanelContainer(document.createElement("div"));
   document.body.append(gitPanelContainer);
-  let finishGuard!: (allowed: boolean) => void;
+  const finishGuard = deferred<boolean>();
   runtime.projectNavigationPrepare.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishGuard = resolve;
-      }),
+    () => finishGuard.promise,
   );
   await render(false, null, gitPanelContainer);
   await click("Déconnecter · Soreno", host);
@@ -530,7 +528,7 @@ it("reserves disconnection before its guard and disables cancellation", async ()
   await act(async () => button("Annuler", dialog()).click());
   expect(dialog()).not.toBeNull();
 
-  await act(async () => finishGuard(false));
+  await act(async () => finishGuard.resolve(false));
   expect(button("Déconnecter · Soreno", host).disabled).toBe(false);
   expect(button("Annuler", dialog()).disabled).toBe(false);
 });

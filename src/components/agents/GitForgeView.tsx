@@ -1,14 +1,7 @@
-import { Menu } from "@base-ui/react/menu";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   AlertTriangle,
-  Ellipsis,
-  ExternalLink,
-  FolderPlus,
-  GitBranch,
-  GitMerge,
   GitPullRequest,
-  GitPullRequestClosed,
   LogIn,
   RefreshCw,
   Search,
@@ -27,9 +20,9 @@ import * as api from "../../data/projectGitApi";
 import type { AgentProject } from "../../domain/agentSessions";
 import { formatCompactDate } from "../../domain/dateTime";
 import type { DiffLineSelection } from "../../domain/diffLineComment";
+import { errorCode } from "../../domain/errors";
 import {
   currentBranchRequestFirst,
-  forgeErrorCode,
   forgeStateError,
   mergeForgeRequests,
   type ForgeChanges,
@@ -55,7 +48,6 @@ import { notifyError } from "../../notifications";
 import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
 import { IconButton } from "../ui/IconButton";
-import { MenuItem, MenuSurface } from "../ui/Menu";
 import { Input } from "../ui/Input";
 import { LoadingState } from "../ui/LoadingState";
 import { Select } from "../ui/Select";
@@ -74,6 +66,7 @@ import {
 } from "./GitWorktreeDialog";
 import { GitForgeMergeDialog } from "./GitForgeMergeDialog";
 import { ForgeRequestHeader } from "./GitForgeRequestHeader";
+import { GitForgeRequestActions } from "./GitForgeRequestActions";
 import { ForgeRequestOverview } from "./GitForgeRequestOverview";
 import { ForgeRequestRow } from "./GitForgeRequestRow";
 import { useGitStrings } from "./gitStrings";
@@ -394,7 +387,7 @@ export function GitForgeView({
     const state = forgeStateError(reason);
     if (state) return s.forgeStateErrors(kind)[state].description;
     if (
-      forgeErrorCode(reason) === "forge" &&
+      errorCode(reason) === "forge" &&
       reason &&
       typeof reason === "object" &&
       "message" in reason &&
@@ -779,7 +772,7 @@ export function GitForgeView({
         );
       } catch (reason) {
         // Git failures keep the panel's mutation handling; forge ones need their own text.
-        if (forgeErrorCode(reason) !== "forge" && !forgeStateError(reason))
+        if (errorCode(reason) !== "forge" && !forgeStateError(reason))
           throw reason;
         forgeFailure = reason;
         return null;
@@ -1197,149 +1190,30 @@ export function GitForgeView({
                       onValueChange={(value) => setTab(value as DetailTab)}
                     />
                   ) : null}
-                  <div className="git-forge-actions" ref={actionsRef}>
-                    {shownDetail.state === "open" ? (
-                      <Button
-                        size="small"
-                        variant="primary"
-                        startIcon={<GitMerge />}
-                        title={mergeBlockedReason}
-                        aria-description={mergeBlockedReason}
-                        disabled={
-                          acting ||
-                          !detailFresh ||
-                          shownDetail.mergeBlockers.length > 0 ||
-                          !shownDetail.mergeMethods.length
-                        }
-                        onClick={() => {
-                          if (selectedProjectId !== null)
-                            setMergeRequest({
-                              scope,
-                              projectId: selectedProjectId,
-                              repository: shownDetail.repository,
-                              number: shownDetail.number,
-                              headOid: shownDetail.headOid,
-                              method: shownDetail.mergeMethods[0],
-                            });
-                        }}
-                      >
-                        {s.forgeMerge}
-                      </Button>
-                    ) : null}
-                    {shownDetail.draft && shownDetail.state === "open" ? (
-                      <Button
-                        size="small"
-                        disabled={acting}
-                        onClick={() => update(shownDetail, "ready")}
-                      >
-                        {s.forgeReady}
-                      </Button>
-                    ) : null}
-                    <span className="git-forge-actions-end">
-                      <IconButton
-                        size="small"
-                        aria-label={s.forgeOpenBrowser}
-                        title={s.forgeOpenBrowser}
-                        onClick={() => openInBrowser(shownDetail.url)}
-                      >
-                        <ExternalLink />
-                      </IconButton>
-                      {shownDetail.state !== "merged" ? (
-                        <Menu.Root modal={false}>
-                          <Menu.Trigger
-                            render={
-                              <IconButton
-                                size="small"
-                                aria-label={s.moreActions}
-                                title={s.moreActions}
-                              >
-                                <Ellipsis />
-                              </IconButton>
-                            }
-                          />
-                          <Menu.Portal>
-                            <Menu.Positioner
-                              className="agent-menu-positioner"
-                              sideOffset={4}
-                              align="end"
-                              collisionPadding={8}
-                            >
-                              <Menu.Popup
-                                render={
-                                  <MenuSurface className="git-forge-menu" />
-                                }
-                              >
-                                {shownDetail.state === "open" && git ? (
-                                  <>
-                                    <Menu.Item
-                                      nativeButton
-                                      disabled={worktreeBlocked}
-                                      render={
-                                        <MenuItem leading={<FolderPlus />} />
-                                      }
-                                      onClick={() =>
-                                        void checkout(shownDetail, "worktree")
-                                      }
-                                    >
-                                      {s.forgeCheckoutWorktree}
-                                    </Menu.Item>
-                                    <Menu.Item
-                                      nativeButton
-                                      disabled={
-                                        worktreeBlocked || !!switchBlocker
-                                      }
-                                      render={
-                                        <MenuItem
-                                          leading={<GitBranch />}
-                                          aria-description={
-                                            switchBlocker ?? undefined
-                                          }
-                                          title={switchBlocker ?? undefined}
-                                        />
-                                      }
-                                      onClick={() =>
-                                        void checkout(shownDetail, "switch")
-                                      }
-                                    >
-                                      {s.forgeCheckoutHere}
-                                    </Menu.Item>
-                                    <Menu.Separator className="agent-menu-separator" />
-                                  </>
-                                ) : null}
-                                <Menu.Item
-                                  nativeButton
-                                  disabled={acting}
-                                  render={
-                                    <MenuItem
-                                      leading={
-                                        shownDetail.state === "open" ? (
-                                          <GitPullRequestClosed />
-                                        ) : (
-                                          <GitPullRequest />
-                                        )
-                                      }
-                                    />
-                                  }
-                                  onClick={() =>
-                                    update(
-                                      shownDetail,
-                                      shownDetail.state === "open"
-                                        ? "close"
-                                        : "reopen",
-                                    )
-                                  }
-                                >
-                                  {shownDetail.state === "open"
-                                    ? s.forgeClose
-                                    : s.forgeReopen}
-                                </Menu.Item>
-                              </Menu.Popup>
-                            </Menu.Positioner>
-                          </Menu.Portal>
-                        </Menu.Root>
-                      ) : null}
-                    </span>
-                  </div>
+                  <GitForgeRequestActions
+                    detail={shownDetail}
+                    actionsRef={actionsRef}
+                    acting={acting}
+                    detailFresh={detailFresh}
+                    mergeBlockedReason={mergeBlockedReason}
+                    canCheckout={!!git}
+                    worktreeBlocked={worktreeBlocked}
+                    switchBlocker={switchBlocker}
+                    onMerge={() => {
+                      if (selectedProjectId !== null)
+                        setMergeRequest({
+                          scope,
+                          projectId: selectedProjectId,
+                          repository: shownDetail.repository,
+                          number: shownDetail.number,
+                          headOid: shownDetail.headOid,
+                          method: shownDetail.mergeMethods[0],
+                        });
+                    }}
+                    onUpdate={update}
+                    onCheckout={checkout}
+                    onOpenUrl={openInBrowser}
+                  />
                 </div>
                 <div className="git-forge-tab" data-tab={tab}>
                   {tab !== "files" ? (

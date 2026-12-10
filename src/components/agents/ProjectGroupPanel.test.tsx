@@ -25,6 +25,7 @@ import { agentStringsForLocale } from "./agentStrings";
 import { ProjectGroupPanel } from "./ProjectGroupPanel";
 import { setInputValue } from "../ui/testInput";
 import { stubModalSelector } from "../ui/testTopLayer";
+import { deferred } from "../../testing/deferred";
 
 vi.mock("../../i18n", () => ({ useI18n: () => ({ locale: "fr-FR" }) }));
 vi.mock("../../settings", () => ({
@@ -827,7 +828,7 @@ it("shows global totals and stages every changed project", async () => {
 });
 
 it("ignores focus refreshes and keeps Stage blocked until the post-mutation refresh completes", async () => {
-  let resolveRefresh!: (repo: GitRepository) => void;
+  const resolveRefresh = deferred<GitRepository>();
   vi.mocked(api.readGitRepository)
     .mockResolvedValueOnce(
       repository({
@@ -835,12 +836,7 @@ it("ignores focus refreshes and keeps Stage blocked until the post-mutation refr
         files: [file("before.ts", ".", "M")],
       }),
     )
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveRefresh = resolve;
-        }),
-    );
+    .mockImplementationOnce(() => resolveRefresh.promise);
   await render([member("mutation-refresh", "Mutation refresh")], [], []);
 
   const stageAll = getButton("Tout préparer · Jinka");
@@ -858,7 +854,7 @@ it("ignores focus refreshes and keeps Stage blocked until the post-mutation refr
   expect(stageAll.disabled).toBe(true);
 
   await act(async () =>
-    resolveRefresh(
+    resolveRefresh.resolve(
       repository({
         version: "after-stage",
         files: [file("after.ts", ".", "M")],
@@ -1626,21 +1622,11 @@ it("shows a known diff immediately after reopening the panel", async () => {
 });
 
 it("rereads a constant id after its path and environment change and ignores the old response", async () => {
-  let resolveOld!: (repo: GitRepository) => void;
-  let resolveNew!: (repo: GitRepository) => void;
+  const resolveOld = deferred<GitRepository>();
+  const resolveNew = deferred<GitRepository>();
   vi.mocked(api.readGitRepository)
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveOld = resolve;
-        }),
-    )
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveNew = resolve;
-        }),
-    );
+    .mockImplementationOnce(() => resolveOld.promise)
+    .mockImplementationOnce(() => resolveNew.promise);
   const original = member("moving", "Moving");
   await render([original], [], []);
   await render(
@@ -1657,13 +1643,13 @@ it("rereads a constant id after its path and environment change and ignores the 
   expect(api.readGitRepository).toHaveBeenCalledTimes(2);
 
   await act(async () =>
-    resolveNew(
+    resolveNew.resolve(
       repository({ branch: "new", files: [file("new.ts", ".", "M")] }),
     ),
   );
   expect(host.textContent).toContain("new");
   await act(async () =>
-    resolveOld(
+    resolveOld.resolve(
       repository({ branch: "old", files: [file("old.ts", ".", "M")] }),
     ),
   );

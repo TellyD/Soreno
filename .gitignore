@@ -56,3 +56,6 @@ dist-ssr
 
 # Protos
 .soreno/protos/*
+
+# Python bytecode
+__pycache__/

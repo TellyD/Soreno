@@ -18,7 +18,7 @@ type SelectProps = Omit<
   ComponentPropsWithoutRef<"button">,
   "children" | "value" | "onChange"
 > & {
-  size?: "small" | "medium" | "large";
+  size?: "small" | "medium";
   popupClassName?: string;
   startIcon?: ReactNode;
   value: string;

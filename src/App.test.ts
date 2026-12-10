@@ -679,10 +679,8 @@ it.each(["after pending renders", "in the same task"])(
   async (timing) => {
     state.activeView = "all";
     state.reactiveView = true;
-    let resolveAgents!: () => void;
-    state.agentLoadPromise = new Promise<void>((resolve) => {
-      resolveAgents = resolve;
-    });
+    const agents = deferred<void>();
+    state.agentLoadPromise = agents.promise;
     const container = document.createElement("div");
     const root = createRoot(container);
     try {
@@ -708,7 +706,7 @@ it.each(["after pending renders", "in the same task"])(
       ]);
       state.agentLoadResolved = true;
       await act(async () => {
-        resolveAgents();
+        agents.resolve();
         await state.agentLoadPromise;
       });
       expect(notesButton.getAttribute("aria-current")).toBe("page");

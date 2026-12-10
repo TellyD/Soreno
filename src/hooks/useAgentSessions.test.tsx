@@ -53,6 +53,12 @@ const status = (
   sessionId: string,
   state: AgentSessionStatus["state"],
 ): AgentSessionStatus => ({ sessionId, state, exitCode: null });
+const localProject = (): AgentWorkspace["projects"][number] => ({
+  id: "project",
+  name: "Project",
+  path: "/tmp/project",
+  environment: { kind: "local", distribution: null },
+});
 
 let root: Root;
 let host: HTMLDivElement;
@@ -133,12 +139,7 @@ afterEach(async () => {
 
 it("pauses branch and worktree polling while keeping status polling active, then resumes it", async () => {
   vi.useFakeTimers();
-  data.projects.push({
-    id: "project",
-    name: "Project",
-    path: "/tmp/project",
-    environment: { kind: "local", distribution: null },
-  });
+  data.projects.push(localProject());
   await renderHook(false);
 
   expect(api.listAgentBranches).not.toHaveBeenCalled();
@@ -154,12 +155,7 @@ it("pauses branch and worktree polling while keeping status polling active, then
 });
 
 it("publishes a confirmed branch before the full topology refresh finishes", async () => {
-  data.projects.push({
-    id: "project",
-    name: "Project",
-    path: "/tmp/project",
-    environment: { kind: "local", distribution: null },
-  });
+  data.projects.push(localProject());
   vi.mocked(api.listAgentBranches).mockResolvedValue([
     { projectId: "project", branch: "main" },
   ]);
@@ -180,12 +176,7 @@ it("publishes a confirmed branch before the full topology refresh finishes", asy
 });
 
 it("adopts a branch read by a Git panel without re-polling when it is already shown", async () => {
-  data.projects.push({
-    id: "project",
-    name: "Project",
-    path: "/tmp/project",
-    environment: { kind: "local", distribution: null },
-  });
+  data.projects.push(localProject());
   vi.mocked(api.listAgentBranches).mockResolvedValue([
     { projectId: "project", branch: "main" },
   ]);
@@ -209,12 +200,7 @@ it("adopts a branch read by a Git panel without re-polling when it is already sh
 });
 
 it("ignores a Git panel read that started before the shown branch was polled", async () => {
-  data.projects.push({
-    id: "project",
-    name: "Project",
-    path: "/tmp/project",
-    environment: { kind: "local", distribution: null },
-  });
+  data.projects.push(localProject());
   const panelReadStartedAt = Date.now() - 1000;
   vi.mocked(api.listAgentBranches).mockResolvedValue([
     { projectId: "project", branch: "feature" },
@@ -324,12 +310,7 @@ it("keeps the last known worktree grouping of SSH projects relaunched dormant", 
 });
 
 it("keeps a same-branch Git panel read over an older in-flight branch poll", async () => {
-  data.projects.push({
-    id: "project",
-    name: "Project",
-    path: "/tmp/project",
-    environment: { kind: "local", distribution: null },
-  });
+  data.projects.push(localProject());
   vi.mocked(api.listAgentBranches).mockResolvedValueOnce([
     { projectId: "project", branch: "main" },
   ]);
@@ -339,16 +320,9 @@ it("keeps a same-branch Git panel read over an older in-flight branch poll", asy
   );
   await act(async () => root.unmount());
 
-  let resolveOldPoll!: (
-    entries: Awaited<ReturnType<typeof api.listAgentBranches>>,
-  ) => void;
+  const oldPoll = deferred<Awaited<ReturnType<typeof api.listAgentBranches>>>();
   vi.mocked(api.listAgentBranches)
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveOldPoll = resolve;
-        }),
-    )
+    .mockImplementationOnce(() => oldPoll.promise)
     .mockImplementation(() => new Promise(() => {}));
   root = createRoot(host);
   await renderHook();
@@ -360,7 +334,7 @@ it("keeps a same-branch Git panel read over an older in-flight branch poll", asy
 
   act(() => hook.observeBranch("project", "main", Date.now() + 1000));
   await act(async () => {
-    resolveOldPoll([{ projectId: "project", branch: "feature" }]);
+    oldPoll.resolve([{ projectId: "project", branch: "feature" }]);
     await Promise.resolve();
   });
 
@@ -373,12 +347,7 @@ it("keeps a same-branch Git panel read over an older in-flight branch poll", asy
 });
 
 it("keeps the newest of two Git panel reads observed before a render", async () => {
-  data.projects.push({
-    id: "project",
-    name: "Project",
-    path: "/tmp/project",
-    environment: { kind: "local", distribution: null },
-  });
+  data.projects.push(localProject());
   vi.mocked(api.listAgentBranches)
     .mockResolvedValueOnce([{ projectId: "project", branch: "main" }])
     .mockImplementation(() => new Promise(() => {}));
@@ -445,24 +414,15 @@ it("rejects a Git panel read for one alias that predates another alias's branch"
 
 it("coalesces agent turn endings during a topology read into one immediate follow-up poll", async () => {
   vi.useFakeTimers();
-  data.projects.push({
-    id: "project",
-    name: "Project",
-    path: "/tmp/project",
-    environment: { kind: "local", distribution: null },
-  });
+  data.projects.push(localProject());
   data.statuses = ["a", "b", "c"].map((id) => ({
     ...status(id, "running"),
     working: true,
   }));
-  let resolveTopology!: (
-    snapshot: Awaited<ReturnType<typeof api.listAgentWorktrees>>,
-  ) => void;
+  const topology =
+    deferred<Awaited<ReturnType<typeof api.listAgentWorktrees>>>();
   vi.mocked(api.listAgentWorktrees).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        resolveTopology = resolve;
-      }),
+    () => topology.promise,
   );
   await renderHook();
   expect(api.listAgentWorktrees).toHaveBeenCalledTimes(1);
@@ -477,7 +437,7 @@ it("coalesces agent turn endings during a topology read into one immediate follo
   expect(api.listAgentBranches).toHaveBeenCalledTimes(1);
 
   await act(async () => {
-    resolveTopology({ groups: [], complete: true, missingProjectIds: [] });
+    topology.resolve({ groups: [], complete: true, missingProjectIds: [] });
     await vi.advanceTimersByTimeAsync(0);
   });
   expect(api.listAgentWorktrees).toHaveBeenCalledTimes(2);
@@ -489,23 +449,12 @@ it("coalesces agent turn endings during a topology read into one immediate follo
 
 it("re-reads branches once after a turn ends during an older branch read", async () => {
   vi.useFakeTimers();
-  data.projects.push({
-    id: "project",
-    name: "Project",
-    path: "/tmp/project",
-    environment: { kind: "local", distribution: null },
-  });
+  data.projects.push(localProject());
   data.statuses = [{ ...status("agent", "running"), working: true }];
-  let resolveBranches!: (
-    entries: Awaited<ReturnType<typeof api.listAgentBranches>>,
-  ) => void;
+  const branches =
+    deferred<Awaited<ReturnType<typeof api.listAgentBranches>>>();
   vi.mocked(api.listAgentBranches)
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveBranches = resolve;
-        }),
-    )
+    .mockImplementationOnce(() => branches.promise)
     .mockResolvedValue([{ projectId: "project", branch: "feature" }]);
   await renderHook();
 
@@ -515,7 +464,7 @@ it("re-reads branches once after a turn ends during an older branch read", async
   expect(api.listAgentBranches).toHaveBeenCalledTimes(1);
 
   await act(async () => {
-    resolveBranches([{ projectId: "project", branch: "main" }]);
+    branches.resolve([{ projectId: "project", branch: "main" }]);
     await vi.advanceTimersByTimeAsync(0);
   });
   expect(api.listAgentBranches).toHaveBeenCalledTimes(2);
@@ -523,22 +472,10 @@ it("re-reads branches once after a turn ends during an older branch read", async
 });
 
 it("does not let an older branch poll overwrite a confirmed branch", async () => {
-  data.projects.push({
-    id: "project",
-    name: "Project",
-    path: "/tmp/project",
-    environment: { kind: "local", distribution: null },
-  });
-  let resolveOldPoll!: (
-    entries: Awaited<ReturnType<typeof api.listAgentBranches>>,
-  ) => void;
+  data.projects.push(localProject());
+  const oldPoll = deferred<Awaited<ReturnType<typeof api.listAgentBranches>>>();
   vi.mocked(api.listAgentBranches)
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveOldPoll = resolve;
-        }),
-    )
+    .mockImplementationOnce(() => oldPoll.promise)
     .mockImplementation(() => new Promise(() => {}));
   await renderHook();
   await act(async () =>
@@ -547,7 +484,7 @@ it("does not let an older branch poll overwrite a confirmed branch", async () =>
 
   await act(async () => {
     hook.refreshBranches("project", "feature");
-    resolveOldPoll([{ projectId: "project", branch: "main" }]);
+    oldPoll.resolve([{ projectId: "project", branch: "main" }]);
     await Promise.resolve();
   });
 

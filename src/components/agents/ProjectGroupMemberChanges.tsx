@@ -166,9 +166,7 @@ export function ProjectGroupMemberChanges({
     />
   );
   return (
-    <section
-      className={`git-change-group project-group-member${tree ? " is-tree" : ""}`}
-    >
+    <section className="git-change-group project-group-member">
       <header>
         <h3>
           <button

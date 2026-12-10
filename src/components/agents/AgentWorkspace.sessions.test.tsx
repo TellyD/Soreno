@@ -29,6 +29,7 @@ import { localTestProject as project } from "./testProject";
 import * as api from "../../data/agentSessionsApi";
 import * as attentionApi from "../../data/agentAttentionApi";
 import { getNotifications } from "../../notifications";
+import { deferred } from "../../testing/deferred";
 import { agentInboxKey, pinnedTabsKey } from "./agentWorkspaceStorage";
 
 /** Each section's name, with its count for a shelf, and its listed sessions. */
@@ -1120,15 +1121,8 @@ it("ignores WSL startup titles and preserves the last real OMP session name", as
 
 it("keeps status polling independent and preserves the last branch after an IPC failure", async () => {
   vi.useFakeTimers();
-  let finish!: (
-    value: Awaited<ReturnType<typeof api.listAgentBranches>>,
-  ) => void;
-  vi.mocked(api.listAgentBranches).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const finish = deferred<Awaited<ReturnType<typeof api.listAgentBranches>>>();
+  vi.mocked(api.listAgentBranches).mockImplementationOnce(() => finish.promise);
   await render();
   expect(
     button("Soreno").querySelector(
@@ -1139,7 +1133,7 @@ it("keeps status polling independent and preserves the last branch after an IPC 
   await act(async () => vi.advanceTimersByTimeAsync(5000));
   expect(api.listAgentBranches).toHaveBeenCalledTimes(1);
   expect(api.listAgentStatuses).toHaveBeenCalledTimes(5);
-  await act(async () => finish([{ projectId: "p1", branch: "main" }]));
+  await act(async () => finish.resolve([{ projectId: "p1", branch: "main" }]));
   expect(button("Soreno").querySelector(".app-loading-spinner")).toBeNull();
   vi.mocked(api.listAgentBranches).mockRejectedValueOnce(
     new Error("Git unavailable"),

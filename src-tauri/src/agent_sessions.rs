@@ -36,6 +36,11 @@ mod output;
 mod program_status;
 mod remote_host;
 mod remote_legacy;
+mod run_processes;
+#[cfg(windows)]
+use run_processes::kill_windows_process;
+#[cfg(unix)]
+use run_processes::{process_directory, stop_unix_run, unix_processes};
 mod session_status;
 #[cfg(unix)]
 mod shell_history;
@@ -48,6 +53,7 @@ mod tasks;
 pub(crate) use groups::canonical_directory;
 pub(crate) use tasks::remove_empty_task_folder;
 pub use tasks::{AgentTask, AgentTaskDeletion, AgentTaskInput, AgentTaskMemberStatus};
+mod windows_launch;
 mod worktrees;
 use attachments::{
     agent_local_path, attach_file_in, attach_file_to, attachment_directory, attachment_filename,
@@ -105,6 +111,15 @@ use terminal_command::posix_command_with_environment;
 use terminal_command::{
     host_terminal_command, local_command_with_environment, posix_command_in_with_environment,
 };
+use windows_launch::powershell_encoded_command;
+#[cfg(windows)]
+pub(crate) use windows_launch::windows_launcher;
+#[cfg(any(windows, test))]
+use windows_launch::{ensure_windows_command_line, windows_command};
+#[cfg(test)]
+use windows_launch::{legacy_powershell_args_safe, windows_quote};
+#[cfg(windows)]
+use windows_launch::{WslRun, WSL_RUN_GATE};
 #[cfg(test)]
 use worktrees::{assemble_worktree_group, DiscoveredWorktreeGroup, DiscoveredWorktreeMember};
 pub(crate) use worktrees::{same_agent_environment, same_worktree_path, WorktreeDiscoveryFailure};
@@ -113,7 +128,7 @@ use crate::ssh::SshConnection;
 use base64::{engine::general_purpose::STANDARD, Engine};
 pub use conversation::ConversationHistoryPage;
 pub use conversations::AgentConversation;
-#[cfg(any(windows, test))]
+#[cfg(all(unix, test))]
 use portable_pty::CommandBuilder;
 use portable_pty::{native_pty_system, ChildKiller, MasterPty, PtySize};
 use remote_host::RemoteHost;
@@ -542,123 +557,9 @@ impl Runtime {
         result.and(remote_cleanup).and(local_cleanup)
     }
 }
-#[cfg(windows)]
-fn kill_windows_process(handle: usize) -> Result<()> {
-    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, TerminateProcess};
-    // portable-pty 0.9's WinChildKiller inverts TerminateProcess's return code.
-    // This handle stays owned by Child; the killer lock prevents Child from
-    // being reaped/dropped during this call. Closing ConPTY terminates clients.
-    let handle = handle as windows_sys::Win32::Foundation::HANDLE;
-    if unsafe { TerminateProcess(handle, 1) } != 0 {
-        return Ok(());
-    }
-    let error = std::io::Error::last_os_error();
-    let mut code = 259; // STILL_ACTIVE
-    if unsafe { GetExitCodeProcess(handle, &mut code) } != 0 && code != 259 {
-        Ok(())
-    } else {
-        Err(format!(
-            "Impossible d’arrêter le processus Windows : {error}"
-        ))
-    }
-}
-#[cfg(unix)]
-fn unix_processes(processes: sysinfo::ProcessesToUpdate<'_>) -> sysinfo::System {
-    // A fresh snapshot prevents cached environments/start times from authorizing
-    // a signal to a recycled PID. No Linux-only process inspection here.
-    let mut system = sysinfo::System::new();
-    system.refresh_processes_specifics(
-        processes,
-        true,
-        sysinfo::ProcessRefreshKind::nothing()
-            .without_tasks()
-            .with_environ(sysinfo::UpdateKind::Always),
-    );
-    system
-}
-#[cfg(unix)]
-fn unix_run_member(process: &sysinfo::Process, token: &std::ffi::OsStr) -> bool {
-    process.status() != sysinfo::ProcessStatus::Zombie
-        && process.environ().iter().any(|entry| entry == token)
-}
-#[cfg(unix)]
-fn process_directory(pid: u32) -> Option<String> {
-    let pid = sysinfo::Pid::from_u32(pid);
-    let mut system = sysinfo::System::new();
-    system.refresh_processes_specifics(
-        sysinfo::ProcessesToUpdate::Some(&[pid]),
-        true,
-        sysinfo::ProcessRefreshKind::nothing()
-            .without_tasks()
-            .with_cwd(sysinfo::UpdateKind::Always),
-    );
-    system.process(pid)?.cwd()?.to_str().map(str::to_owned)
-}
-/// Marks every process of one run for the Unix stop sweep.
-fn run_token(db: &Connection) -> Result<String> {
+/// A random row id; as a run token, it marks every process of the run for the Unix stop sweep.
+fn new_id(db: &Connection) -> Result<String> {
     crate::sqlite::random_id(db).map_err(|e| e.to_string())
-}
-#[cfg(unix)]
-fn stop_unix_run(run_token: &str) -> Result<()> {
-    use std::time::{Duration, Instant};
-    use sysinfo::{Pid, ProcessesToUpdate};
-    let token = std::ffi::OsString::from(format!("SORENO_AGENT_RUN={run_token}"));
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let mut empty_scans = 0;
-    // Descendants may detach/reparent or fork during a scan. Retry, but never
-    // block shutdown indefinitely. Processes deliberately clearing the inherited
-    // token (or hiding their environment via privileges) are outside this contract.
-    for _ in 0..40 {
-        let system = unix_processes(ProcessesToUpdate::All);
-        if system.process(Pid::from_u32(std::process::id())).is_none() {
-            return Err("Impossible d’inspecter les processus Unix pour arrêter l’agent.".into());
-        }
-        let members: Vec<_> = system
-            .processes()
-            .values()
-            .filter(|process| unix_run_member(process, &token))
-            .map(|process| (process.pid(), process.start_time()))
-            .collect();
-        empty_scans = if members.is_empty() {
-            empty_scans + 1
-        } else {
-            0
-        };
-        if empty_scans == 2 {
-            return Ok(());
-        }
-        let mut errors = Vec::new();
-        for (pid, start_time) in members {
-            // Re-read BOTH token and birth time immediately before each signal.
-            // Runtime's killer lock additionally protects the unreaped PTY leader.
-            let verified = unix_processes(ProcessesToUpdate::Some(&[pid]));
-            if let Some(process) = verified.process(pid) {
-                if process.start_time() == start_time
-                    && unix_run_member(process, &token)
-                    && !process.kill()
-                {
-                    let error = std::io::Error::last_os_error();
-                    if error.raw_os_error() != Some(libc::ESRCH) {
-                        errors.push(format!("{pid} : {error}"));
-                    }
-                }
-            }
-        }
-        if !errors.is_empty() {
-            return Err(format!(
-                "Impossible d’arrêter les processus de l’agent : {}",
-                errors.join(", ")
-            ));
-        }
-        if Instant::now() >= deadline {
-            break;
-        }
-        thread::sleep(Duration::from_millis(25));
-    }
-    Err(
-        "Délai de nettoyage Unix dépassé : des processus de l’agent subsistent. Réessayez l’arrêt."
-            .into(),
-    )
 }
 struct Store {
     db: Connection,
@@ -1335,7 +1236,7 @@ impl AgentSessions {
             &mut project.icon_data_url,
         );
         validate_project(&project)?;
-        store.db.execute("INSERT INTO agent_projects(id,data) VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data", params![project.id, serde_json::to_string(&project).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
+        put(&store.db, "agent_projects", &project.id, &project)?;
         Ok(project)
     }
     pub fn save_project(&self, project: AgentProject) -> Result<()> {
@@ -1402,7 +1303,7 @@ impl AgentSessions {
             validate_project_directory(&project.environment, &project.path)?;
         }
         let tx = store.db.transaction().map_err(|e| e.to_string())?;
-        tx.execute("INSERT INTO agent_projects(id,data) VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data", params![project.id, serde_json::to_string(&project).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
+        put(&tx, "agent_projects", &project.id, &project)?;
         if reconnect_locally {
             tx.execute(
                 "DELETE FROM agent_disconnected_projects WHERE project_id=?1",
@@ -2065,7 +1966,7 @@ impl AgentSessions {
         }
         #[cfg(unix)]
         let run_token =
-            run_token(&store.db).or_else(|error| launch_session.rollback(&store.db, error))?;
+            new_id(&store.db).or_else(|error| launch_session.rollback(&store.db, error))?;
         let host_command = match (remote_host, &project.environment.ssh) {
             (Some(host @ (RemoteHost::Absent | RemoteHost::Live)), Some(connection)) => Some(
                 host_terminal_command(
@@ -2398,7 +2299,7 @@ impl AgentSessions {
             let snapshot = conversation::snapshot(&store.db, session_id)?;
             let local_files = (project.environment.kind != "ssh")
                 .then(|| attachment_directory(&store.attachment_instance_directory, session_id));
-            let token = run_token(&store.db)?;
+            let token = new_id(&store.db)?;
             store.starting_conversations.insert(session_id.into());
             (
                 project,
@@ -2823,6 +2724,16 @@ fn list<T: serde::de::DeserializeOwned>(db: &Connection, table: &str) -> Result<
     })
     .collect()
 }
+/// Inserts or replaces the JSON row `id` of `table`.
+fn put<T: Serialize>(db: &Connection, table: &str, id: &str, value: &T) -> Result<()> {
+    // Table names are internal constants, never IPC data.
+    db.execute(
+        &format!("INSERT INTO {table}(id,data) VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data"),
+        params![id, serde_json::to_string(value).map_err(|e| e.to_string())?],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
 fn get<T: serde::de::DeserializeOwned>(
     db: &Connection,
     table: &str,
@@ -3134,256 +3045,6 @@ fn spawn_host_attach(
         return Err("Flux de ssh indisponibles.".into());
     };
     Ok((child, owner, stdin, stdout, stderr))
-}
-/// After `exec env [VAR=value…]`: records the run's pid in the control directory `$1`, then
-/// runs `$2` in the login shell under the run token. A stopped run's gate refuses the launch.
-#[cfg(windows)]
-const WSL_RUN_GATE: &str = r#""SORENO_AGENT_RUN=$1" sh -c 'printf "%s\n" "$$" > "$1/pid" || exit; exec "${SHELL:-/bin/bash}" -ilc "$2"' soreno "$1" "$2""#;
-#[cfg(windows)]
-struct WslRun {
-    distribution: String,
-    directory: String,
-    stopped: std::sync::atomic::AtomicBool,
-    #[cfg(test)]
-    stop_results: Option<Mutex<VecDeque<Result<()>>>>,
-}
-#[cfg(windows)]
-impl WslRun {
-    fn prepare(project: &AgentProject, directory: &str) -> Result<Self> {
-        let distribution = project
-            .environment
-            .distribution
-            .as_deref()
-            .ok_or("Choisissez une distribution WSL.")?;
-        require_wsl_distribution(distribution)?;
-        validate_linux_path(directory)?;
-        let mut probe = std::process::Command::new("wsl.exe");
-        probe.args(["--distribution", distribution, "--cd", directory, "--exec", "sh", "-c",
-            "test -d \"$1\" && test \"$(pwd -P)\" = \"$(cd -- \"$1\" && pwd -P)\" && test -x /bin/kill && mktemp -d /tmp/soreno-agent.XXXXXXXXXXXX", "soreno", directory]);
-        let directory = String::from_utf8(probe_output(probe)?)
-            .map_err(|e| e.to_string())?
-            .trim()
-            .to_owned();
-        if !directory.starts_with("/tmp/soreno-agent.")
-            || directory.chars().any(char::is_whitespace)
-        {
-            return Err(
-                "WSL : création du répertoire de contrôle impossible. Vérifiez /bin/kill et /tmp."
-                    .into(),
-            );
-        }
-        Ok(Self {
-            distribution: distribution.into(),
-            directory,
-            stopped: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(test)]
-            stop_results: None,
-        })
-    }
-    fn command(
-        &self,
-        project: &AgentProject,
-        session: &AgentSession,
-        environment: &[(String, String)],
-        keep_screen: bool,
-    ) -> CommandBuilder {
-        let directory = session
-            .working_directory
-            .as_deref()
-            .unwrap_or(&project.path);
-        let mut command = CommandBuilder::new("wsl.exe");
-        command.env("WSLENV", host_wslenv());
-        command.env_remove("WSL_UTF8");
-        // Keep WSL's controlling terminal; setsid would detach it. The private
-        // run token identifies this CLI and its descendants across Linux groups.
-        command.args([
-            "--distribution",
-            &self.distribution,
-            "--cd",
-            directory,
-            "--exec",
-            "sh",
-            "-c",
-            &format!("exec env TERM=xterm-256color {WSL_RUN_GATE}"),
-            "soreno",
-            &self.directory,
-            &posix_command_in_with_environment(directory, session, environment, keep_screen),
-        ]);
-        command
-    }
-    fn stop(&self) -> Result<()> {
-        use std::sync::atomic::Ordering;
-        if self.stopped.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        #[cfg(test)]
-        if let Some(results) = &self.stop_results {
-            lock(results)?.pop_front().unwrap_or(Ok(()))?;
-            self.stopped.store(true, Ordering::Release);
-            return Ok(());
-        }
-        let mut command = std::process::Command::new("wsl.exe");
-        command.args(["--distribution", &self.distribution, "--exec", "sh", "-c", r#"
-# Atomic rename closes the launch gate before looking for processes. A delayed
-# launch cannot write its pidfile and must exit without executing the CLI.
-if [ -d "$1" ]; then mv -- "$1" "$1.stopping" || exit 1; fi
-[ -d "$1.stopping" ] || exit 0
-if [ -s "$1.stopping/pid" ]; then
-  read -r pid < "$1.stopping/pid"
-  case "$pid" in ''|*[!0-9]*) exit 1;; esac
-  # Verify identity before signaling: a naturally exited PID may be reused.
-  if [ -r "/proc/$pid/environ" ] && tr '\000' '\n' < "/proc/$pid/environ" | grep -Fxq "SORENO_AGENT_RUN=$1"; then
-    /bin/kill -KILL -- "$pid" 2>/dev/null || true
-  fi
-fi
-# Catch remaining descendants even when the CLI already exited or a job changed
-# process groups. Only processes inheriting this private run token are targeted.
-for proc in /proc/[0-9]*; do
-  if grep -zFxq "SORENO_AGENT_RUN=$1" "$proc/environ" 2>/dev/null; then
-    /bin/kill -KILL -- "${proc##*/}" 2>/dev/null || true
-  fi
-done
-rm -f -- "$1.stopping/pid"; rmdir -- "$1.stopping"
-"#, "soreno", &self.directory]);
-        probe_output(command)?;
-        self.stopped.store(true, Ordering::Release);
-        Ok(())
-    }
-}
-#[cfg(windows)]
-impl Drop for WslRun {
-    fn drop(&mut self) {
-        if let Err(error) = self.stop() {
-            eprintln!("Nettoyage WSL : {error}");
-        }
-    }
-}
-
-#[cfg(any(windows, test))]
-fn windows_quote(word: &str) -> String {
-    // Windows CRT argv encoding, including trailing slashes and literal quotes.
-    let mut result = String::from("\"");
-    let mut slashes = 0;
-    for ch in word.chars() {
-        if ch == '\\' {
-            slashes += 1;
-            continue;
-        }
-        result.extend(std::iter::repeat_n(
-            '\\',
-            if ch == '"' { slashes * 2 + 1 } else { slashes },
-        ));
-        slashes = 0;
-        result.push(ch);
-    }
-    result.extend(std::iter::repeat_n('\\', slashes * 2));
-    result.push('"');
-    result
-}
-#[cfg(any(windows, test))]
-fn legacy_powershell_args_safe(args: &[String]) -> bool {
-    // Windows PowerShell 5.1 shims re-serialize @args before calling a native CLI.
-    // These values cannot round-trip reliably; the direct .exe path uses CRT quoting.
-    args.iter().all(|arg| {
-        !arg.is_empty()
-            && !arg.contains('"')
-            && !(arg.ends_with('\\') && arg.chars().any(char::is_whitespace))
-    })
-}
-/// Reports the location as OSC 7 at each prompt, after the profile defined it: PowerShell's
-/// process directory does not follow `Set-Location`.
-#[cfg(any(windows, test))]
-const POWERSHELL_DIRECTORY_PROMPT: &str = r#"$global:SorenoPrompt = $function:prompt
-function global:prompt {
-  $prompt = & $global:SorenoPrompt
-  $location = $executionContext.SessionState.Path.CurrentLocation
-  if ($location.Provider.Name -eq 'FileSystem') {
-    [Console]::Write(([string][char]27) + ']7;' + ([Uri]$location.ProviderPath).AbsoluteUri + ([string][char]7))
-  }
-  $prompt
-}"#;
-#[cfg(any(windows, test))]
-fn windows_command(session: &AgentSession) -> Result<CommandBuilder> {
-    if session.executable.is_empty() {
-        let mut command = CommandBuilder::new("powershell.exe");
-        command.args([
-            "-NoLogo",
-            "-NoExit",
-            "-EncodedCommand",
-            &powershell_encoded_command(POWERSHELL_DIRECTORY_PROMPT),
-        ]);
-        return Ok(command);
-    }
-    let mut command = CommandBuilder::new("powershell.exe");
-    command.args([
-        "-NoLogo",
-        "-EncodedCommand",
-        &windows_launcher(&session.executable, &session.args, false)?,
-    ]);
-    Ok(command)
-}
-/// `-EncodedCommand` resolving `executable` like a shell (.exe or .ps1), exiting 209 if absent.
-/// `piped` keeps stdout clean and UTF-8 for a JSON stream instead of clearing a terminal.
-#[cfg(any(windows, test))]
-pub(crate) fn windows_launcher(executable: &str, args: &[String], piped: bool) -> Result<String> {
-    let payload = STANDARD.encode(serde_json::to_vec(&serde_json::json!({ "executable": executable, "args": args, "ps1ArgsSafe": legacy_powershell_args_safe(args), "nativeArgs": args.iter().map(|s| windows_quote(s)).collect::<Vec<_>>().join(" ") })).map_err(|e| e.to_string())?);
-    let prelude = if piped {
-        "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false"
-    } else {
-        "[Console]::Write(([string][char]27) + '[H' + ([string][char]27) + '[2J' + ([string][char]27) + '[3J')"
-    };
-    // Payload is base64, not PowerShell source. No execution-policy bypass.
-    // .cmd/.bat require cmd's second parser: reject rather than risk injection.
-    let script = format!(
-        r#"$ErrorActionPreference='Stop'; try {{
-$p = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{payload}')) | ConvertFrom-Json
-$c = Get-Command -Name ([Management.Automation.WildcardPattern]::Escape($p.executable)) -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $c) {{ exit {MISSING_EXECUTABLE_EXIT_CODE} }}
-$ext = [IO.Path]::GetExtension($c.Path)
-if ($ext -in '.cmd','.bat') {{ throw 'Utilisez le lanceur .ps1 ou .exe, pas .cmd/.bat (arguments non sûrs via cmd).' }}
-{prelude}
-if ($ext -eq '.ps1') {{
-  if (-not $p.ps1ArgsSafe) {{ throw 'Arguments non représentables via .ps1 sous Windows PowerShell 5.1 (vide, guillemet double ou espace avec antislash final). Utilisez un exécutable .exe direct ou WSL.' }}
-  $a = @($p.args); & $c.Path @a; if ($null -eq $LASTEXITCODE) {{ exit 0 }}; exit $LASTEXITCODE
-}}
-$i = New-Object Diagnostics.ProcessStartInfo
-$i.FileName = $c.Path; $i.Arguments = $p.nativeArgs; $i.UseShellExecute = $false; $i.WorkingDirectory = (Get-Location).Path
-$child = [Diagnostics.Process]::Start($i); $child.WaitForExit(); exit $child.ExitCode
-}} catch {{ [Console]::Error.WriteLine($_); exit 1 }}"#
-    );
-    Ok(powershell_encoded_command(&script))
-}
-/// `-EncodedCommand` takes base64 of UTF-16LE.
-fn powershell_encoded_command(script: &str) -> String {
-    STANDARD.encode(
-        script
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect::<Vec<_>>(),
-    )
-}
-/// CreateProcessW rejects command lines above 32 767 UTF-16 units, terminator included.
-#[cfg(any(windows, test))]
-const WINDOWS_COMMAND_LINE_LIMIT: usize = 32_767;
-#[cfg(any(windows, test))]
-fn ensure_windows_command_line(command: &CommandBuilder, group: bool) -> Result<()> {
-    // The program is resolved to a full path at spawn: reserve MAX_PATH for it.
-    let length = 260
-        + command
-            .get_argv()
-            .iter()
-            .skip(1)
-            .map(|arg| windows_quote(&arg.to_string_lossy()).encode_utf16().count() + 1)
-            .sum::<usize>();
-    if length < WINDOWS_COMMAND_LINE_LIMIT {
-        return Ok(());
-    }
-    Err(if group {
-        "La commande de l’agent de groupe dépasse la limite de Windows (32 767 caractères). Retirez des dépôts du groupe ou raccourcissez leurs chemins."
-    } else {
-        "La commande de lancement dépasse la limite de Windows (32 767 caractères). Raccourcissez les arguments de la session."
-    }
-    .into())
 }
 
 #[cfg(test)]

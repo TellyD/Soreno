@@ -1,3 +1,4 @@
+import { errorCode } from "./errors";
 import type { GitFile } from "./projectGit";
 
 export type ForgeKind = "github" | "gitlab";
@@ -89,17 +90,8 @@ const forgeStateErrors = [
 ] as const;
 export type ForgeStateError = (typeof forgeStateErrors)[number];
 
-export function forgeErrorCode(reason: unknown): string | null {
-  return reason &&
-    typeof reason === "object" &&
-    "code" in reason &&
-    typeof reason.code === "string"
-    ? reason.code
-    : null;
-}
-
 export function forgeStateError(reason: unknown): ForgeStateError | null {
-  const code = forgeErrorCode(reason);
+  const code = errorCode(reason);
   return forgeStateErrors.find((item) => item === code) ?? null;
 }
 

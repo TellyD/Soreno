@@ -9,6 +9,7 @@ import type {
 } from "../../domain/agentSessions";
 import { clearNotifications, getNotifications } from "../../notifications";
 import { deferred } from "../../testing/deferred";
+import { button } from "../ui/testButton";
 import { AgentProjectAppearancePopover } from "./AgentProjectAppearancePopover";
 
 vi.mock("../../i18n", () => ({
@@ -65,14 +66,6 @@ async function render(value: AgentProject = project) {
       />,
     ),
   );
-}
-function button(label: string) {
-  const result = [...document.querySelectorAll("button")].find(
-    (item) =>
-      item.textContent === label || item.getAttribute("aria-label") === label,
-  );
-  if (!result) throw new Error(`Missing button: ${label}`);
-  return result;
 }
 async function chooseFile(file?: File) {
   const picker =

@@ -1,7 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import "./Button.css";
 
-type ButtonSize = "small" | "medium" | "large";
+type ButtonSize = "small" | "medium";
 type ButtonVariant = "danger" | "primary" | "secondary";
 
 type ButtonProps = ComponentProps<"button"> & {

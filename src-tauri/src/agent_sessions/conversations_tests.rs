@@ -1,5 +1,6 @@
 use super::{hooks::WINDOWS_HOOK_SCRIPT, sidecar::Sidecar, *};
 use crate::agent_sessions::{tests::unique_temp_path, AgentEnvironment};
+use crate::project_git::test_fixtures::local_project;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -15,19 +16,7 @@ fn fixture(root: &Path, executable: &str) -> (Connection, AgentProject, AgentSes
     let db = Connection::open_in_memory().unwrap();
     db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE agent_sessions (id TEXT PRIMARY KEY, data TEXT NOT NULL);").unwrap();
     initialize(&db).unwrap();
-    let project = AgentProject {
-        id: "project".into(),
-        name: "Project".into(),
-        path: root.to_string_lossy().into(),
-        environment: AgentEnvironment {
-            kind: "local".into(),
-            distribution: None,
-            ssh: None,
-        },
-        icon_data_url: None,
-        icon: None,
-        color: None,
-    };
+    let project = local_project("project", "Project", &root);
     let session = AgentSession {
         id: "agent".into(),
         project_id: project.id.clone(),
@@ -2471,19 +2460,7 @@ fn conversation_reference_and_name_survive_reopen() {
         let db = Connection::open(&db_path).unwrap();
         db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE agent_sessions (id TEXT PRIMARY KEY, data TEXT NOT NULL);").unwrap();
         initialize(&db).unwrap();
-        project = AgentProject {
-            id: "project".into(),
-            name: "Project".into(),
-            path: root.to_string_lossy().into(),
-            environment: AgentEnvironment {
-                kind: "local".into(),
-                distribution: None,
-                ssh: None,
-            },
-            icon_data_url: None,
-            icon: None,
-            color: None,
-        };
+        project = local_project("project", "Project", &root);
         session = AgentSession {
             id: "agent".into(),
             project_id: project.id.clone(),

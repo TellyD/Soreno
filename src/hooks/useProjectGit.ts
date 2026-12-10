@@ -8,6 +8,7 @@ import {
   type GitReadCache,
 } from "../data/gitReadCache";
 import type { AgentEnvironment } from "../domain/agentSessions";
+import { errorCode } from "../domain/errors";
 import {
   gitErrorCode,
   gitErrorMessage,
@@ -482,11 +483,7 @@ export function useProjectGit(
           });
       } catch (reason) {
         if (!suspendedRef.current && generation === diffGeneration.current) {
-          const stalePath =
-            !!reason &&
-            typeof reason === "object" &&
-            "code" in reason &&
-            reason.code === "stalePath";
+          const stalePath = errorCode(reason) === "stalePath";
           comparisonFailed.current = true;
           if (stalePath) {
             const prefix = gitReadKeys.comparisonPrefix(

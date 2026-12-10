@@ -68,15 +68,6 @@
   --app-button-height: var(--control-height-medium);
 }
 
-.app-button-large {
-  --app-button-height: var(--control-height-large);
-  --app-button-min-width: 96px;
-  --app-button-radius: var(--control-radius);
-  --app-button-padding-x: 15px;
-  --app-button-font-size: 13px;
-  --app-button-icon-size: var(--icon-size-md);
-}
-
 .app-button-secondary {
   --app-button-bg: var(--button-secondary-bg);
   --app-button-bg-hover: var(--button-secondary-bg-hover);

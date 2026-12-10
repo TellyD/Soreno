@@ -1,6 +1,7 @@
 use super::chunks::CHUNKED_LIMIT;
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
+use rusqlite::Connection;
 use serde_json::json;
 
 fn chunk(id: &str, index: u64, count: u64, byte_length: usize, data: &[u8]) -> Value {

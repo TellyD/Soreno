@@ -362,17 +362,10 @@ it("keeps existing worktrees visible while refreshing after adding a project", a
       ],
     },
   ];
-  let finish!: (
-    snapshot: Awaited<ReturnType<typeof api.listAgentWorktrees>>,
-  ) => void;
+  const finish = deferred<Awaited<ReturnType<typeof api.listAgentWorktrees>>>();
   vi.mocked(api.listAgentWorktrees)
     .mockResolvedValueOnce({ groups, complete: true, missingProjectIds: [] })
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
+    .mockImplementationOnce(() => finish.promise);
   vi.mocked(api.pickAgentProjectDirectory).mockResolvedValue({
     path: "/projects/second",
     suggestedName: "second",
@@ -392,7 +385,7 @@ it("keeps existing worktrees visible while refreshing after adding a project", a
   expect(api.listAgentWorktrees).toHaveBeenCalledTimes(2);
 
   await act(async () =>
-    finish({ groups, complete: true, missingProjectIds: [] }),
+    finish.resolve({ groups, complete: true, missingProjectIds: [] }),
   );
 });
 
@@ -527,17 +520,10 @@ it("keeps a newly created worktree out of the project root while regrouping", as
       ],
     },
   ];
-  let finish!: (
-    snapshot: Awaited<ReturnType<typeof api.listAgentWorktrees>>,
-  ) => void;
+  const finish = deferred<Awaited<ReturnType<typeof api.listAgentWorktrees>>>();
   vi.mocked(api.listAgentWorktrees)
     .mockResolvedValueOnce({ groups, complete: true, missingProjectIds: [] })
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
+    .mockImplementationOnce(() => finish.promise);
   setGitPanelContainer(document.createElement("div"));
   document.body.append(gitPanelContainer);
 
@@ -556,7 +542,7 @@ it("keeps a newly created worktree out of the project root while regrouping", as
   expect(container.textContent).toContain("created");
 
   await act(async () =>
-    finish({
+    finish.resolve({
       groups: [
         {
           ...groups[0],
@@ -1057,7 +1043,7 @@ it("removes a worktree immediately without reloading the rail during navigation"
   cacheWorktrees(data, oldGroups);
   type WorktreeSnapshot = Awaited<ReturnType<typeof api.listAgentWorktrees>>;
   const finishNew = deferred<WorktreeSnapshot>();
-  let finishReload!: (workspace: WorkspaceData) => void;
+  const finishReload = deferred<WorkspaceData>();
   vi.mocked(api.listAgentWorktrees)
     .mockResolvedValueOnce({
       groups: oldGroups,
@@ -1067,12 +1053,7 @@ it("removes a worktree immediately without reloading the rail during navigation"
     .mockImplementationOnce(() => finishNew.promise);
   vi.mocked(api.loadAgentWorkspace)
     .mockResolvedValueOnce(structuredClone(data))
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finishReload = resolve;
-        }),
-    );
+    .mockImplementationOnce(() => finishReload.promise);
 
   await render();
   await vi.waitFor(() =>
@@ -1093,7 +1074,7 @@ it("removes a worktree immediately without reloading the rail during navigation"
   await vi.waitFor(() =>
     expect(api.loadAgentWorkspace).toHaveBeenCalledTimes(2),
   );
-  await act(async () => finishReload(structuredClone(data)));
+  await act(async () => finishReload.resolve(structuredClone(data)));
   await vi.waitFor(() =>
     expect(api.listAgentWorktrees).toHaveBeenCalledTimes(3),
   );

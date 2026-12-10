@@ -252,21 +252,18 @@ export function VaultPicker({
                 </div>
                 <div className="vault-picker-actions">
                   <MenuItem
-                    role="menuitem"
                     disabled={isDisabled}
                     onClick={() => openForm("create")}
                   >
                     {t("vaults.new")}
                   </MenuItem>
                   <MenuItem
-                    role="menuitem"
                     disabled={isDisabled || !activeVault}
                     onClick={() => openForm("rename")}
                   >
                     {t("vaults.rename")}
                   </MenuItem>
                   <MenuItem
-                    role="menuitem"
                     danger
                     disabled={isDisabled || !activeVault || vaults.length <= 1}
                     onClick={() => {

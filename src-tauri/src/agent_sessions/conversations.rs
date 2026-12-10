@@ -23,7 +23,7 @@ pub(super) use retention::{
 
 #[cfg(windows)]
 use super::probe_output;
-use super::{issue_requests, AgentProject, AgentSession, Result};
+use super::{issue_requests, new_id, AgentProject, AgentSession, Result};
 use arguments::validate_args;
 #[cfg(test)]
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -618,7 +618,7 @@ pub(super) fn prepare_launch(
     }
     let separator = validate_args(&session.args, provider, fields.resume != "new")?;
 
-    let run_id = crate::sqlite::random_id(db).map_err(|error| error.to_string())?;
+    let run_id = new_id(db)?;
     std::fs::create_dir_all(links_dir).map_err(|error| {
         format!("Impossible de créer le dossier des liens de conversation : {error}")
     })?;

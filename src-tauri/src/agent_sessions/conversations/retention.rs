@@ -4,6 +4,7 @@
 //! nothing in it changed for `RETENTION_DAYS`, which covers launches in progress and other Soreno
 //! instances sharing the profile or the server.
 use super::{get, ConversationRecord, Result};
+use crate::agent_sessions::list;
 use crate::ssh::SshConnection;
 use rusqlite::Connection;
 use std::{
@@ -17,17 +18,7 @@ const RETENTION: Duration = Duration::from_secs(RETENTION_DAYS * 24 * 60 * 60);
 const PURGE_LIMIT: u32 = 100;
 
 fn records(db: &Connection) -> Result<Vec<ConversationRecord>> {
-    let mut statement = db
-        .prepare("SELECT data FROM agent_conversations")
-        .map_err(|error| error.to_string())?;
-    let rows = statement
-        .query_map([], |row| row.get::<_, String>(0))
-        .map_err(|error| error.to_string())?;
-    rows.map(|data| {
-        serde_json::from_str(&data.map_err(|error| error.to_string())?)
-            .map_err(|error| error.to_string())
-    })
-    .collect()
+    list(db, "agent_conversations")
 }
 
 /// An unreadable record names no directory; it must never block deleting its session.

@@ -265,14 +265,10 @@ export const en = {
   "kanban.error.linearRequest": "The Linear request failed: {detail}",
   "kanban.error.linearUnavailable":
     "Linear cannot be reached. Check the connection and try again.",
-  "kanban.error.linearWorkspaceAmbiguous":
-    "Several Linear workspaces are connected: link this session's project to a Linear project.",
   "kanban.error.linearWorkspaceAuth":
     "Linear rejected the API key of the {detail} workspace.",
   "kanban.error.openLink": "Could not open the link.",
   "kanban.error.projectNotFound": "This project no longer exists.",
-  "kanban.error.requestProject":
-    "The agent must name the project of the group this issue concerns ({detail}).",
   "kanban.error.sessionHasIssue":
     "This agent session is already linked to an issue.",
   "kanban.error.sessionNotLinked":

@@ -270,14 +270,10 @@ export const fr = {
   "kanban.error.linearRequest": "La requête Linear a échoué : {detail}",
   "kanban.error.linearUnavailable":
     "Linear est injoignable. Vérifiez la connexion puis réessayez.",
-  "kanban.error.linearWorkspaceAmbiguous":
-    "Plusieurs workspaces Linear sont connectés : liez le projet de cette session à un projet Linear.",
   "kanban.error.linearWorkspaceAuth":
     "Linear a refusé la clé d’API du workspace {detail}.",
   "kanban.error.openLink": "Impossible d’ouvrir le lien.",
   "kanban.error.projectNotFound": "Ce projet n’existe plus.",
-  "kanban.error.requestProject":
-    "L’agent doit nommer le projet du groupe concerné par cette issue ({detail}).",
   "kanban.error.sessionHasIssue":
     "Cette session d’agent est déjà liée à une issue.",
   "kanban.error.sessionNotLinked":

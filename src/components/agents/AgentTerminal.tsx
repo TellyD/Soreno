@@ -30,6 +30,7 @@ import type {
   AgentGridSelect,
   AgentSessionStatus,
 } from "../../domain/agentSessions";
+import { isModalOpen } from "../../domain/keyboard";
 import {
   dismissNotification,
   notifyError,
@@ -197,7 +198,7 @@ export const AgentTerminal = memo(function AgentTerminal({
   );
 
   function canInteract() {
-    return visibleRef.current && !document.querySelector('[aria-modal="true"]');
+    return visibleRef.current && !isModalOpen();
   }
 
   function canInput() {
@@ -1047,7 +1048,7 @@ export const AgentTerminal = memo(function AgentTerminal({
     if (
       hasNotice &&
       visible &&
-      !document.querySelector('[aria-modal="true"]') &&
+      !isModalOpen() &&
       section.current?.contains(active) &&
       !noticeRef.current?.contains(active)
     )
@@ -1057,12 +1058,7 @@ export const AgentTerminal = memo(function AgentTerminal({
   }, [hasNotice, visible]);
 
   useEffect(() => {
-    if (
-      focusRequest === null ||
-      !visible ||
-      document.querySelector('[aria-modal="true"]')
-    )
-      return;
+    if (focusRequest === null || !visible || isModalOpen()) return;
     if (!hasNotice) {
       if (!section.current?.contains(document.activeElement))
         input.current?.focus({ preventScroll: true });

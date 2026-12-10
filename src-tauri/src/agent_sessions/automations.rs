@@ -6,7 +6,7 @@ use super::{
     Result, Store,
 };
 use crate::ssh::{quote, SshConnection};
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -78,15 +78,12 @@ pub(super) fn ensure_none(db: &Connection, session_ids: &[&str]) -> Result<()> {
 }
 
 fn put(db: &Connection, automation: &AgentAutomation) -> Result<()> {
-    db.execute(
-        "INSERT INTO agent_automations(id,data) VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
-        params![
-            automation.input.session_id,
-            serde_json::to_string(automation).map_err(|error| error.to_string())?
-        ],
+    super::put(
+        db,
+        "agent_automations",
+        &automation.input.session_id,
+        automation,
     )
-    .map_err(|error| error.to_string())?;
-    Ok(())
 }
 
 fn require(db: &Connection, session_id: &str) -> Result<AgentAutomation> {

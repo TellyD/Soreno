@@ -49,6 +49,7 @@ import {
   type AgentSessionStatus,
 } from "../../domain/agentSessions";
 import { errorMessage } from "../../domain/errors";
+import { isModalOpen } from "../../domain/keyboard";
 import { useAgentConversation } from "../../hooks/useAgentConversation";
 import { useFileDropTarget } from "../../hooks/useFileDropTarget";
 import {
@@ -182,7 +183,7 @@ export function AgentConversation({
     if (!visible || focusRequest === null || !textarea) return;
     // Activating the pane from one of its fields (a request's answer) keeps that focus.
     if (
-      document.querySelector('[aria-modal="true"]') ||
+      isModalOpen() ||
       textarea.closest(".agent-conversation")?.contains(document.activeElement)
     )
       return;

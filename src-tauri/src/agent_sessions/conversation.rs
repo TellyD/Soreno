@@ -6,6 +6,7 @@ mod launch_scripts;
 mod message;
 mod remote_group;
 mod state;
+mod storage;
 
 use super::{
     attachments::{cleanup_attachment_directory, write_local_prompt_attachments},
@@ -24,8 +25,7 @@ use history::{history_entry, validate_history_path};
 use launch_scripts::omp_script;
 use launch_scripts::{detachable_script, launch_script};
 use remote_group::{stop_group_script, GroupScan, GROUP_MARKER};
-use rusqlite::{params, Connection, OptionalExtension};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use soreno_host::protocol::{Frame, Kind};
 use std::{
@@ -37,6 +37,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use storage::{clean_name, Conversation, Snapshot};
+pub(super) use storage::{forget, history_user, initialize, reconcile, snapshot, status};
 use tauri::ipc::Channel;
 
 pub(super) const KIND: &str = "conversation";
@@ -101,206 +103,6 @@ const COMMANDS: &[&str] = &[
 const DIALOGS: &[&str] = &["select", "confirm", "input", "editor", "ask", "form"];
 /// Presentation requests the view has no surface for.
 const HIDDEN_UI: &[&str] = &["setStatus", "setWidget", "setTitle", "set_editor_text"];
-
-pub(super) fn initialize(db: &Connection) -> Result<()> {
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS agent_omp_conversations (session_id TEXT PRIMARY KEY REFERENCES agent_sessions(id) ON DELETE CASCADE, data TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS agent_omp_remote_runs (session_id TEXT PRIMARY KEY REFERENCES agent_sessions(id) ON DELETE CASCADE, data TEXT NOT NULL);",
-    )
-    .map_err(|error| error.to_string())
-}
-
-/// A session that stops being a conversation forgets the one it held.
-pub(super) fn forget(db: &Connection, session_id: &str) -> Result<()> {
-    db.execute(
-        "DELETE FROM agent_omp_conversations WHERE session_id=?1",
-        [session_id],
-    )
-    .and_then(|_| {
-        db.execute(
-            "DELETE FROM agent_omp_remote_runs WHERE session_id=?1",
-            [session_id],
-        )
-    })
-    .map(|_| ())
-    .map_err(|error| error.to_string())
-}
-
-/// Where Soreno left an SSH run under soreno-host: it resumes there when it attaches that run
-/// again, without seeing a record twice.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
-pub(super) struct Snapshot {
-    run: String,
-    /// End of the last line applied to the state.
-    offset: u64,
-    /// Pending dialog requests, by id.
-    dialogs: Vec<(String, String)>,
-    last_message: Option<String>,
-    /// A turn in progress: shown at once, before OMP answers the reattach's `get_state`.
-    #[serde(default)]
-    working: bool,
-    /// The reply an `agent_end` without its messages falls back to.
-    #[serde(default)]
-    last_assistant: Option<String>,
-}
-
-pub(super) fn snapshot(db: &Connection, session_id: &str) -> Result<Option<Snapshot>> {
-    let data = db
-        .query_row(
-            "SELECT data FROM agent_omp_remote_runs WHERE session_id=?1",
-            [session_id],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()
-        .map_err(|error| error.to_string())?;
-    // An unreadable snapshot only costs an exact resume.
-    Ok(data.and_then(|data| serde_json::from_str(&data).ok()))
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct Conversation {
-    session_id: String,
-    session_file: Option<String>,
-    name: Option<String>,
-}
-impl Conversation {
-    /// OMP is trusted, but its paths reach the next launch: keep them plausible.
-    fn validated(mut self) -> Option<Self> {
-        let valid_id = !self.session_id.is_empty()
-            && self.session_id.len() <= 128
-            && !self.session_id.contains('\0');
-        let valid_file = self.session_file.as_deref().is_none_or(|file| {
-            file.len() <= 4096
-                && !file.contains('\0')
-                && (file.starts_with('/') || Path::new(file).is_absolute())
-        });
-        self.name = self.name.as_deref().and_then(clean_name);
-        (valid_id && valid_file).then_some(self)
-    }
-}
-
-/// First line, without control characters, of at most 512 characters.
-fn clean_name(text: &str) -> Option<String> {
-    let name: String = text
-        .trim()
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .chars()
-        .filter(|character| !character.is_control())
-        .take(512)
-        .collect();
-    let name = name.trim();
-    (!name.is_empty()).then(|| name.to_owned())
-}
-
-fn stored(db: &Connection, session_id: &str) -> Result<Option<Conversation>> {
-    db.query_row(
-        "SELECT data FROM agent_omp_conversations WHERE session_id=?1",
-        [session_id],
-        |row| row.get::<_, String>(0),
-    )
-    .optional()
-    .map_err(|error| error.to_string())?
-    .map(|data| serde_json::from_str(&data).map_err(|error| error.to_string()))
-    .transpose()
-}
-
-/// Persists the conversation the live run reports, and where a run under soreno-host stands,
-/// then returns the latest known conversation.
-pub(super) fn reconcile(
-    db: &Connection,
-    session_id: &str,
-    runtime: Option<&ConversationProcess>,
-) -> Result<Option<Conversation>> {
-    let saved = stored(db, session_id)?;
-    let live = match runtime {
-        Some(runtime) => {
-            let mut state = lock(&runtime.state)?;
-            save_snapshot(db, session_id, &mut state)?;
-            state.conversation.clone()
-        }
-        None => None,
-    };
-    match live {
-        Some(live) if saved.as_ref() != Some(&live) => {
-            db.execute(
-                "INSERT INTO agent_omp_conversations(session_id, data) VALUES (?1, ?2)
-                ON CONFLICT(session_id) DO UPDATE SET data=excluded.data",
-                params![
-                    session_id,
-                    serde_json::to_string(&live).map_err(|error| error.to_string())?
-                ],
-            )
-            .map_err(|error| error.to_string())?;
-            Ok(Some(live))
-        }
-        _ => Ok(saved),
-    }
-}
-
-/// The other Soreno session that links `path` and resumes it later: OMP chats and Pi/OMP terminals.
-pub(super) fn history_user(db: &Connection, except: &str, path: &str) -> Result<Option<String>> {
-    db.query_row(
-        "SELECT session_id FROM agent_omp_conversations WHERE session_id<>?2 AND json_extract(data, '$.sessionFile')=?1
-        UNION ALL SELECT session_id FROM agent_conversations WHERE session_id<>?2 AND json_extract(data, '$.conversation.sessionFile')=?1
-        LIMIT 1",
-        [path, except],
-        |row| row.get(0),
-    )
-    .optional()
-    .map_err(|error| error.to_string())
-}
-
-/// Under the state's lock, so no line is applied between the snapshot and its write.
-fn save_snapshot(db: &Connection, session_id: &str, state: &mut State) -> Result<()> {
-    let Some(run) = state.host_run.clone().filter(|_| state.unsaved) else {
-        return Ok(());
-    };
-    let snapshot = Snapshot {
-        run,
-        offset: state.offset,
-        dialogs: state.dialogs.clone(),
-        last_message: state.last_message.clone(),
-        working: state.working,
-        last_assistant: state.last_assistant.clone(),
-    };
-    db.execute(
-        "INSERT INTO agent_omp_remote_runs(session_id, data) VALUES (?1, ?2)
-        ON CONFLICT(session_id) DO UPDATE SET data=excluded.data",
-        params![
-            session_id,
-            serde_json::to_string(&snapshot).map_err(|error| error.to_string())?
-        ],
-    )
-    .map_err(|error| error.to_string())?;
-    state.unsaved = false;
-    Ok(())
-}
-
-pub(super) fn status(
-    db: &Connection,
-    session_id: &str,
-    runtime: Option<&ConversationProcess>,
-) -> Result<AgentSessionStatus> {
-    let conversation = reconcile(db, session_id, runtime)?;
-    let mut status = match runtime {
-        Some(runtime) => runtime.run_status(session_id)?,
-        None => idle(session_id),
-    };
-    let linked = conversation
-        .as_ref()
-        .is_some_and(|conversation| conversation.session_file.is_some());
-    status.resume = if linked { "linked" } else { "new" }.into();
-    status.conversation = conversation.map(|conversation| AgentConversation {
-        provider: EXECUTABLE.into(),
-        session_id: conversation.session_id,
-        session_file: conversation.session_file,
-        name: conversation.name,
-    });
-    Ok(status)
-}
 
 /// `launch_args` plus an extension telling OMP to request Kanban issues through files in the run's
 /// private directory, and, with `config`, the config overlay that lets a goal run; like terminal

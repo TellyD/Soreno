@@ -25,6 +25,7 @@ import {
   visibleAgentPresets,
   type AgentSession,
 } from "../../domain/agentSessions";
+import { isModalOpen } from "../../domain/keyboard";
 import { useAppSettings } from "../../settings";
 import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
@@ -281,7 +282,7 @@ export function NewProjectMenu({
         >
           <Menu.Popup
             render={<MenuSurface className="agent-launcher-menu" />}
-            finalFocus={() => !document.querySelector('[aria-modal="true"]')}
+            finalFocus={() => !isModalOpen()}
           >
             <Menu.Item
               nativeButton
@@ -380,7 +381,7 @@ export function NewSessionMenu({
         >
           <Menu.Popup
             render={<MenuSurface className="agent-launcher-menu" />}
-            finalFocus={() => !document.querySelector('[aria-modal="true"]')}
+            finalFocus={() => !isModalOpen()}
           >
             {presets.map((preset) => (
               <Menu.Item
@@ -465,7 +466,7 @@ export function FavoriteSessionsMenu({
                 aria-label={label}
               />
             }
-            finalFocus={() => !document.querySelector('[aria-modal="true"]')}
+            finalFocus={() => !isModalOpen()}
           >
             <div className="agent-menu-group-label">{s.favoriteSessions}</div>
             {sessions.length === 0 ? (

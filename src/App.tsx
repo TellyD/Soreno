@@ -80,6 +80,7 @@ import {
 } from "./data/projectLinkApi";
 import { readPreference, writePreference } from "./data/localStoragePreference";
 import type { KanbanIssueSelection } from "./domain/kanban";
+import { isMacOS, isModalOpen } from "./domain/keyboard";
 import type { Note } from "./domain/notes";
 import { selectStatusBarSaveStateText } from "./domain/saveStatus";
 import { agentTextSizeOptions, defaultAppSettings } from "./data/settingsApi";
@@ -89,6 +90,7 @@ import { useKanbanIssueRequestNotifications } from "./hooks/useKanbanIssueReques
 import { useNotesController } from "./hooks/useNotesController";
 import { useTasksController } from "./hooks/useTasksController";
 import type { NavigationResult } from "./domain/navigationHistory";
+import { useNativeShortcutSuppression } from "./hooks/useNativeShortcutSuppression";
 import { useNavigationHistory } from "./hooks/useNavigationHistory";
 import { useSynchronizedSpinners } from "./hooks/useSynchronizedSpinners";
 import {
@@ -103,7 +105,6 @@ const loadAgentWorkspace = () =>
     default: module.AgentWorkspace,
   }));
 const AgentWorkspace = lazy(loadAgentWorkspace);
-const isMacOS = import.meta.env.TAURI_ENV_PLATFORM === "darwin";
 const recentCommandsKey = "soreno:recent-commands";
 const activityTabs = [
   "kanban",
@@ -366,31 +367,7 @@ function App() {
     },
   ]);
 
-  useEffect(() => {
-    function disableNativeContextMenu(event: MouseEvent) {
-      event.preventDefault();
-    }
-    function disableNativeShortcut(event: KeyboardEvent) {
-      const key = event.key.toLowerCase();
-      const browserShortcut =
-        (event.ctrlKey || event.metaKey) &&
-        !event.altKey &&
-        (key === "r" ||
-          key === "g" ||
-          (!event.shiftKey && (key === "f" || key === "p")));
-      if (browserShortcut || key === "f3" || key === "f5") {
-        event.preventDefault();
-      }
-    }
-
-    document.addEventListener("contextmenu", disableNativeContextMenu);
-    document.addEventListener("keydown", disableNativeShortcut);
-
-    return () => {
-      document.removeEventListener("contextmenu", disableNativeContextMenu);
-      document.removeEventListener("keydown", disableNativeShortcut);
-    };
-  }, []);
+  useNativeShortcutSuppression();
 
   function toggleSidebar() {
     const panelId = isSidebarHidden
@@ -419,7 +396,7 @@ function App() {
         (isMacOS
           ? !event.metaKey || event.ctrlKey
           : !event.ctrlKey || event.metaKey) ||
-        document.querySelector('[aria-modal="true"]')
+        isModalOpen()
       )
         return;
       event.preventDefault();
@@ -471,7 +448,7 @@ function App() {
         !mod ||
         !(toggle || expand) ||
         !rightPanelAvailable ||
-        document.querySelector('[aria-modal="true"]')
+        isModalOpen()
       )
         return;
       event.preventDefault();
@@ -515,7 +492,7 @@ function App() {
         (isMacOS
           ? !event.metaKey || event.ctrlKey
           : !event.ctrlKey || event.metaKey) ||
-        document.querySelector('[aria-modal="true"]') ||
+        isModalOpen() ||
         // A focused Design preview zooms with the same chords.
         (event.target as Element | null)?.closest?.(".design-canvas")
       )
@@ -545,9 +522,8 @@ function App() {
   }, [agentBoard, isAgentsView, t, updateSettings]);
 
   useEffect(() => {
-    const modalSelector = '[aria-modal="true"]';
     const openSettings = () => {
-      if (!document.querySelector(modalSelector)) setSettingsSection("general");
+      if (!isModalOpen()) setSettingsSection("general");
     };
     // Capture phase: a focused terminal would otherwise send the chord as input.
     function handleShortcut(event: KeyboardEvent) {
@@ -557,7 +533,7 @@ function App() {
         (isMacOS
           ? !event.metaKey || event.ctrlKey
           : !event.ctrlKey || event.metaKey) ||
-        document.querySelector(modalSelector)
+        isModalOpen()
       )
         return;
       // shortcut: during bootstrap no modal is rendered yet, so Ctrl+, then Ctrl+Shift+P queue both dialogs; gate on bootstrap if users hit it.

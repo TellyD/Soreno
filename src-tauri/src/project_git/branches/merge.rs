@@ -1,10 +1,151 @@
 use super::{
-    commit_parents, execute, reference_oid, repository, require_idle_snapshot, validate_oid,
-    AgentProject, GitError, GitOperation,
+    commit_parents, execute, is_ancestor, reference_oid, repository, require_idle_snapshot,
+    validate_oid, AgentProject, GitError, GitOperation,
 };
 
+pub(super) fn missing_primary() -> GitError {
+    GitError::new(
+        "missingPrimaryWorktree",
+        "Ce dépôt bare n’a pas de worktree principal dans lequel fusionner.",
+    )
+}
+
+/// Merges the worktree at `path` into `base`, checked out in the primary worktree at
+/// `base_head`; returns the merged branch OID, `None` when `base` already contained it.
+pub(super) fn merge_into_primary(
+    rooted: &AgentProject,
+    primary_branch: Option<&str>,
+    base_head: &str,
+    path: &str,
+    expected_head: &str,
+    expected_branch: &str,
+    base: &str,
+) -> Result<Option<String>, GitError> {
+    if primary_branch != Some(base) {
+        return Err(GitError::new(
+            "stale",
+            format!("Le worktree principal n’est plus sur « {base} ». Actualisez la liste avant de fusionner."),
+        ));
+    }
+    let target_project = AgentProject {
+        path: path.to_owned(),
+        ..rooted.clone()
+    };
+    let target_state = repository(&target_project)?;
+    if target_state.operation.as_deref() == Some("merge") {
+        let conflicts = target_state
+            .files
+            .iter()
+            .filter(|file| file.conflict)
+            .map(|file| file.path.as_str())
+            .collect::<Vec<_>>();
+        let unresolved = !conflicts.is_empty()
+            || target_state.truncated
+                && !execute(
+                    &target_project,
+                    &["ls-files", "--unmerged", "-z"],
+                    GitOperation::Read,
+                    None,
+                )?
+                .stdout
+                .is_empty();
+        if unresolved {
+            let location = if conflicts.is_empty() {
+                format!("« {expected_branch} »")
+            } else {
+                format!("« {expected_branch} » : {}", conflicts.join(", "))
+            };
+            return Err(GitError::new(
+                "mergeConflict",
+                format!(
+                    "Conflits non résolus dans {location}. La fusion de « {base} » reste en cours dans ce worktree : résolvez les conflits dans Changes, commitez la fusion, puis relancez « Fusionner dans {base} »."
+                ),
+            ));
+        }
+        return Err(GitError::new(
+            "sourceMergePending",
+            format!("Une fusion reste en cours dans le worktree « {expected_branch} » : commitez-la dans Changes, puis relancez « Fusionner dans {base} »."),
+        ));
+    }
+    require_idle_snapshot(target_state.operation.as_deref())?;
+    if !target_state.files.is_empty() {
+        return Err(GitError::new(
+            "worktreeDirty",
+            "Commitez ou annulez les changements du worktree avant de le fusionner.",
+        ));
+    }
+    if target_state.head.as_deref() != Some(expected_head)
+        || target_state.branch.as_deref() != Some(expected_branch)
+    {
+        return Err(GitError::new(
+            "stale",
+            "Le worktree a changé. Actualisez la liste avant de fusionner.",
+        ));
+    }
+    require_primary_ready(rooted, base, base_head)?;
+    if base_head == expected_head || is_ancestor(rooted, expected_head, base_head)? {
+        require_primary_ready(rooted, base, base_head)?;
+        return Ok(None);
+    }
+    let linear = is_first_parent_ancestor(rooted, base_head, expected_head)?;
+    let base_merge_options = merge_options_override(rooted, base)?;
+    let merge_head = if linear || is_ancestor(rooted, base_head, expected_head)? {
+        expected_head.to_owned()
+    } else {
+        let source_merge_options = merge_options_override(&target_project, expected_branch)?;
+        merge_base_into_worktree(
+            &target_project,
+            base,
+            base_head,
+            expected_branch,
+            source_merge_options.as_deref(),
+        )?
+    };
+    require_primary_ready(rooted, base, base_head)?;
+    if linear {
+        merge_primary(
+            rooted,
+            base_merge_options.as_deref(),
+            &[
+                "--ff-only",
+                "--commit",
+                "--no-squash",
+                "--no-autostash",
+                "--no-overwrite-ignore",
+                "--no-edit",
+                &merge_head,
+            ],
+        )?;
+        verify_primary_integration(rooted, base, &merge_head, None)?;
+    } else {
+        let message = format!("Merge branch '{expected_branch}' into {base}");
+        merge_primary(
+            rooted,
+            base_merge_options.as_deref(),
+            &[
+                "--no-ff",
+                "--commit",
+                "--no-squash",
+                "--no-autostash",
+                "--no-overwrite-ignore",
+                "-m",
+                &message,
+                &merge_head,
+            ],
+        )?;
+        let integrated_head = head_oid(rooted)?;
+        verify_primary_integration(
+            rooted,
+            base,
+            &integrated_head,
+            Some((base_head, &merge_head)),
+        )?;
+    }
+    Ok(Some(merge_head))
+}
+
 // The target worktree is verified clean, so a failed merge can be aborted without loss.
-pub(super) fn merge_base_into_worktree(
+fn merge_base_into_worktree(
     target: &AgentProject,
     base: &str,
     base_head: &str,
@@ -56,7 +197,7 @@ pub(super) fn merge_base_into_worktree(
     head_oid(target)
 }
 
-pub(super) fn require_primary_ready(
+fn require_primary_ready(
     project: &AgentProject,
     base: &str,
     expected_head: &str,
@@ -81,7 +222,7 @@ pub(super) fn require_primary_ready(
     Ok(())
 }
 
-pub(super) fn merge_options_override(
+fn merge_options_override(
     project: &AgentProject,
     branch: &str,
 ) -> Result<Option<String>, GitError> {
@@ -128,7 +269,7 @@ fn execute_merge(
     execute(project, &command, GitOperation::LocalMutation, None).map(|_| ())
 }
 
-pub(super) fn merge_primary(
+fn merge_primary(
     project: &AgentProject,
     merge_options: Option<&str>,
     args: &[&str],
@@ -152,7 +293,7 @@ pub(super) fn merge_primary(
     Ok(())
 }
 
-pub(super) fn verify_primary_integration(
+fn verify_primary_integration(
     project: &AgentProject,
     base: &str,
     expected_head: &str,
@@ -183,11 +324,11 @@ pub(super) fn verify_primary_integration(
     Ok(())
 }
 
-pub(super) fn head_oid(project: &AgentProject) -> Result<String, GitError> {
+fn head_oid(project: &AgentProject) -> Result<String, GitError> {
     reference_oid(project, "HEAD")
 }
 
-pub(super) fn is_first_parent_ancestor(
+fn is_first_parent_ancestor(
     project: &AgentProject,
     ancestor: &str,
     descendant: &str,

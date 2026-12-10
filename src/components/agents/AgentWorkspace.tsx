@@ -78,6 +78,7 @@ import { pruneRecentProjectFiles } from "../../domain/recentProjectFiles";
 import type { ForgeKind } from "../../domain/forge";
 import type { KanbanIssueSelection } from "../../domain/kanban";
 import type { KanbanIssueAgentRequest } from "../../domain/kanbanAgent";
+import { isMacOS, isModalOpen } from "../../domain/keyboard";
 import type { GitMergeConflict } from "../../domain/mergeConflictAgent";
 import {
   gitErrorCode,
@@ -108,7 +109,6 @@ import {
 import { useAppSettings } from "../../settings";
 import { AutomationsBoard } from "../automations/AutomationsBoard";
 import type { PaletteCommand } from "../CommandPalette";
-import { isMacOS } from "../shortcutKeys";
 import { KanbanBoard } from "../kanban/KanbanBoard";
 import { KanbanIssuePanel } from "../kanban/KanbanIssuePanel";
 import { Button } from "../ui/Button";
@@ -176,6 +176,7 @@ import {
 } from "./useWorkspaceServices";
 import { useToolsPanelMode } from "./useToolsPanelMode";
 import { useCloseTabShortcut } from "./useCloseTabShortcut";
+import { useSessionShortcuts } from "./useSessionShortcuts";
 import { writeStoredJson } from "../../data/localStoragePreference";
 import {
   collapsedProjectsKey,
@@ -792,7 +793,7 @@ export function AgentWorkspace({
         event.isComposing ||
         event.altKey ||
         (!event.ctrlKey && !event.metaKey) ||
-        document.querySelector('[aria-modal="true"]')
+        isModalOpen()
       ) {
         return;
       }
@@ -1189,36 +1190,11 @@ export function AgentWorkspace({
         },
       });
   }, [projectLinkRequest, hasLoaded]);
-  useEffect(() => {
-    function handleSessionShortcut(event: KeyboardEvent) {
-      if (
-        event.isComposing ||
-        event.altKey ||
-        document.querySelector('[aria-modal="true"]')
-      )
-        return;
-      if (event.key === "Tab" && event.ctrlKey && !event.metaKey) {
-        if (!showAdjacentSession.current(event.shiftKey ? -1 : 1)) return;
-      } else if (
-        event.shiftKey &&
-        (event.ctrlKey || event.metaKey) &&
-        event.key.toLowerCase() === "u"
-      ) {
-        showNextAttentionSession.current();
-      } else if (
-        event.shiftKey &&
-        (event.ctrlKey || event.metaKey) &&
-        event.key.toLowerCase() === "n"
-      ) {
-        if (!openLauncher.current()) return;
-      } else return;
-      event.preventDefault();
-      event.stopPropagation();
-    }
-    document.addEventListener("keydown", handleSessionShortcut, true);
-    return () =>
-      document.removeEventListener("keydown", handleSessionShortcut, true);
-  }, []);
+  useSessionShortcuts({
+    showAdjacentSession,
+    showNextAttentionSession,
+    openLauncher,
+  });
   const attentionOf = (id: string): AgentSessionAttention | null =>
     agentSessionActivity(statusOf(id)) === "awaiting"
       ? "awaiting"
@@ -1396,7 +1372,7 @@ export function AgentWorkspace({
       boardSelected ||
       !selectedSession ||
       pinnedSessionIds.has(selectedSession.id) ||
-      document.querySelector('[aria-modal="true"]')
+      isModalOpen()
     )
       return false;
     // Unmounting a focused input fires no blur, and the issue title saves on blur.

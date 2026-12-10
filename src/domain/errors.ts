@@ -6,6 +6,16 @@ export function asError(reason: unknown): Error {
   return reason instanceof Error ? reason : new Error(String(reason));
 }
 
+/** The string `code` a backend command attaches to its error, if any. */
+export function errorCode(reason: unknown): string | null {
+  return reason &&
+    typeof reason === "object" &&
+    "code" in reason &&
+    typeof reason.code === "string"
+    ? reason.code
+    : null;
+}
+
 export function describeError(error: unknown): string {
   if (error instanceof Error) {
     const summary = `${error.name}: ${error.message}`;

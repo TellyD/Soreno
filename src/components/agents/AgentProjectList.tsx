@@ -474,7 +474,7 @@ export function AgentProjectList({
                         );
                       else projectReorder.itemRefs.current.delete(project.id);
                     }}
-                    className={`agent-project${manualGroup ? " in-project-group" : ""}${worktreeGroup ? " has-worktrees" : ""}${projectReorder.draggingId === project.id ? " is-dragging" : ""}`}
+                    className={`agent-project${worktreeGroup ? " has-worktrees" : ""}${projectReorder.draggingId === project.id ? " is-dragging" : ""}`}
                     data-project-id={project.id}
                     data-drop={dropPosition(
                       projectReorder.dropBeforeId === project.id,

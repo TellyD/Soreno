@@ -8,7 +8,7 @@ import {
 } from "react";
 import "./Input.css";
 
-type InputSize = "small" | "medium" | "large";
+type InputSize = "small" | "medium";
 
 type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, "size"> & {
   endIcon?: ReactNode;

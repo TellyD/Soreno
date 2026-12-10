@@ -22,11 +22,6 @@
   content: "";
 }
 
-.app-color-swatch-small {
-  --swatch-size: 20px;
-  --swatch-dot-size: 14px;
-}
-
 .app-color-swatch:hover:not(:disabled) {
   border-color: var(
     --swatch-hover-border,

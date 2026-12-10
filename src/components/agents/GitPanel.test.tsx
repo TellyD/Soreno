@@ -29,6 +29,7 @@ import {
 import { GitPanel, type GitPanelProps } from "./GitPanel";
 import { projectGitTestState } from "./projectGitTestState";
 import { localTestProject as project } from "./testProject";
+import { button } from "../ui/testButton";
 import { setInputValue } from "../ui/testInput";
 import { stubModalSelector } from "../ui/testTopLayer";
 import { deferred } from "../../testing/deferred";
@@ -402,14 +403,6 @@ async function render(props: Partial<GitPanelProps> = {}) {
       <GitPanel project={project} visible onClose={vi.fn()} {...props} />,
     ),
   );
-}
-function button(label: string, scope: ParentNode = document) {
-  const result = [...scope.querySelectorAll<HTMLButtonElement>("button")].find(
-    (item) =>
-      item.getAttribute("aria-label") === label || item.textContent === label,
-  );
-  if (!result) throw new Error(`Missing button: ${label}`);
-  return result;
 }
 function pointerEvent(
   type: string,

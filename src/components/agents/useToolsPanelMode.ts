@@ -3,9 +3,11 @@ import type {
   AgentSession,
   AgentSessionDesignBoard,
 } from "../../domain/agentSessions";
-import { isPanelToggleChord } from "../../domain/keyboard";
-
-const isMacOS = import.meta.env.TAURI_ENV_PLATFORM === "darwin";
+import {
+  isMacOS,
+  isModalOpen,
+  isPanelToggleChord,
+} from "../../domain/keyboard";
 
 /** What the project tools panel shows for the active agent: its issue, its Design board or Git. */
 export function useToolsPanelMode({
@@ -112,11 +114,7 @@ export function useToolsPanelMode({
     if (!issuePanelAvailable) return;
     // Capture phase: a focused terminal would otherwise send the chord as input.
     function toggleIssuePanelFromKeyboard(event: KeyboardEvent) {
-      if (
-        !isPanelToggleChord(event, "k", isMacOS) ||
-        document.querySelector('[aria-modal="true"]')
-      )
-        return;
+      if (!isPanelToggleChord(event, "k", isMacOS) || isModalOpen()) return;
       event.preventDefault();
       event.stopPropagation();
       toggleIssuePanelRef.current();

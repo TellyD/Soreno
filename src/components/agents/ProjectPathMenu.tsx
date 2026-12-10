@@ -13,6 +13,7 @@ import { writeClipboardText } from "../../data/clipboard";
 import type { AgentProject } from "../../domain/agentSessions";
 import { shellArgument } from "../../domain/diffLineComment";
 import { errorMessage } from "../../domain/errors";
+import { isModalOpen } from "../../domain/keyboard";
 import {
   absoluteProjectFilePath,
   projectPathFromGit,
@@ -212,8 +213,7 @@ export function GitFileContextMenu({
             aria-label={target ?? s.fileActions}
             render={<MenuSurface className="agent-actions-menu" />}
             finalFocus={() =>
-              leftRowRef.current ||
-              document.querySelector('[aria-modal="true"]')
+              leftRowRef.current || isModalOpen()
                 ? false
                 : (rowRef.current ?? true)
             }

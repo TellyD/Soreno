@@ -56,7 +56,12 @@ import {
 import { designTidy } from "../../domain/designCanvas";
 import type { DesignFrameMode } from "../../domain/designFrameDocument";
 import { errorMessage } from "../../domain/errors";
-import { isImeComposing, isTextFieldTarget } from "../../domain/keyboard";
+import {
+  isImeComposing,
+  isMacOS,
+  isModalOpen,
+  isTextFieldTarget,
+} from "../../domain/keyboard";
 import { useFileDropTarget } from "../../hooks/useFileDropTarget";
 import { useI18n } from "../../i18n";
 import { notifyError } from "../../notifications";
@@ -73,7 +78,6 @@ import { DesignImplement, type DesignImplementOptions } from "./DesignAgents";
 import { useDesignLaunchOptions } from "./DesignBoardForm";
 
 const boardTarget: DesignTarget = { kind: "board" };
-const isMacOS = import.meta.env.TAURI_ENV_PLATFORM === "darwin";
 
 /** A pasted image: its marker `[Image #n]` in the draft stands for the nth one. */
 type DesignDraftImage = { name: string; file: File; src: string };
@@ -222,7 +226,7 @@ export function DesignBoardView({
         event.altKey ||
         isImeComposing(event) ||
         isTextFieldTarget(event.target) ||
-        document.querySelector('[aria-modal="true"]')
+        isModalOpen()
       )
         return;
       if (key === "/" && !event.ctrlKey && !event.metaKey) {

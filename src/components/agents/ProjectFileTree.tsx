@@ -50,7 +50,7 @@ function FileRow({
   return (
     // aria-disabled keeps unsupported files focusable for their context menu.
     <button
-      className={`project-file-tree-row is-file${selectedPath === entry.path ? " is-selected" : ""}`}
+      className={`project-file-tree-row${selectedPath === entry.path ? " is-selected" : ""}`}
       type="button"
       aria-disabled={openable ? undefined : true}
       aria-current={selectedPath === entry.path ? "page" : undefined}
@@ -104,7 +104,7 @@ export function FileTree({
         entry.kind === "directory" && !entry.symlink ? (
           <li key={entry.path}>
             <button
-              className="project-file-tree-row is-directory"
+              className="project-file-tree-row"
               type="button"
               aria-expanded={expanded.has(entry.path)}
               data-entry-kind="directory"
