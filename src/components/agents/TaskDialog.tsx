@@ -37,7 +37,7 @@ export type TaskRequest = {
 };
 
 /** Mirrors the backend: the smallest multiple of 100 no other task of the group uses. */
-export function nextTaskPortOffset(tasks: readonly AgentTask[]) {
+function nextTaskPortOffset(tasks: readonly AgentTask[]) {
   const used = new Set(tasks.map((task) => task.portOffset));
   let offset = 100;
   while (used.has(offset)) offset += 100;

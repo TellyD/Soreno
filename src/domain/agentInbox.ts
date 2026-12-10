@@ -328,7 +328,7 @@ export type AgentCustomSnooze =
 const pad = (value: number, length = 2) => String(value).padStart(length, "0");
 export const localDate = (date: Date) =>
   `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-export const localTime = (date: Date) =>
+const localTime = (date: Date) =>
   `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 
 /** The wake time, or null when it is invalid or not ahead. */
