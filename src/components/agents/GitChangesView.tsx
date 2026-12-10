@@ -117,7 +117,7 @@ function ChangeGroup({
     />
   ));
   return (
-    <section className={`git-change-group${tree ? " is-tree" : ""}`}>
+    <section className="git-change-group">
       <header>
         <h3>
           <button

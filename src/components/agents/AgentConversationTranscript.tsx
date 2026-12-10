@@ -102,7 +102,7 @@ export const ConversationEntry = memo(function ConversationEntry({
       );
     const { text, files } = splitAgentConversationPrompt(entry.text);
     return (
-      <article className="agent-conversation-message is-user">
+      <article className="agent-conversation-message">
         {entry.images.length > 0 ? (
           <div className="agent-conversation-images">
             {entry.images.map((image, index) => (
