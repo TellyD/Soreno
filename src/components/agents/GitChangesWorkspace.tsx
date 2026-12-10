@@ -15,16 +15,11 @@ import {
 } from "lucide-react";
 import {
   useCallback,
-  useEffect,
   useRef,
   useState,
   type CSSProperties,
   type ReactNode,
 } from "react";
-import {
-  readPreference,
-  writePreference,
-} from "../../data/localStoragePreference";
 import type { DiffLineSelection } from "../../domain/diffLineComment";
 import {
   clampGitPanelRatio,
@@ -72,64 +67,28 @@ const gitFilesVisibleChangeEvent = "soreno:git-files-visible-change";
 const parseGitChangeOrder = (stored: string | null): GitChangeOrder =>
   isGitChangeOrder(stored) ? stored : "path";
 
-function readGitFilesRatioPreference(
-  defaultRatio: number,
-  minRatio: number,
-  maxRatio: number,
-) {
-  return parseGitPanelRatio(
-    readPreference(gitFilesRatioStorageKey),
-    defaultRatio,
-    minRatio,
-    maxRatio,
-  );
-}
-
 export function useGitFilesRatioPreference(
   defaultRatio: number,
   minRatio: number,
   maxRatio: number,
 ) {
-  const [ratio, setRatio] = useState(() =>
-    readGitFilesRatioPreference(defaultRatio, minRatio, maxRatio),
+  const parse = useCallback(
+    (stored: string | null) =>
+      parseGitPanelRatio(stored, defaultRatio, minRatio, maxRatio),
+    [defaultRatio, minRatio, maxRatio],
   );
-
-  useEffect(() => {
-    const syncCustomEvent = (event: Event) =>
-      setRatio(
-        clampGitPanelRatio(
-          (event as CustomEvent<number>).detail,
-          minRatio,
-          maxRatio,
-        ),
-      );
-    const syncStorage = (event: StorageEvent) => {
-      if (event.key === gitFilesRatioStorageKey)
-        setRatio(
-          parseGitPanelRatio(event.newValue, defaultRatio, minRatio, maxRatio),
-        );
-    };
-    window.addEventListener(gitFilesRatioChangeEvent, syncCustomEvent);
-    window.addEventListener("storage", syncStorage);
-    return () => {
-      window.removeEventListener(gitFilesRatioChangeEvent, syncCustomEvent);
-      window.removeEventListener("storage", syncStorage);
-    };
-  }, [defaultRatio, minRatio, maxRatio]);
-
+  const [ratio, setRatio] = useStoredPreference(
+    gitFilesRatioStorageKey,
+    gitFilesRatioChangeEvent,
+    parse,
+  );
   const changeRatio = useCallback(
-    (nextRatio: number) => {
-      const next = clampGitPanelRatio(nextRatio, minRatio, maxRatio);
-      setRatio(next);
-      writePreference(gitFilesRatioStorageKey, String(next));
-      window.dispatchEvent(
-        new CustomEvent<number>(gitFilesRatioChangeEvent, { detail: next }),
-      );
-    },
-    [minRatio, maxRatio],
+    (nextRatio: number) =>
+      setRatio(clampGitPanelRatio(nextRatio, minRatio, maxRatio)),
+    [minRatio, maxRatio, setRatio],
   );
-
-  return [ratio, changeRatio] as const;
+  // Panels share the key with different bounds: each keeps the ratio within its own.
+  return [clampGitPanelRatio(ratio, minRatio, maxRatio), changeRatio] as const;
 }
 
 export function useGitFileTreePreference() {
