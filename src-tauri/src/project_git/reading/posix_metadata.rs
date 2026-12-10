@@ -25,7 +25,7 @@ pub(super) enum RemoteMetadata {
 /// Digits are escaped too: `printf '%b'` would read a digit after `\0oo` as a fourth octal digit.
 pub(super) fn remote_path_record(path: &[u8]) -> Result<Vec<u8>, GitError> {
     let display = std::str::from_utf8(path)
-        .map_err(|_| GitError::new("unsupportedPath", "Chemin SSH non Unicode."))?;
+        .map_err(|_| GitError::new("unsupportedPath", "SSH path is not Unicode."))?;
     validate_relative_path(display)?;
     let mut encoded = Vec::with_capacity(path.len() * 4);
     for byte in path {
@@ -49,7 +49,7 @@ pub(super) fn remote_size_line(
     line: &[u8],
     now: i64,
 ) -> Result<(u64, Option<FileStamp>), GitError> {
-    let malformed = || GitError::new("malformed", "Taille SSH invalide.");
+    let malformed = || GitError::new("malformed", "Invalid SSH size.");
     let line = std::str::from_utf8(line).map_err(|_| malformed())?;
     if !line.contains(':') {
         return Ok((line.trim().parse().map_err(|_| malformed())?, None));
@@ -92,19 +92,19 @@ pub(super) fn parse_remote_metadata(
         let end = bytes
             .iter()
             .position(|byte| *byte == 0)
-            .ok_or_else(|| GitError::new("malformed", "Métadonnées SSH incomplètes."))?;
+            .ok_or_else(|| GitError::new("malformed", "Incomplete SSH metadata."))?;
         let value = &bytes[..end];
         *bytes = &bytes[end + 1..];
         Ok(value)
     }
 
     if field(&mut bytes)? != b"T" {
-        return Err(GitError::new("malformed", "Horloge SSH absente."));
+        return Err(GitError::new("malformed", "SSH clock missing."));
     }
     let now = std::str::from_utf8(field(&mut bytes)?)
         .ok()
         .and_then(|value| value.trim().parse::<i64>().ok())
-        .ok_or_else(|| GitError::new("malformed", "Horloge SSH invalide."))?;
+        .ok_or_else(|| GitError::new("malformed", "Invalid SSH clock."))?;
     let mut metadata = Vec::with_capacity(known.len());
     let mut regular = Vec::new();
     for known in known {
@@ -112,9 +112,9 @@ pub(super) fn parse_remote_metadata(
             b"M" => metadata.push(RemoteMetadata::Missing),
             b"F" => {
                 let mode = std::str::from_utf8(field(&mut bytes)?)
-                    .map_err(|_| GitError::new("malformed", "Mode SSH invalide."))?;
+                    .map_err(|_| GitError::new("malformed", "Invalid SSH mode."))?;
                 if !matches!(mode, "100644" | "100755") {
-                    return Err(GitError::new("malformed", "Mode SSH invalide."));
+                    return Err(GitError::new("malformed", "Invalid SSH mode."));
                 }
                 regular.push((metadata.len(), *known));
                 metadata.push(RemoteMetadata::Regular {
@@ -128,33 +128,33 @@ pub(super) fn parse_remote_metadata(
                 let target = field(&mut bytes)?;
                 let target = target
                     .strip_suffix(b"\n")
-                    .ok_or_else(|| GitError::new("malformed", "Cible de lien SSH incomplète."))?;
+                    .ok_or_else(|| GitError::new("malformed", "Incomplete SSH link target."))?;
                 metadata.push(RemoteMetadata::Symlink(target.to_vec()));
             }
             b"U" => {
                 return Err(GitError::new(
                     "invalidPath",
-                    "Un parent symbolique sort de la racine Git distante.",
+                    "A symbolic parent leaves the remote Git root.",
                 ));
             }
             b"E" => {
                 return Err(GitError::new(
                     "inaccessible",
-                    "Un chemin Git distant n’est pas un fichier lisible.",
+                    "A remote Git path is not a readable file.",
                 ));
             }
-            _ => return Err(GitError::new("malformed", "Métadonnées SSH invalides.")),
+            _ => return Err(GitError::new("malformed", "Invalid SSH metadata.")),
         }
     }
     if field(&mut bytes)? != b"S" {
-        return Err(GitError::new("malformed", "Tailles SSH absentes."));
+        return Err(GitError::new("malformed", "SSH sizes missing."));
     }
     let mut hashed = Vec::new();
     for (index, known) in regular {
         let end = bytes
             .iter()
             .position(|byte| *byte == b'\n')
-            .ok_or_else(|| GitError::new("malformed", "Tailles SSH incomplètes."))?;
+            .ok_or_else(|| GitError::new("malformed", "Incomplete SSH sizes."))?;
         let (size, stamp) = remote_size_line(&bytes[..end], now)?;
         bytes = &bytes[end + 1..];
         // Mirrors the script: an unchanged stamp skips hashing, the memo supplies the OID.
@@ -170,38 +170,35 @@ pub(super) fn parse_remote_metadata(
             ..
         } = &mut metadata[index]
         else {
-            unreachable!("métadonnée régulière attendue")
+            unreachable!("regular metadata expected")
         };
         (*metadata_size, *metadata_stamp) = (size, stamp);
     }
     if field(&mut bytes)? != b"H" {
-        return Err(GitError::new("malformed", "Empreintes SSH absentes."));
+        return Err(GitError::new("malformed", "SSH fingerprints missing."));
     }
     let hashes = if bytes.is_empty() {
         Vec::new()
     } else {
         bytes
             .strip_suffix(b"\n")
-            .ok_or_else(|| GitError::new("malformed", "Empreintes SSH incomplètes."))?
+            .ok_or_else(|| GitError::new("malformed", "Incomplete SSH fingerprints."))?
             .split(|byte| *byte == b'\n')
             .collect::<Vec<_>>()
     };
     if hashes.len() != hashed.len() {
-        return Err(GitError::new(
-            "malformed",
-            "Nombre d’empreintes SSH invalide.",
-        ));
+        return Err(GitError::new("malformed", "Invalid SSH fingerprint count."));
     }
     for (index, oid) in hashed.into_iter().zip(hashes) {
         let oid = std::str::from_utf8(oid)
-            .map_err(|_| GitError::new("malformed", "OID SSH invalide."))?
+            .map_err(|_| GitError::new("malformed", "Invalid SSH OID."))?
             .to_owned();
         validate_oid(&oid)?;
         let RemoteMetadata::Regular {
             oid: metadata_oid, ..
         } = &mut metadata[index]
         else {
-            unreachable!("métadonnée régulière attendue")
+            unreachable!("regular metadata expected")
         };
         *metadata_oid = Some(oid);
     }
@@ -231,7 +228,7 @@ pub(super) fn posix_metadata(
                 break;
             }
             if record.len() > HASH_PATHS_INPUT_LIMIT {
-                return Err(GitError::new("invalidPath", "Un chemin SSH est trop long."));
+                return Err(GitError::new("invalidPath", "An SSH path is too long."));
             }
             input.extend_from_slice(&record);
             count += 1;

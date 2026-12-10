@@ -193,9 +193,7 @@ fn import_source(source: &Path, remote: bool) -> Result<(String, File), ProjectF
         .file_name()
         .ok_or_else(invalid_path)?
         .to_str()
-        .ok_or_else(|| {
-            ProjectFileError::new("encoding", "Ce nom de fichier n’est pas encodé en UTF-8.")
-        })?
+        .ok_or_else(|| ProjectFileError::new("encoding", "This file name is not UTF-8 encoded."))?
         .to_owned();
     let label = source.to_string_lossy();
     if fs::metadata(source)
@@ -292,7 +290,7 @@ fn case_only_rename(from: &str, to: &str) -> bool {
 }
 
 fn unexpected_remote_output() -> ProjectFileError {
-    ProjectFileError::new("ssh", "Réponse SSH inattendue.")
+    ProjectFileError::new("ssh", "Unexpected SSH response.")
 }
 
 fn io_error(path: &str, error: io::Error) -> ProjectFileError {

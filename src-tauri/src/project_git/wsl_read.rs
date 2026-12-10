@@ -234,13 +234,13 @@ pub(super) fn execute_if_enabled(
         || project.environment.distribution != scope.distribution
     {
         return Some(Err(transport_error(
-            "Le contexte du relais Git WSL a changé pendant la lecture.",
+            "The WSL Git relay context changed during the read.",
         )));
     }
     if stdin.is_some_and(|bytes| bytes.len() > STDIN_LIMIT) {
         return Some(Err(GitError::new(
             "inputTooLarge",
-            "L’entrée Git dépasse la limite de 8 Mio.",
+            "Git input exceeds the 8 MiB limit.",
         )));
     }
     if let Err(error) = super::check_read_deadline() {
@@ -300,7 +300,7 @@ pub(super) fn execute_if_enabled(
         Err(RecvTimeoutError::Disconnected) => {
             super::block_mutations(true, false);
             Some(Err(mark_mutation_uncertain(
-                transport_error("Le relais Git WSL s’est interrompu."),
+                transport_error("The WSL Git relay was interrupted."),
                 mutation,
             )))
         }

@@ -202,7 +202,7 @@ fn a_message_fails_when_its_run_stops_first() {
     assert_eq!(messages[0].status, "failed");
     assert_eq!(
         messages[0].error.as_deref(),
-        Some("Session arrêtée avant la livraison.")
+        Some("[Session/stoppedBeforeDelivery] Session stopped before delivery.")
     );
 
     state.delete_session("session").unwrap();
@@ -239,7 +239,7 @@ fn a_batch_bound_to_a_stopped_run_never_reaches_the_restarted_process() {
     assert_eq!(messages[0].status, "failed");
     assert_eq!(
         messages[0].error.as_deref(),
-        Some("Session arrêtée avant la livraison.")
+        Some("[Session/stoppedBeforeDelivery] Session stopped before delivery.")
     );
     state.write("session", "ping\r").unwrap();
     wait_for(|| output(&state).contains("received:ping"));
@@ -261,7 +261,7 @@ fn a_message_queued_for_a_stopped_run_is_failed_when_the_session_restarts() {
     assert_eq!(messages[0].status, "failed");
     assert_eq!(
         messages[0].error.as_deref(),
-        Some("Session arrêtée avant la livraison.")
+        Some("[Session/stoppedBeforeDelivery] Session stopped before delivery.")
     );
     assert_eq!(
         state.deliver_messages("session").unwrap(),
@@ -396,7 +396,7 @@ fn messages_still_queued_when_soreno_closes_are_marked_undelivered_on_reopen() {
     assert_eq!(messages[0].status, "failed");
     assert_eq!(
         messages[0].error.as_deref(),
-        Some("Soreno a été fermé avant la livraison.")
+        Some("[Session/closedBeforeDelivery] Soreno was closed before delivery.")
     );
     assert_eq!(messages[1].status, "queued");
     state.shutdown();
@@ -588,7 +588,7 @@ fn a_disconnected_project_fails_its_omp_batch_without_writing_to_omp() {
     assert_eq!(messages[0].status, "failed");
     assert_eq!(
         messages[0].error.as_deref(),
-        Some("Ce projet SSH est déconnecté. Reconnectez-le avant cette opération.")
+        Some("[SSH/projectDisconnected] This SSH project is disconnected. Reconnect it first.")
     );
     assert!(!omp.exited());
     state.shutdown();

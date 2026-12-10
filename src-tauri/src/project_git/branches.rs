@@ -60,19 +60,19 @@ pub(crate) fn create_worktree(
     if snapshot.availability != "ready" {
         return Err(GitError::new(
             "unavailable",
-            "Cette opération exige un dépôt Git avec une copie de travail.",
+            "This operation requires a Git repository with a working tree.",
         ));
     }
     if snapshot.version != request.version {
         return Err(GitError::new(
             "stale",
-            "L’état Git a changé. Actualisez le panneau avant de réessayer.",
+            "The Git state has changed. Refresh the panel before trying again.",
         ));
     }
     require_idle_snapshot(snapshot.operation.as_deref())?;
     let identity = snapshot
         .identity
-        .ok_or_else(|| GitError::new("malformed", "Identité du dépôt Git absente."))?;
+        .ok_or_else(|| GitError::new("malformed", "Missing Git repository identity."))?;
     let path = setup::logical_destination(
         &source.environment,
         &request.parent_path,
@@ -104,7 +104,7 @@ pub(crate) fn create_worktree(
         if request.remote {
             return Err(GitError::new(
                 "invalidRef",
-                "Une nouvelle branche de worktree doit être locale.",
+                "A new worktree branch must be local.",
             ));
         }
         let reference = format!("refs/heads/{}", request.branch);
@@ -113,7 +113,7 @@ pub(crate) fn create_worktree(
         {
             return Err(GitError::new(
                 "branchExists",
-                "Cette branche locale existe déjà.",
+                "This local branch already exists.",
             ));
         }
         owned_args.extend(["-b".to_owned(), request.branch.clone(), path.clone()]);
@@ -125,7 +125,7 @@ pub(crate) fn create_worktree(
         {
             return Err(GitError::new(
                 "missingBranch",
-                "Cette branche distante n’existe plus.",
+                "This remote branch no longer exists.",
             ));
         }
         let local = tracking_local_name(&request.branch)?;
@@ -135,7 +135,7 @@ pub(crate) fn create_worktree(
         {
             return Err(GitError::new(
                 "branchExists",
-                "La branche locale de suivi existe déjà.",
+                "The local tracking branch already exists.",
             ));
         }
         owned_args.extend([
@@ -153,7 +153,7 @@ pub(crate) fn create_worktree(
         {
             return Err(GitError::new(
                 "missingBranch",
-                "Cette branche locale n’existe plus.",
+                "This local branch no longer exists.",
             ));
         }
         owned_args.extend([path.clone(), request.branch.clone()]);
@@ -165,7 +165,7 @@ pub(crate) fn create_worktree(
         setup::remove_empty_destination(&project, native_destination.as_deref());
         if may_create_branch {
             error.message.push_str(
-                " La branche locale peut subsister. Actualisez le panneau, puis réessayez depuis cette branche.",
+                " The local branch may remain. Refresh the panel, then try again from that branch.",
             );
         }
         return Err(error.with_path(&path));
@@ -173,7 +173,7 @@ pub(crate) fn create_worktree(
     lease.insert_project(project.clone()).map_err(|message| {
         GitError::new(
             "registrationFailed",
-            format!("Le worktree a été créé, mais son enregistrement a échoué : {message}"),
+            format!("The worktree was created, but registering it failed: {message}"),
         )
         .with_path(&path)
     })?;
@@ -212,12 +212,12 @@ pub(crate) fn merge_worktree(
         &path,
         merged.as_deref().unwrap_or(&expected_head),
         Some(&base),
-        "Worktree fusionné et supprimé.",
+        "Worktree merged and removed.",
     )
     .map_err(|mut error| {
             if merged.is_some() && error.code != "registrationFailed" {
                 error.message = format!(
-                    "« {expected_branch} » a été fusionnée dans « {base} », mais le worktree n’a pas été supprimé : {}",
+                    "\"{expected_branch}\" was merged into \"{base}\", but the worktree was not removed: {}",
                     error.message
                 );
             }
@@ -243,7 +243,7 @@ fn reference_oid(project: &AgentProject, reference: &str) -> Result<String, GitE
         GitOperation::Read,
         None,
     )?;
-    oid_output(&output.stdout, "référence Git")
+    oid_output(&output.stdout, "Git reference")
 }
 
 fn commit_parents(project: &AgentProject, commit: &str) -> Result<Vec<String>, GitError> {
@@ -254,7 +254,7 @@ fn commit_parents(project: &AgentProject, commit: &str) -> Result<Vec<String>, G
         None,
     )?;
     let text = std::str::from_utf8(&output.stdout)
-        .map_err(|_| GitError::new("malformed", "Parents Git non UTF-8."))?;
+        .map_err(|_| GitError::new("malformed", "Git parents are not UTF-8."))?;
     text.split_whitespace()
         .map(|oid| {
             validate_oid(oid)?;
@@ -289,17 +289,16 @@ pub(crate) fn create_branch(
     validate_ref_name(&name)?;
     mutations::with_mutation(sessions, project_id, version, move |project, snapshot| {
         require_idle_snapshot(snapshot.operation.as_deref())?;
-        let oid = snapshot
-            .head
-            .clone()
-            .ok_or_else(|| GitError::new("unborn", "Créez un premier commit avant une branche."))?;
+        let oid = snapshot.head.clone().ok_or_else(|| {
+            GitError::new("unborn", "Create a first commit before creating a branch.")
+        })?;
         if list_rooted(project)?
             .iter()
             .any(|entry| entry.reference == format!("refs/heads/{name}"))
         {
             return Err(GitError::new(
                 "branchExists",
-                "Cette branche locale existe déjà.",
+                "This local branch already exists.",
             ));
         }
         execute(
@@ -308,7 +307,7 @@ pub(crate) fn create_branch(
             GitOperation::LocalMutation,
             None,
         )?;
-        Ok(result("Branche créée.", Some(oid)))
+        Ok(result("Branch created.", Some(oid)))
     })
 }
 
@@ -330,19 +329,19 @@ pub(crate) fn remove_branch(
             .ok_or_else(|| {
                 GitError::new(
                     "missingBranch",
-                    "Cette branche locale n’existe plus. Actualisez la liste.",
+                    "This local branch no longer exists. Refresh the list.",
                 )
             })?;
         if branch.branch.current {
             return Err(GitError::new(
                 "currentBranch",
-                "La branche courante ne peut pas être supprimée.",
+                "The current branch cannot be deleted.",
             ));
         }
         if branch.branch.oid != expected_oid {
             return Err(GitError::new(
                 "stale",
-                "La branche a changé. Actualisez la liste avant de la supprimer.",
+                "The branch has changed. Refresh the list before deleting it.",
             ));
         }
         if let Err(error) = execute(
@@ -362,13 +361,13 @@ pub(crate) fn remove_branch(
             return Err(if refused_unmerged {
                 GitError::new(
                     "notMerged",
-                    "Git refuse de supprimer une branche dont les commits ne sont pas fusionnés.",
+                    "Git refuses to delete a branch whose commits are not merged.",
                 )
             } else {
                 error
             });
         }
-        Ok(result("Branche supprimée.", None))
+        Ok(result("Branch deleted.", None))
     })
 }
 
@@ -397,7 +396,7 @@ pub(crate) fn switch_branch(
                 {
                     return Err(GitError::new(
                         "missingBranch",
-                        "Cette branche distante n’existe plus.",
+                        "This remote branch no longer exists.",
                     ));
                 }
                 let local = tracking_local_name(&name)?;
@@ -407,7 +406,7 @@ pub(crate) fn switch_branch(
                 {
                     return Err(GitError::new(
                         "branchExists",
-                        "La branche locale de suivi existe déjà.",
+                        "The local tracking branch already exists.",
                     ));
                 }
                 execute(
@@ -446,14 +445,14 @@ pub(crate) fn switch_branch(
                     {
                         GitError::new(
                             "switchDirty",
-                            "Des modifications locales seraient écrasées par le changement de branche.",
+                            "Local changes would be overwritten by switching branches.",
                         )
                     } else {
                         error
                     },
                 );
             }
-            Ok(result("Branche active changée.", None))
+            Ok(result("Active branch switched.", None))
         },
     )
 }
@@ -476,7 +475,7 @@ fn tracking_local_name(remote_branch: &str) -> Result<&str, GitError> {
         .split_once('/')
         .map(|(_, local)| local)
         .filter(|local| !local.is_empty())
-        .ok_or_else(|| GitError::new("invalidRef", "Branche distante invalide."))?;
+        .ok_or_else(|| GitError::new("invalidRef", "Invalid remote branch."))?;
     validate_ref_name(local)?;
     Ok(local)
 }
@@ -494,14 +493,14 @@ fn list_rooted(project: &AgentProject) -> Result<Vec<BranchRef>, GitError> {
         None,
     )?;
     let text = std::str::from_utf8(&output.stdout)
-        .map_err(|_| GitError::new("malformed", "Liste de branches non UTF-8."))?;
+        .map_err(|_| GitError::new("malformed", "Branch list is not UTF-8."))?;
     let mut result = Vec::new();
     for line in text.lines().filter(|line| !line.is_empty()) {
         let fields = line.split('\0').collect::<Vec<_>>();
         if fields.len() != 5 {
             return Err(GitError::new(
                 "malformed",
-                "Git a retourné une liste de branches invalide.",
+                "Git returned an invalid branch list.",
             ));
         }
         let (name, remote) = if let Some(name) = fields[0].strip_prefix("refs/heads/") {
@@ -509,7 +508,7 @@ fn list_rooted(project: &AgentProject) -> Result<Vec<BranchRef>, GitError> {
         } else if let Some(name) = fields[0].strip_prefix("refs/remotes/") {
             (name, true)
         } else {
-            return Err(GitError::new("malformed", "Référence de branche invalide."));
+            return Err(GitError::new("malformed", "Invalid branch reference."));
         };
         validate_ref_name(name)?;
         let symbolic = !fields[4].is_empty();
@@ -540,7 +539,7 @@ fn require_idle_snapshot(operation: Option<&str>) -> Result<(), GitError> {
     if operation.is_some() {
         return Err(GitError::new(
             "operation",
-            "Terminez ou annulez l’opération Git en cours avant de changer les branches.",
+            "Finish or abort the ongoing Git operation before changing branches.",
         ));
     }
     Ok(())

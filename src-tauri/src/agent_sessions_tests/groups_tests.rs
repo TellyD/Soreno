@@ -41,14 +41,14 @@ fn save_group_requires_members_on_one_machine() {
         state
             .save_group(group("g1", "Jinka", &["left", "right"]))
             .unwrap_err(),
-        "Les projets d'un groupe doivent être sur la même machine."
+        "A group's projects must be on the same machine."
     );
     insert_project(&state, &local_project("wide"));
     assert_eq!(
         state
             .save_group(group("g2", &"你".repeat(90), &["wide"]))
             .unwrap_err(),
-        "Nom du groupe vide, trop long ou contenant un caractère nul."
+        "Group name is empty, too long or contains a NUL character."
     );
     with_local_group(&state);
     assert_eq!(
@@ -73,7 +73,7 @@ fn a_group_takes_its_color_only_when_created() {
     };
     assert_eq!(
         state.save_group(created("blue")).unwrap_err(),
-        "Couleur du projet invalide."
+        "Invalid project color."
     );
     state.save_group(created("#608ef8")).unwrap();
     state.save_group(created("#8d6bd8")).unwrap();
@@ -108,21 +108,21 @@ fn group_project_is_managed_by_its_group() {
         state
             .save_group(group("g2", "Autre", &["c", &group_project.id]))
             .unwrap_err(),
-        "Un projet de groupe ne peut pas être membre d'un groupe."
+        "A group project cannot be a member of a group."
     );
     assert_eq!(
         state.delete_project(&group_project.id).unwrap_err(),
-        "Supprimez le groupe pour supprimer ce projet."
+        "Delete the group to delete this project."
     );
     assert_eq!(
         state.save_project(group_project.clone()).unwrap_err(),
-        "Ce projet est géré par son groupe."
+        "This project is managed by its group."
     );
     assert_eq!(
         state
             .update_project_appearance(&group_project.id, Default::default())
             .unwrap_err(),
-        "Ce projet est géré par son groupe."
+        "This project is managed by its group."
     );
     state
         .update_group_appearance(
@@ -138,7 +138,7 @@ fn group_project_is_managed_by_its_group() {
                 serde_json::from_value(serde_json::json!({ "color": "red" })).unwrap(),
             )
             .unwrap_err(),
-        "Couleur du projet invalide."
+        "Invalid project color."
     );
     state
         .save_group(group("g1", "  Nouveau nom ", &["a", "b"]))
@@ -181,7 +181,7 @@ fn member_machine_is_locked_while_grouped() {
     };
     assert_eq!(
         state.save_project(remote).unwrap_err(),
-        "Retirez d'abord ce projet du groupe pour changer sa machine."
+        "[Session/projectInGroup] Remove this project from its group before changing its machine."
     );
 }
 
@@ -278,7 +278,7 @@ fn disconnected_group_is_not_prepared() {
         state
             .prepare_group_project_with("g1", |_, _| panic!("resolved while disconnected"))
             .unwrap_err(),
-        "Ce projet SSH est déconnecté. Reconnectez-le avant cette opération."
+        "[SSH/projectDisconnected] This SSH project is disconnected. Reconnect it first."
     );
 }
 
@@ -296,7 +296,7 @@ fn group_disconnected_while_resolving_is_not_prepared() {
                 Ok(format!("/srv/soreno/groups/{id}"))
             })
             .unwrap_err(),
-        "Ce projet SSH est déconnecté. Reconnectez-le avant cette opération."
+        "[SSH/projectDisconnected] This SSH project is disconnected. Reconnect it first."
     );
     assert!(state
         .workspace()
@@ -553,7 +553,7 @@ fn deleting_a_group_with_its_projects_is_all_or_nothing() {
 
     assert_eq!(
         state.delete_group("g1", true).unwrap_err(),
-        "Arrêtez la session active avant cette opération."
+        "[Session/stopFirst] Stop the running session first."
     );
     let workspace = state.workspace().unwrap();
     assert_eq!(workspace.groups.len(), 1);

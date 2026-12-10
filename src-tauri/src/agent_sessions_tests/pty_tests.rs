@@ -39,7 +39,7 @@ fn exited_wsl_cleanup_is_retried_before_runtime_identity_is_discarded() {
             directory: String::new(),
             stopped: AtomicBool::new(false),
             stop_results: Some(Mutex::new(VecDeque::from([
-                Err("échec simulé du nettoyage WSL".into()),
+                Err("simulated WSL cleanup failure".into()),
                 Ok(()),
             ]))),
         }),
@@ -58,7 +58,7 @@ fn exited_wsl_cleanup_is_retried_before_runtime_identity_is_discarded() {
     assert!(state
         .delete_session("session")
         .unwrap_err()
-        .contains("échec simulé"));
+        .contains("simulated WSL cleanup failure"));
     assert_eq!(terminal(&state, "session").unwrap().status.state, "exited");
     assert!(!runtime
         .wsl
@@ -92,7 +92,7 @@ fn packaged_conpty_loader_rejects_missing_or_invalid_assets() {
     std::fs::write(root.join("OpenConsole.exe"), b"not used").unwrap();
     assert!(conpty::load_from(&root)
         .unwrap_err()
-        .contains("Impossible de charger"));
+        .contains("Cannot load"));
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -406,7 +406,7 @@ pub(super) fn real_wsl_pty_opt_in() {
     );
     assert!(validate_local_directory(&unc)
         .unwrap_err()
-        .contains("environnement WSL"));
+        .contains("WSL environment"));
     let drive = resolve_picked_project_directory(&environment, PathBuf::from("C:\\"))
         .expect("wslpath must resolve a Windows drive path");
     assert!(drive.path.starts_with('/'), "{}", drive.path);
@@ -578,7 +578,7 @@ fn unix_descendants_cleaned_after_natural_exit_stop_and_shutdown() {
                     .is_none_or(|p| p.status() == ProcessStatus::Zombie)
             })
         });
-        assert!(!output().contains("[Arrêt Unix"), "{}", output());
+        assert!(!output().contains("[Unix stop"), "{}", output());
         // Model cleanup needing a retry after exit (e.g. a late descendant).
         // Neither explicit stop nor shutdown may short-circuit on `exited`.
         for shutdown in [false, true] {

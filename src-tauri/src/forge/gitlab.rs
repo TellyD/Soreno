@@ -200,7 +200,7 @@ pub(super) fn merge(
         if error.code == "unauthenticated" {
             GitError::new(
                 "forge",
-                "GitLab a refusé la fusion : ce compte n’a pas le droit de fusionner cette merge request.",
+                "GitLab refused the merge: this account is not allowed to merge this merge request.",
             )
         } else {
             error
@@ -232,7 +232,7 @@ pub(super) fn merge(
         {
             error
                 .message
-                .push_str(" Le réglage de squash de la merge request n’a pas pu être restauré.");
+                .push_str(" The merge request squash setting could not be restored.");
         }
         return Err(error);
     }
@@ -304,7 +304,7 @@ fn username(cli: &Cli) -> Result<String, GitError> {
 fn unauthenticated() -> GitError {
     GitError::new(
         "unauthenticated",
-        "La CLI de la forge n’est pas connectée à ce compte.",
+        "The forge CLI is not logged in to this account.",
     )
 }
 
@@ -314,7 +314,7 @@ fn project(data: &Value) -> Result<&Value, GitError> {
         .ok_or_else(|| {
             GitError::new(
                 "forbidden",
-                "Dépôt introuvable ou accès refusé pour le compte connecté.",
+                "Repository not found or access denied for the logged-in account.",
             )
         })
 }
@@ -323,12 +323,7 @@ fn merge_request(data: &Value, number: u64) -> Result<&Value, GitError> {
     project(data)?
         .get("mergeRequest")
         .filter(|request| !request.is_null())
-        .ok_or_else(|| {
-            GitError::new(
-                "notFound",
-                format!("La merge request !{number} est introuvable."),
-            )
-        })
+        .ok_or_else(|| GitError::new("notFound", format!("Merge request !{number} not found.")))
 }
 
 /// Percent-encodes a project path as one URL path segment (`group/sub/repo` → `group%2Fsub%2Frepo`).

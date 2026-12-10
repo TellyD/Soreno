@@ -5,6 +5,6 @@ fn main() {
 
 #[cfg(not(unix))]
 fn main() {
-    eprintln!("soreno-host : seuls Linux et macOS sont pris en charge.");
+    eprintln!("soreno-host: only Linux and macOS are supported.");
     std::process::exit(2)
 }

@@ -76,9 +76,7 @@ fn parse_ports(value: &str) -> Result<(Vec<u16>, Vec<String>)> {
         loop {
             if seen.insert(port) {
                 if ports.len() == PORT_LIMIT {
-                    return Err(format!(
-                        "Un maximum de {PORT_LIMIT} ports peut être transféré."
-                    ));
+                    return Err(format!("[SSH/forwardPortLimit] {PORT_LIMIT}"));
                 }
                 ports.push(port);
             }
@@ -89,7 +87,7 @@ fn parse_ports(value: &str) -> Result<(Vec<u16>, Vec<String>)> {
         }
     }
     if ports.is_empty() {
-        return Err("Aucun port valide à transférer.".into());
+        return Err("[SSH/forwardNoPort] No valid port to forward.".into());
     }
     Ok((ports, ignored))
 }
@@ -100,7 +98,7 @@ fn reserve_ports(remote_ports: &[u16]) -> Result<(Vec<TcpListener>, Vec<SshPortF
     for &remote_port in remote_ports {
         let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, remote_port))
             .or_else(|_| TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)))
-            .map_err(|error| format!("Impossible de réserver un port local : {error}"))?;
+            .map_err(|error| format!("Cannot reserve a local port: {error}"))?;
         let local_port = listener
             .local_addr()
             .map_err(|error| error.to_string())?
@@ -119,7 +117,7 @@ fn arguments_allowing_forwards(connection: &SshConnection) -> Result<Vec<String>
     let clear = args
         .iter_mut()
         .find(|argument| argument.as_str() == "ClearAllForwardings=yes")
-        .ok_or("Configuration SSH de transfert incomplète.")?;
+        .ok_or("Incomplete SSH forwarding configuration.")?;
     *clear = "ClearAllForwardings=no".into();
     Ok(args)
 }
@@ -140,9 +138,9 @@ fn reject_configured_forwards(connection: &SshConnection) -> Result<()> {
         .args(arguments_allowing_forwards(connection)?)
         .args(["-G", "--", &connection.host]);
     let config = String::from_utf8(output(command, None, CONFIG_LIMIT, CONFIG_TIMEOUT)?)
-        .map_err(|_| "Configuration OpenSSH non UTF-8.".to_string())?;
+        .map_err(|_| "OpenSSH configuration is not UTF-8.".to_string())?;
     if configured_forward(&config).is_some() {
-        return Err("La configuration OpenSSH contient un transfert de port hérité. Supprimez LocalForward, RemoteForward et DynamicForward pour cette connexion.".into());
+        return Err("[SSH/forwardConfigured] The OpenSSH configuration contains an inherited port forward. Remove LocalForward, RemoteForward and DynamicForward for this connection.".into());
     }
     Ok(())
 }
@@ -191,9 +189,7 @@ fn wait_started(tunnel: &mut Tunnel) -> Result<()> {
     let deadline = Instant::now() + START_TIMEOUT;
     loop {
         if let Some(status) = tunnel.child.try_wait().map_err(|error| error.to_string())? {
-            return Err(format!(
-                "Le tunnel SSH s’est arrêté au démarrage ({status})."
-            ));
+            return Err(format!("The SSH tunnel stopped during startup ({status})."));
         }
         let ready = tunnel.forwards.iter().all(|forward| {
             TcpStream::connect_timeout(
@@ -205,14 +201,12 @@ fn wait_started(tunnel: &mut Tunnel) -> Result<()> {
         if ready {
             thread::sleep(Duration::from_millis(100));
             return match tunnel.child.try_wait().map_err(|error| error.to_string())? {
-                Some(status) => Err(format!(
-                    "Le tunnel SSH s’est arrêté au démarrage ({status})."
-                )),
+                Some(status) => Err(format!("The SSH tunnel stopped during startup ({status}).")),
                 None => Ok(()),
             };
         }
         if Instant::now() >= deadline {
-            return Err("Délai dépassé pendant le démarrage du tunnel SSH.".into());
+            return Err("The SSH tunnel timed out during startup.".into());
         }
         thread::sleep(Duration::from_millis(25));
     }
@@ -243,10 +237,10 @@ pub(super) fn start(connection: &SshConnection, ports: &str) -> Result<SshPortFo
     let (remote_ports, ignored_ports) = parse_ports(ports)?;
     let mut tunnels = tunnels();
     if SHUT_DOWN.load(Ordering::Acquire) {
-        return Err("Transport SSH arrêté.".into());
+        return Err("SSH transport stopped.".into());
     }
     if super::is_blocked(connection) {
-        return Err("Connexion SSH bloquée : reconnectez explicitement le projet.".into());
+        return Err("SSH connection blocked: reconnect the project explicitly.".into());
     }
     reject_configured_forwards(connection)?;
     remove(connection, &mut tunnels);
@@ -379,10 +373,10 @@ mod tests {
         let connection = connection("blocked-forward.test");
         reset_test_forwards();
         crate::ssh::block(&connection);
-        assert!(start(&connection, "3000").unwrap_err().contains("bloquée"));
+        assert!(start(&connection, "3000").unwrap_err().contains("blocked"));
         crate::ssh::unblock(&connection);
         shutdown();
-        assert!(start(&connection, "3000").unwrap_err().contains("arrêté"));
+        assert!(start(&connection, "3000").unwrap_err().contains("stopped"));
         reset_test_forwards();
     }
 

@@ -26,7 +26,7 @@ const VERIFY_RUN: &str = r#"is_run() {
 }"#;
 const DTACH: &str = r#"dtach=
 for c in "$HOME"/.cache/soreno/dtach/*/dtach; do [ -f "$c" ] && [ -x "$c" ] && { dtach=$c; break; }; done
-[ -n "$dtach" ] || { printf 'dtach introuvable sur le serveur SSH.\n' >&2; exit 1; }"#;
+[ -n "$dtach" ] || { printf 'dtach not found on the SSH server.\n' >&2; exit 1; }"#;
 // Shells and Node TUIs redraw only when the size really changes, so dtach's SIGWINCH at an
 // unchanged size shows nothing: grow the detached PTY by a row first; attaching restores it.
 const FORCE_REDRAW: &str = r#"t=$(cat "$d/tty" 2>/dev/null) || t=
@@ -88,7 +88,7 @@ done"#
 
 fn ssh_tty(connection: &SshConnection, script: &str) -> Result<Vec<String>> {
     if script.contains('\0') {
-        return Err("Commande SSH contenant un caractère nul.".into());
+        return Err("SSH command contains a NUL character.".into());
     }
     let mut args = crate::ssh::arguments(connection)?;
     // No escape character: no input sequence can act on the connection.

@@ -101,10 +101,7 @@ fn join_fields(fields: &[&[u8]]) -> Vec<u8> {
 }
 
 fn malformed_status() -> GitError {
-    GitError::new(
-        "malformed",
-        "Git a retourné un statut porcelain v2 invalide.",
-    )
+    GitError::new("malformed", "Git returned an invalid porcelain v2 status.")
 }
 
 fn parse_branch(record: &[u8], branch: &mut BranchState) -> Result<(), GitError> {
@@ -205,10 +202,7 @@ pub(super) fn parse_numstat(bytes: &[u8]) -> Result<HashMap<Vec<u8>, Counts>, Gi
 }
 
 fn malformed_numstat() -> GitError {
-    GitError::new(
-        "malformed",
-        "Git a retourné des compteurs numstat invalides.",
-    )
+    GitError::new("malformed", "Git returned invalid numstat counters.")
 }
 
 fn parse_count(value: &[u8]) -> Result<Option<u64>, GitError> {

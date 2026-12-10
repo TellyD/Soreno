@@ -1,7 +1,7 @@
 [package]
 name = "soreno-host"
 version = "0.1.0"
-description = "Hôte des sessions SSH de Soreno : garde un programme vivant après la déconnexion et le rejoue à chaque client"
+description = "Soreno's SSH session host: keeps a program alive after disconnection and replays it to every client"
 edition = "2021"
 license = "MIT"
 publish = false

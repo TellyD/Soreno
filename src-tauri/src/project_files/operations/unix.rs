@@ -236,12 +236,12 @@ fn same_directory(first: &File, second: &File) -> io::Result<bool> {
 }
 
 pub(in crate::project_files) fn open_root(root: &Path) -> Result<File, ProjectFileError> {
-    let canonical_root = fs::canonicalize(root).map_err(|error| file_io_error("projet", error))?;
+    let canonical_root = fs::canonicalize(root).map_err(|error| file_io_error("project", error))?;
     OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&canonical_root)
-        .map_err(|error| file_io_error("projet", error))
+        .map_err(|error| file_io_error("project", error))
 }
 
 fn open_parent(root: &Path, path: &str, create: bool) -> Result<(File, CString), ProjectFileError> {
@@ -413,7 +413,7 @@ pub(super) fn fallback_rename(
             {
                 Err(ProjectFileError::new(
                     "io",
-                    "Ce système de fichiers ne permet pas de renommer sans risquer d’écraser la destination.",
+                    "This file system cannot rename without risking overwriting the destination.",
                 ))
             }
             Err(error) => Err(io_error(path, error)),

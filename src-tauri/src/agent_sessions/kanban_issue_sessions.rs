@@ -7,15 +7,16 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 pub(super) const NOT_LINKED_MESSAGE: &str =
-    "[Kanban/sessionNotLinked] Cette session d’agent n’est liée à aucune issue.";
+    "[Kanban/sessionNotLinked] This agent session is not linked to any issue.";
 const ISSUE_HAS_SESSION_MESSAGE: &str =
-    "[Kanban/issueHasSession] Cette issue a déjà une session d’agent.";
+    "[Kanban/issueHasSession] This issue already has an agent session.";
 const SESSION_HAS_ISSUE_MESSAGE: &str =
-    "[Kanban/sessionHasIssue] Cette session d’agent est déjà liée à une issue.";
+    "[Kanban/sessionHasIssue] This agent session is already linked to an issue.";
+// shortcut: these causes are the English detail of [Kanban/transferIncomplete], untranslated in a French UI; code them if the race shows up.
 const TRANSFER_LATE_COMMENT_MESSAGE: &str =
-    "un commentaire a été ajouté pendant l’envoi, l’issue locale est conservée.";
+    "a comment was added during the transfer; the local issue is kept.";
 const TRANSFER_DESCRIPTION_CHANGED_MESSAGE: &str =
-    "la description a été modifiée pendant l’envoi, l’issue locale est conservée.";
+    "the description changed during the transfer; the local issue is kept.";
 /// Local links first, then Linear ones, each table in link order.
 const LINK_TABLES: [&str; 2] = ["agent_kanban_issue_sessions", "agent_linear_issue_sessions"];
 
@@ -183,7 +184,7 @@ pub(super) fn late_comments(
 
 /// The Linear issue exists but the local one is kept as is.
 pub(crate) fn transfer_incomplete(linear_issue_identifier: &str, error: &str) -> String {
-    format!("[Kanban/transferIncomplete] {linear_issue_identifier} : {error}")
+    format!("[Kanban/transferIncomplete] {linear_issue_identifier}: {error}")
 }
 
 /// A session works on one issue at a time across both sources, and an issue has one live session.
@@ -217,7 +218,7 @@ fn ensure_linkable(
 impl AgentSessions {
     pub fn link_session_kanban_issue(&self, session_id: &str, issue_id: &str) -> Result<()> {
         id(session_id)?;
-        text(issue_id, "Identifiant de l’issue", 128)?;
+        text(issue_id, "Issue ID", 128)?;
         let store = lock(&self.store)?;
         let session = require_session(&store, session_id)?;
         let project = require_project(&store, &session.project_id)?;
@@ -270,8 +271,8 @@ impl AgentSessions {
         issue_title: &str,
     ) -> Result<()> {
         id(session_id)?;
-        text(issue_id, "Identifiant de l’issue", 128)?;
-        text(issue_identifier, "Référence de l’issue", 128)?;
+        text(issue_id, "Issue ID", 128)?;
+        text(issue_identifier, "Issue reference", 128)?;
         let issue_title = kanban::required_title(issue_title)?;
         let store = lock(&self.store)?;
         let session = require_session(&store, session_id)?;

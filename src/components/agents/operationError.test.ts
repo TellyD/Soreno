@@ -157,20 +157,35 @@ it.each([
 );
 
 it("appends the malformed Git detail only in the backend language", () => {
-  const detail = "Git a retourné un statut porcelain v2 invalide.";
-  const context = "Contexte du dépôt.";
-  const warning = "Avertissement.";
+  const detail = "Git returned an invalid porcelain v2 status.";
+  const context = "Repository context.";
+  const warning = "Warning.";
   const message = `[Git/malformed] ${detail}`;
 
-  expect(format("fr-FR", { message, context, warning })).toBe(
-    `${context} ${agentStringsForLocale("fr-FR").operationGitMalformed} ${detail} ${warning}`,
+  expect(format("en-US", { message, context, warning })).toBe(
+    `${context} ${agentStringsForLocale("en-US").operationGitMalformed} ${detail} ${warning}`,
   );
-  expect(format("en-US", { message, context })).toBe(
-    `${context} ${agentStringsForLocale("en-US").operationGitMalformed}`,
+  expect(format("fr-FR", { message, context })).toBe(
+    `${context} ${agentStringsForLocale("fr-FR").operationGitMalformed}`,
   );
   expect(
-    format("fr-FR", { message: "[Git/failed] secret detail", context }),
+    format("en-US", { message: "[Git/failed] secret detail", context }),
   ).not.toContain("secret detail");
+});
+
+it("localizes coded backend errors, detail included, before matching raw text", () => {
+  expect(
+    format("fr-FR", { message: "[Session/entryLimit] 128", context: "Échec." }),
+  ).toBe(
+    "Échec. Limite de 128 entrées atteinte. Supprimez-en avant d’en ajouter.",
+  );
+  expect(
+    format("en-US", {
+      message: "[SSH/notConnected] Authentication failed while connecting.",
+    }),
+  ).toBe(
+    "This SSH project isn’t connected yet. Connect it or start a session first.",
+  );
 });
 
 it("never shows unknown backend text", () => {

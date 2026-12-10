@@ -233,7 +233,7 @@ fn comparison(
 }
 
 fn malformed() -> GitError {
-    GitError::new("malformed", "Diff Git brut invalide.")
+    GitError::new("malformed", "Invalid raw Git diff.")
 }
 
 fn take_record<'a>(bytes: &mut &'a [u8]) -> Result<&'a [u8], GitError> {

@@ -19,7 +19,7 @@ fn effort_args(provider: Provider, effort: Option<&str>) -> Result<Vec<String>> 
         return Ok(Vec::new());
     };
     if !EFFORTS.contains(&effort) {
-        return Err("Niveau de raisonnement inconnu.".into());
+        return Err("Unknown reasoning level.".into());
     }
     Ok(match provider {
         Provider::Claude => vec![format!("--effort={effort}")],
@@ -41,7 +41,7 @@ fn model_args(provider: Provider, model: Option<&str>) -> Result<Vec<String>> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"-._:/[]@".contains(&byte))
     {
-        return Err("Nom de modèle invalide.".into());
+        return Err("Invalid model name.".into());
     }
     Ok(match provider {
         Provider::Claude | Provider::Omp => vec![format!("--model={model}")],
@@ -80,7 +80,7 @@ pub(in crate::agent_sessions) fn launch_options_of(
         .unwrap_or_default()
 }
 
-const RESTRICTION_FAILED: &str = "Impossible de restreindre l’agent Design à son dossier privé : le chemin de ce dossier contient un caractère non pris en charge.";
+const RESTRICTION_FAILED: &str = "Could not restrict the Design agent to its private folder: the folder path contains an unsupported character.";
 
 /// Confines a design agent: it reads anything, writes only in its private `directory`, runs no
 /// command but `soreno design frame`, and is never stopped by a permission prompt.

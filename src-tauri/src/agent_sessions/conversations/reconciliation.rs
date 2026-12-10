@@ -7,8 +7,9 @@ use super::{
 use rusqlite::Connection;
 use std::path::Path;
 
-pub(super) const IDENTITY_ERROR: &str =
-    "La conversation ouverte ne correspond pas à celle demandée.";
+pub(super) const IDENTITY_ERROR: &str = "The open conversation does not match the requested one.";
+// Persisted as the conversation error by earlier versions.
+const LEGACY_IDENTITY_ERROR: &str = "La conversation ouverte ne correspond pas à celle demandée.";
 
 fn set_error(
     db: &Connection,
@@ -79,7 +80,7 @@ pub(super) fn reconcile_with_remote_history(
                 db,
                 &session.id,
                 record,
-                format!("Métadonnées de conversation invalides : {error}"),
+                format!("Invalid conversation metadata: {error}"),
             )?;
             return Ok(Activity::default());
         }
@@ -109,7 +110,7 @@ pub(super) fn reconcile_with_remote_history(
             db,
             &session.id,
             record,
-            "Métadonnées de conversation incompatibles (version, exécution ou fournisseur).".into(),
+            "Incompatible conversation metadata (version, run or provider).".into(),
         )?;
         return Ok(Activity::default());
     }
@@ -121,7 +122,7 @@ pub(super) fn reconcile_with_remote_history(
             db,
             &session.id,
             record,
-            format!("Pont de conversation : {error}"),
+            format!("Conversation bridge: {error}"),
         )?;
         return Ok(Activity::default());
     }
@@ -132,7 +133,7 @@ pub(super) fn reconcile_with_remote_history(
             db,
             &session.id,
             record,
-            "Métadonnées de conversation incomplètes : identité absente.".into(),
+            "Incomplete conversation metadata: missing identity.".into(),
         )?;
         return Ok(Activity::default());
     };
@@ -151,8 +152,7 @@ pub(super) fn reconcile_with_remote_history(
             db,
             &session.id,
             record,
-            "Métadonnées de conversation invalides : identité ou chemin de session incorrect."
-                .into(),
+            "Invalid conversation metadata: wrong identity or session path.".into(),
         )?;
         return Ok(Activity::default());
     }
@@ -177,7 +177,11 @@ pub(super) fn reconcile_with_remote_history(
             set_error(db, &session.id, record, IDENTITY_ERROR.into())?;
             return Ok(Activity::default());
         }
-        if sidecar.source.is_none() && record.conversation_error.as_deref() == Some(IDENTITY_ERROR)
+        if sidecar.source.is_none()
+            && matches!(
+                record.conversation_error.as_deref(),
+                Some(IDENTITY_ERROR | LEGACY_IDENTITY_ERROR)
+            )
         {
             return Ok(Activity::default());
         }

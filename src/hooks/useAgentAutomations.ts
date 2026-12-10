@@ -4,7 +4,7 @@ import type {
   AgentAutomation,
   AgentAutomationInput,
 } from "../domain/automations";
-import { errorMessage } from "../domain/errors";
+import { useBackendErrorFormatter } from "./useBackendErrorFormatter";
 import { notifyError } from "../notifications";
 
 const REFRESH_INTERVAL = 30_000;
@@ -22,6 +22,7 @@ export function useAgentAutomations(
   visible: boolean,
   connectedProjectIds: readonly string[],
 ) {
+  const formatError = useBackendErrorFormatter();
   const [automations, setAutomations] = useState<AgentAutomation[]>([]);
   const [loaded, setLoaded] = useState(false);
   const refreshKey = connectedProjectIds.join("\n");
@@ -35,7 +36,7 @@ export function useAgentAutomations(
         setAutomations(list);
         setLoaded(true);
       },
-      (reason) => notifyError(errorMessage(reason)),
+      (reason) => notifyError(formatError(reason)),
     );
     return () => {
       current = false;
@@ -59,7 +60,7 @@ export function useAgentAutomations(
           } catch (reason) {
             // Keyed: an unreachable server keeps one notice, not one per pass.
             if (current)
-              notifyError(errorMessage(reason), {
+              notifyError(formatError(reason), {
                 key: `automations-refresh:${projectId}`,
               });
           }

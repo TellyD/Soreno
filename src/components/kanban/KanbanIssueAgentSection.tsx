@@ -11,7 +11,7 @@ import {
   type KanbanIssueAgentSession,
   type KanbanIssueAgentTarget,
 } from "../../domain/kanbanAgent";
-import { useKanbanErrorFormatter } from "../../hooks/useKanbanErrorFormatter";
+import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { useAppSettings } from "../../settings";
 import { notifyError } from "../../notifications";
@@ -105,7 +105,7 @@ export function KanbanIssueAgentSection({
   starting: boolean;
 }) {
   const { t } = useI18n();
-  const formatError = useKanbanErrorFormatter();
+  const formatError = useBackendErrorFormatter();
   const { settings } = useAppSettings();
   const [chosenPreset, setChosenPreset] = useState<string | null>(null);
   // Undefined follows the issue's project.

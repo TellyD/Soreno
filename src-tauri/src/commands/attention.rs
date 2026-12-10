@@ -23,7 +23,7 @@ pub(crate) async fn show_agent_notification(
 pub(crate) fn set_agent_attention_badge(app: AppHandle, count: u32) -> Result<(), String> {
     let window = app
         .get_webview_window(MAIN_WINDOW)
-        .ok_or_else(|| "Fenêtre principale introuvable.".to_string())?;
+        .ok_or_else(|| "Main window not found.".to_string())?;
     desktop_attention::set_badge(&window, count)
 }
 

@@ -69,10 +69,7 @@ impl SkillScope {
         match value {
             "global" => Ok(Self::Global),
             "project" => Ok(Self::Project),
-            _ => Err(SkillsError::new(
-                "invalidTarget",
-                "Portée de skills inconnue.",
-            )),
+            _ => Err(SkillsError::new("invalidTarget", "Unknown skills scope.")),
         }
     }
 }
@@ -154,54 +151,51 @@ pub(crate) fn resolve_target(
     scope: SkillScope,
     project: Option<&AgentProject>,
 ) -> Result<SkillTarget, SkillsError> {
-    let host =
-        match project {
-            None if scope == SkillScope::Project => {
-                return Err(SkillsError::new(
-                    "invalidTarget",
-                    "Aucun projet n’est sélectionné.",
-                ))
-            }
-            None => SkillHost::Local(local_home()?),
-            Some(project) => {
-                let remote_root = match scope {
-                    SkillScope::Global => RemoteRoot::Home,
-                    SkillScope::Project => RemoteRoot::Path(project.path.clone()),
-                };
-                match project.environment.kind.as_str() {
-                    "local" => SkillHost::Local(match scope {
-                        SkillScope::Global => local_home()?,
-                        SkillScope::Project => PathBuf::from(&project.path),
-                    }),
-                    "wsl" => SkillHost::Wsl(
-                        project.environment.distribution.clone().ok_or_else(|| {
-                            SkillsError::new("wsl", "Distribution WSL manquante.")
-                        })?,
-                        remote_root,
-                    ),
-                    "ssh" => SkillHost::Ssh(
-                        project
-                            .environment
-                            .ssh
-                            .clone()
-                            .ok_or_else(|| SkillsError::new("ssh", "Connexion SSH absente."))?,
-                        remote_root,
-                    ),
-                    _ => {
-                        return Err(SkillsError::new(
-                            "invalidTarget",
-                            "Environnement de projet inconnu.",
-                        ))
-                    }
+    let host = match project {
+        None if scope == SkillScope::Project => {
+            return Err(SkillsError::new("invalidTarget", "No project is selected."))
+        }
+        None => SkillHost::Local(local_home()?),
+        Some(project) => {
+            let remote_root = match scope {
+                SkillScope::Global => RemoteRoot::Home,
+                SkillScope::Project => RemoteRoot::Path(project.path.clone()),
+            };
+            match project.environment.kind.as_str() {
+                "local" => SkillHost::Local(match scope {
+                    SkillScope::Global => local_home()?,
+                    SkillScope::Project => PathBuf::from(&project.path),
+                }),
+                "wsl" => SkillHost::Wsl(
+                    project
+                        .environment
+                        .distribution
+                        .clone()
+                        .ok_or_else(|| SkillsError::new("wsl", "Missing WSL distribution."))?,
+                    remote_root,
+                ),
+                "ssh" => SkillHost::Ssh(
+                    project
+                        .environment
+                        .ssh
+                        .clone()
+                        .ok_or_else(|| SkillsError::new("ssh", "Missing SSH connection."))?,
+                    remote_root,
+                ),
+                _ => {
+                    return Err(SkillsError::new(
+                        "invalidTarget",
+                        "Unknown project environment.",
+                    ))
                 }
             }
-        };
+        }
+    };
     Ok(SkillTarget { scope, host })
 }
 
 fn local_home() -> Result<PathBuf, SkillsError> {
-    crate::codex_cli::home_dir()
-        .ok_or_else(|| SkillsError::new("io", "Dossier personnel introuvable."))
+    crate::codex_cli::home_dir().ok_or_else(|| SkillsError::new("io", "Home folder not found."))
 }
 
 pub(crate) fn list(target: &SkillTarget) -> Result<SkillInventory, SkillsError> {

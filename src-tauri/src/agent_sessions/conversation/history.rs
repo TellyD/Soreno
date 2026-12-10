@@ -55,13 +55,13 @@ pub(super) fn validate_history_path(path: Option<&str>, current: Option<&str>) -
     let (current, directory) = current
         .and_then(|file| Some((file, Path::new(file).parent()?.to_str()?)))
         .filter(|(_, directory)| !directory.is_empty())
-        .ok_or("La conversation OMP n’est pas encore identifiée.")?;
+        .ok_or("The OMP conversation is not identified yet.")?;
     // `directory` is a prefix slice of `current`: the listing joins entries with this same separator.
     let separator = current[directory.len()..]
         .chars()
         .next()
         .filter(|c| matches!(c, '/' | '\\'));
-    let path = path.ok_or("Chemin de conversation OMP manquant.")?;
+    let path = path.ok_or("Missing OMP conversation path.")?;
     // String match, not `Path` equality: `Path` normalizes `.`/`//`, and callers compare raw strings.
     let inside = path
         .strip_prefix(directory)
@@ -73,6 +73,6 @@ pub(super) fn validate_history_path(path: Option<&str>, current: Option<&str>) -
     if inside {
         Ok(())
     } else {
-        Err("Cette conversation n’appartient pas aux conversations OMP du projet.".into())
+        Err("This conversation does not belong to the project's OMP conversations.".into())
     }
 }

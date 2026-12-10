@@ -35,13 +35,13 @@ pub(crate) fn init(
     if snapshot.availability != "notRepository" {
         return Err(GitError::new(
             "repositoryExists",
-            "Ce dossier appartient déjà à un dépôt Git ou constitue un dépôt bare.",
+            "This folder already belongs to a Git repository or is a bare repository.",
         ));
     }
     if snapshot.version != version {
         return Err(GitError::new(
             "stale",
-            "L’état Git a changé. Actualisez le panneau avant de réessayer.",
+            "The Git state has changed. Refresh the panel before trying again.",
         ));
     }
     execute(
@@ -52,7 +52,7 @@ pub(crate) fn init(
     )?;
     Ok(GitMutationResult {
         oid: None,
-        message: "Dépôt Git initialisé.".into(),
+        message: "Git repository initialized.".into(),
         warning: None,
     })
 }
@@ -97,7 +97,7 @@ pub(crate) fn clone(
     if resolved_url != request.url {
         return Err(GitError::new(
             "rewrittenUrl",
-            "L’URL distante est réécrite par la configuration Git. Utilisez directement l’URL résolue pour confirmer cette destination.",
+            "The remote URL is rewritten by the Git configuration. Use the resolved URL directly to confirm this destination.",
         ));
     }
     create_destination(&project, native_destination.as_deref())?;
@@ -115,7 +115,7 @@ pub(crate) fn clone(
     lease.insert_project(project.clone()).map_err(|message| {
         GitError::new(
             "registrationFailed",
-            format!("Le dépôt a été cloné, mais son enregistrement a échoué : {message}"),
+            format!("The repository was cloned, but registering it failed: {message}"),
         )
         .with_path(&path)
     })?;
@@ -132,7 +132,7 @@ pub(super) fn native_destination(
     }
     let parent = picker_default_directory(environment, Some(parent_path))
         .map_err(|message| GitError::new("invalidProject", message))?
-        .ok_or_else(|| GitError::new("invalidProject", "Le dossier parent doit être absolu."))?;
+        .ok_or_else(|| GitError::new("invalidProject", "The parent folder must be absolute."))?;
     Ok(Some(parent.join(folder_name)))
 }
 
@@ -154,26 +154,26 @@ pub(super) fn create_destination(
             b"created" => Ok(()),
             b"exists" => Err(GitError::new(
                 "destinationExists",
-                "Le dossier de destination existe déjà.",
+                "The destination folder already exists.",
             )),
             _ => Err(GitError::new(
                 "inaccessible",
-                "Impossible de créer le dossier de destination distant.",
+                "Could not create the remote destination folder.",
             )),
         };
     }
     let path =
-        local_path.ok_or_else(|| GitError::new("invalidPath", "Destination locale absente."))?;
+        local_path.ok_or_else(|| GitError::new("invalidPath", "Missing local destination."))?;
     std::fs::create_dir(path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             GitError::new(
                 "destinationExists",
-                "Le dossier de destination existe déjà.",
+                "The destination folder already exists.",
             )
         } else {
             GitError::new(
                 "inaccessible",
-                format!("Impossible de créer le dossier de destination : {error}"),
+                format!("Could not create the destination folder: {error}"),
             )
         }
     })
@@ -213,7 +213,7 @@ pub(super) fn logical_destination(
         .join(folder_name)
         .into_os_string()
         .into_string()
-        .map_err(|_| GitError::new("invalidPath", "Le chemin de destination n’est pas Unicode."))
+        .map_err(|_| GitError::new("invalidPath", "The destination path is not Unicode."))
 }
 
 pub(super) fn validate_folder_name(value: &str) -> Result<(), GitError> {
@@ -260,7 +260,7 @@ pub(super) fn validate_folder_name(value: &str) -> Result<(), GitError> {
     {
         return Err(GitError::new(
             "invalidFolderName",
-            "Le nom du dossier de destination est invalide.",
+            "The destination folder name is invalid.",
         ));
     }
     Ok(())

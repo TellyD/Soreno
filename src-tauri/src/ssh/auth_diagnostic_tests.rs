@@ -1,7 +1,7 @@
 use super::*;
 use std::collections::VecDeque;
 
-const AUTH_ERROR: &str = "Connexion SSH interrompue.\nuser@host: Permission denied (publickey).";
+const AUTH_ERROR: &str = "SSH connection interrupted.\nuser@host: Permission denied (publickey).";
 const LOCKED_KEY: &str = "Load key: incorrect passphrase supplied to decrypt private key";
 
 fn connection() -> SshConnection {
@@ -121,7 +121,7 @@ fn preserves_auth_error_when_the_cause_is_not_confirmed() {
     for responses in [
         vec![success(b"public key only")],
         vec![failure("invalid format")],
-        vec![Err("OpenSSH indisponible".into())],
+        vec![Err("OpenSSH unavailable".into())],
         vec![
             failure(LOCKED_KEY),
             Err("Configuration inaccessible".into()),
@@ -134,7 +134,7 @@ fn preserves_auth_error_when_the_cause_is_not_confirmed() {
         vec![
             failure(LOCKED_KEY),
             success(b"pubkeyauthentication true\n"),
-            Err("Diagnostic SSH expiré.".into()),
+            Err("SSH diagnosis timed out.".into()),
         ],
         vec![
             failure(LOCKED_KEY),

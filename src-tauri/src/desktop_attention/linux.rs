@@ -69,7 +69,7 @@ pub(super) fn show(
     on_click: impl FnOnce() -> ClickHandler,
 ) -> Result<(), String> {
     let notifier = notifier(on_click)
-        .map_err(|error| format!("Service de notifications du bureau indisponible ({error})."))?;
+        .map_err(|error| format!("Desktop notification service unavailable ({error})."))?;
     let body = if notifier.body_markup {
         xml_escape(&notification.body)
     } else {
@@ -91,12 +91,12 @@ pub(super) fn show(
                 "",
                 notification.title.as_str(),
                 body.as_str(),
-                [DEFAULT_ACTION, "Ouvrir"].as_slice(),
+                [DEFAULT_ACTION, "Open"].as_slice(),
                 hints,
                 -1i32,
             ),
         )
-        .map_err(|error| format!("Impossible d’afficher la notification ({error})."))?;
+        .map_err(|error| format!("Cannot show the notification ({error})."))?;
     sessions.insert(
         id,
         Shown {

@@ -15,7 +15,7 @@ const OUTPUT_LIMIT: usize = 64 * 1024;
 const PROMPT_LIMIT: usize = 16 * 1024;
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 pub(crate) const HAS_AUTOMATION: &str =
-    "[Session/hasAutomation]\nSupprimez d’abord l’automatisation de cette session.";
+    "[Session/hasAutomation]\nDelete this session's automation first.";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -87,19 +87,19 @@ fn put(db: &Connection, automation: &AgentAutomation) -> Result<()> {
 }
 
 fn require(db: &Connection, session_id: &str) -> Result<AgentAutomation> {
-    get(db, "agent_automations", session_id)?.ok_or("Automatisation introuvable.".into())
+    get(db, "agent_automations", session_id)?.ok_or("Automation not found.".into())
 }
 
 fn validate(input: &AgentAutomationInput) -> Result<()> {
     id(&input.session_id)?;
     let prompt = input.prompt.trim();
     if prompt.is_empty() || input.prompt.len() > PROMPT_LIMIT || input.prompt.contains('\0') {
-        return Err("Le prompt est requis (16 Kio maximum, sans caractère nul).".into());
+        return Err("The prompt is required (16 KiB max, no NUL character).".into());
     }
     if !matches!(input.frequency.as_str(), "daily" | "weekdays" | "weekly")
         || !(1..=7).contains(&input.weekday)
     {
-        return Err("Fréquence invalide.".into());
+        return Err("Invalid frequency.".into());
     }
     let time = input.time.as_bytes();
     let valid_time = time.len() == 5
@@ -113,7 +113,7 @@ fn validate(input: &AgentAutomationInput) -> Result<()> {
             .enumerate()
             .all(|(i, byte)| i == 2 || byte.is_ascii_digit());
     if !valid_time {
-        return Err("Heure invalide (HH:MM).".into());
+        return Err("Invalid time (HH:MM).".into());
     }
     let zone = &input.time_zone;
     if zone.is_empty()
@@ -124,7 +124,7 @@ fn validate(input: &AgentAutomationInput) -> Result<()> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"_+-/".contains(&byte))
     {
-        return Err("Fuseau horaire invalide.".into());
+        return Err("Invalid time zone.".into());
     }
     Ok(())
 }
@@ -416,11 +416,11 @@ pub(super) fn session_ids(store: &Store, include: impl Fn(&str) -> bool) -> Resu
 
 fn failure(status: u8, stderr: &[u8]) -> String {
     match status {
-        31 => "systemd utilisateur est indisponible pour ce compte : les automatisations exigent un serveur Linux dont systemd est l’init, avec `systemctl --user` fonctionnel.".into(),
-        32 => "Impossible d’écrire les fichiers de l’automatisation sur le serveur (`~/.config/soreno/automations`, `~/.config/systemd/user`).".into(),
-        33 => "Impossible de maintenir les minuteurs après déconnexion : faites lancer `sudo loginctl enable-linger $USER` sur le serveur par un administrateur.".into(),
-        34 => "systemd a refusé le minuteur de l’automatisation : consultez `systemctl --user status 'soreno-automation-*'` sur le serveur.".into(),
-        35 => "Cette automatisation est absente du serveur : enregistrez-la de nouveau.".into(),
+        31 => "[Automation/systemdUnavailable] User systemd is unavailable for this account: automations need a Linux server running systemd as init, with a working `systemctl --user`.".into(),
+        32 => "[Automation/writeFailed] Could not write the automation files on the server (`~/.config/soreno/automations`, `~/.config/systemd/user`).".into(),
+        33 => "[Automation/lingerRequired] Timers cannot keep running after logout: ask an administrator to run `sudo loginctl enable-linger $USER` on the server.".into(),
+        34 => "[Automation/timerRejected] systemd rejected the automation timer: check `systemctl --user status 'soreno-automation-*'` on the server.".into(),
+        35 => "[Automation/missingOnServer] This automation is missing from the server: save it again.".into(),
         _ => crate::ssh::failure_message(stderr),
     }
 }
@@ -455,7 +455,8 @@ impl AgentSessions {
         let project = require_project(&store, &session.project_id)?;
         if project_disconnected(&store.db, &project.id)? {
             return Err(
-                "Ce projet SSH est déconnecté. Reconnectez-le avant cette opération.".into(),
+                "[SSH/projectDisconnected] This SSH project is disconnected. Reconnect it first."
+                    .into(),
             );
         }
         let connection = project
@@ -463,7 +464,7 @@ impl AgentSessions {
             .ssh
             .clone()
             .filter(|_| project.environment.kind == "ssh")
-            .ok_or("Les automatisations sont réservées aux projets SSH.")?;
+            .ok_or("Automations are only available for SSH projects.")?;
         wake_project(&mut store, &project.id)?;
         Ok(Target {
             project,
@@ -479,7 +480,7 @@ impl AgentSessions {
         if target.session.kind != "terminal"
             || conversations::provider(&target.session.executable).is_none()
         {
-            return Err("Une automatisation lance un agent intégré (Claude Code, Codex, Pi ou OMP) dans un terminal.".into());
+            return Err("An automation runs a built-in agent (Claude Code, Codex, Pi or OMP) in a terminal.".into());
         }
         let script = self.install_script(&target, &input)?;
         let (automation, created) = {

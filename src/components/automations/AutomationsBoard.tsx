@@ -24,7 +24,7 @@ import {
   type AutomationFrequency,
 } from "../../domain/automations";
 import { formatShortDateTime } from "../../domain/dateTime";
-import { errorMessage } from "../../domain/errors";
+import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
 import { useAgentAutomations } from "../../hooks/useAgentAutomations";
 import { useI18n } from "../../i18n";
 import { notifyError } from "../../notifications";
@@ -426,6 +426,7 @@ function AutomationDetail({
   onDelete,
 }: AutomationDetailProps) {
   const { t } = useI18n();
+  const formatError = useBackendErrorFormatter();
   const id = useId();
   const initial: Draft = {
     name: sessionName(session),
@@ -465,7 +466,7 @@ function AutomationDetail({
     try {
       await work();
     } catch (reason) {
-      notifyError(errorMessage(reason));
+      notifyError(formatError(reason));
     } finally {
       setPending(null);
     }

@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import { errorMessage } from "../domain/errors";
 import { kanbanErrorCode } from "../domain/kanban";
 import { useI18n, type TranslationKey } from "../i18n";
+import { localizeBackendError } from "../i18n/backendErrors";
 
 const errorKeys = {
   desktopOnly: "kanban.error.desktopOnly",
@@ -36,9 +37,9 @@ const errorKeys = {
   transferIncomplete: "kanban.error.transferIncomplete",
 } as const satisfies Record<string, TranslationKey>;
 
-/** Translates coded Kanban errors; any other error (already localized or technical) is shown as is. */
-export function useKanbanErrorFormatter() {
-  const { t } = useI18n();
+/** Translates coded Kanban and other `[Domain/code]` backend errors; any other error (already localized or technical) is shown as is. */
+export function useBackendErrorFormatter() {
+  const { language, t } = useI18n();
   return useCallback(
     (error: unknown) => {
       const message = errorMessage(error);
@@ -48,8 +49,8 @@ export function useKanbanErrorFormatter() {
         ? t(errorKeys[code as keyof typeof errorKeys], {
             detail: message.slice(message.indexOf("] ") + 2),
           })
-        : message;
+        : (localizeBackendError(message, language) ?? message);
     },
-    [t],
+    [language, t],
   );
 }

@@ -158,18 +158,18 @@ const NORMALIZE_DISCONNECTED_SSH_GROUPS_MIGRATION: &str = "normalize_disconnecte
 fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
     mutex
         .lock()
-        .map_err(|_| "État des agents indisponible (verrou empoisonné).".into())
+        .map_err(|_| "Agent state unavailable (poisoned lock).".into())
 }
 fn text(value: &str, label: &str, max: usize) -> Result<()> {
     if value.trim().is_empty() || value.len() > max || value.contains('\0') {
         return Err(format!(
-            "{label} vide, trop long ou contenant un caractère nul."
+            "{label} is empty, too long or contains a NUL character."
         ));
     }
     Ok(())
 }
 fn id(value: &str) -> Result<()> {
-    text(value, "Identifiant", 128)
+    text(value, "ID", 128)
 }
 fn validate_reconnected_project_directory(
     environment: &AgentEnvironment,
@@ -437,7 +437,7 @@ struct Runtime {
 impl Runtime {
     fn replace_remote_clipboard_connection(&self, connection: SshConnection) -> Result<()> {
         if !lock(&self.output)?.exited {
-            return Err("Arrêtez la session active avant cette opération.".into());
+            return Err("[Session/stopFirst] Stop the running session first.".into());
         }
         if let Some(remote_clipboard) = &self.remote_clipboard {
             remote_clipboard.replace_connection(connection)?;
@@ -451,14 +451,14 @@ impl Runtime {
                 let size = lock(&self.size)?;
                 {
                     let master = lock(&self.master)?;
-                    master.as_ref().ok_or("Session arrêtée.")?.resize(PtySize {
+                    master.as_ref().ok_or("Session stopped.")?.resize(PtySize {
                         rows: size.rows.saturating_add(1),
                         ..*size
                     })?;
                 }
                 thread::sleep(REPAINT_SETTLE);
                 let master = lock(&self.master)?;
-                master.as_ref().ok_or("Session arrêtée.")?.resize(*size)
+                master.as_ref().ok_or("Session stopped.")?.resize(*size)
             })();
         });
     }
@@ -632,7 +632,7 @@ impl GitOperationLease<'_> {
         let _connection_change = lock(&self.owner.connection_changes)?;
         let mut store = lock(&self.owner.store)?;
         if !store.git_busy {
-            return Err("La réservation Git du projet a expiré.".into());
+            return Err("The project's Git reservation has expired.".into());
         }
         stop_project_sessions_locked(&store, project_ids)?;
         store
@@ -650,7 +650,7 @@ impl GitOperationLease<'_> {
         let _connection_change = lock(&self.owner.connection_changes)?;
         let mut store = lock(&self.owner.store)?;
         if !store.git_busy {
-            return Err("La réservation Git du projet a expiré.".into());
+            return Err("The project's Git reservation has expired.".into());
         }
         let (blocked, unblocked, orphaned) =
             remove_stopped_projects_locked(&mut store, &stopped.project_ids, end)?;
@@ -662,13 +662,13 @@ impl GitOperationLease<'_> {
 impl NewProjectGitOperationLease<'_> {
     pub(crate) fn insert_project(self, project: AgentProject) -> Result<()> {
         if project.id != self.project_id {
-            return Err("L’identifiant du projet ne correspond pas à la réservation Git.".into());
+            return Err("The project ID does not match the Git reservation.".into());
         }
         let project = normalize_project(project)?;
         validate_project(&project)?;
         let mut store = lock(&self.owner.store)?;
         if !store.git_busy {
-            return Err("La réservation Git du projet a expiré.".into());
+            return Err("The project's Git reservation has expired.".into());
         }
         capacity(&store.db, "agent_projects", 128)?;
         validate_project_directory(&project.environment, &project.path)?;
@@ -1003,7 +1003,7 @@ impl AgentSessions {
         let _connection_change = lock(&self.connection_changes)?;
         let project = self.project(project_id)?;
         if project.environment.kind != "ssh" {
-            return Err("Cette action est réservée aux projets SSH.".into());
+            return Err("This action is only available for SSH projects.".into());
         }
         operation(project.environment.ssh_connection()?)
     }
@@ -1034,7 +1034,7 @@ impl AgentSessions {
         services: &[(String, u16)],
     ) -> Result<Vec<String>> {
         if services.len() > 64 {
-            return Err("Trop de ports de services à vérifier.".into());
+            return Err("Too many service ports to check.".into());
         }
         for (session_id, _) in services {
             id(session_id)?;
@@ -1050,7 +1050,7 @@ impl AgentSessions {
         session_ids: &[String],
     ) -> Result<Vec<String>> {
         if session_ids.len() > 64 {
-            return Err("Trop de sessions de services à vérifier.".into());
+            return Err("Too many service sessions to check.".into());
         }
         id(project_id)?;
         for session_id in session_ids {
@@ -1083,24 +1083,22 @@ impl AgentSessions {
     /// Stops `keys`, each of which must still be an orphan run of the project's server.
     pub(crate) fn stop_orphan_runs(&self, project_id: &str, keys: &[String]) -> Result<()> {
         if keys.len() > 64 {
-            return Err("Trop de sessions à arrêter.".into());
+            return Err("Too many sessions to stop.".into());
         }
         if !keys.iter().all(|key| remote_host::valid_key(key)) {
-            return Err("Identifiant de session invalide.".into());
+            return Err("Invalid session ID.".into());
         }
         id(project_id)?;
         let _connection_change = lock(&self.connection_changes)?;
         let (connection, owned) = self
             .orphan_scan(project_id)?
-            .ok_or("Le serveur SSH du projet n’est pas connecté.")?;
+            .ok_or("[SSH/notConnected] The project's SSH server is not connected.")?;
         let orphans = remote_host::orphans(&connection, &owned)?;
         if !keys
             .iter()
             .all(|key| orphans.iter().any(|orphan| orphan.key == *key))
         {
-            return Err(
-                "Cette session n’est plus une session perdue ; actualisez la liste.".into(),
-            );
+            return Err("This session is no longer orphaned; refresh the list.".into());
         }
         remote_host::stop_keys(&connection, keys)
     }
@@ -1156,10 +1154,10 @@ impl AgentSessions {
         project_id: &str,
     ) -> Result<GitOperationLease<'_>> {
         if store.closing {
-            return Err("L’application est en cours de fermeture.".into());
+            return Err("Soreno is closing.".into());
         }
         if store.git_busy {
-            return Err("Une opération Git est déjà en cours.".into());
+            return Err("A Git operation is already in progress.".into());
         }
         let project = require_project_connected(store, project_id)?;
         validate_project(&project)?;
@@ -1196,13 +1194,13 @@ impl AgentSessions {
         let _connection_change = lock(&self.connection_changes)?;
         let mut store = lock(&self.store)?;
         if store.closing {
-            return Err("L’application est en cours de fermeture.".into());
+            return Err("Soreno is closing.".into());
         }
         if store.git_busy {
-            return Err("Une opération Git est déjà en cours.".into());
+            return Err("A Git operation is already in progress.".into());
         }
         if get::<AgentProject>(&store.db, "agent_projects", project_id)?.is_some() {
-            return Err("Un projet avec cet identifiant existe déjà.".into());
+            return Err("A project with this ID already exists.".into());
         }
         let source = source_project_id
             .map(|id| require_project_connected(&store, id))
@@ -1228,7 +1226,7 @@ impl AgentSessions {
         let store = lock(&self.store)?;
         let mut project = require_project(&store, project_id)?;
         if groups::group_project_ids(&store.db)?.contains(&project.id) {
-            return Err("Ce projet est géré par son groupe.".into());
+            return Err("This project is managed by its group.".into());
         }
         appearance.apply(
             &mut project.icon,
@@ -1245,26 +1243,26 @@ impl AgentSessions {
         let _connection_change = lock(&self.connection_changes)?;
         let mut store = lock(&self.store)?;
         if store.git_busy {
-            return Err("Une opération Git est en cours.".into());
+            return Err("[Git/busy] A Git operation is in progress.".into());
         }
         let blocked_before = blocked_ssh_connections(&store.db)?;
         let connections_before = referenced_ssh_connections(&store.db)?;
         let previous: Option<AgentProject> = get(&store.db, "agent_projects", &project.id)?;
         if groups::group_project_ids(&store.db)?.contains(&project.id) {
-            return Err("Ce projet est géré par son groupe.".into());
+            return Err("This project is managed by its group.".into());
         }
         if let Some(previous) = &previous {
             if !same_agent_environment(&previous.environment, &project.environment)
                 && groups::group_of_project_member(&store.db, &project.id)?.is_some()
             {
-                return Err("Retirez d'abord ce projet du groupe pour changer sa machine.".into());
+                return Err("[Session/projectInGroup] Remove this project from its group before changing its machine.".into());
             }
             if (previous.path != project.path
                 || !same_agent_environment(&previous.environment, &project.environment))
                 && tasks::ensure_not_task_owned(&store.db, std::slice::from_ref(&project.id))
                     .is_err()
             {
-                return Err("Le dossier d’un worktree de groupe ne peut pas changer.".into());
+                return Err("The folder of a group worktree cannot change.".into());
             }
         }
         let disconnected = previous.is_some() && project_disconnected(&store.db, &project.id)?;
@@ -1281,7 +1279,7 @@ impl AgentSessions {
                 .filter(|session| session.project_id == project.id)
                 .collect::<Vec<_>>();
             if !sessions.is_empty() && target_changed {
-                return Err("Supprimez les sessions avant de changer le dossier, le serveur, l’utilisateur ou le port du projet.".into());
+                return Err("[Session/projectHasSessions] Delete the project's sessions before changing its folder, server, user or port.".into());
             }
             if !sessions.is_empty() && previous.environment != project.environment {
                 for session in sessions {
@@ -1371,13 +1369,13 @@ impl AgentSessions {
         let project = require_project(&store, project_id)?;
         validate_project(&project)?;
         if project.environment.kind != "ssh" {
-            return Err("Seuls les projets SSH peuvent être déconnectés.".into());
+            return Err("Only SSH projects can be disconnected.".into());
         }
         if store.closing {
-            return Err("L’application est en cours de fermeture.".into());
+            return Err("Soreno is closing.".into());
         }
         if store.git_busy {
-            return Err("Une opération Git est en cours.".into());
+            return Err("[Git/busy] A Git operation is in progress.".into());
         }
         let connection = project.environment.ssh_connection()?.clone();
         let project_ids = list::<AgentProject>(&store.db, "agent_projects")?
@@ -1418,7 +1416,7 @@ impl AgentSessions {
                     crate::ssh::block(&connection);
                     crate::ssh::close(&connection);
                 }
-                return Err("L’application est en cours de fermeture.".into());
+                return Err("Soreno is closing.".into());
             }
             let update = (|| {
                 let tx = store.db.transaction().map_err(|error| error.to_string())?;
@@ -1506,9 +1504,9 @@ impl AgentSessions {
             for (session_id, stop) in stops {
                 if let Err(error) = stop
                     .join()
-                    .unwrap_or_else(|_| Err("arrêt interrompu".into()))
+                    .unwrap_or_else(|_| Err("stop interrupted".into()))
                 {
-                    errors.push(format!("conversation {session_id} : {error}"));
+                    errors.push(format!("conversation {session_id}: {error}"));
                 }
             }
         });
@@ -1520,12 +1518,12 @@ impl AgentSessions {
                     .map(String::as_str)
                     .collect::<Vec<_>>(),
             ) {
-                errors.push(format!("sessions distantes : {error}"));
+                errors.push(format!("remote sessions: {error}"));
             }
         }
         for (session_id, runtime) in &runtimes {
             if let Err(error) = runtime.stop() {
-                errors.push(format!("session {session_id} : {error}"));
+                errors.push(format!("session {session_id}: {error}"));
             }
         }
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -1534,7 +1532,7 @@ impl AgentSessions {
                 let exited = match lock(&runtime.output) {
                     Ok(output) => output.exited,
                     Err(error) => {
-                        errors.push(format!("session {session_id} : {error}"));
+                        errors.push(format!("session {session_id}: {error}"));
                         break;
                     }
                 };
@@ -1542,7 +1540,7 @@ impl AgentSessions {
                     break;
                 }
                 if std::time::Instant::now() >= deadline {
-                    errors.push(format!("session {session_id} : délai d’arrêt dépassé"));
+                    errors.push(format!("session {session_id}: stop timed out"));
                     break;
                 }
                 thread::sleep(std::time::Duration::from_millis(20));
@@ -1554,7 +1552,7 @@ impl AgentSessions {
             Ok(())
         } else {
             Err(format!(
-                "Projet déconnecté, mais certaines opérations d’arrêt ont échoué : {}",
+                "Project disconnected, but some stop operations failed: {}",
                 errors.join("; ")
             ))
         }
@@ -1569,7 +1567,7 @@ impl AgentSessions {
                 || previous.created_at != session.created_at
                 || previous.design != session.design
             {
-                return Err("L’identité d’une session existante ne peut pas être modifiée.".into());
+                return Err("An existing session's identity cannot be changed.".into());
             }
             // Renaming metadata must not interrupt a live process. Launch changes still require a stop.
             if previous.executable != session.executable
@@ -1587,7 +1585,7 @@ impl AgentSessions {
                         remote_host::TERMINALS
                     };
                     if remote_host::probe(&connection, root, &session.id)?.running() {
-                        return Err("Cette session tourne encore sur le serveur SSH. Ouvrez-la puis arrêtez-la avant de modifier son lancement.".into());
+                        return Err("[SSH/sessionStillRunning] This session is still running on the SSH server. Open it and stop it before changing how it launches.".into());
                     }
                 }
             }
@@ -1657,11 +1655,11 @@ impl AgentSessions {
         let _connection_change = lock(&self.connection_changes)?;
         let mut store = lock(&self.store)?;
         if store.git_busy {
-            return Err("Une opération Git est en cours.".into());
+            return Err("[Git/busy] A Git operation is in progress.".into());
         }
         tasks::ensure_not_task_owned(&store.db, &[project_id.to_owned()])?;
         if groups::group_project_ids(&store.db)?.contains(project_id) {
-            return Err("Supprimez le groupe pour supprimer ce projet.".into());
+            return Err("Delete the group to delete this project.".into());
         }
         let (blocked, unblocked, orphaned) =
             delete_projects_locked(&mut store, &[project_id.to_owned()], SessionEnd::Project)?;
@@ -1734,7 +1732,7 @@ impl AgentSessions {
         let size = size(cols, rows)?;
         let initial_prompt = initial_prompt.filter(|prompt| !prompt.trim().is_empty());
         if !attachments.is_empty() && initial_prompt.is_none() {
-            return Err("Les pièces jointes accompagnent un prompt initial.".into());
+            return Err("Attachments require an initial prompt.".into());
         }
         let operation = self.session_operation(session_id)?;
         let _operation = lock(&operation)?;
@@ -1754,11 +1752,11 @@ impl AgentSessions {
         let (prepared_project, prepared_session, local_attachment_directory) = {
             let mut store = lock(&self.store)?;
             if store.closing {
-                return Err("L’application est en cours de fermeture.".into());
+                return Err("Soreno is closing.".into());
             }
             let session = require_session(&store, session_id)?;
             if store.git_stopped_projects.contains(&session.project_id) {
-                return Err("[Git/busy] Une opération Git est en cours sur ce projet.".into());
+                return Err("[Git/busy] A Git operation is in progress on this project.".into());
             }
             wake_project(&mut store, &session.project_id)?;
             let project = require_project_connected(&store, &session.project_id)?;
@@ -1797,12 +1795,12 @@ impl AgentSessions {
                 || match (&staged_attachment_directory.0, &remote_clipboard) {
                     (Some(directory), _) => directory
                         .to_str()
-                        .ok_or_else(|| "Chemin temporaire local non UTF-8.".to_string())
+                        .ok_or_else(|| "Local temporary path is not UTF-8.".to_string())
                         .and_then(|path| {
                             agent_local_path(&prepared_project.environment, path.to_owned())
                         }),
                     (None, Some(remote)) => remote.ensure_directory(),
-                    (None, None) => Err("Dossier des messages indisponible.".into()),
+                    (None, None) => Err("Messages folder unavailable.".into()),
                 },
             )
             .and_then(|directory| directory.ok());
@@ -1850,17 +1848,17 @@ impl AgentSessions {
             .transpose()?;
         let mut store = lock(&self.store)?;
         if store.closing {
-            return Err("L’application est en cours de fermeture.".into());
+            return Err("Soreno is closing.".into());
         }
         let session = require_session(&store, session_id)?;
         #[cfg(windows)]
         if wsl.is_some() && session.working_directory != prepared_session.working_directory {
             return Err(
-                "Le dossier de la session a changé pendant son lancement. Relancez-la.".into(),
+                "The session's folder changed while it was starting. Start it again.".into(),
             );
         }
         if store.git_stopped_projects.contains(&session.project_id) {
-            return Err("[Git/busy] Une opération Git est en cours sur ce projet.".into());
+            return Err("[Git/busy] A Git operation is in progress on this project.".into());
         }
         let project = require_project_connected(&store, &session.project_id)?;
         validate_project(&project)?;
@@ -2056,7 +2054,7 @@ impl AgentSessions {
                     .or_else(|error| launch_session.rollback(&store.db, error))?;
                 let pair = native_pty_system()
                     .openpty(size)
-                    .map_err(|e| format!("Impossible d’ouvrir le terminal : {e}"))
+                    .map_err(|e| format!("Cannot open the terminal: {e}"))
                     .or_else(|error| launch_session.rollback(&store.db, error))?;
                 let reader = pair
                     .master
@@ -2072,9 +2070,7 @@ impl AgentSessions {
                     .slave
                     .spawn_command(command)
                     .map_err(|e| {
-                        format!(
-                        "Lancement impossible : {e}. Vérifiez le shell et l’exécutable installé."
-                    )
+                        format!("Launch failed: {e}. Check the shell and the installed executable.")
                     })
                     .or_else(|error| launch_session.rollback(&store.db, error))?;
                 drop(pair.slave);
@@ -2092,8 +2088,7 @@ impl AgentSessions {
         #[cfg(windows)]
         let process_handle = child
             .as_raw_handle()
-            .ok_or("Handle du processus Windows indisponible.")?
-            as usize;
+            .ok_or("Windows process handle unavailable.")? as usize;
         let mut output = Output {
             directory: keeps_history
                 .then(|| launch_session.session.working_directory.clone())
@@ -2183,9 +2178,8 @@ impl AgentSessions {
                             #[cfg(unix)]
                             if let Err(error) = stop_unix_run(&waiting.run_token) {
                                 if let Ok(mut output) = waiting.output.lock() {
-                                    output.append(
-                                        format!("\r\n[Arrêt Unix : {error}]\r\n").as_bytes(),
-                                    );
+                                    output
+                                        .append(format!("\r\n[Unix stop: {error}]\r\n").as_bytes());
                                 }
                             }
                             #[cfg(windows)]
@@ -2193,7 +2187,7 @@ impl AgentSessions {
                                 if let Err(error) = wsl.stop() {
                                     if let Ok(mut output) = waiting.output.lock() {
                                         output.append(
-                                            format!("\r\n[Arrêt WSL : {error}]\r\n").as_bytes(),
+                                            format!("\r\n[WSL stop: {error}]\r\n").as_bytes(),
                                         );
                                     }
                                 }
@@ -2202,7 +2196,7 @@ impl AgentSessions {
                                 if let Err(error) = remote_clipboard.close() {
                                     if let Ok(mut output) = waiting.output.lock() {
                                         output.append(
-                                            format!("\r\n[Nettoyage SSH : {error}]\r\n").as_bytes(),
+                                            format!("\r\n[SSH cleanup: {error}]\r\n").as_bytes(),
                                         );
                                     }
                                 }
@@ -2216,8 +2210,7 @@ impl AgentSessions {
                             if let Some(Err(error)) = local_cleanup {
                                 if let Ok(mut output) = waiting.output.lock() {
                                     output.append(
-                                        format!("\r\n[Nettoyage des pièces jointes : {error}]\r\n")
-                                            .as_bytes(),
+                                        format!("\r\n[Attachment cleanup: {error}]\r\n").as_bytes(),
                                     );
                                 }
                             }
@@ -2227,7 +2220,7 @@ impl AgentSessions {
                                         output.exit_code.get_or_insert(exit.exit_code());
                                     }
                                     Err(error) => output.append(
-                                        format!("\r\n[Erreur processus : {error}]\r\n").as_bytes(),
+                                        format!("\r\n[Process error: {error}]\r\n").as_bytes(),
                                     ),
                                     _ => {}
                                 }
@@ -2260,13 +2253,13 @@ impl AgentSessions {
         let (project, resumed, snapshot, launch_args, token, local_files, _starting) = {
             let mut store = lock(&self.store)?;
             if store.closing {
-                return Err("L’application est en cours de fermeture.".into());
+                return Err("Soreno is closing.".into());
             }
             // Taken first: a start that fails must not leave it to a later one.
             let model = store.conversation_models.remove(session_id);
             let session = require_session(&store, session_id)?;
             if store.git_stopped_projects.contains(&session.project_id) {
-                return Err("[Git/busy] Une opération Git est en cours sur ce projet.".into());
+                return Err("[Git/busy] A Git operation is in progress on this project.".into());
             }
             wake_project(&mut store, &session.project_id)?;
             let project = require_project_connected(&store, &session.project_id)?;
@@ -2333,13 +2326,13 @@ impl AgentSessions {
         let mut store = lock(&self.store)?;
         let closing = store.closing;
         let published = if closing {
-            Err("L’application est en cours de fermeture.".to_string())
+            Err("Soreno is closing.".to_string())
         } else {
             // A save may have turned it into another kind while it was starting; a disconnection
             // that began meanwhile did not stop it, and its SSH access would hold `block` forever.
             require_session(&store, session_id).and_then(|session| {
                 if session.kind != conversation::KIND {
-                    return Err("La session n’est plus une conversation OMP.".into());
+                    return Err("The session is no longer an OMP conversation.".into());
                 }
                 require_project_connected(&store, &session.project_id).map(|_| ())
             })
@@ -2367,7 +2360,7 @@ impl AgentSessions {
             .omp_conversations
             .get(session_id)
             .cloned()
-            .ok_or_else(|| "Démarrez la conversation OMP avant cette opération.".into())
+            .ok_or_else(|| "[Session/notStarted] Start the session first.".into())
     }
     pub fn conversation_subscribe(
         &self,
@@ -2409,9 +2402,7 @@ impl AgentSessions {
             conversation::reconcile(&store.db, session_id, Some(runtime.as_ref()))?;
             // shortcut: an omp outside Soreno, a terminal's link not yet reconciled from its sidecar, or another chat's switch still awaiting OMP's reply is not detected; reserve paths or ask `omp session lease` if that bites.
             if let Some(name) = history_user(&store, session_id, path)? {
-                return Err(format!(
-                    "La session « {name} » utilise cette conversation : supprimez d’abord cette session."
-                ));
+                return Err(format!("[Session/conversationInUse] {name}"));
             }
             project
         };
@@ -2475,16 +2466,16 @@ impl AgentSessions {
     }
     pub fn write(&self, session_id: &str, data: &str) -> Result<()> {
         if data.len() > 64 * 1024 {
-            return Err("Entrée terminal limitée à 64 Kio par envoi.".into());
+            return Err("Terminal input is limited to 64 KiB per write.".into());
         }
         let runtime = self
             .runtime(session_id)?
-            .ok_or("Démarrez la session avant de saisir du texte.")?;
+            .ok_or("[Session/notStarted] Start the session first.")?;
         if lock(&runtime.output)?.exited {
-            return Err("Cette session est terminée.".into());
+            return Err("[Session/ended] This session has ended.".into());
         }
         let mut writer = lock(&runtime.writer)?;
-        let writer = writer.as_mut().ok_or("Terminal fermé.")?;
+        let writer = writer.as_mut().ok_or("Terminal closed.")?;
         writer
             .write_all(data.as_bytes())
             .and_then(|_| writer.flush())
@@ -2503,25 +2494,27 @@ impl AgentSessions {
         data_base64: &str,
     ) -> Result<String> {
         if data_base64.len() > ((REMOTE_CLIPBOARD_IMAGE_LIMIT + 2) / 3) * 4 {
-            return Err("Image du presse-papiers limitée à 4 Mio.".into());
+            return Err(
+                "[Session/clipboardImageTooLarge] Clipboard images are limited to 4 MiB.".into(),
+            );
         }
         let bytes = STANDARD
             .decode(data_base64)
-            .map_err(|_| "Image du presse-papiers non base64.".to_string())?;
+            .map_err(|_| "Clipboard image is not base64.".to_string())?;
         if bytes.is_empty() || bytes.len() > REMOTE_CLIPBOARD_IMAGE_LIMIT {
-            return Err("Image du presse-papiers vide ou supérieure à 4 Mio.".into());
+            return Err("Clipboard image is empty or larger than 4 MiB.".into());
         }
         let extension = clipboard_image_extension(mime_type, &bytes)?;
         let runtime = self
             .runtime(session_id)?
-            .ok_or("Démarrez la session avant de coller une image.")?;
+            .ok_or("[Session/notStarted] Start the session first.")?;
         if lock(&runtime.output)?.exited {
-            return Err("Cette session est terminée.".into());
+            return Err("[Session/ended] This session has ended.".into());
         }
         runtime
             .remote_clipboard
             .as_ref()
-            .ok_or_else(|| "Le transfert d’image est réservé aux projets SSH.".to_string())?
+            .ok_or_else(|| "Image upload is only available for SSH projects.".to_string())?
             .upload(extension, &bytes)
     }
     pub fn attach_command(&self, session_id: &str) -> Result<String> {
@@ -2531,9 +2524,7 @@ impl AgentSessions {
         let project = require_project(&store, &session.project_id)?;
         match (project.environment.kind.as_str(), &project.environment.ssh) {
             ("ssh", Some(connection)) => Ok(remote_host::attach_command(connection, session_id)),
-            _ => {
-                Err("Le rattachement depuis un autre terminal est réservé aux projets SSH.".into())
-            }
+            _ => Err("Attaching from another terminal is only available for SSH projects.".into()),
         }
     }
     /// Terminal sessions only; never reaches a disconnected, dormant or deleted project.
@@ -2545,18 +2536,18 @@ impl AgentSessions {
             let store = lock(&self.store)?;
             let session = require_session(&store, session_id)?;
             if session.kind == conversation::KIND {
-                return Err("Une conversation OMP n’a pas de libellé distant.".into());
+                return Err("An OMP conversation has no remote label.".into());
             }
             let project = require_project_connected(&store, &session.project_id)?;
             let runtime = store
                 .runtimes
                 .get(session_id)
-                .ok_or("Démarrez la session avant de la renommer.")?;
+                .ok_or("[Session/notStarted] Start the session first.")?;
             if lock(&runtime.output)?.exited {
-                return Err("Cette session est terminée.".into());
+                return Err("[Session/ended] This session has ended.".into());
             }
             connected_ssh(&store, &project)?
-                .ok_or("Le libellé distant est réservé aux projets SSH.")?
+                .ok_or("Remote labels are only available for SSH projects.")?
         };
         remote_host::set_label(&connection, session_id, label)
     }
@@ -2573,7 +2564,7 @@ impl AgentSessions {
                     .omp_conversations
                     .get(session_id)
                     .cloned()
-                    .ok_or("Démarrez la conversation avant de joindre un fichier.")?;
+                    .ok_or("[Session/notStarted] Start the session first.")?;
                 drop(store);
                 return conversation.attach_file(&project.environment, filename, bytes);
             }
@@ -2581,7 +2572,7 @@ impl AgentSessions {
                 .runtimes
                 .get(session_id)
                 .cloned()
-                .ok_or("Démarrez la session avant de joindre un fichier.")?;
+                .ok_or("[Session/notStarted] Start the session first.")?;
             (runtime, project.environment)
         };
         attach_file_to(&runtime, &environment, filename, bytes)
@@ -2640,7 +2631,7 @@ impl AgentSessions {
             for omp in &omp_conversations {
                 scope.spawn(move || {
                     if let Err(error) = omp.stop() {
-                        eprintln!("Arrêt de conversation OMP : {error}");
+                        eprintln!("OMP conversation stop: {error}");
                     }
                 });
             }
@@ -2653,16 +2644,16 @@ impl AgentSessions {
         }
         for runtime in runtimes {
             if let Err(error) = runtime.stop() {
-                eprintln!("Arrêt agent : {error}");
+                eprintln!("Agent stop: {error}");
             }
         }
         // shortcut: the PTY reader is not joined, so bytes still in flight when the processes die
         // miss this last save; drain the reader first if output lost at quit is reported.
         if let Err(error) = self.save_terminal_histories() {
-            eprintln!("Historique des terminaux : {error}");
+            eprintln!("Terminal history: {error}");
         }
         if let Err(error) = cleanup_attachment_directory(&attachment_instance_directory) {
-            eprintln!("Nettoyage des pièces jointes locales : {error}");
+            eprintln!("Local attachment cleanup: {error}");
         }
     }
     /// Saves each local shell's output and directory for its next start, also called
@@ -2701,7 +2692,7 @@ fn ensure_stopped(store: &Store, session_id: &str) -> Result<()> {
     if store.starting_conversations.contains(session_id)
         || runtime_status(store, session_id)?.state == "running"
     {
-        return Err("Arrêtez la session active avant cette opération.".into());
+        return Err("[Session/stopFirst] Stop the running session first.".into());
     }
     // Do not discard the only run identity if natural-exit cleanup failed.
     // shortcut: an OMP conversation's failed exit sweep is not retried here, so rare leftover tool
@@ -2755,12 +2746,12 @@ fn capacity(db: &Connection, table: &str, limit: i64) -> Result<()> {
         .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
         .map_err(|e| e.to_string())?;
     if count >= limit {
-        return Err(format!("Limite de {limit} entrées atteinte."));
+        return Err(format!("[Session/entryLimit] {limit}"));
     }
     Ok(())
 }
 fn require_project(store: &Store, project_id: &str) -> Result<AgentProject> {
-    get(&store.db, "agent_projects", project_id)?.ok_or("Projet introuvable.".into())
+    get(&store.db, "agent_projects", project_id)?.ok_or("Project not found.".into())
 }
 fn project_disconnected(db: &Connection, project_id: &str) -> Result<bool> {
     db.query_row(
@@ -2783,14 +2774,14 @@ fn stop_remote_sessions_before_delete(
     session_ids: &[&str],
 ) -> Result<()> {
     remote_host::stop(connection, session_ids).map_err(|error| {
-        format!("{REMOTE_STOP_FAILED}\nImpossible d’arrêter la session sur le serveur SSH : {error}. Déconnectez le projet pour la supprimer sans contacter le serveur.")
+        format!("{REMOTE_STOP_FAILED}\nCannot stop the session on the SSH server: {error}. Disconnect the project to delete it without contacting the server.")
     })
 }
 /// Startup sees no launch in progress here; the retention period covers other instances.
 fn purge_launch_directories(db: &Connection, links_dir: &Path) {
     let referenced = match conversations::referenced_runs(db) {
         Ok(referenced) => referenced,
-        Err(error) => return eprintln!("Purge des dossiers de lancement : {error}"),
+        Err(error) => return eprintln!("Launch folder purge: {error}"),
     };
     let links_dir = links_dir.to_owned();
     thread::spawn(move || {
@@ -2799,7 +2790,7 @@ fn purge_launch_directories(db: &Connection, links_dir: &Path) {
             &referenced,
             SystemTime::now(),
         ) {
-            eprintln!("Purge des dossiers de lancement : {error}");
+            eprintln!("Launch folder purge: {error}");
         }
     });
 }
@@ -2921,15 +2912,18 @@ fn wake_project(store: &mut Store, project_id: &str) -> Result<()> {
 fn require_project_connected(store: &Store, project_id: &str) -> Result<AgentProject> {
     let project = require_project(store, project_id)?;
     if project_disconnected(&store.db, project_id)? {
-        Err("Ce projet SSH est déconnecté. Reconnectez-le avant cette opération.".into())
+        Err(
+            "[SSH/projectDisconnected] This SSH project is disconnected. Reconnect it first."
+                .into(),
+        )
     } else if environment_dormant(store, &project.environment) {
-        Err("Ce projet SSH n’est pas encore connecté. Connectez-le ou lancez une session avant cette opération.".into())
+        Err("[SSH/notConnected] This SSH project is not connected yet. Connect it or start a session first.".into())
     } else {
         Ok(project)
     }
 }
 fn require_session(store: &Store, session_id: &str) -> Result<AgentSession> {
-    get(&store.db, "agent_sessions", session_id)?.ok_or("Session introuvable.".into())
+    get(&store.db, "agent_sessions", session_id)?.ok_or("Session not found.".into())
 }
 /// The name of the Soreno session, other than `except`, whose OMP run holds `path` or that links it.
 fn history_user(store: &Store, except: &str, path: &str) -> Result<Option<String>> {
@@ -2981,7 +2975,7 @@ fn normalize_project(project: AgentProject) -> Result<AgentProject> {
 
 fn size(cols: u16, rows: u16) -> Result<PtySize> {
     if !(1..=500).contains(&cols) || !(1..=300).contains(&rows) {
-        return Err("Dimensions terminal invalides (1–500 colonnes, 1–300 lignes).".into());
+        return Err("Invalid terminal size (1-500 columns, 1-300 rows).".into());
     }
     Ok(PtySize {
         cols,
@@ -3034,7 +3028,7 @@ fn spawn_host_attach(
         Err(error) => {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(format!("Impossible de surveiller ssh : {error}"));
+            return Err(format!("Cannot monitor ssh: {error}"));
         }
     };
     let (Some(stdin), Some(stdout), Some(stderr)) =
@@ -3042,7 +3036,7 @@ fn spawn_host_attach(
     else {
         let _ = child.kill();
         let _ = child.wait();
-        return Err("Flux de ssh indisponibles.".into());
+        return Err("ssh streams unavailable.".into());
     };
     Ok((child, owner, stdin, stdout, stderr))
 }

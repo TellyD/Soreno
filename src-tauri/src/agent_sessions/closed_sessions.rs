@@ -6,8 +6,8 @@ use crate::sqlite::table_column_exists;
 use rusqlite::{params, Connection};
 
 const NOT_KEPT_MESSAGE: &str =
-    "Seule une session favorite, liée à une issue ou automatisée peut être fermée sans être supprimée.";
-const CLOSED_MESSAGE: &str = "Rouvrez cette session avant de la démarrer.";
+    "Only a favorite, issue-linked or automated session can be closed without being deleted.";
+const CLOSED_MESSAGE: &str = "Reopen this session before starting it.";
 
 pub(super) fn initialize(db: &Connection) -> Result<()> {
     if !table_column_exists(db, "agent_sessions", "closed").map_err(|error| error.to_string())? {

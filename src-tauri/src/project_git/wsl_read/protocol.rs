@@ -39,17 +39,17 @@ pub(super) fn read_response_frame(stream: &mut impl Read) -> Result<WireResponse
     let mut header = [0; 4];
     stream
         .read_exact(&mut header)
-        .map_err(|error| format!("Impossible de lire l’en-tête du relais Git WSL : {error}"))?;
+        .map_err(|error| format!("Could not read the WSL Git relay header: {error}"))?;
     let size = u32::from_be_bytes(header) as usize;
     if size == 0 || size > RESPONSE_FRAME_LIMIT {
-        return Err("Taille de réponse du relais Git WSL invalide.".into());
+        return Err("Invalid WSL Git relay response size.".into());
     }
     let mut payload = vec![0; size];
     stream
         .read_exact(&mut payload)
-        .map_err(|error| format!("Réponse tronquée du relais Git WSL : {error}"))?;
+        .map_err(|error| format!("Truncated WSL Git relay response: {error}"))?;
     serde_json::from_slice(&payload)
-        .map_err(|error| format!("Réponse JSON du relais Git WSL invalide : {error}"))
+        .map_err(|error| format!("Invalid WSL Git relay JSON response: {error}"))
 }
 
 pub(super) fn forward_responses(
@@ -78,20 +78,16 @@ pub(super) fn forward_responses(
 
 pub(super) fn decode_capture(encoded: &str, limit: usize) -> Result<Vec<u8>, GitError> {
     if encoded.len() > ((limit + 2) / 3) * 4 {
-        return Err(transport_error(
-            "Capture base64 du relais Git WSL trop volumineuse.",
-        ));
+        return Err(transport_error("WSL Git relay base64 capture too large."));
     }
     BASE64
         .decode(encoded)
-        .map_err(|_| transport_error("Capture base64 du relais Git WSL invalide."))
+        .map_err(|_| transport_error("Invalid WSL Git relay base64 capture."))
         .and_then(|bytes| {
             if bytes.len() <= limit {
                 Ok(bytes)
             } else {
-                Err(transport_error(
-                    "Capture du relais Git WSL trop volumineuse.",
-                ))
+                Err(transport_error("WSL Git relay capture too large."))
             }
         })
 }

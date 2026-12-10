@@ -60,7 +60,7 @@ fn a_session_works_on_one_issue_across_both_sources() {
         .unwrap();
 
     let session_has_issue =
-        "[Kanban/sessionHasIssue] Cette session d’agent est déjà liée à une issue.";
+        "[Kanban/sessionHasIssue] This agent session is already linked to an issue.";
     assert_eq!(
         state
             .link_session_linear_issue("a", "lin-2", "ENG-2", "Issue")
@@ -78,7 +78,7 @@ fn a_session_works_on_one_issue_across_both_sources() {
         state
             .link_session_linear_issue("c", "lin-1", "ENG-1", "Issue")
             .unwrap_err(),
-        "[Kanban/issueHasSession] Cette issue a déjà une session d’agent."
+        "[Kanban/issueHasSession] This issue already has an agent session."
     );
     assert_eq!(linear_links(&state), [live("lin-1", "ENG-1", "b")]);
 }
@@ -269,7 +269,7 @@ fn a_transfer_keeps_the_local_issue_while_a_comment_is_missing_on_linear() {
         state
             .transfer_kanban_issue_to_linear(&local[0], "lin-1", "ENG-1", &known, None)
             .unwrap_err(),
-        "[Kanban/transferIncomplete] ENG-1 : un commentaire a été ajouté pendant l’envoi, l’issue locale est conservée."
+        "[Kanban/transferIncomplete] ENG-1: a comment was added during the transfer; the local issue is kept."
     );
     assert_eq!(state.workspace().unwrap().kanban_issue_sessions, before);
     assert_eq!(local_comments(&state, &local[0]).len(), 3);
@@ -303,7 +303,7 @@ fn a_transfer_keeps_the_local_issue_whose_description_changed_since_it_was_copie
             state
                 .transfer_kanban_issue_to_linear(&local[0], "lin-1", "ENG-1", &[], source)
                 .unwrap_err(),
-            "[Kanban/transferIncomplete] ENG-1 : la description a été modifiée pendant l’envoi, l’issue locale est conservée."
+            "[Kanban/transferIncomplete] ENG-1: the description changed during the transfer; the local issue is kept."
         );
     }
     assert_eq!(state.workspace().unwrap().kanban_issue_sessions, before);

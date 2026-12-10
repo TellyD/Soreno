@@ -23,7 +23,7 @@ fn git_arguments(project: &AgentProject, args: &[&str]) -> Result<Vec<String>, G
             .map(str::to_string),
         );
         let Some((subcommand, rest)) = args.split_first() else {
-            return Err(GitError::new("malformed", "Sous-commande Git absente."));
+            return Err(GitError::new("malformed", "Missing Git subcommand."));
         };
         git_args.push((*subcommand).into());
         if matches!(

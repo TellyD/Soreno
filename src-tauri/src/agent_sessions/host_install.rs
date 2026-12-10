@@ -17,7 +17,7 @@ static ATTACH_HELPER: LazyLock<String> =
     LazyLock::new(|| unix_lines(include_str!("remote_attach.sh")));
 pub(super) const ATTACH_HELPER_PATH: &str = ".cache/soreno/bin/soreno-attach";
 /// Starts the error of a server no embedded `soreno-host` runs on.
-pub(super) const INCOMPATIBLE: &str = "Serveur SSH incompatible avec soreno-host";
+pub(super) const INCOMPATIBLE: &str = "SSH server incompatible with soreno-host";
 
 fn unix_lines(script: &str) -> String {
     script.replace("\r\n", "\n")
@@ -54,7 +54,7 @@ fn binary(platform: &[u8]) -> Result<(&'static Binary, &'static Binary)> {
         _ => {
             let label = String::from_utf8_lossy(platform).replace('\0', " / ");
             Err(format!(
-                "{INCOMPATIBLE} : {}.",
+                "{INCOMPATIBLE}: {}.",
                 label.trim_end_matches(" / ")
             ))
         }
@@ -74,12 +74,12 @@ pub(super) fn cli_directory(host: &str) -> String {
 fn parse_path(output: &[u8], hash: &str) -> Result<String> {
     let path = output
         .strip_suffix(&[0])
-        .ok_or("Réponse soreno-host distante incomplète.")?;
+        .ok_or("Incomplete remote soreno-host response.")?;
     let path = String::from_utf8(path.to_vec())
-        .map_err(|_| "Chemin soreno-host distant non UTF-8.".to_string())?;
+        .map_err(|_| "Remote soreno-host path is not UTF-8.".to_string())?;
     crate::ssh::validate_path(&path)?;
     if !path.ends_with(&target_suffix(hash)) {
-        return Err("Chemin soreno-host distant inattendu.".into());
+        return Err("Unexpected remote soreno-host path.".into());
     }
     Ok(path)
 }
@@ -199,7 +199,7 @@ pub(super) fn ensure(connection: &SshConnection) -> Result<String> {
     let (cli_current, cached) = match cached.split_first() {
         Some((b'c', cached)) => (true, cached),
         Some((b's', cached)) => (false, cached),
-        _ => return Err("Réponse inattendue lors de la recherche de soreno-host.".into()),
+        _ => return Err("Unexpected response while looking for soreno-host.".into()),
     };
     if !cli_current {
         crate::ssh::run(
@@ -208,13 +208,13 @@ pub(super) fn ensure(connection: &SshConnection) -> Result<String> {
             Some(cli.bytes),
             4096,
         )
-        .map_err(|error| format!("Installation du CLI soreno impossible : {error}"))?;
+        .map_err(|error| format!("Could not install the soreno CLI: {error}"))?;
     }
     if let Some(path) = cached.strip_prefix(b"f") {
         return parse_path(path, binary.hash);
     }
     if cached != b"m" {
-        return Err("Réponse inattendue lors de la recherche de soreno-host.".into());
+        return Err("Unexpected response while looking for soreno-host.".into());
     }
     let installed = crate::ssh::run(
         connection,
@@ -222,7 +222,7 @@ pub(super) fn ensure(connection: &SshConnection) -> Result<String> {
         Some(binary.bytes),
         4096,
     )
-    .map_err(|error| format!("Installation de soreno-host impossible : {error}"))?;
+    .map_err(|error| format!("Could not install soreno-host: {error}"))?;
     parse_path(&installed, binary.hash)
 }
 

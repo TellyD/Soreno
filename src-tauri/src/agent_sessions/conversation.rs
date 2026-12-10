@@ -43,7 +43,7 @@ use tauri::ipc::Channel;
 
 pub(super) const KIND: &str = "conversation";
 pub(super) const EXECUTABLE: &str = "omp-conversation";
-const STOPPED: &str = "Conversation OMP arrêtée.";
+const STOPPED: &str = "OMP conversation stopped.";
 const INSTRUCTION_FILENAME: &str = "soreno.ts";
 const CONFIG_FILENAME: &str = "soreno.yml";
 /// OMP's default continues an active goal only in its terminal view: `/goal` would never start.
@@ -142,7 +142,7 @@ fn with_instruction(
         (None, Some(remote)) => remote
             .ensure_directory()
             .and_then(|_| remote.upload_prompt_files(files().iter().chain(attachments))),
-        (None, None) => Err("Dossier temporaire indisponible.".into()),
+        (None, None) => Err("Temporary folder unavailable.".into()),
     };
     let initial_prompt = match (&prompt, initial_prompt) {
         (Ok(directory), Some(message)) if !attachments.is_empty() => Some(
@@ -172,7 +172,7 @@ pub(super) fn launch_model(model: &str) -> Result<String> {
     if valid {
         Ok(model.to_owned())
     } else {
-        Err("Modèle OMP invalide.".into())
+        Err("Invalid OMP model.".into())
     }
 }
 
@@ -288,7 +288,7 @@ pub(super) fn start(
             #[cfg(not(windows))]
             {
                 let _ = (launch_args, initial_prompt);
-                return Err("WSL n’est disponible que sous Windows.".into());
+                return Err("WSL is only available on Windows.".into());
             }
         }
         _ => {
@@ -383,7 +383,7 @@ fn start_detachable(
     // A live run keeps the arguments it started with.
     let (inner, initial_prompt) = if live {
         if !attachments.is_empty() {
-            return Err("Une conversation OMP déjà lancée ne reçoit pas de pièces jointes.".into());
+            return Err("[Session/liveConversationAttachments] A running OMP conversation cannot receive attachments.".into());
         }
         (String::new(), initial_prompt.map(str::to_owned))
     } else {
@@ -458,7 +458,7 @@ fn start_detachable(
     // The view, once subscribed, must find the dialogs the backlog restored.
     if live && !process.wait_open(ATTACH_TIMEOUT) {
         let _ = process.stop();
-        return Err("La conversation OMP du serveur SSH ne répond pas.".into());
+        return Err("[SSH/conversationUnresponsive] The OMP conversation on the SSH server is not responding.".into());
     }
     Ok(process)
 }
@@ -660,19 +660,19 @@ impl ConversationProcess {
         ProcessOwner::configure(&mut command);
         let mut child = match command.spawn() {
             Ok(child) => child,
-            Err(error) => return Err(format!("Impossible de lancer omp : {error}")),
+            Err(error) => return Err(format!("Could not start omp: {error}")),
         };
         let owner = match ProcessOwner::new(&child) {
             Ok(owner) => owner,
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("Impossible de surveiller omp : {error}"));
+                return Err(format!("Could not monitor omp: {error}"));
             }
         };
-        let stdin = child.stdin.take().ok_or("Entrée d’omp indisponible.")?;
-        let stdout = child.stdout.take().ok_or("Sortie d’omp indisponible.")?;
-        let mut stderr = child.stderr.take().ok_or("Erreurs d’omp indisponibles.")?;
+        let stdin = child.stdin.take().ok_or("omp input unavailable.")?;
+        let stdout = child.stdout.take().ok_or("omp output unavailable.")?;
+        let mut stderr = child.stderr.take().ok_or("omp error output unavailable.")?;
         let (stdin, input): (Box<dyn Write + Send>, _) =
             if matches!(transport, Transport::Host { .. }) {
                 let input = Arc::new(HostInput::new(stdin));
@@ -830,7 +830,7 @@ impl ConversationProcess {
             return true;
         }
         if chunks.take().is_some() {
-            log("Séquence de fragments RPC interrompue.");
+            log("RPC fragment sequence interrupted.");
         }
         let Ok(mut state) = self.state.lock() else {
             return true;
@@ -909,7 +909,7 @@ impl ConversationProcess {
             // Closing its input ends the attach, so the run's exit reports the refusal.
             Ok(Some(_)) => {
                 input.close();
-                return self.log("Cette session SSH n’est pas une conversation OMP.");
+                return self.log("This SSH session is not an OMP conversation.");
             }
             // The connection failed: ssh's stderr tells why.
             Ok(None) => return,
@@ -1183,10 +1183,10 @@ impl ConversationProcess {
             .get("type")
             .and_then(Value::as_str)
             .filter(|kind| COMMANDS.contains(kind))
-            .ok_or("Commande OMP non prise en charge.")?;
+            .ok_or("Unsupported OMP command.")?;
         let id = record.get("id").and_then(Value::as_str);
         if id.is_some_and(|id| id.starts_with(HOST_PREFIX)) {
-            return Err("Identifiant de requête réservé à Soreno.".into());
+            return Err("Request ID reserved for Soreno.".into());
         }
         if kind == "switch_session" {
             let path = record.get("sessionPath").and_then(Value::as_str);
@@ -1195,7 +1195,9 @@ impl ConversationProcess {
         }
         let line = serde_json::to_string(record).map_err(|error| error.to_string())?;
         if line.len() > COMMAND_LIMIT {
-            return Err("Message OMP limité à 32 Mio.".into());
+            return Err(
+                "[Session/conversationMessageTooLarge] OMP messages are limited to 32 MiB.".into(),
+            );
         }
         if self.exited() {
             return Err(STOPPED.into());
@@ -1263,7 +1265,7 @@ impl ConversationProcess {
         validate_history_path(Some(path), current.as_deref())?;
         // shortcut: raw-string match, so a case-only variant or a Windows 8.3 alias (`LONGHI~1`) of a name passes and can reach another conversation's file or artifacts; compare file identities if the renderer stops being trusted.
         if current.as_deref() == Some(path) {
-            return Err("La conversation ouverte ne peut pas être supprimée.".into());
+            return Err("The open conversation cannot be deleted.".into());
         }
         delete_history(project, path)
     }
@@ -1353,7 +1355,7 @@ impl ConversationProcess {
         if self.wait_exit(KILL_TIMEOUT) {
             Ok(())
         } else {
-            Err("La conversation OMP ne s’est pas arrêtée. Réessayez l’arrêt.".into())
+            Err("[Session/conversationStopFailed] The OMP conversation did not stop. Try stopping it again.".into())
         }
     }
 }

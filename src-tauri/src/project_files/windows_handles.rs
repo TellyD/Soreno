@@ -11,23 +11,23 @@ pub(super) fn open_windows_root(root: &Path) -> Result<(File, PathBuf), ProjectF
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
 
-    let canonical = fs::canonicalize(root).map_err(|error| file_io_error("projet", error))?;
+    let canonical = fs::canonicalize(root).map_err(|error| file_io_error("project", error))?;
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .open(&canonical)
-        .map_err(|error| file_io_error("projet", error))?;
+        .map_err(|error| file_io_error("project", error))?;
     if !file
         .metadata()
-        .map_err(|error| file_io_error("projet", error))?
+        .map_err(|error| file_io_error("project", error))?
         .is_dir()
     {
         return Err(ProjectFileError::new(
             "notDirectory",
-            "Le dossier du projet n’est pas un dossier.",
+            "The project folder is not a folder.",
         ));
     }
-    let final_path = windows_final_path(&file).map_err(|error| file_io_error("projet", error))?;
+    let final_path = windows_final_path(&file).map_err(|error| file_io_error("project", error))?;
     if final_path != canonical {
         return Err(invalid_path());
     }
@@ -42,7 +42,7 @@ pub(super) fn open_windows_parent<'a>(
     let mut parts = relative.split('/').peekable();
     let mut parent = root
         .try_clone()
-        .map_err(|error| file_io_error("projet", error))?;
+        .map_err(|error| file_io_error("project", error))?;
     while let Some(part) = parts.next() {
         if parts.peek().is_none() {
             return Ok((parent, part));
@@ -172,7 +172,7 @@ pub(super) fn create_windows_temp(parent: &File, path: &str) -> Result<File, Pro
         path,
         std::io::Error::new(
             std::io::ErrorKind::AlreadyExists,
-            "impossible de créer un fichier temporaire unique",
+            "could not create a unique temporary file",
         ),
     ))
 }
@@ -193,12 +193,12 @@ pub(super) fn reject_windows_reparse_point(file: &File) -> Result<(), ProjectFil
         )
     } == 0
     {
-        return Err(file_io_error("chemin", std::io::Error::last_os_error()));
+        return Err(file_io_error("path", std::io::Error::last_os_error()));
     }
     if info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         Err(ProjectFileError::new(
             "symlink",
-            "Les liens symboliques et jonctions ne sont pas accessibles depuis l’explorateur.",
+            "Symbolic links and junctions cannot be accessed from the explorer.",
         ))
     } else {
         Ok(())
@@ -236,7 +236,7 @@ pub(super) fn ensure_windows_handle_in_root(
     file: &File,
     root: &Path,
 ) -> Result<(), ProjectFileError> {
-    let path = windows_final_path(file).map_err(|error| file_io_error("chemin", error))?;
+    let path = windows_final_path(file).map_err(|error| file_io_error("path", error))?;
     if path.starts_with(root) {
         Ok(())
     } else {

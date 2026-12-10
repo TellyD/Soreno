@@ -15,7 +15,7 @@ pub(super) fn hash_regular_paths(
         if encoded.len() > HASH_PATHS_INPUT_LIMIT {
             return Err(GitError::new(
                 "invalidPath",
-                "Un chemin Git dépasse la limite d’empreinte.",
+                "A Git path exceeds the fingerprint limit.",
             ));
         }
         if !input.is_empty() && input.len() + encoded.len() > HASH_PATHS_INPUT_LIMIT {
@@ -83,8 +83,5 @@ fn hash_regular_chunk(
 }
 
 fn malformed_hash_paths() -> GitError {
-    GitError::new(
-        "malformed",
-        "Git a retourné des empreintes de fichiers invalides.",
-    )
+    GitError::new("malformed", "Git returned invalid file fingerprints.")
 }

@@ -17,9 +17,7 @@ pub(super) fn kill_windows_process(handle: usize) -> Result<()> {
     if unsafe { GetExitCodeProcess(handle, &mut code) } != 0 && code != 259 {
         Ok(())
     } else {
-        Err(format!(
-            "Impossible d’arrêter le processus Windows : {error}"
-        ))
+        Err(format!("Cannot stop the Windows process: {error}"))
     }
 }
 #[cfg(unix)]
@@ -67,7 +65,7 @@ pub(super) fn stop_unix_run(run_token: &str) -> Result<()> {
     for _ in 0..40 {
         let system = unix_processes(ProcessesToUpdate::All);
         if system.process(Pid::from_u32(std::process::id())).is_none() {
-            return Err("Impossible d’inspecter les processus Unix pour arrêter l’agent.".into());
+            return Err("Cannot inspect Unix processes to stop the agent.".into());
         }
         let members: Vec<_> = system
             .processes()
@@ -102,7 +100,7 @@ pub(super) fn stop_unix_run(run_token: &str) -> Result<()> {
         }
         if !errors.is_empty() {
             return Err(format!(
-                "Impossible d’arrêter les processus de l’agent : {}",
+                "Cannot stop the agent's processes: {}",
                 errors.join(", ")
             ));
         }
@@ -111,8 +109,5 @@ pub(super) fn stop_unix_run(run_token: &str) -> Result<()> {
         }
         thread::sleep(Duration::from_millis(25));
     }
-    Err(
-        "Délai de nettoyage Unix dépassé : des processus de l’agent subsistent. Réessayez l’arrêt."
-            .into(),
-    )
+    Err("Unix cleanup timed out: some agent processes remain. Try stopping again.".into())
 }

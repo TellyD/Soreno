@@ -26,7 +26,7 @@ pub(super) fn hash_worktree_path(project: &AgentProject, path: &[u8]) -> Result<
     let path = std::str::from_utf8(path).map_err(|_| {
         GitError::new(
             "unsupportedPath",
-            "Un fichier volumineux au nom non Unicode ne peut pas être condensé.",
+            "A large file with a non-Unicode name cannot be hashed.",
         )
     })?;
     let output = execute(
@@ -35,7 +35,7 @@ pub(super) fn hash_worktree_path(project: &AgentProject, path: &[u8]) -> Result<
         GitOperation::Read,
         None,
     )?;
-    oid_output(&output.stdout, "Git a retourné un OID")
+    oid_output(&output.stdout, "Git OID")
 }
 
 fn tree_object(
@@ -45,7 +45,7 @@ fn tree_object(
 ) -> Result<Option<(String, String)>, GitError> {
     validate_oid(revision)?;
     let path = std::str::from_utf8(path)
-        .map_err(|_| GitError::new("invalidPath", "Chemin Git non Unicode."))?;
+        .map_err(|_| GitError::new("invalidPath", "Git path is not Unicode."))?;
     validate_relative_path(path)?;
     let pathspec = literal_pathspec(path);
     let output = execute(
@@ -163,7 +163,7 @@ fn parse_tree_entry(
     bytes: &[u8],
     expected_path: &[u8],
 ) -> Result<Option<(String, String)>, GitError> {
-    match matching_entries(bytes, expected_path, "Entrée ls-tree invalide.").next() {
+    match matching_entries(bytes, expected_path, "Invalid ls-tree entry.").next() {
         Some(fields) => {
             let [mode, _, oid] = fields?;
             Ok(Some((ascii(mode)?, ascii(oid)?)))
@@ -177,7 +177,7 @@ fn parse_index_entry(
     expected_path: &[u8],
     expected_stage: u8,
 ) -> Result<Option<(String, String)>, GitError> {
-    for fields in matching_entries(bytes, expected_path, "Entrée ls-files invalide.") {
+    for fields in matching_entries(bytes, expected_path, "Invalid ls-files entry.") {
         let [mode, oid, stage] = fields?;
         if stage == expected_stage.to_string().as_bytes() {
             return Ok(Some((ascii(mode)?, ascii(oid)?)));
@@ -189,7 +189,7 @@ fn parse_index_entry(
 pub(super) fn ascii(value: &[u8]) -> Result<String, GitError> {
     std::str::from_utf8(value)
         .map(str::to_owned)
-        .map_err(|_| GitError::new("malformed", "Métadonnée Git non ASCII."))
+        .map_err(|_| GitError::new("malformed", "Git metadata is not ASCII."))
 }
 
 pub(super) fn object_content_pair(
@@ -234,7 +234,12 @@ pub(super) fn object_content_pair(
     if project.environment.kind == "ssh" && !blobs.is_empty() {
         let requested = blobs
             .iter()
-            .map(|index| objects[*index].as_ref().expect("objet Git présent").clone())
+            .map(|index| {
+                objects[*index]
+                    .as_ref()
+                    .expect("Git object present")
+                    .clone()
+            })
             .collect::<Vec<_>>();
         for (index, content) in blobs
             .into_iter()
@@ -244,7 +249,7 @@ pub(super) fn object_content_pair(
         }
     } else if blobs.len() != 2 {
         for index in blobs {
-            let (mode, oid) = objects[index].as_ref().expect("objet Git présent");
+            let (mode, oid) = objects[index].as_ref().expect("Git object present");
             contents[index] = Some(object_content(
                 project,
                 project_key,
@@ -315,7 +320,7 @@ pub(super) fn object_content_pair(
         }
     }
 
-    let contents = contents.map(|content| content.expect("contenu Git préparé"));
+    let contents = contents.map(|content| content.expect("Git content prepared"));
     for (key, content) in keys.into_iter().zip(&contents) {
         if let Some(key) = key {
             cache.store(key, content.clone());
@@ -388,7 +393,7 @@ pub(super) fn parse_batch_output(
 }
 
 fn malformed_batch() -> GitError {
-    GitError::new("malformed", "Réponse cat-file groupée invalide.")
+    GitError::new("malformed", "Invalid batched cat-file response.")
 }
 
 pub(super) fn object_content(
@@ -419,7 +424,7 @@ pub(super) fn object_content(
         let size = std::str::from_utf8(&size_output.stdout)
             .ok()
             .and_then(|value| value.trim().parse::<u64>().ok())
-            .ok_or_else(|| GitError::new("malformed", "Taille d’objet Git invalide."))?;
+            .ok_or_else(|| GitError::new("malformed", "Invalid Git object size."))?;
         if size > FILE_LIMIT {
             unreadable_content(Some(oid), size, mode, "tooLarge")
         } else {
@@ -458,7 +463,7 @@ pub(super) fn validate_object_mode(mode: &str) -> Result<(), GitError> {
     if mode.len() == 6 && mode.bytes().all(|byte| matches!(byte, b'0'..=b'7')) {
         Ok(())
     } else {
-        Err(GitError::new("malformed", "Mode d’objet Git invalide."))
+        Err(GitError::new("malformed", "Invalid Git object mode."))
     }
 }
 
@@ -540,7 +545,7 @@ pub(super) enum RemoteFile {
 }
 
 pub(super) fn parse_remote_file(bytes: Vec<u8>) -> Result<RemoteFile, GitError> {
-    let malformed = || GitError::new("malformed", "Contenu de fichier SSH invalide.");
+    let malformed = || GitError::new("malformed", "Invalid SSH file content.");
     if bytes == b"M\0" {
         return Ok(RemoteFile::Missing);
     }
@@ -556,9 +561,9 @@ pub(super) fn parse_remote_file(bytes: Vec<u8>) -> Result<RemoteFile, GitError> 
                 "inaccessible"
             },
             if bytes[0] == b'U' {
-                "Un parent symbolique sort de la racine Git distante."
+                "A symbolic parent leaves the remote Git root."
             } else {
-                "Un chemin Git distant n’est pas un fichier lisible."
+                "A remote Git path is not a readable file."
             },
         ));
     }
@@ -660,7 +665,7 @@ fn remote_object_contents(
 }
 
 fn malformed_remote_object() -> GitError {
-    GitError::new("malformed", "Contenu Git SSH groupé invalide.")
+    GitError::new("malformed", "Invalid batched SSH Git content.")
 }
 
 fn parse_remote_object(
@@ -834,7 +839,7 @@ impl DiskRoot {
     pub(super) fn new(project: &AgentProject, identity: &GitIdentity) -> Result<Self, GitError> {
         let path = filesystem_root(project, &identity.root)?;
         let canonical = fs::canonicalize(&path).map_err(|error| {
-            GitError::new("inaccessible", format!("Racine Git inaccessible : {error}"))
+            GitError::new("inaccessible", format!("Git root inaccessible: {error}"))
         })?;
         Ok(Self { path, canonical })
     }
@@ -847,7 +852,7 @@ impl DiskRoot {
         let target = self.path.join(raw_path_component(raw_path)?);
         let parent = target
             .parent()
-            .ok_or_else(|| GitError::new("invalidPath", "Parent Git invalide."))?;
+            .ok_or_else(|| GitError::new("invalidPath", "Invalid Git parent."))?;
         let canonical_parent = match fs::canonicalize(parent) {
             Ok(parent) => parent,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -856,7 +861,7 @@ impl DiskRoot {
         if !canonical_parent.starts_with(&self.canonical) {
             return Err(GitError::new(
                 "invalidPath",
-                "Un parent symbolique sort de la racine Git.",
+                "A symbolic parent leaves the Git root.",
             ));
         }
         let metadata = match fs::symlink_metadata(&target) {
@@ -872,7 +877,7 @@ impl DiskRoot {
         } else {
             return Err(GitError::new(
                 "inaccessible",
-                format!("Le chemin Git n’est pas un fichier lisible : {path}"),
+                format!("The Git path is not a readable file: {path}"),
             ));
         };
         let (size, stamp) = if file_type.is_symlink() {
@@ -936,13 +941,13 @@ pub(super) fn raw_path_component(path: &[u8]) -> Result<&Path, GitError> {
 pub(super) fn raw_path_component(path: &[u8]) -> Result<&Path, GitError> {
     std::str::from_utf8(path)
         .map(Path::new)
-        .map_err(|_| GitError::new("invalidPath", "Chemin Git non Unicode."))
+        .map_err(|_| GitError::new("invalidPath", "Git path is not Unicode."))
 }
 
 pub(super) fn filesystem_root(project: &AgentProject, root: &str) -> Result<PathBuf, GitError> {
     project_filesystem_directory(&project.environment, Some(root))
         .map_err(|message| GitError::new("inaccessible", message))?
-        .ok_or_else(|| GitError::new("inaccessible", "Racine Git locale invalide."))
+        .ok_or_else(|| GitError::new("inaccessible", "Invalid local Git root."))
 }
 
 #[cfg(unix)]
@@ -978,6 +983,6 @@ pub(super) fn read_link_bytes(path: &Path) -> Result<Vec<u8>, GitError> {
 pub(super) fn file_error(path: &str, error: std::io::Error) -> GitError {
     GitError::new(
         "inaccessible",
-        format!("Impossible de lire le fichier Git {path} : {error}"),
+        format!("Could not read the Git file {path}: {error}"),
     )
 }

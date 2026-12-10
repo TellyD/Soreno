@@ -190,7 +190,7 @@ pub(crate) async fn project_files_download(
         };
         let destination = destination.into_path().map_err(|_| ProjectFileError {
             code: "path".into(),
-            message: "Le sélecteur n’a pas retourné un chemin local.".into(),
+            message: "The picker did not return a local path.".into(),
         })?;
         project_files::download(project, &path, &destination)?;
         Ok(true)
@@ -214,7 +214,7 @@ fn clipboard_files() -> Result<Vec<std::path::PathBuf>, ProjectFileError> {
     if files.is_empty() {
         return Err(ProjectFileError {
             code: "clipboardEmpty".into(),
-            message: "Le presse-papiers ne contient aucun fichier.".into(),
+            message: "The clipboard contains no files.".into(),
         });
     }
     #[cfg(target_os = "linux")]

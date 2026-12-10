@@ -322,10 +322,10 @@ export function SshProjectFields({
       )
     )
       return s.sshAuthError;
-    if (/timed out|délai ssh dépassé/i.test(message)) return s.sshTimeoutError;
+    if (/timed out/i.test(message)) return s.sshTimeoutError;
     if (/connection refused/i.test(message)) return s.sshRefusedError;
     if (
-      /openssh indisponible|(?:ssh|openssh).*(?:not found|not recognized|no such file|cannot find|unavailable|failed to execute)|(?:not found|not recognized|no such file|cannot find).*(?:ssh|openssh)/i.test(
+      /(?:ssh|openssh).*(?:not found|not recognized|no such file|cannot find|unavailable|failed to execute)|(?:not found|not recognized|no such file|cannot find).*(?:ssh|openssh)/i.test(
         message,
       )
     )
@@ -496,7 +496,7 @@ export function SshProjectFields({
   async function pickIdentity() {
     if (!begin("identity")) return;
     try {
-      const selected = await pickAgentSshIdentity();
+      const selected = await pickAgentSshIdentity(s.pickSshKeyTitle);
       if (mounted.current && selected) {
         applyChange({ ...connectionRef.current, identityFile: selected }, true);
         if (isPublicKeyFile(selected)) {

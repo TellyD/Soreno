@@ -55,11 +55,11 @@ fn invalid_targets_are_rejected_without_changing_links() {
 
     assert_eq!(
         link(&state, "missing", Some("lin-2")).unwrap_err(),
-        "Projet introuvable."
+        "Project not found."
     );
     assert_eq!(
         link(&state, "missing", None).unwrap_err(),
-        "Projet introuvable."
+        "Project not found."
     );
     assert!(link(&state, "a", Some("  ")).is_err());
     assert!(link(&state, "", Some("lin-2")).is_err());
@@ -75,7 +75,7 @@ fn linear_project_already_linked_names_the_other_project() {
 
     assert_eq!(
         link(&state, "b", Some("lin-1")).unwrap_err(),
-        "Ce projet Linear est déjà lié au projet « Projet a »."
+        "[Session/linearProjectTaken] Projet a"
     );
     link(&state, "a", Some("lin-1")).unwrap();
     assert_eq!(links(&state), [pair("a", "lin-1")]);
@@ -108,7 +108,7 @@ fn group_projects_cannot_be_linked() {
 
     assert_eq!(
         link(&state, &group_project.id, Some("lin-1")).unwrap_err(),
-        "Ce projet ne peut pas être lié à Linear."
+        "This project cannot be linked to Linear."
     );
     link(&state, "a", Some("lin-1")).unwrap();
     assert_eq!(links(&state), [pair("a", "lin-1")]);
@@ -136,7 +136,7 @@ fn only_the_repository_project_of_a_worktree_group_can_be_linked() {
         state
             .set_project_linear_link_with("worktree", Some("lin-1"), snapshot)
             .unwrap_err(),
-        "Ce projet ne peut pas être lié à Linear."
+        "This project cannot be linked to Linear."
     );
     state
         .set_project_linear_link_with("repository", Some("lin-1"), snapshot)
@@ -203,7 +203,7 @@ fn registered_git_worktree_is_refused_while_its_repository_is_linked() {
         state
             .set_project_linear_link("worktree", Some("lin-1"))
             .unwrap_err(),
-        "Ce projet ne peut pas être lié à Linear."
+        "This project cannot be linked to Linear."
     );
     state
         .set_project_linear_link("repository", Some("lin-1"))

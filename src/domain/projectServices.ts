@@ -54,7 +54,7 @@ const invalid = (message: string): never => {
 
 function object(value: unknown, label: string): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
-    invalid(`${label} doit être un objet.`);
+    invalid(`${label} must be an object.`);
   return value as Record<string, unknown>;
 }
 
@@ -65,13 +65,13 @@ function text(value: unknown, label: string, max = MAX_TEXT): string {
     value.length > max ||
     /[\u0000\r\n]/.test(value)
   )
-    invalid(`${label} est invalide.`);
+    invalid(`${label} is invalid.`);
   return value as string;
 }
 
 function identifier(value: unknown, label: string): string {
   const id = text(value, label, 64);
-  if (!ID_PATTERN.test(id)) invalid(`${label} est invalide.`);
+  if (!ID_PATTERN.test(id)) invalid(`${label} is invalid.`);
   return id;
 }
 
@@ -79,7 +79,7 @@ function uniqueIds<T extends { id: string }>(items: T[], label: string) {
   const ids = new Set<string>();
   for (const item of items) {
     if (ids.has(item.id))
-      invalid(`${label} contient l’identifiant dupliqué « ${item.id} ».`);
+      invalid(`${label} contains the duplicate id "${item.id}".`);
     ids.add(item.id);
   }
   return ids;
@@ -92,20 +92,20 @@ function parseService(value: unknown, index: number): ProjectService {
     !cwd.startsWith("/") ||
     cwd.split("/").some((part) => part === "." || part === "..")
   )
-    invalid(`services[${index}].cwd doit être un chemin POSIX absolu.`);
+    invalid(`services[${index}].cwd must be an absolute POSIX path.`);
   const executable = text(entry.executable, `services[${index}].executable`);
   if (executable.startsWith("-"))
-    invalid(`services[${index}].executable est invalide.`);
+    invalid(`services[${index}].executable is invalid.`);
   const rawArgs = entry.args;
   if (!Array.isArray(rawArgs) || rawArgs.length > MAX_ARGS)
-    invalid(`services[${index}].args est invalide.`);
+    invalid(`services[${index}].args is invalid.`);
   const args = (rawArgs as unknown[]).map((arg, argumentIndex) => {
     if (typeof arg !== "string" || arg.length > MAX_TEXT || arg.includes("\0"))
-      invalid(`services[${index}].args[${argumentIndex}] est invalide.`);
+      invalid(`services[${index}].args[${argumentIndex}] is invalid.`);
     return arg as string;
   });
   if (args.reduce((total, arg) => total + arg.length, 0) > 64 * 1024)
-    invalid(`services[${index}].args est trop volumineux.`);
+    invalid(`services[${index}].args is too large.`);
   const port = entry.port;
   if (
     port !== undefined &&
@@ -113,7 +113,7 @@ function parseService(value: unknown, index: number): ProjectService {
       (port as number) < 1 ||
       (port as number) > 65535)
   )
-    invalid(`services[${index}].port est invalide.`);
+    invalid(`services[${index}].port is invalid.`);
   return {
     id: identifier(entry.id, `services[${index}].id`),
     label: text(entry.label, `services[${index}].label`, 128),
@@ -138,12 +138,12 @@ function parseProfile(value: unknown, index: number): ProjectServiceProfile {
     rawServices.length === 0 ||
     rawServices.length > MAX_SERVICES
   )
-    invalid(`profiles[${index}].services est invalide.`);
+    invalid(`profiles[${index}].services is invalid.`);
   const services = (rawServices as unknown[]).map((service, serviceIndex) =>
     identifier(service, `profiles[${index}].services[${serviceIndex}]`),
   );
   if (new Set(services).size !== services.length)
-    invalid(`profiles[${index}].services contient un doublon.`);
+    invalid(`profiles[${index}].services contains a duplicate.`);
   return {
     id: identifier(entry.id, `profiles[${index}].id`),
     label: text(entry.label, `profiles[${index}].label`, 128),
@@ -155,18 +155,18 @@ export function parseProjectServicesManifest(
   content: string,
 ): ProjectServicesManifest {
   if (content.length > MAX_MANIFEST_SIZE)
-    invalid("Le manifeste de services est trop volumineux.");
+    invalid("The services manifest is too large.");
   let value: unknown;
   try {
     value = JSON.parse(content);
   } catch {
-    invalid("Le manifeste de services n’est pas un JSON valide.");
+    invalid("The services manifest is not valid JSON.");
   }
-  const manifest = object(value, "Le manifeste");
+  const manifest = object(value, "The manifest");
   if (manifest.version !== 1)
     throw new ProjectServicesManifestError(
       "unsupportedVersion",
-      `Version de manifeste non prise en charge : ${String(manifest.version)}.`,
+      `Unsupported manifest version: ${String(manifest.version)}.`,
     );
   const rawServices = manifest.services;
   const rawProfiles = manifest.profiles;
@@ -175,13 +175,13 @@ export function parseProjectServicesManifest(
     rawServices.length === 0 ||
     rawServices.length > MAX_SERVICES
   )
-    invalid("Le manifeste doit contenir entre 1 et 64 services.");
+    invalid("The manifest must contain between 1 and 64 services.");
   if (
     !Array.isArray(rawProfiles) ||
     rawProfiles.length === 0 ||
     rawProfiles.length > MAX_PROFILES
   )
-    invalid("Le manifeste doit contenir entre 1 et 32 profils.");
+    invalid("The manifest must contain between 1 and 32 profiles.");
   const services = (rawServices as unknown[]).map(parseService);
   const profiles = (rawProfiles as unknown[]).map(parseProfile);
   const serviceIds = uniqueIds(services, "services");
@@ -191,7 +191,7 @@ export function parseProjectServicesManifest(
     const unknown = profile.services.find((id) => !serviceIds.has(id));
     if (unknown)
       invalid(
-        `Le profil « ${profile.id} » référence le service inconnu « ${unknown} ».`,
+        `Profile "${profile.id}" references unknown service "${unknown}".`,
       );
   }
   return { version: 1, profiles, services };
@@ -202,23 +202,23 @@ const utf8 = new TextEncoder();
 function parseEnv(value: unknown, label: string): Record<string, string> {
   const entries = Object.entries(object(value, label));
   if (entries.length > MAX_ENV)
-    invalid(`${label} contient plus de ${MAX_ENV} variables.`);
+    invalid(`${label} contains more than ${MAX_ENV} variables.`);
   let size = 0;
   for (const [name, variable] of entries) {
     if (!ENV_NAME_PATTERN.test(name))
-      invalid(`${label} contient le nom de variable invalide « ${name} ».`);
+      invalid(`${label} contains the invalid variable name "${name}".`);
     if (name.startsWith("SORENO_"))
-      invalid(`${label}.${name} est réservé à Soreno.`);
+      invalid(`${label}.${name} is reserved for Soreno.`);
     if (
       typeof variable !== "string" ||
       variable.length > MAX_TEXT ||
       variable.includes("\0")
     )
-      invalid(`${label}.${name} est invalide.`);
+      invalid(`${label}.${name} is invalid.`);
     size += name.length + utf8.encode(variable as string).length;
   }
   // Same rule as the backend: names plus values, in UTF-8 bytes, 32 KiB max.
-  if (size > 32 * 1024) invalid(`${label} dépasse 32 Kio.`);
+  if (size > 32 * 1024) invalid(`${label} exceeds 32 KiB.`);
   return Object.fromEntries(entries) as Record<string, string>;
 }
 
@@ -228,7 +228,7 @@ function parseUrl(value: unknown, label: string): string {
     // Placeholders stand for ports, so a sample port lets `host:${port}` parse.
     new URL(url.replace(PORT_PLACEHOLDER, "1"));
   } catch {
-    invalid(`${label} doit être une URL avec un schéma.`);
+    invalid(`${label} must be a URL with a scheme.`);
   }
   return url;
 }
@@ -247,14 +247,12 @@ function checkPortPlaceholders(services: ProjectService[]) {
         if (id === undefined) {
           if (service.port === undefined)
             invalid(
-              `${label} utilise \${port} mais le service « ${service.id} » n’a pas de port.`,
+              `${label} uses \${port} but service "${service.id}" has no port.`,
             );
         } else if (!ports.has(id))
-          invalid(`${label} référence le service inconnu « ${id} ».`);
+          invalid(`${label} references unknown service "${id}".`);
         else if (ports.get(id) === undefined)
-          invalid(
-            `${label} référence le service « ${id} » qui n’a pas de port.`,
-          );
+          invalid(`${label} references service "${id}", which has no port.`);
       }
   });
 }
@@ -349,14 +347,14 @@ export function resolveServices(
     let unlaunchable: string | undefined;
     const port = portOf(source.id);
     if (port !== undefined && port > 65535)
-      unlaunchable = `Le port ${port} dépasse 65535.`;
+      unlaunchable = `Port ${port} exceeds 65535.`;
     const resolve = (value: string) =>
       value.replace(PORT_PLACEHOLDER, (placeholder, id?: string) => {
         const target = id ?? source.id;
         const resolved = portOf(target);
         if (resolved !== undefined && resolved <= 65535)
           return String(resolved);
-        unlaunchable ??= `Le port du service « ${target} » dépasse 65535.`;
+        unlaunchable ??= `The port of service "${target}" exceeds 65535.`;
         return placeholder;
       });
     const env =

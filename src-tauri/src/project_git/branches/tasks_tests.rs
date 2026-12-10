@@ -266,7 +266,7 @@ fn deletes_a_task_whose_worktree_was_removed_outside_soreno() {
     let deletion = delete_task(&fixture.sessions, "one", true, None).unwrap();
     assert_eq!(deletion.warnings.len(), 1, "{:?}", deletion.warnings);
     assert!(
-        deletion.warnings[0].starts_with("Web : branche « feat/one » conservée"),
+        deletion.warnings[0].starts_with("Web: branch \"feat/one\" kept"),
         "{:?}",
         deletion.warnings
     );
@@ -295,7 +295,7 @@ fn refuses_to_delete_a_task_whose_missing_worktree_is_still_registered() {
     let projects = fixture.project_ids();
 
     let error = delete_task(&fixture.sessions, "one", true, None).unwrap_err();
-    assert!(error.starts_with("Web : "), "{error}");
+    assert!(error.starts_with("Web: "), "{error}");
     assert!(error.contains("git worktree prune"), "{error}");
     assert!(fixture.folder("one").join("api").join("tracked").exists());
     assert_eq!(fixture.project_ids(), projects);
@@ -348,7 +348,7 @@ fn a_failing_checkout_hook_unregisters_the_worktree_and_keeps_the_branch() {
 
     let error = fixture.create("one", "feat/hook").unwrap_err();
     assert!(error.contains("Web"), "{error}");
-    assert!(!error.contains("conservé"), "{error}");
+    assert!(!error.contains("kept"), "{error}");
     assert!(!fixture.folder("one").exists());
     assert_eq!(fixture.git("web", &["worktree", "list"]).lines().count(), 1);
     // The add created it, but failed: it may be another process's, so it stays.
@@ -528,7 +528,10 @@ fn merging_refuses_a_project_outside_the_task_and_a_dirty_member() {
     let base = fixture.git("api", &["rev-parse", "HEAD"]);
 
     let error = merge_task_member(&fixture.sessions, "one", "api", &head, "main").unwrap_err();
-    assert_eq!(error.message, "Ce projet n’appartient pas au worktree.");
+    assert_eq!(
+        error.message,
+        "This project does not belong to the worktree."
+    );
     std::fs::write(api.join("draft"), "unsaved\n").unwrap();
     assert_eq!(
         fixture.merge(&task, 0, &head).unwrap_err().code,

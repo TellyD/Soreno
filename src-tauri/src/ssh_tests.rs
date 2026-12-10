@@ -260,12 +260,12 @@ fn command_runner_bounds_output_and_time_and_preserves_stdin() {
     command.args(["-c", "yes"]);
     assert!(output(command, None, 20, TIMEOUT)
         .unwrap_err()
-        .contains("volumineuse"));
+        .contains("too large"));
     let mut command = Command::new("sh");
     command.args(["-c", "sleep 30"]);
     let start = Instant::now();
     assert!(output(command, None, 20, Duration::from_millis(100))
         .unwrap_err()
-        .contains("Délai"));
+        .contains("timed out"));
     assert!(start.elapsed() < Duration::from_secs(3));
 }

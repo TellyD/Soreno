@@ -217,7 +217,7 @@ pub fn write(
     if content.as_bytes().contains(&0) {
         return Err(ProjectFileError::new(
             "binary",
-            "Les fichiers contenant des octets nuls ne sont pas éditables.",
+            "Files containing null bytes cannot be edited.",
         ));
     }
 
@@ -704,7 +704,7 @@ fn create_unix_temp(parent: &File, path: &str) -> Result<(String, File), Project
         path,
         std::io::Error::new(
             std::io::ErrorKind::AlreadyExists,
-            "impossible de créer un fichier temporaire unique",
+            "could not create a unique temporary file",
         ),
     ))
 }
@@ -822,7 +822,7 @@ fn create_portable_temp(target: &Path, path: &str) -> Result<(PathBuf, File), Pr
         path,
         std::io::Error::new(
             std::io::ErrorKind::AlreadyExists,
-            "impossible de créer un fichier temporaire unique",
+            "could not create a unique temporary file",
         ),
     ))
 }

@@ -254,17 +254,20 @@ fn validate_hook_args(
         let arg = &args[index];
         if arg == "--" {
             return if resuming {
-                Err("Les prompts positionnels sont refusés lors d’une reprise afin de ne pas rejouer une demande.".into())
+                Err("[Session/resumePromptArgs] Positional prompts are refused when resuming so a request is not replayed.".into())
             } else {
                 Ok(Some(index))
             };
         }
         if !arg.starts_with('-') {
             if provider == Provider::Codex && matches!(arg.as_str(), "resume" | "fork") {
-                return Err("Les sous-commandes de session Codex sont gérées par Soreno.".into());
+                return Err(
+                    "[Session/managedSessionArgs] Codex session subcommands are managed by Soreno."
+                        .into(),
+                );
             }
             if resuming {
-                return Err("Les prompts positionnels sont refusés lors d’une reprise afin de ne pas rejouer une demande.".into());
+                return Err("[Session/resumePromptArgs] Positional prompts are refused when resuming so a request is not replayed.".into());
             }
             index += 1;
             continue;
@@ -279,12 +282,12 @@ fn validate_hook_args(
                         .any(|option| matches!(option, 'r' | 'c'))
             })
         {
-            return Err("Les options de session/reprise sont gérées par Soreno et ne peuvent pas être remplacées.".into());
+            return Err("[Session/managedSessionArgs] Session/resume options are managed by Soreno and cannot be overridden.".into());
         }
         if provider == Provider::Codex && arg.starts_with("-c") && arg != "-c" {
             if codex_config_conflicts(&arg[2..]) {
                 return Err(
-                    "La configuration des hooks de conversation est gérée par Soreno.".into(),
+                    "[Session/managedHookConfig] Conversation hook configuration is managed by Soreno.".into(),
                 );
             }
             index += 1;
@@ -296,7 +299,7 @@ fn validate_hook_args(
                 (option, Some(value))
             });
         if conflicting_option(provider, option) {
-            return Err("Les options de session/reprise sont gérées par Soreno et ne peuvent pas être remplacées.".into());
+            return Err("[Session/managedSessionArgs] Session/resume options are managed by Soreno and cannot be overridden.".into());
         }
         if provider == Provider::Claude && claude_variadic_option(option) {
             let mut next = index + 1;
@@ -304,7 +307,7 @@ fn validate_hook_args(
                 next += 1;
             }
             if inline_value.is_none() && next == index + 1 {
-                return Err("Une option du CLI attend une valeur.".into());
+                return Err("[Session/missingArgValue] A CLI option expects a value.".into());
             }
             index = next;
             continue;
@@ -315,14 +318,14 @@ fn validate_hook_args(
             } else {
                 index += 1;
                 args.get(index)
-                    .ok_or("Une option du CLI attend une valeur.")?
+                    .ok_or("[Session/missingArgValue] A CLI option expects a value.")?
             };
             if provider == Provider::Codex
                 && ((matches!(option, "-c" | "--config") && codex_config_conflicts(value))
                     || option == "--disable" && value == "hooks")
             {
                 return Err(
-                    "La configuration des hooks de conversation est gérée par Soreno.".into(),
+                    "[Session/managedHookConfig] Conversation hook configuration is managed by Soreno.".into(),
                 );
             }
         }
@@ -344,13 +347,13 @@ pub(super) fn validate_args(
         let arg = &args[index];
         if arg == "--" {
             if resuming {
-                return Err("Les prompts positionnels sont refusés lors d’une reprise Pi/OMP afin de ne pas rejouer une demande.".into());
+                return Err("[Session/resumePromptArgs] Positional prompts are refused when resuming Pi/OMP so a request is not replayed.".into());
             }
             return Ok(Some(index));
         }
         if !arg.starts_with('-') {
             if resuming {
-                return Err("Les prompts positionnels sont refusés lors d’une reprise Pi/OMP afin de ne pas rejouer une demande.".into());
+                return Err("[Session/resumePromptArgs] Positional prompts are refused when resuming Pi/OMP so a request is not replayed.".into());
             }
             index += 1;
             continue;
@@ -359,7 +362,7 @@ pub(super) fn validate_args(
             .split_once('=')
             .map_or((arg.as_str(), false), |(option, _)| (option, true));
         if conflicting_option(provider, option) {
-            return Err("Les options de session/reprise Pi/OMP sont gérées par Soreno et ne peuvent pas être remplacées.".into());
+            return Err("[Session/managedSessionArgs] Pi/OMP session/resume options are managed by Soreno and cannot be overridden.".into());
         }
         if value_option(provider, option) {
             if inline_value {
@@ -367,7 +370,7 @@ pub(super) fn validate_args(
             } else if index + 1 == args.len()
                 || args[index + 1].starts_with('-') && !value_can_start_with_dash(provider, option)
             {
-                return Err("Une option Pi/OMP attend une valeur.".into());
+                return Err("[Session/missingArgValue] A Pi/OMP option expects a value.".into());
             } else {
                 index += 2;
             }
@@ -377,9 +380,7 @@ pub(super) fn validate_args(
             index += 1;
             continue;
         }
-        return Err(format!(
-            "Option {arg} non prise en charge pour cette session Pi/OMP."
-        ));
+        return Err(format!("[Session/unsupportedArg] {arg}"));
     }
     Ok(None)
 }
@@ -393,7 +394,7 @@ pub(in crate::agent_sessions) fn validate_group_args(args: &[String]) -> Result<
     });
     if managed {
         return Err(
-            "Les dossiers et la consigne de l’agent de groupe sont gérés par Soreno.".into(),
+            "[Session/managedGroupArgs] The group agent's folders and instructions are managed by Soreno.".into(),
         );
     }
     Ok(())

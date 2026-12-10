@@ -130,7 +130,7 @@ impl Matcher {
 }
 
 fn invalid_query() -> ProjectFileError {
-    ProjectFileError::new("invalidQuery", "Expression régulière invalide.")
+    ProjectFileError::new("invalidQuery", "Invalid regular expression.")
 }
 
 pub fn search_text(
@@ -249,7 +249,7 @@ fn search_local_text(
     if ticket.is_cancelled() {
         return Err(ProjectFileError::new(
             "cancelled",
-            "Recherche remplacée par une recherche plus récente.",
+            "Search replaced by a newer search.",
         ));
     }
     let mut hits = hits

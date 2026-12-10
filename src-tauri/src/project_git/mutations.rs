@@ -73,19 +73,19 @@ fn with_mutation_state<T>(
             } else {
                 "unavailable"
             },
-            "Cette opération exige un dépôt Git avec une copie de travail.",
+            "This operation requires a Git repository with a working tree.",
         ));
     }
     if snapshot.limited {
         return Err(GitError::new(
             "limited",
-            "Le dépôt contient trop de changements pour une mutation sûre.",
+            "The repository has too many changes for a safe mutation.",
         ));
     }
     if snapshot.version != version {
         return Err(GitError::new(
             "stale",
-            "L’état Git a changé. Actualisez le panneau avant de réessayer.",
+            "The Git state has changed. Refresh the panel before trying again.",
         ));
     }
     if snapshot
@@ -95,13 +95,13 @@ fn with_mutation_state<T>(
     {
         return Err(GitError::new(
             "operation",
-            "Terminez ou annulez l’opération Git en cours avant cette mutation.",
+            "Finish or abort the ongoing Git operation before this mutation.",
         ));
     }
     let identity = snapshot
         .identity
         .as_ref()
-        .ok_or_else(|| GitError::new("malformed", "Identité du dépôt Git absente."))?;
+        .ok_or_else(|| GitError::new("malformed", "Missing Git repository identity."))?;
     let rooted = AgentProject {
         path: identity.root.clone(),
         ..lease.project.clone()
@@ -126,11 +126,11 @@ pub(crate) fn stage(
         }) {
             return Err(GitError::new(
                 "conflict",
-                "Confirmez la résolution avant de préparer un fichier en conflit.",
+                "Confirm the resolution before staging a conflicted file.",
             ));
         }
         stage_paths(project, snapshot, &paths)?;
-        Ok(result("Fichiers préparés.", None, None))
+        Ok(result("Files staged.", None, None))
     })
 }
 
@@ -152,7 +152,7 @@ pub(crate) fn resolve(
                 .ok_or_else(|| {
                     GitError::new(
                         "stalePath",
-                        format!("Ce chemin n’est plus un conflit résoluble : {path}"),
+                        format!("This path is no longer a resolvable conflict: {path}"),
                     )
                 })?;
             if !allow_markers {
@@ -165,13 +165,13 @@ pub(crate) fn resolve(
                 {
                     return Err(GitError::new(
                         "markers",
-                        format!("Des marqueurs de conflit subsistent dans : {path}"),
+                        format!("Conflict markers remain in: {path}"),
                     ));
                 }
             }
         }
         stage_paths(project, snapshot, &paths)?;
-        Ok(result("Conflits marqués comme résolus.", None, None))
+        Ok(result("Conflicts marked as resolved.", None, None))
     })
 }
 
@@ -233,7 +233,7 @@ pub(crate) fn unstage(
             .as_slice()
         };
         execute(project, args, GitOperation::LocalMutation, Some(&input))?;
-        Ok(result("Fichiers retirés de la préparation.", None, None))
+        Ok(result("Files unstaged.", None, None))
     })
 }
 
@@ -246,20 +246,20 @@ pub(crate) fn commit(
     if message.trim().is_empty() || message.len() > MESSAGE_LIMIT || message.contains('\0') {
         return Err(GitError::new(
             "invalidMessage",
-            "Le message de commit doit contenir entre 1 octet et 64 Kio, sans caractère nul.",
+            "The commit message must be between 1 byte and 64 KiB, with no null character.",
         ));
     }
     with_mutation(sessions, project_id, version, move |project, snapshot| {
         if snapshot.branch.is_none() {
             return Err(GitError::new(
                 "detached",
-                "Un commit depuis un HEAD détaché n’est pas autorisé.",
+                "Committing from a detached HEAD is not allowed.",
             ));
         }
         if snapshot.files.iter().any(|file| file.conflict) {
             return Err(GitError::new(
                 "conflict",
-                "Résolvez tous les conflits avant de créer le commit.",
+                "Resolve all conflicts before committing.",
             ));
         }
         if snapshot.head.is_none()
@@ -268,24 +268,18 @@ pub(crate) fn commit(
                 .iter()
                 .any(|file| file.index_status != "." && file.index_status != "?")
         {
-            return Err(GitError::new(
-                "empty",
-                "Aucun changement préparé à committer.",
-            ));
+            return Err(GitError::new("empty", "No staged changes to commit."));
         }
         require_identity(project)?;
         let preview_tree = oid_output(
             &execute(project, &["write-tree"], GitOperation::LocalMutation, None)?.stdout,
-            "OID arbre d’index",
+            "Index tree OID",
         )?;
         if snapshot.operation.as_deref() != Some("merge")
             && snapshot.head.is_some()
             && read_oid(project, &["rev-parse", "HEAD^{tree}"])? == preview_tree
         {
-            return Err(GitError::new(
-                "empty",
-                "Aucun changement préparé à committer.",
-            ));
+            return Err(GitError::new("empty", "No staged changes to commit."));
         }
         let previous_head = snapshot.head.clone();
         if let Err(mut error) = execute(
@@ -296,18 +290,17 @@ pub(crate) fn commit(
         ) {
             if error.code == "timeout" {
                 error.message = match read_optional_oid(project, "HEAD") {
-                    Ok(head) if head != previous_head => "Le commit a expiré mais HEAD a changé. Examinez le nouveau commit avant toute nouvelle tentative.".into(),
-                    _ => "Le commit a expiré et son résultat est incertain. Vérifiez HEAD avant toute nouvelle tentative.".into(),
+                    Ok(head) if head != previous_head => "The commit timed out but HEAD changed. Review the new commit before trying again.".into(),
+                    _ => "The commit timed out and its outcome is uncertain. Check HEAD before trying again.".into(),
                 };
                 error.uncertain = Some(true);
             }
             return Err(error);
         }
         let (oid, committed_tree) = read_commit_oids(project)?;
-        let warning = (committed_tree != preview_tree).then(|| {
-            "Un hook a modifié l’arbre préparé pendant le commit ; vérifiez son contenu.".into()
-        });
-        Ok(result("Commit créé.", Some(oid), warning))
+        let warning = (committed_tree != preview_tree)
+            .then(|| "A hook changed the staged tree during the commit; check its content.".into());
+        Ok(result("Commit created.", Some(oid), warning))
     })
 }
 
@@ -341,8 +334,8 @@ pub(crate) fn set_identity(
     global: bool,
     version: &str,
 ) -> Result<GitMutationResult, GitError> {
-    validate_identity_value(&name, "nom")?;
-    validate_identity_value(&email, "adresse e-mail")?;
+    validate_identity_value(&name, "name")?;
+    validate_identity_value(&email, "email address")?;
     // shortcut: an empty or invalid local user.* still masks a global write, so the dialog returns on the next commit; clear it here if this gets reported.
     let scope = if global { "--global" } else { "--local" };
     with_mutation(sessions, project_id, version, move |project, _| {
@@ -360,9 +353,9 @@ pub(crate) fn set_identity(
         )?;
         Ok(result(
             if global {
-                "Identité Git globale enregistrée."
+                "Global Git identity saved."
             } else {
-                "Identité Git locale enregistrée."
+                "Local Git identity saved."
             },
             None,
             None,
@@ -384,7 +377,7 @@ pub(super) fn selected_paths(
     if requested.is_empty() || requested.len() > PATH_LIMIT {
         return Err(GitError::new(
             "invalidPaths",
-            "Sélectionnez entre 1 et 10 000 chemins Git.",
+            "Select between 1 and 10,000 Git paths.",
         ));
     }
     let mut selected = Vec::<&str>::new();
@@ -406,7 +399,7 @@ pub(super) fn selected_paths(
             .ok_or_else(|| {
                 GitError::new(
                     "stalePath",
-                    format!("Le chemin n’est plus modifiable dans cet état Git : {path}"),
+                    format!("The path can no longer be changed in this Git state: {path}"),
                 )
             })?;
         let old_path = match side {
@@ -439,7 +432,7 @@ pub(super) fn decoded_paths(input: &[u8]) -> impl Iterator<Item = Result<&str, G
         .filter(|path| !path.is_empty())
         .map(|path| {
             std::str::from_utf8(path)
-                .map_err(|_| GitError::new("invalidPath", "Chemin Git non Unicode."))
+                .map_err(|_| GitError::new("invalidPath", "Git path is not Unicode."))
         })
 }
 
@@ -474,9 +467,7 @@ fn ensure_no_pathspec_collision(
         if !related_gitlink && (has_descendant || is_directory) {
             return Err(GitError::new(
                 "pathCollision",
-                format!(
-                    "Le chemin sélectionné est devenu un dossier ; sélectionnez ses fichiers individuellement : {path}"
-                ),
+                format!("The selected path became a folder; select its files individually: {path}"),
             ));
         }
     }
@@ -487,7 +478,7 @@ fn validate_identity_value(value: &str, label: &str) -> Result<(), GitError> {
     if value.trim().is_empty() || value.len() > 1024 || value.chars().any(char::is_control) {
         return Err(GitError::new(
             "invalidIdentity",
-            format!("Le {label} Git est vide, trop long ou contient un caractère de contrôle."),
+            format!("The Git {label} is empty, too long or contains a control character."),
         ));
     }
     Ok(())
@@ -500,7 +491,7 @@ fn require_identity(project: &AgentProject) -> Result<(), GitError> {
         GitOperation::Read,
         None,
     )
-    .map_err(|_| GitError::new("identity", "Configurez un nom et une adresse e-mail Git."))?;
+    .map_err(|_| GitError::new("identity", "Set up a Git name and email address."))?;
     validate_identity_output(output.stdout)
 }
 
@@ -520,20 +511,20 @@ fn validate_identity_output(output: Vec<u8>) -> Result<(), GitError> {
     let [Some(name), Some(email)] = [name, email] else {
         return Err(GitError::new(
             "identity",
-            "Configurez un nom et une adresse e-mail Git.",
+            "Set up a Git name and email address.",
         ));
     };
     let name = std::str::from_utf8(name)
-        .map_err(|_| GitError::new("malformed", "Identité Git non UTF-8."))?;
+        .map_err(|_| GitError::new("malformed", "Git identity is not UTF-8."))?;
     let email = std::str::from_utf8(email)
-        .map_err(|_| GitError::new("malformed", "Identité Git non UTF-8."))?;
+        .map_err(|_| GitError::new("malformed", "Git identity is not UTF-8."))?;
     if [name, email]
         .into_iter()
         .any(|value| value.trim().is_empty() || value.chars().any(char::is_control))
     {
         return Err(GitError::new(
             "identity",
-            "Configurez un nom et une adresse e-mail Git valides.",
+            "Set up a valid Git name and email address.",
         ));
     }
     Ok(())
@@ -548,10 +539,10 @@ fn read_commit_oids(project: &AgentProject) -> Result<(String, String), GitError
     )?
     .stdout;
     let output = String::from_utf8(output)
-        .map_err(|_| GitError::new("malformed", "OID révision non UTF-8."))?;
+        .map_err(|_| GitError::new("malformed", "Revision OID is not UTF-8."))?;
     let mut values = output.split_whitespace();
     let (Some(oid), Some(tree), None) = (values.next(), values.next(), values.next()) else {
-        return Err(GitError::new("invalidOid", "OID Git invalide."));
+        return Err(GitError::new("invalidOid", "Invalid Git OID."));
     };
     validate_oid(oid)?;
     validate_oid(tree)?;
@@ -561,7 +552,7 @@ fn read_commit_oids(project: &AgentProject) -> Result<(String, String), GitError
 fn read_oid(project: &AgentProject, args: &[&str]) -> Result<String, GitError> {
     oid_output(
         &execute(project, args, GitOperation::Read, None)?.stdout,
-        "OID révision",
+        "Revision OID",
     )
 }
 
@@ -572,7 +563,7 @@ fn read_optional_oid(project: &AgentProject, reference: &str) -> Result<Option<S
         GitOperation::Read,
         None,
     ) {
-        Ok(output) => oid_output(&output.stdout, "OID révision").map(Some),
+        Ok(output) => oid_output(&output.stdout, "Revision OID").map(Some),
         Err(error) if error.code == "failed" => Ok(None),
         Err(error) => Err(error),
     }

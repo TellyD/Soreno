@@ -23,7 +23,7 @@ pub(super) fn content_from_bytes(
     }
     validate_text_bytes(&bytes)?;
     let content = String::from_utf8(bytes)
-        .map_err(|_| ProjectFileError::new("encoding", "Ce fichier n’est pas encodé en UTF-8."))?;
+        .map_err(|_| ProjectFileError::new("encoding", "This file is not UTF-8 encoded."))?;
     Ok(ProjectFileContent {
         path: path.into(),
         content,
@@ -36,12 +36,12 @@ pub(super) fn validate_text_bytes(bytes: &[u8]) -> Result<(), ProjectFileError> 
     if bytes.contains(&0) {
         return Err(ProjectFileError::new(
             "binary",
-            "Ce fichier binaire n’est pas éditable.",
+            "This binary file cannot be edited.",
         ));
     }
     std::str::from_utf8(bytes)
         .map(|_| ())
-        .map_err(|_| ProjectFileError::new("encoding", "Ce fichier n’est pas encodé en UTF-8."))
+        .map_err(|_| ProjectFileError::new("encoding", "This file is not UTF-8 encoded."))
 }
 
 pub(super) fn ensure_expected_version(

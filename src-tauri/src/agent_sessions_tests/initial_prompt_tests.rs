@@ -135,7 +135,7 @@ fn failed_launch_removes_prompt_attachments() {
     assert!(state
         .start_with_attachments("claude", 80, 24, PROMPT, &attachments)
         .unwrap_err()
-        .contains("n’existe plus"));
+        .contains("no longer exists"));
     let staging = {
         let store = lock(&state.store).unwrap();
         attachment_directory(&store.attachment_instance_directory, "claude")
@@ -200,7 +200,7 @@ fn initial_prompt_is_refused_outside_a_new_agent_conversation() {
     for prompt in ["a\0b".to_string(), "x".repeat(64 * 1024)] {
         assert_eq!(
             state.start("agent", 80, 24, Some(&prompt)).unwrap_err(),
-            "Arguments invalides (256 arguments et 64 Kio maximum, sans caractère nul)."
+            "Invalid arguments (256 arguments and 64 KiB at most, no NUL character)."
         );
     }
     assert!(state

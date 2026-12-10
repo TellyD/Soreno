@@ -65,7 +65,7 @@ pub(super) fn environment(root: &Path, project_id: &str, shell: &OsStr) -> Vec<(
     match prepare(root, project_id, zsh) {
         Ok(environment) => environment,
         Err(error) => {
-            eprintln!("Historique du terminal : {error}");
+            eprintln!("Terminal history: {error}");
             Vec::new()
         }
     }
@@ -82,9 +82,9 @@ pub(super) fn prepare(
         .mode(0o700)
         .create(&directory)?;
     let text = |path: &Path| {
-        path.to_str()
-            .map(str::to_owned)
-            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "chemin non UTF-8"))
+        path.to_str().map(str::to_owned).ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "path is not UTF-8")
+        })
     };
     let file = directory.join(if zsh { "zsh_history" } else { "bash_history" });
     let mut environment = vec![("HISTFILE".to_owned(), text(&file)?)];
@@ -109,7 +109,7 @@ pub(super) fn prepare(
 pub(super) fn remove(root: &Path, project_id: &str) {
     match std::fs::remove_dir_all(project_directory(root, project_id)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            eprintln!("Suppression de l’historique du terminal : {error}");
+            eprintln!("Terminal history removal: {error}");
         }
         _ => {}
     }

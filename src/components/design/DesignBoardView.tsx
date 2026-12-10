@@ -55,7 +55,7 @@ import {
 } from "../../domain/design";
 import { designTidy } from "../../domain/designCanvas";
 import type { DesignFrameMode } from "../../domain/designFrameDocument";
-import { errorMessage } from "../../domain/errors";
+import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
 import {
   isImeComposing,
   isMacOS,
@@ -161,6 +161,7 @@ export function DesignBoardView({
   agents,
 }: DesignBoardViewProps) {
   const { t } = useI18n();
+  const formatError = useBackendErrorFormatter();
   const s = useAgentStrings();
   const [target, setTarget] = useState<DesignTarget>(boardTarget);
   const [sending, setSending] = useState(false);
@@ -379,7 +380,7 @@ export function DesignBoardView({
     ? t("design.sending")
     : queued
       ? queued.error
-        ? t("design.queuedReason", { reason: queued.error })
+        ? t("design.queuedReason", { reason: formatError(queued.error) })
         : t("design.queued")
       : working
         ? t("design.drawing")
@@ -458,7 +459,7 @@ export function DesignBoardView({
         shownTarget.kind === "board" ? null : shownTarget.frameId,
       );
     } catch (reason) {
-      notifyError(errorMessage(reason));
+      notifyError(formatError(reason));
     } finally {
       setSending(false);
     }

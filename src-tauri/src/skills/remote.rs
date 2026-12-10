@@ -110,7 +110,7 @@ done
 }
 
 pub(super) fn parse_listing(scope: SkillScope, output: &[u8]) -> Result<RawListing, SkillsError> {
-    let malformed = || SkillsError::new("io", "Réponse de listage des skills invalide.");
+    let malformed = || SkillsError::new("io", "Invalid skills listing response.");
     let mut listing = RawListing {
         directories: SkillDirectories::default_for(scope),
         entries: Vec::new(),
@@ -172,19 +172,19 @@ fn listing_output(
         return Err(SkillsError::new(
             "missingDirectory",
             match root {
-                RemoteRoot::Home => "Le dossier personnel distant est introuvable.".into(),
-                RemoteRoot::Path(path) => format!("Le dossier {path} est introuvable."),
+                RemoteRoot::Home => "Remote home folder not found.".into(),
+                RemoteRoot::Path(path) => format!("Folder {path} not found."),
             },
         ));
     }
     Err(SkillsError::new(
         host_code,
-        format!("Lecture des skills impossible : {}", stderr.trim()),
+        format!("Cannot read skills: {}", stderr.trim()),
     ))
 }
 
 fn ssh_error(message: String) -> SkillsError {
-    if message.contains("Délai SSH") {
+    if message.contains("SSH timed out") {
         SkillsError::new("timeout", message)
     } else {
         SkillsError::new("ssh", message)
@@ -248,13 +248,8 @@ pub(super) fn run_wsl(
     crate::agent_sessions::wsl_root_script(&mut command, distribution, script)
         .env_remove("WSL_UTF8");
     run_command_output(&mut command, timeout, true, stdout_limit).map_err(|failure| match failure {
-        CommandFailure::Timeout => SkillsError::new(
-            "timeout",
-            "L’opération sur les skills a dépassé le délai imparti.",
-        ),
-        CommandFailure::Io(error) => {
-            SkillsError::new("wsl", format!("Impossible de lancer WSL : {error}"))
-        }
+        CommandFailure::Timeout => SkillsError::new("timeout", "The skills operation timed out."),
+        CommandFailure::Io(error) => SkillsError::new("wsl", format!("Cannot start WSL: {error}")),
     })
 }
 
@@ -265,8 +260,5 @@ pub(super) fn run_wsl(
     _timeout: Duration,
     _stdout_limit: u64,
 ) -> Result<CommandOutput, SkillsError> {
-    Err(SkillsError::new(
-        "wsl",
-        "WSL est disponible uniquement sous Windows.",
-    ))
+    Err(SkillsError::new("wsl", "WSL is only available on Windows."))
 }

@@ -141,7 +141,7 @@ fn same_file(source: &Path, target: &Path) -> bool {
 
 /// Walks the parent components without links, creating missing ones when asked.
 fn parent(root: &Path, path: &str, create: bool) -> Result<PathBuf, ProjectFileError> {
-    let canonical_root = fs::canonicalize(root).map_err(|error| file_io_error("projet", error))?;
+    let canonical_root = fs::canonicalize(root).map_err(|error| file_io_error("project", error))?;
     let mut current = canonical_root.clone();
     for part in split(path).0.split('/').filter(|part| !part.is_empty()) {
         current.push(part);

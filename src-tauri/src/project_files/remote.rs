@@ -12,11 +12,9 @@ use super::{
 fn remote_connection(
     project: &AgentProject,
 ) -> Result<&crate::ssh::SshConnection, ProjectFileError> {
-    project
-        .environment
-        .ssh
-        .as_ref()
-        .ok_or_else(|| ProjectFileError::new("project", "Connexion SSH du projet indisponible."))
+    project.environment.ssh.as_ref().ok_or_else(|| {
+        ProjectFileError::new("project", "The project SSH connection is unavailable.")
+    })
 }
 
 pub(super) fn remote_target(root: &str, relative: &str) -> String {
@@ -75,16 +73,15 @@ pub(super) fn parse_remote_listing(
         if kind.is_empty() {
             break;
         }
-        let name = fields.next().ok_or_else(|| {
-            ProjectFileError::new("malformed", "Réponse SSH de l’explorateur invalide.")
-        })?;
+        let name = fields
+            .next()
+            .ok_or_else(|| ProjectFileError::new("malformed", "Invalid SSH explorer response."))?;
         if kind == b"t" {
             truncated = true;
             continue;
         }
-        let name = std::str::from_utf8(name).map_err(|_| {
-            ProjectFileError::new("encoding", "Un nom de fichier distant n’est pas en UTF-8.")
-        })?;
+        let name = std::str::from_utf8(name)
+            .map_err(|_| ProjectFileError::new("encoding", "A remote file name is not UTF-8."))?;
         if name.eq_ignore_ascii_case(".git") || name.is_empty() || name.contains(['/', '\\']) {
             continue;
         }
@@ -96,7 +93,7 @@ pub(super) fn parse_remote_listing(
             _ => {
                 return Err(ProjectFileError::new(
                     "malformed",
-                    "Réponse SSH de l’explorateur invalide.",
+                    "Invalid SSH explorer response.",
                 ))
             }
         };
@@ -135,9 +132,9 @@ pub(super) fn parse_remote_search(output: &[u8]) -> Result<ProjectFileListing, P
         if kind.is_empty() {
             break;
         }
-        let path = fields.next().ok_or_else(|| {
-            ProjectFileError::new("malformed", "Réponse SSH de recherche invalide.")
-        })?;
+        let path = fields
+            .next()
+            .ok_or_else(|| ProjectFileError::new("malformed", "Invalid SSH search response."))?;
         if kind == b"t" {
             truncated = true;
             continue;
@@ -145,12 +142,11 @@ pub(super) fn parse_remote_search(output: &[u8]) -> Result<ProjectFileListing, P
         if kind != b"f" {
             return Err(ProjectFileError::new(
                 "malformed",
-                "Réponse SSH de recherche invalide.",
+                "Invalid SSH search response.",
             ));
         }
-        let path = std::str::from_utf8(path).map_err(|_| {
-            ProjectFileError::new("encoding", "Un chemin distant n’est pas en UTF-8.")
-        })?;
+        let path = std::str::from_utf8(path)
+            .map_err(|_| ProjectFileError::new("encoding", "A remote path is not UTF-8."))?;
         if validate_relative_path(path, false).is_err() {
             continue;
         }
@@ -276,7 +272,7 @@ pub(super) fn remote_error(status: u8, stderr: &[u8]) -> ProjectFileError {
     } else if detail.contains("SORENO_FILE_NOT_DIRECTORY") {
         not_directory()
     } else if detail.contains("SORENO_FILE_NOT_FOUND") {
-        ProjectFileError::new("notFound", "Le fichier demandé est introuvable.")
+        ProjectFileError::new("notFound", "The requested file was not found.")
     } else if detail.contains("SORENO_FILE_NOT_FILE") {
         not_file()
     } else if detail.contains("SORENO_FILE_TOO_LARGE") {

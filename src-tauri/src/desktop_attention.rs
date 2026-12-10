@@ -112,7 +112,7 @@ pub(crate) fn show_notification(
     _app: &tauri::AppHandle,
     _notification: &AgentNotification,
 ) -> Result<(), String> {
-    Err("Notifications système indisponibles sur cette plateforme.".to_string())
+    Err("System notifications are not supported on this platform.".to_string())
 }
 
 /// Flashes the taskbar entry / bounces the dock icon once when Soreno is in the background.

@@ -14,7 +14,7 @@ import type {
   AgentSessionMessage,
 } from "../../domain/agentSessions";
 import type { DesignBoard } from "../../domain/design";
-import { errorMessage } from "../../domain/errors";
+import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
 import { useAgentSessionMessage } from "../../hooks/useAgentSessionMessage";
 import { useDesignFrames } from "../../hooks/useDesignFrames";
 import { useI18n } from "../../i18n";
@@ -61,6 +61,7 @@ export function DesignSessionPanel({
   onClose,
 }: DesignSessionPanelProps) {
   const { t } = useI18n();
+  const formatError = useBackendErrorFormatter();
   const [boards, setBoards] = useState<DesignBoard[] | null>(lastBoards);
   const [creating, setCreating] = useState(false);
   const createRef = useRef<HTMLButtonElement>(null);
@@ -101,7 +102,7 @@ export function DesignSessionPanel({
         lastBoards = list;
         if (current) setBoards(list);
       },
-      (reason) => notifyError(errorMessage(reason)),
+      (reason) => notifyError(formatError(reason)),
     );
     return () => {
       current = false;
@@ -114,7 +115,9 @@ export function DesignSessionPanel({
     if (delivery?.status !== "failed") return;
     notifyError(
       delivery.error
-        ? t("design.panel.sendFailedReason", { reason: delivery.error })
+        ? t("design.panel.sendFailedReason", {
+            reason: formatError(delivery.error),
+          })
         : t("design.panel.sendFailed"),
     );
   }, [delivery?.id, delivery?.status]);
@@ -135,7 +138,7 @@ export function DesignSessionPanel({
     try {
       await work();
     } catch (reason) {
-      notifyError(errorMessage(reason));
+      notifyError(formatError(reason));
     } finally {
       setBusy(false);
     }
@@ -230,7 +233,7 @@ export function DesignSessionPanel({
       ? null
       : delivery.status === "queued"
         ? delivery.error
-          ? t("design.queuedReason", { reason: delivery.error })
+          ? t("design.queuedReason", { reason: formatError(delivery.error) })
           : t("design.queued")
         : delivery.status === "delivered"
           ? t("design.panel.delivered")

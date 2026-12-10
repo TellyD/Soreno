@@ -442,7 +442,7 @@ def _capture(command, input_data, timeout, transport_fd=None):
             for key, _ in events:
                 stream = key.fileobj
                 if stream == transport_fd:
-                    transport_error = EOFError("transport fermé") if not os.read(transport_fd, 1) else ValueError("requête inattendue")
+                    transport_error = EOFError("transport closed") if not os.read(transport_fd, 1) else ValueError("unexpected request")
                     break
                 if stream is process.stdin:
                     try:
@@ -567,28 +567,28 @@ def _worktree_sensitive(command):
 def execute_request(request, transport_fd=None):
     request_id = request.get("id") if isinstance(request, dict) else None
     if not isinstance(request, dict) or set(request) != {"v", "id", "args", "stdin", "timeoutMs"}:
-        return _response(request_id, "badRequest", message="Requête malformée.")
+        return _response(request_id, "badRequest", message="Malformed request.")
     if request["v"] != VERSION or type(request_id) is not int or request_id < 0:
-        return _response(request_id, "badRequest", message="Version ou identifiant invalide.")
+        return _response(request_id, "badRequest", message="Invalid version or identifier.")
     args_git = request["args"]
     timeout_ms = request["timeoutMs"]
     if not validate_args(args_git) or type(timeout_ms) is not int or not 1 <= timeout_ms <= MAX_TIMEOUT_MS:
-        return _response(request_id, "unsupported", message="Lecture Git non prise en charge.")
+        return _response(request_id, "unsupported", message="Unsupported Git read.")
     encoded = request["stdin"]
     if encoded is not None and (not isinstance(encoded, str) or len(encoded) > ((STDIN_LIMIT + 2) // 3) * 4):
-        return _response(request_id, "badRequest", message="Entrée trop volumineuse.")
+        return _response(request_id, "badRequest", message="Input too large.")
     try:
         input_data = None if encoded is None else base64.b64decode(encoded, validate=True)
     except (binascii.Error, ValueError):
-        return _response(request_id, "badRequest", message="Entrée base64 invalide.")
+        return _response(request_id, "badRequest", message="Invalid base64 input.")
     if input_data is not None and len(input_data) > STDIN_LIMIT:
-        return _response(request_id, "badRequest", message="Entrée trop volumineuse.")
+        return _response(request_id, "badRequest", message="Input too large.")
 
     started = time.monotonic()
     command = _split_args(args_git)[1]
     if command in (["cat-file", "--batch-check"], ["cat-file", "--batch"]):
         if not _valid_batch_input(input_data):
-            return _response(request_id, "badRequest", message="OID groupés invalides.")
+            return _response(request_id, "badRequest", message="Invalid batched OIDs.")
     if command == ["--version"]:
         result = _capture(["git", "--version"], input_data, timeout_ms / 1000.0, transport_fd)
     elif command[0] == "switch":
@@ -597,19 +597,19 @@ def execute_request(request, transport_fd=None):
         try:
             risks = _config_risks(args_git, timeout_ms / 1000.0, transport_fd)
             if risks is None:
-                return _response(request_id, "unsupported", message="Innocuité de la lecture Git non vérifiable.")
+                return _response(request_id, "unsupported", message="Cannot verify that the Git read is harmless.")
             partial, filters = risks
             if partial:
-                return _response(request_id, "unsupported", message="Clone partiel non pris en charge.")
+                return _response(request_id, "unsupported", message="Partial clone not supported.")
             remaining = timeout_ms / 1000.0 - (time.monotonic() - started)
             if remaining <= 0:
                 return _response(request_id, "timeout", terminated=True)
             if _worktree_sensitive(command):
                 if filters:
-                    return _response(request_id, "unsupported", message="Filtre de contenu non pris en charge.")
+                    return _response(request_id, "unsupported", message="Content filter not supported.")
                 gitlink = _has_gitlink(args_git, remaining, transport_fd)
                 if gitlink is None or gitlink:
-                    return _response(request_id, "unsupported", message="Lecture de sous-module non prise en charge.")
+                    return _response(request_id, "unsupported", message="Submodule read not supported.")
                 remaining = timeout_ms / 1000.0 - (time.monotonic() - started)
                 if remaining <= 0:
                     return _response(request_id, "timeout", terminated=True)
@@ -661,7 +661,7 @@ def _unique_object(pairs):
     value = {}
     for key, item in pairs:
         if key in value:
-            raise ValueError("clé JSON dupliquée")
+            raise ValueError("duplicate JSON key")
         value[key] = item
     return value
 
@@ -672,17 +672,17 @@ def read_frame(stream):
         return None
     size = struct.unpack(">I", header)[0]
     if size == 0 or size > REQUEST_FRAME_LIMIT:
-        raise ValueError("taille de frame invalide")
+        raise ValueError("invalid frame size")
     payload = _read_exact(stream, size)
     if payload is None:
-        raise EOFError("frame tronquée")
+        raise EOFError("truncated frame")
     return json.loads(payload.decode("utf-8"), object_pairs_hook=_unique_object)
 
 
 def write_frame(stream, value):
     payload = json.dumps(value, ensure_ascii=True, separators=(",", ":")).encode("ascii")
     if not payload or len(payload) > RESPONSE_FRAME_LIMIT:
-        raise ValueError("réponse trop volumineuse")
+        raise ValueError("response too large")
     stream.write(struct.pack(">I", len(payload)))
     stream.write(payload)
     stream.flush()

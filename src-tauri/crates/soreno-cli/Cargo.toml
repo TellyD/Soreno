@@ -1,7 +1,7 @@
 [package]
 name = "soreno-cli"
 version = "0.1.0"
-description = "CLI `soreno` des agents : lit et modifie le Kanban et les cadres Design de Soreno"
+description = "The agents' `soreno` CLI: reads and edits Soreno's Kanban and Design frames"
 edition = "2021"
 license = "MIT"
 publish = false

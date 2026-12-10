@@ -484,7 +484,7 @@ pub(crate) async fn project_git_quick_commit(
     blocking(move || {
         // Checked before staging: a missing CLI must not leave the index changed.
         if crate::codex_cli::cli_missing() {
-            return Err(GitError::new("codexMissing", "Codex CLI introuvable."));
+            return Err(GitError::new("codexMissing", "Codex CLI not found."));
         }
         let (model, fast_mode, style) = git_codex_options(&app)?;
         project_git::quick_commit(
