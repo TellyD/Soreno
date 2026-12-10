@@ -1,9 +1,17 @@
 /* Dialog, field and list come from QuickOpenDialog.css and CommandPalette.css. */
 .new-session-agents {
+  --segmented-active-bg: var(--surface-selected);
+  --segmented-active-border: var(--surface-selected);
+
   display: grid;
   grid-auto-columns: auto;
   margin: 0 8px 8px;
   overflow-x: auto;
+}
+
+.new-session-agents .app-segmented-control-item.selected,
+.new-session-agents .app-segmented-control-item.selected:hover:not(:disabled) {
+  color: var(--text-heading);
 }
 
 .new-session-separator {
