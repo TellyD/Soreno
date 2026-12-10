@@ -3,7 +3,7 @@ use crate::{
     attach,
     protocol::{self, Frame, Kind, VERSION},
     server::{self, Spawn},
-    session::{self, CLIENTS},
+    session::{self, ACTIVITY, CLIENTS},
 };
 use std::{
     ffi::OsString,
@@ -92,6 +92,7 @@ enum Status {
         kind: Kind,
         run: String,
         clients: u64,
+        activity: Option<String>,
     },
     Exited {
         kind: Kind,
@@ -111,7 +112,16 @@ fn probe(dir: &Path) -> Status {
             .ok()
             .and_then(|count| count.trim().parse().ok())
             .unwrap_or(0);
-        return Status::Live { kind, run, clients };
+        let activity = fs::read_to_string(ACTIVITY)
+            .ok()
+            .map(|text| text.trim().to_owned())
+            .filter(|text| matches!(text.as_str(), "working" | "blocked" | "idle"));
+        return Status::Live {
+            kind,
+            run,
+            clients,
+            activity,
+        };
     }
     match (session::read_code(), session::read_host()) {
         (Some(code), Some(host)) => Status::Exited {
@@ -142,11 +152,22 @@ impl Status {
     /// The fields of its JSON object, compact: scripts grep `"state":"live"`.
     fn json(&self) -> String {
         match self {
-            Status::Live { kind, run, clients } => format!(
-                "\"state\":\"live\",\"kind\":\"{}\",\"run\":{},\"clients\":{clients}",
-                kind.name(),
-                json_string(run)
-            ),
+            Status::Live {
+                kind,
+                run,
+                clients,
+                activity,
+            } => {
+                let mut fields = format!(
+                    "\"state\":\"live\",\"kind\":\"{}\",\"run\":{},\"clients\":{clients}",
+                    kind.name(),
+                    json_string(run)
+                );
+                if let Some(activity) = activity {
+                    fields.push_str(&format!(",\"activity\":\"{activity}\""));
+                }
+                fields
+            }
             Status::Exited { kind, run, code } => format!(
                 "\"state\":\"exited\",\"kind\":\"{}\",\"run\":{},\"code\":{code}",
                 kind.name(),
@@ -230,8 +251,21 @@ fn stop(dirs: &[PathBuf]) -> i32 {
     code
 }
 
-/// Removes installed binaries no live session runs, except this one.
+/// Removes installed binaries no live session runs, except this one, and the old dtach ones
+/// once no unmigrated automation still launches them.
 fn gc(base: &Path) {
+    let automations = std::env::var_os("HOME")
+        .map(|home| Path::new(&home).join(".config/soreno/automations/dtach"));
+    if automations.is_some_and(|path| {
+        fs::symlink_metadata(path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+    }) {
+        let dtach = base.join("dtach");
+        match fs::symlink_metadata(&dtach) {
+            Ok(metadata) if metadata.is_dir() => drop(fs::remove_dir_all(&dtach)),
+            Ok(_) => drop(fs::remove_file(&dtach)),
+            Err(_) => {}
+        }
+    }
     let canonical = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     let Some(own) = session::exe_path() else {
         return;

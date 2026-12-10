@@ -25,6 +25,7 @@ vi.mock("../data/agentSessionsApi", () => ({
   listLiveServiceSessions: vi.fn(),
   listOrphanRuns: vi.fn(),
   stopOrphanRuns: vi.fn(),
+  refreshRemoteRuns: vi.fn(),
   saveAgentSession: vi.fn(),
   startAgentSession: vi.fn(),
   stopAgentSession: vi.fn(),
@@ -101,6 +102,7 @@ beforeEach(() => {
   vi.mocked(api.listAgentBranches).mockResolvedValue([]);
   vi.mocked(api.listLiveServiceSessions).mockResolvedValue([]);
   vi.mocked(api.listOrphanRuns).mockResolvedValue([]);
+  vi.mocked(api.refreshRemoteRuns).mockResolvedValue();
   vi.mocked(api.listAgentWorktrees).mockResolvedValue({
     groups: [],
     complete: true,

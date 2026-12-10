@@ -1,6 +1,6 @@
 //! Remote SSH sessions run under `soreno-host`, one master per session, so they outlive the
 //! local `ssh` client; Soreno attaches through `ssh -T … soreno-host attach`.
-use super::{host_install, remote_legacy, Result};
+use super::{host_install, Result};
 use crate::ssh::{quote, SshConnection};
 use sha2::{Digest, Sha256};
 
@@ -49,14 +49,25 @@ const LABEL_LIMIT: usize = 120;
 pub(super) enum RemoteHost {
     Absent,
     Live,
-    /// A dtach run started before soreno-host.
-    Legacy,
+    /// Ended with `code`; the next start replaces it. `run` tells it from the runs after it.
+    Exited {
+        run: u128,
+        code: i32,
+    },
 }
 
 impl RemoteHost {
     pub(super) fn running(self) -> bool {
-        self != RemoteHost::Absent
+        self == RemoteHost::Live
     }
+}
+
+/// A terminal run as the server's `soreno-host list` reports it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RemoteRun {
+    pub(super) host: RemoteHost,
+    /// `working`, `blocked` or `idle` while live, when its `soreno-host` reports it.
+    pub(super) activity: Option<String>,
 }
 
 pub(super) fn key(session_id: &str) -> String {
@@ -69,103 +80,118 @@ pub(super) fn session_dir(root: &str, session_id: &str) -> String {
     format!("\"$HOME/.cache/soreno/{root}/{}\"", key(session_id))
 }
 
-/// Prints the session's `soreno-host status`, `legacy`, `absent` or `inspection_error`.
+/// Prints the session's `soreno-host status`, or `absent`.
 pub(super) fn probe_body(root: &str, session_id: &str) -> String {
     format!(
         r#"d={}
-if [ -f "$d/host" ]; then
+[ -f "$d/host" ] || {{ printf absent; exit 0; }}
 {SESSION_HOST}
-  if [ -n "$exe" ]; then "$exe" status "$d" || printf absent; else printf absent; fi
-  exit 0
-fi
-{}"#,
+if [ -n "$exe" ]; then "$exe" status "$d" || printf absent; else printf absent; fi"#,
         session_dir(root, session_id),
-        remote_legacy::probe_body()
     )
 }
 
-/// The run's state and, once it ended, its exit code.
-pub(super) fn parse_probe(output: &[u8]) -> Result<(RemoteHost, Option<i32>)> {
-    match output {
-        b"absent" => Ok((RemoteHost::Absent, None)),
-        b"legacy" => Ok((RemoteHost::Legacy, None)),
-        b"inspection_error" => Err("Could not inspect the dtach process on the SSH server.".into()),
-        _ => {
-            let status: serde_json::Value = serde_json::from_slice(output)
-                .map_err(|_| "Unexpected SSH response while detecting the session.")?;
-            match status.get("state").and_then(serde_json::Value::as_str) {
-                Some("live") => Ok((RemoteHost::Live, None)),
-                Some("exited") => Ok((
-                    RemoteHost::Absent,
-                    status
-                        .get("code")
-                        .and_then(serde_json::Value::as_i64)
-                        .and_then(|code| i32::try_from(code).ok()),
-                )),
-                Some("absent") => Ok((RemoteHost::Absent, None)),
-                _ => Err("Unexpected SSH response while detecting the session.".into()),
-            }
+/// The JSON of `soreno-host status`, or of an entry of `soreno-host list`.
+#[derive(serde::Deserialize)]
+struct HostStatus {
+    state: String,
+    #[serde(default)]
+    run: String,
+    code: Option<i32>,
+    activity: Option<String>,
+}
+
+impl HostStatus {
+    fn host(&self) -> Option<RemoteHost> {
+        match self.state.as_str() {
+            "live" => Some(RemoteHost::Live),
+            "exited" => Some(RemoteHost::Exited {
+                run: u128::from_str_radix(&self.run, 16).ok()?,
+                code: self.code?,
+            }),
+            "absent" => Some(RemoteHost::Absent),
+            _ => None,
         }
     }
 }
 
-/// An ended run counts as absent: the next start replaces it.
+pub(super) fn parse_probe(output: &[u8]) -> Result<RemoteHost> {
+    if output == b"absent" {
+        return Ok(RemoteHost::Absent);
+    }
+    serde_json::from_slice::<HostStatus>(output)
+        .ok()
+        .and_then(|status| status.host())
+        .ok_or_else(|| "Unexpected SSH response while detecting the session.".into())
+}
+
 pub(super) fn probe(
     connection: &SshConnection,
     root: &str,
     session_id: &str,
 ) -> Result<RemoteHost> {
     let output = crate::ssh::run(connection, &probe_body(root, session_id), None, 4096)?;
-    parse_probe(&output).map(|(host, _)| host)
+    parse_probe(&output)
 }
 
-/// The terminal sessions among `session_ids` whose run is live, in one SSH round trip.
-pub(super) fn live(connection: &SshConnection, session_ids: &[String]) -> Result<Vec<String>> {
-    let output = crate::ssh::run(connection, &live_script(session_ids), None, 64 * 1024)?;
-    parse_live(&output, session_ids)
+#[derive(serde::Deserialize)]
+struct Entry {
+    key: String,
+    label: String,
+    #[serde(flatten)]
+    status: HostStatus,
 }
 
-// `<index>\t<probe answer>` per session; a subshell each, since `probe_body` exits.
-fn live_script(session_ids: &[String]) -> String {
-    session_ids
-        .iter()
-        .enumerate()
-        .map(|(index, session_id)| {
-            format!(
-                "printf '%s\\t' {index}\n(\n{}\n)\necho\n",
-                probe_body(TERMINALS, session_id)
-            )
+// This version's `soreno-host` first: an older one, kept by its live runs, reports no activity.
+fn list_script() -> String {
+    format!(
+        r#"for exe in {} "$HOME"/.cache/soreno/host/*/soreno-host; do [ -f "$exe" ] && [ ! -L "$exe" ] && [ -x "$exe" ] && break; exe=; done
+[ -n "$exe" ] || {{ printf '[]'; exit 0; }}
+exec "$exe" list "$HOME/.cache/soreno/sessions""#,
+        host_install::embedded_paths()
+    )
+}
+
+fn parse_list(output: &[u8]) -> Result<Vec<Entry>> {
+    serde_json::from_slice(output)
+        .map_err(|_| "Unexpected SSH response while reading the server's sessions.".into())
+}
+
+fn runs_of(entries: Vec<Entry>) -> std::collections::HashMap<String, RemoteRun> {
+    entries
+        .into_iter()
+        .filter_map(|Entry { key, status, .. }| {
+            let host = status.host()?;
+            Some((
+                key,
+                RemoteRun {
+                    host,
+                    activity: status.activity,
+                },
+            ))
         })
         .collect()
 }
 
-fn parse_live(output: &[u8], session_ids: &[String]) -> Result<Vec<String>> {
-    let unexpected = || "Unexpected SSH response while detecting services.".to_owned();
-    let mut answered = vec![false; session_ids.len()];
-    let mut live = Vec::new();
-    for line in output.split(|byte| *byte == b'\n') {
-        if line.is_empty() {
-            continue;
-        }
-        let tab = line
-            .iter()
-            .position(|byte| *byte == b'\t')
-            .ok_or_else(unexpected)?;
-        let index = std::str::from_utf8(&line[..tab])
-            .ok()
-            .and_then(|index| index.parse::<usize>().ok())
-            .filter(|index| *index < session_ids.len())
-            .ok_or_else(unexpected)?;
-        answered[index] = true;
-        if parse_probe(&line[tab + 1..])?.0.running() {
-            live.push(session_ids[index].clone());
-        }
-    }
-    // A cut connection must not pass for runs that ended.
-    if answered.contains(&false) {
-        return Err(unexpected());
-    }
-    Ok(live)
+/// The server's terminal runs by session key, in one SSH round trip.
+pub(super) fn runs(
+    connection: &SshConnection,
+) -> Result<std::collections::HashMap<String, RemoteRun>> {
+    let output = crate::ssh::run(connection, &list_script(), None, 1024 * 1024)?;
+    Ok(runs_of(parse_list(&output)?))
+}
+
+/// The terminal sessions among `session_ids` whose run is live, in one SSH round trip.
+pub(super) fn live(connection: &SshConnection, session_ids: &[String]) -> Result<Vec<String>> {
+    let runs = runs(connection)?;
+    Ok(session_ids
+        .iter()
+        .filter(|session_id| {
+            runs.get(&key(session_id))
+                .is_some_and(|run| run.host.running())
+        })
+        .cloned()
+        .collect())
 }
 
 /// The terminal run's state, and the `soreno-host` a new run starts with.
@@ -272,25 +298,24 @@ pub(super) fn terminal_script(
     prompt: Option<&str>,
     inner: &str,
     size: (u16, u16),
-) -> Result<String> {
+) -> String {
     let listing = listing_lines(label, agent);
-    match state {
-        RemoteHost::Absent => Ok(format!(
-            "{}\nexec \"$h\" attach \"$d\"",
-            spawn_lines(
-                &quote(host),
-                "terminal",
-                TERMINALS,
-                session_id,
-                &listing,
-                prompt,
-                inner,
-                size
-            )
-        )),
-        RemoteHost::Live => Ok(attach_lines(TERMINALS, session_id, &listing)),
-        RemoteHost::Legacy => Err("A dtach session reattaches through its terminal.".into()),
+    if state.running() {
+        return attach_lines(TERMINALS, session_id, &listing);
     }
+    format!(
+        "{}\nexec \"$h\" attach \"$d\"",
+        spawn_lines(
+            &quote(host),
+            "terminal",
+            TERMINALS,
+            session_id,
+            &listing,
+            prompt,
+            inner,
+            size
+        )
+    )
 }
 
 /// Starts or reattaches a Chat run; `inner` runs OMP on the run's pipes.
@@ -300,34 +325,33 @@ pub(super) fn conversation_script(
     session_id: &str,
     prompt: Option<&str>,
     inner: &str,
-) -> Result<String> {
-    match state {
-        // Nothing lists Chat sessions on the server, so no label.
-        RemoteHost::Absent => Ok(format!(
-            "{}\nexec \"$h\" attach \"$d\"",
-            spawn_lines(
-                &quote(host),
-                "pipes",
-                CONVERSATIONS,
-                session_id,
-                "",
-                prompt,
-                inner,
-                DETACHED_SIZE
-            )
-        )),
-        RemoteHost::Live => Ok(attach_lines(CONVERSATIONS, session_id, "")),
-        RemoteHost::Legacy => Err("A dtach session reattaches through its terminal.".into()),
+) -> String {
+    if state.running() {
+        return attach_lines(CONVERSATIONS, session_id, "");
     }
+    // Nothing lists Chat sessions on the server, so no label.
+    format!(
+        "{}\nexec \"$h\" attach \"$d\"",
+        spawn_lines(
+            &quote(host),
+            "pipes",
+            CONVERSATIONS,
+            session_id,
+            "",
+            prompt,
+            inner,
+            DETACHED_SIZE
+        )
+    )
 }
 
 /// Starts the terminal run detached with `"$h"`, where the desktop's next open attaches.
-/// Exits 75 while a run of it still lives, 76 when that cannot be checked, else with spawn's status.
+/// Exits 75 while a run of it still lives, else with spawn's status.
 // shortcut: a desktop launch probed `Absent` just before the timer fires still recreates the directory
 // between the check and the spawn; add a per-session remote lock if launches at the scheduled minute matter.
 pub(super) fn scheduled_script(session_id: &str, label: &str, inner: &str) -> String {
     format!(
-        "live=$( ( {} ) )\ncase \"$live\" in *'\"state\":\"live\"'*|legacy) exit 75;; inspection_error) exit 76;; esac\n{}",
+        "live=$( ( {} ) )\ncase \"$live\" in *'\"state\":\"live\"'*) exit 75;; esac\n{}",
         probe_body(TERMINALS, session_id),
         spawn_lines(
             "\"$h\"",
@@ -392,9 +416,7 @@ done
 for p in $stopping; do
   wait "$p" || {{ printf 'A soreno-host session did not stop.\n' >&2; exit 1; }}
 done
-{}
-for k in {keys}; do d="$base/$k"; {PURGE_PROMPT}; rm -rf -- "$d" || exit 1; done"#,
-        remote_legacy::stop_body(&keys)
+for k in {keys}; do d="$base/$k"; {PURGE_PROMPT}; rm -rf -- "$d" || exit 1; done"#
     )
 }
 
@@ -427,19 +449,12 @@ pub(crate) struct OrphanRun {
     pub(crate) label: String,
 }
 
-const ORPHANS_SCRIPT: &str = concat!(
-    "exe=\n",
-    any_host!(),
-    "\n[ -n \"$exe\" ] || { printf '[]'; exit 0; }\n",
-    r#"exec "$exe" list "$HOME/.cache/soreno/sessions""#
-);
-
 /// Live terminal runs on the server whose key is not in `owned`, in one SSH round trip.
 pub(super) fn orphans(
     connection: &SshConnection,
     owned: &std::collections::HashSet<String>,
 ) -> Result<Vec<OrphanRun>> {
-    let output = crate::ssh::run(connection, ORPHANS_SCRIPT, None, 1024 * 1024)?;
+    let output = crate::ssh::run(connection, &list_script(), None, 1024 * 1024)?;
     parse_orphans(&output, owned)
 }
 
@@ -447,18 +462,10 @@ fn parse_orphans(
     output: &[u8],
     owned: &std::collections::HashSet<String>,
 ) -> Result<Vec<OrphanRun>> {
-    #[derive(serde::Deserialize)]
-    struct Entry {
-        key: String,
-        state: String,
-        label: String,
-    }
-    let entries: Vec<Entry> = serde_json::from_slice(output)
-        .map_err(|_| "Unexpected SSH response while looking for lost sessions.")?;
-    Ok(entries
+    Ok(parse_list(output)?
         .into_iter()
         .filter(|entry| {
-            entry.state == "live" && valid_key(&entry.key) && !owned.contains(&entry.key)
+            entry.status.state == "live" && valid_key(&entry.key) && !owned.contains(&entry.key)
         })
         .map(|Entry { key, label, .. }| OrphanRun { key, label })
         .collect())

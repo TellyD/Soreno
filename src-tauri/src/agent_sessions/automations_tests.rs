@@ -249,17 +249,16 @@ fn a_scheduled_codex_in_workspace_write_may_reach_the_soreno_cli() {
 }
 
 #[test]
-fn states_report_the_run_code_from_soreno_host_or_a_legacy_status() {
+fn states_report_the_run_code_from_soreno_host() {
+    let run_id = "0123456789abcdef0123456789abcdef";
     let output = [
-        "live\t{\"state\":\"live\",\"kind\":\"terminal\",\"run\":\"r\",\"clients\":0}\t\t100 started\t",
-        "ended\t{\"state\":\"exited\",\"kind\":\"terminal\",\"run\":\"r\",\"code\":3}\t\t101 started\t",
-        "legacy\tabsent\t4\t102 started\tstale",
-        "running-legacy\tlegacy\t\t103 started\tstale",
-        "failed\tabsent\t\t104 failed 127\t",
-        "skipped\t{\"state\":\"live\",\"kind\":\"terminal\",\"run\":\"r\",\"clients\":1}\t\t105 skipped\t",
-        "never\tabsent\t\t\t",
-        "never-legacy\tabsent\t\t\tstale",
-        "garbled\tabsent\t\t106 exploded\t",
+        "live\t{\"state\":\"live\",\"kind\":\"terminal\",\"run\":\"r\",\"clients\":0}\t100 started\t".to_owned(),
+        format!("ended\t{{\"state\":\"exited\",\"kind\":\"terminal\",\"run\":\"{run_id}\",\"code\":3}}\t101 started\t"),
+        "failed\tabsent\t104 failed 127\t".into(),
+        "skipped\t{\"state\":\"live\",\"kind\":\"terminal\",\"run\":\"r\",\"clients\":1}\t105 skipped\t".into(),
+        "never\tabsent\t\t".into(),
+        "stale\tabsent\t\tstale".into(),
+        "garbled\tabsent\t106 exploded\t".into(),
     ]
     .join("\n");
     let run = |at, outcome: &str, exit_code, running| {
@@ -275,16 +274,10 @@ fn states_report_the_run_code_from_soreno_host_or_a_legacy_status() {
         vec![
             ("live".into(), run(100, "started", None, true), false),
             ("ended".into(), run(101, "started", Some(3), false), false),
-            ("legacy".into(), run(102, "started", Some(4), false), true),
-            (
-                "running-legacy".into(),
-                run(103, "started", None, true),
-                true
-            ),
             ("failed".into(), run(104, "failed", Some(127), false), false),
             ("skipped".into(), run(105, "skipped", None, false), false),
             ("never".into(), None, false),
-            ("never-legacy".into(), None, true),
+            ("stale".into(), None, true),
             ("garbled".into(), None, false),
         ]
     );

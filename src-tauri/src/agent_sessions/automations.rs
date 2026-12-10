@@ -344,19 +344,18 @@ fn run_now_script(session_id: &str, host: &str) -> String {
     )
 }
 
-/// One line per session: key, probe, a legacy dtach run's status, the `last` record, and
-/// `stale` while its `run` script still launches dtach or lacks the `soreno` CLI environment.
+/// One line per session: key, probe, the `last` record, and `stale` while its `run` script
+/// still launches dtach or lacks the `soreno` CLI environment.
 fn state_script(session_ids: &[&str]) -> String {
     let mut script = String::new();
     for session_id in session_ids {
         let key = remote_host::key(session_id);
         script.push_str(&format!(
             r#"printf '%s\t%s\t' {key} "$( ( {} ) )"
-s=; IFS= read -r s 2>/dev/null < "$HOME/.cache/soreno/sessions/{key}/status"
 l=; IFS= read -r l 2>/dev/null < "$HOME/.config/soreno/automations/{key}/last"
 r="$HOME/.config/soreno/automations/{key}/run"
 m=; [ -f "$r" ] && {{ grep -q 'automations/dtach' "$r" || ! grep -q SORENO_SESSION_TOKEN "$r"; }} 2>/dev/null && m=stale
-printf '%s\t%s\t%s\n' "$s" "$l" "$m"
+printf '%s\t%s\n' "$l" "$m"
 "#,
             remote_host::probe_body(remote_host::TERMINALS, session_id)
         ));
@@ -372,15 +371,14 @@ fn parse_state(output: &[u8]) -> Vec<(String, Option<AgentAutomationRun>, bool)>
             let mut fields = line.split('\t');
             let key = fields.next()?.to_owned();
             let probe = fields.next()?;
-            let legacy_status = fields.next()?;
             let last = fields.next()?;
             let stale = fields.next() == Some("stale");
-            Some((key, last_run(probe, legacy_status, last), stale))
+            Some((key, last_run(probe, last), stale))
         })
         .collect()
 }
 
-fn last_run(probe: &str, legacy_status: &str, last: &str) -> Option<AgentAutomationRun> {
+fn last_run(probe: &str, last: &str) -> Option<AgentAutomationRun> {
     let mut last = last.split_whitespace();
     let at = last.next()?.parse::<u64>().ok()?;
     let outcome = last.next()?;
@@ -388,18 +386,19 @@ fn last_run(probe: &str, legacy_status: &str, last: &str) -> Option<AgentAutomat
         return None;
     }
     let failure = last.next().and_then(|code| code.parse::<i32>().ok());
-    // shortcut: `inspection_error` (a legacy dtach run without usable `ps`) reads as not live, so the
-    // run shows finished; keep the last state on that answer if such servers show up.
-    let (host, code) = remote_host::parse_probe(probe.as_bytes())
-        .unwrap_or((remote_host::RemoteHost::Absent, None));
-    let live = host.running();
-    let status = code.or(legacy_status.trim().parse::<i32>().ok());
+    let host =
+        remote_host::parse_probe(probe.as_bytes()).unwrap_or(remote_host::RemoteHost::Absent);
     let started = outcome == "started";
+    let (running, status) = match host {
+        remote_host::RemoteHost::Live => (started, None),
+        remote_host::RemoteHost::Exited { code, .. } => (false, Some(code)),
+        remote_host::RemoteHost::Absent => (false, None),
+    };
     Some(AgentAutomationRun {
         at,
         outcome: outcome.into(),
-        exit_code: if started && !live { status } else { failure },
-        running: started && live,
+        exit_code: if started && !running { status } else { failure },
+        running,
     })
 }
 

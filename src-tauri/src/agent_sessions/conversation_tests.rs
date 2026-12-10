@@ -1262,34 +1262,6 @@ read line"#,
     }
 
     #[test]
-    fn a_legacy_reattach_applies_the_dtach_replay_as_backlog_and_keeps_its_text_as_stderr() {
-        let process = bare(Gate::Replay);
-        let records = subscribe(&process);
-        let terminal = [
-            "\x1b[H\x1b[J\x1b]5379;dtach-history-begin\x07",
-            // The replay's first line, cut by dtach's 1 MiB window.
-            "ype\":\"agent_start\"}\n",
-            "{\"type\":\"agent_start\"}\n",
-            "{\"type\":\"agent_end\",\"messages\":[{\"role\":\"assistant\",\"content\":\"Fait.\"}]}\n",
-            "{\"type\":\"extension_ui_req",
-            "\x1b]5379;dtach-history-end\x07",
-            "uest\",\"id\":\"d0\",\"method\":\"confirm\"}\n",
-            "{\"type\":\"notice\"}\n",
-            "\x1b[31mboom\x1b[0m\r\n[EOF - dtach terminating]\r\n",
-        ]
-        .concat();
-        process.read_legacy(terminal.as_bytes());
-        assert_eq!(*records.lock().unwrap(), [json!({ "type": "notice" })]);
-        let state = process.state.lock().unwrap();
-        assert_eq!(state.gate, Gate::Opening);
-        assert!(state.working);
-        assert_eq!(state.last_message.as_deref(), Some("Fait."));
-        let dialogs: Vec<&str> = state.dialogs.iter().map(|(id, _)| id.as_str()).collect();
-        assert_eq!(dialogs, ["d0"]);
-        assert_eq!(state.stderr, "boom\n");
-    }
-
-    #[test]
     fn attached_files_last_until_the_run_exits() {
         let directory = temporary("files");
         let process = ConversationProcess::spawn(

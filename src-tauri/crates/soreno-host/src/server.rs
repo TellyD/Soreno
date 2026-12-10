@@ -3,7 +3,10 @@
 use crate::{
     journal::Terminal,
     protocol::{self, Frame, Kind, CHUNK, SUPPORTED, VERSION},
-    session::{self, AGENT, CLIENTS, CLIPBOARD, CODE, HOST, JOURNAL, SOCKET, STDERR, STDERR_LIMIT},
+    session::{
+        self, ACTIVITY, AGENT, CLIENTS, CLIPBOARD, CODE, HOST, JOURNAL, SOCKET, STDERR,
+        STDERR_LIMIT,
+    },
     HOST_BUFFER_LIMIT, KEYFRAME_LIMIT,
 };
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
@@ -62,7 +65,7 @@ pub fn spawn(request: Spawn) -> Result<(), String> {
     if session::connect().is_some() {
         return Err("The session is already running.".into());
     }
-    for name in [SOCKET, HOST, CODE, JOURNAL, STDERR, CLIENTS] {
+    for name in [SOCKET, HOST, CODE, JOURNAL, STDERR, CLIENTS, ACTIVITY] {
         let _ = fs::remove_file(name);
     }
     let run = session::new_run().map_err(message)?;
@@ -159,6 +162,9 @@ fn daemon(listener: UnixListener, mut report: UnixStream, launch: Launch) -> ! {
         pty,
         journal,
     } = program;
+    if pty.is_some() {
+        let _ = session::write_atomic(ACTIVITY, b"idle\n");
+    }
     let state = State {
         terminal: pty
             .is_some()
@@ -447,7 +453,15 @@ impl Master {
             } = &mut *state;
             match terminal {
                 Some(terminal) => {
+                    let activity = terminal.activity();
                     terminal.append(bytes);
+                    if terminal.activity() != activity {
+                        // Under the lock: once `exit` is set, `run` has removed the file for good.
+                        let _ = session::write_atomic(
+                            ACTIVITY,
+                            format!("{}\n", terminal.activity()).as_bytes(),
+                        );
+                    }
                     let start = terminal.start();
                     // Too slow: unblock its writer, the others go on.
                     for client in clients.values().filter(|client| client.cursor < start) {
@@ -543,6 +557,7 @@ impl Master {
         state.exit = Some(code);
         // Under the lock: a client leaving after this no longer rewrites `clients`.
         let _ = fs::remove_file(CLIENTS);
+        let _ = fs::remove_file(ACTIVITY);
         let _ = fs::remove_file(AGENT);
         // Never follows symlinks.
         let _ = fs::remove_dir_all(CLIPBOARD);

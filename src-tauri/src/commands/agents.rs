@@ -81,6 +81,10 @@ pub(crate) async fn agent_orphan_runs(
     blocking(app, move |state| state.orphan_runs(&project_id)).await
 }
 #[tauri::command]
+pub(crate) async fn agent_refresh_remote_runs(app: AppHandle) -> Result<(), String> {
+    blocking(app, |state| state.refresh_remote_runs()).await
+}
+#[tauri::command]
 pub(crate) async fn agent_stop_orphan_runs(
     app: AppHandle,
     project_id: String,

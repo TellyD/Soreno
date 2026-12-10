@@ -337,6 +337,16 @@ it.each([
     },
   ],
   ["idle", { statuses: [status("a", "exited", 0), status("b", "idle")] }],
+  // A run that ended on the server while away is the agent's failure, not the connection's.
+  [
+    "idle",
+    {
+      statuses: [
+        status("a", "idle"),
+        { ...status("b", "exited", 1), detached: true },
+      ],
+    },
+  ],
 ] as const)("classifies the SSH connection as %s", (expected, input) => {
   const statuses: readonly AgentSessionStatus[] =
     "statuses" in input

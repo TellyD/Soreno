@@ -1,6 +1,6 @@
 use super::{
     conversation, conversations, lock, require_project, AgentProject, AgentSession,
-    AgentSessionStatus, Result, Store, MISSING_EXECUTABLE_EXIT_CODE,
+    AgentSessionStatus, RemoteHost, RemoteRun, Result, Store, MISSING_EXECUTABLE_EXIT_CODE,
 };
 use std::sync::Arc;
 
@@ -41,7 +41,32 @@ pub(super) fn session_status(
             }
         }
     }
+    if !disconnected && !store.runtimes.contains_key(&session.id) {
+        if let Some(run) = store.remote_runs.get(&session.id) {
+            detached(&mut status, run);
+        }
+    }
     Ok(status)
+}
+fn detached(status: &mut AgentSessionStatus, run: &RemoteRun) {
+    match run.host {
+        RemoteHost::Live => {
+            status.detached = true;
+            let activity = run.activity.as_deref();
+            status.working = match activity {
+                Some("working") => Some(true),
+                Some("blocked" | "idle") => Some(false),
+                _ => None,
+            };
+            status.awaiting = activity == Some("blocked");
+        }
+        RemoteHost::Exited { code, .. } => {
+            status.detached = true;
+            status.state = "exited".into();
+            status.exit_code = u32::try_from(code).ok();
+        }
+        RemoteHost::Absent => {}
+    }
 }
 /// One line of at most 200 characters, for notifications.
 pub(super) fn message_preview(message: &str) -> Option<String> {
@@ -73,6 +98,7 @@ pub(super) fn idle(session_id: &str) -> AgentSessionStatus {
         last_message: None,
         missing_executable: false,
         reattached: false,
+        detached: false,
         outdated_cli: false,
         awaiting_message: None,
         awaiting_kind: None,

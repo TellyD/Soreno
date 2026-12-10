@@ -204,6 +204,9 @@ export const listOrphanRuns = (projectId: string) =>
 /** Stops orphan runs by key; the backend refuses keys that are no longer orphans. */
 export const stopOrphanRuns = (projectId: string, keys: string[]) =>
   invoke<void>("agent_stop_orphan_runs", { projectId, keys });
+/** Reads the runs no session here attaches, one connection per awake SSH server; statuses report them. */
+export const refreshRemoteRuns = () =>
+  invoke<void>("agent_refresh_remote_runs");
 export const listAgentStatuses = () =>
   invoke<AgentSessionStatus[]>("agent_statuses");
 export const listAgentSessionMessages = (sessionId: string) =>

@@ -203,15 +203,25 @@ export function DesignBoardView({
       : frames.find((frame) => frame.id === target.frameId);
   const shownTarget = targetFrame ? target : boardTarget;
 
-  // Started once per opening: an agent already running, failed or stopped later waits for the Start button.
+  // Started once per opening: an agent already running, failed, stopped or ended while detached later waits for the Start button.
   const started = useRef(false);
+  const endedDetached = status?.detached && status.state === "exited";
   useEffect(() => {
     if (!visible || !session || started.current || unavailable || deleting)
       return;
     // shortcut: the attempt is consumed even when `launch` returns early because another launch is busy; wait for the launcher if boards opened mid-launch stay stopped.
     started.current = true;
-    if (!starting && !running) onStart(session);
-  }, [visible, session, unavailable, deleting, starting, running, onStart]);
+    if (!starting && !running && !endedDetached) onStart(session);
+  }, [
+    visible,
+    session,
+    unavailable,
+    deleting,
+    starting,
+    running,
+    endedDetached,
+    onStart,
+  ]);
 
   const historyRef = useRef(history);
   historyRef.current = history;

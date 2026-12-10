@@ -10,6 +10,7 @@ import {
   loadAgentWorkspace,
   listBusyServiceSessions,
   listLiveServiceSessions,
+  refreshRemoteRuns,
   saveAgentSession,
   startAgentSession,
   stopAgentSession,
@@ -58,6 +59,8 @@ const emptyWorkspace: AgentWorkspace = {
 const emptyWorktreeGroups: AgentProjectWorktreeGroup[] = [];
 const topologyPollDelay = 5000;
 const incompleteTopologyRetryDelay = 500;
+// Each refresh is one SSH connection per awake server.
+const remoteRunsIntervalMs = 60_000;
 /** Keeps the failing service identifiable so the UI can describe it in the active locale. */
 export class AgentServiceError extends Error {
   constructor(
@@ -488,6 +491,35 @@ export function useAgentSessions(
       clearTimeout(timer);
     };
   }, [desktop, updateStatuses]);
+
+  // Runs on awake SSH servers report their state without being attached; the status poll shows it.
+  const hasSshProjects = workspace.projects.some(
+    (project) => project.environment.kind === "ssh",
+  );
+  const awakeSshProjectsKey = workspace.projects
+    .filter(
+      (project) =>
+        project.environment.kind === "ssh" &&
+        !(workspace.disconnectedProjectIds ?? []).includes(project.id),
+    )
+    .map((project) => project.id)
+    .join("\n");
+  useEffect(() => {
+    if (!desktop || !hasSshProjects) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      // An unreachable server leaves its sessions shown as not running here.
+      await refreshRemoteRuns().catch(() => undefined);
+      if (!cancelled)
+        timer = setTimeout(() => void refresh(), remoteRunsIntervalMs);
+    }
+    void refresh();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [desktop, hasSshProjects, awakeSshProjectsKey]);
 
   const workingKey = workspace.statuses
     .filter((status) => agentSessionActivity(status) === "working")

@@ -337,11 +337,12 @@ it("ignores launcher titles instead of replacing a session name during startup",
   expect(agentSessionTitle("π > C:\\docs", "omp", "/project")).toBe("C:\\docs");
 });
 
-it("reports agent activity only for running sessions, unknown when unreported", () => {
+it("reports agent activity only for running sessions or runs left on the server, unknown when unreported", () => {
   const status = (
     state: "idle" | "running" | "exited",
     working?: boolean | null,
     awaiting?: boolean,
+    detached?: boolean,
   ) =>
     agentSessionActivity({
       sessionId: "s",
@@ -349,6 +350,7 @@ it("reports agent activity only for running sessions, unknown when unreported", 
       exitCode: null,
       working,
       awaiting,
+      detached,
     });
   expect(status("running", true)).toBe("working");
   expect(status("running", false)).toBe("waiting");
@@ -358,6 +360,10 @@ it("reports agent activity only for running sessions, unknown when unreported", 
   expect(status("exited", true, true)).toBe("stopped");
   expect(status("exited", true)).toBe("stopped");
   expect(status("idle")).toBe("stopped");
+  expect(status("idle", true, false, true)).toBe("working");
+  expect(status("idle", false, true, true)).toBe("awaiting");
+  expect(status("idle", null, false, true)).toBe("running");
+  expect(status("exited", null, false, true)).toBe("stopped");
   expect(agentSessionActivity(undefined)).toBe("stopped");
 });
 

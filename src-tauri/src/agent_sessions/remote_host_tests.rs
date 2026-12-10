@@ -70,7 +70,7 @@ impl Sandbox {
     fn run(&self, script: &str) -> Output {
         self.command(script).stdin(Stdio::null()).output().unwrap()
     }
-    fn probe(&self, root: &str, session_id: &str) -> (RemoteHost, Option<i32>) {
+    fn probe(&self, root: &str, session_id: &str) -> RemoteHost {
         let output = self.run(&probe_body(root, session_id));
         assert!(output.status.success(), "{output:?}");
         parse_probe(&output.stdout).unwrap()
@@ -106,10 +106,13 @@ impl Sandbox {
     #[cfg(target_os = "linux")]
     fn wait_ended(&self, root: &str, session_id: &str) -> Option<i32> {
         let mut code = None;
-        wait_until("run ended", || {
-            let (host, ended) = self.probe(root, session_id);
-            code = ended;
-            host == RemoteHost::Absent
+        wait_until("run ended", || match self.probe(root, session_id) {
+            RemoteHost::Live => false,
+            RemoteHost::Exited { code: ended, .. } => {
+                code = Some(ended);
+                true
+            }
+            RemoteHost::Absent => true,
         });
         code
     }
@@ -126,35 +129,59 @@ impl Drop for Sandbox {
 
 #[test]
 fn probe_answers_are_parsed_into_a_state_and_an_exit_code() {
-    assert_eq!(parse_probe(b"absent").unwrap(), (RemoteHost::Absent, None));
-    assert_eq!(parse_probe(b"legacy").unwrap(), (RemoteHost::Legacy, None));
-    assert!(RemoteHost::Legacy.running());
+    assert_eq!(parse_probe(b"absent").unwrap(), RemoteHost::Absent);
     assert_eq!(
         parse_probe(br#"{"state":"live","kind":"terminal","run":"r","clients":2}"#).unwrap(),
-        (RemoteHost::Live, None)
+        RemoteHost::Live
     );
+    let ended = parse_probe(
+        br#"{"state":"exited","kind":"pipes","run":"0123456789abcdef0123456789abcdef","code":143}"#,
+    )
+    .unwrap();
     assert_eq!(
-        parse_probe(br#"{"state":"exited","kind":"pipes","run":"r","code":143}"#).unwrap(),
-        (RemoteHost::Absent, Some(143))
+        ended,
+        RemoteHost::Exited {
+            run: 0x0123456789abcdef0123456789abcdef,
+            code: 143
+        }
     );
+    assert!(!ended.running());
     assert_eq!(
         parse_probe(br#"{"state":"absent"}"#).unwrap(),
-        (RemoteHost::Absent, None)
+        RemoteHost::Absent
     );
-    assert!(parse_probe(b"inspection_error").is_err());
+    assert!(parse_probe(br#"{"state":"exited","run":"r","code":1}"#).is_err());
     assert!(parse_probe(br#"{"state":"dormant"}"#).is_err());
     assert!(parse_probe(b"Welcome to the server\nabsent").is_err());
 }
 
 #[test]
-fn batched_probe_answers_name_the_live_sessions_and_reject_a_cut_reply() {
-    let ids = ["a".to_owned(), "b".to_owned(), "c".to_owned()];
-    let output = b"0\tabsent\n1\t{\"state\":\"live\",\"kind\":\"terminal\",\"run\":\"r\",\"clients\":0}\n\n2\tlegacy\n";
-    assert_eq!(parse_live(output, &ids).unwrap(), ["b", "c"]);
-    assert!(parse_live(b"0\tabsent\n1\tabsent\n", &ids).is_err());
-    assert!(parse_live(b"0\tabsent\n1\tabsent\n3\tabsent\n", &ids).is_err());
-    assert!(parse_live(b"0\tabsent\n1\tinspection_error\n2\tabsent\n", &ids).is_err());
-    assert!(parse_live(b"Welcome\n0\tabsent\n1\tabsent\n2\tabsent\n", &ids).is_err());
+fn listed_runs_carry_their_state_code_and_activity() {
+    let run = "0123456789abcdef0123456789abcdef";
+    let output = format!(
+        r#"[{{"key":"a","state":"live","kind":"terminal","run":"{run}","clients":0,"activity":"blocked","label":""}},
+{{"key":"b","state":"live","kind":"terminal","run":"{run}","clients":1,"label":"older host"}},
+{{"key":"c","state":"exited","kind":"terminal","run":"{run}","code":137,"label":""}},
+{{"key":"d","state":"exited","kind":"terminal","run":"r","code":1,"label":""}}]"#
+    );
+    let runs = runs_of(parse_list(output.as_bytes()).unwrap());
+    assert_eq!(
+        runs["a"],
+        RemoteRun {
+            host: RemoteHost::Live,
+            activity: Some("blocked".into())
+        }
+    );
+    assert_eq!(runs["b"].activity, None);
+    assert_eq!(
+        runs["c"].host,
+        RemoteHost::Exited {
+            run: 0x0123456789abcdef0123456789abcdef,
+            code: 137
+        }
+    );
+    assert!(!runs.contains_key("d"));
+    assert!(parse_list(b"Welcome\n[]").is_err());
 }
 
 #[test]
@@ -186,7 +213,7 @@ fn orphan_runs_are_the_live_runs_no_session_of_this_soreno_owns() {
 #[test]
 fn orphan_runs_are_listed_from_the_server_and_stopped_by_key() {
     let sandbox = Sandbox::new("orphans");
-    let none = sandbox.run(ORPHANS_SCRIPT);
+    let none = sandbox.run(&list_script());
     assert!(none.status.success(), "{none:?}");
     assert!(parse_orphans(&none.stdout, &Default::default())
         .unwrap()
@@ -205,7 +232,7 @@ fn orphan_runs_are_listed_from_the_server_and_stopped_by_key() {
         );
     }
     let owned = std::collections::HashSet::from([key("mine")]);
-    let output = sandbox.run(ORPHANS_SCRIPT);
+    let output = sandbox.run(&list_script());
     assert!(output.status.success(), "{output:?}");
     let orphans = parse_orphans(&output.stdout, &owned).unwrap();
     assert_eq!(
@@ -218,13 +245,13 @@ fn orphan_runs_are_listed_from_the_server_and_stopped_by_key() {
     let stopped = sandbox.run(&stop_keys_script(&[key("lost")]));
     assert!(stopped.status.success(), "{stopped:?}");
     assert!(!sandbox.dir(TERMINALS, "lost").exists());
-    assert_eq!(sandbox.probe(TERMINALS, "mine").0, RemoteHost::Live);
+    assert_eq!(sandbox.probe(TERMINALS, "mine"), RemoteHost::Live);
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn the_batched_probe_reports_only_live_runs_in_one_script() {
-    let sandbox = Sandbox::new("live-batch");
+fn the_server_list_reports_each_run_and_its_activity_in_one_script() {
+    let sandbox = Sandbox::new("list");
     let host = sandbox.host_path();
     sandbox.spawn(
         &host,
@@ -235,19 +262,22 @@ fn the_batched_probe_reports_only_live_runs_in_one_script() {
         None,
         "exec sleep 60",
     );
-    let ids = [
-        "never started".to_owned(),
-        "web".to_owned(),
-        "api".to_owned(),
-    ];
-    let output = sandbox.run(&live_script(&ids));
+    let output = sandbox.run(&list_script());
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(parse_live(&output.stdout, &ids).unwrap(), ["web"]);
+    let runs = runs_of(parse_list(&output.stdout).unwrap());
+    assert_eq!(
+        runs[&key("web")],
+        RemoteRun {
+            host: RemoteHost::Live,
+            activity: Some("idle".into())
+        }
+    );
+    assert!(!runs.contains_key(&key("never started")));
 }
 
 #[test]
-fn a_dtach_less_directory_is_absent_without_any_command() {
-    let sandbox = Sandbox::new("legacy");
+fn a_directory_without_a_host_is_absent_without_any_command() {
+    let sandbox = Sandbox::new("hostless");
     std::fs::create_dir_all(sandbox.dir(TERMINALS, "s")).unwrap();
     std::fs::write(sandbox.dir(TERMINALS, "s").join("label"), "Ancien\n").unwrap();
     // No `ps`, nor anything else: only shell builtins may answer.
@@ -285,7 +315,6 @@ fn a_started_run_is_attached_and_blocks_a_second_start_until_it_ends() {
             r#"printf 'taille %s\n' "$(stty size)"; read -r line; exit 7"#,
             (100, 30),
         )
-        .unwrap()
     };
 
     let mut attach = sandbox
@@ -335,7 +364,7 @@ fn a_started_run_is_attached_and_blocks_a_second_start_until_it_ends() {
         std::fs::metadata(&clipboard).unwrap().permissions().mode() & 0o777,
         0o700
     );
-    assert_eq!(sandbox.probe(TERMINALS, "s"), (RemoteHost::Live, None));
+    assert_eq!(sandbox.probe(TERMINALS, "s"), RemoteHost::Live);
     // A second desktop, or the timer, never replaces the open run.
     assert_eq!(
         sandbox.run(&start(RemoteHost::Absent)).status.code(),
@@ -357,7 +386,10 @@ fn a_started_run_is_attached_and_blocks_a_second_start_until_it_ends() {
         }
     }
     attach.wait().unwrap();
-    assert_eq!(sandbox.probe(TERMINALS, "s"), (RemoteHost::Absent, Some(7)));
+    assert!(matches!(
+        sandbox.probe(TERMINALS, "s"),
+        RemoteHost::Exited { code: 7, .. }
+    ));
 }
 
 #[cfg(target_os = "linux")]
@@ -380,7 +412,7 @@ fn stop_kills_the_whole_run_and_removes_its_directory() {
     );
     let started = sandbox.run(&scheduled);
     assert!(started.status.success(), "{started:?}");
-    assert_eq!(sandbox.probe(TERMINALS, "s"), (RemoteHost::Live, None));
+    assert_eq!(sandbox.probe(TERMINALS, "s"), RemoteHost::Live);
     let child = sandbox.home.join("child");
     wait_until("child started", || {
         std::fs::read_to_string(&child).is_ok_and(|pid| !pid.is_empty())
@@ -440,9 +472,15 @@ fn an_ended_run_reports_its_code_once_its_binary_was_removed() {
     )
     .unwrap();
     std::fs::write(stale.join("code"), "3\n").unwrap();
-    assert_eq!(sandbox.probe(TERMINALS, "s"), (RemoteHost::Absent, None));
+    assert_eq!(sandbox.probe(TERMINALS, "s"), RemoteHost::Absent);
     sandbox.host_path();
-    assert_eq!(sandbox.probe(TERMINALS, "s"), (RemoteHost::Absent, Some(3)));
+    assert_eq!(
+        sandbox.probe(TERMINALS, "s"),
+        RemoteHost::Exited {
+            run: 0x0123456789abcdef0123456789abcdef,
+            code: 3
+        }
+    );
 }
 
 #[cfg(target_os = "linux")]
@@ -455,7 +493,13 @@ fn a_new_chat_session_has_no_label_and_no_agent_pointer() {
     std::fs::write(directory.join("label"), "Ancien\n").unwrap();
     std::fs::write(directory.join("agent"), "/stale\n").unwrap();
     // Without a client the attach ends at once: only the started run matters here.
-    sandbox.run(&conversation_script(&host, RemoteHost::Absent, "c", None, "true").unwrap());
+    sandbox.run(&conversation_script(
+        &host,
+        RemoteHost::Absent,
+        "c",
+        None,
+        "true",
+    ));
     assert!(directory.join("host").exists());
     assert!(!directory.join("label").exists());
     assert!(!directory.join("agent").exists());
@@ -467,19 +511,16 @@ fn attaching_relabels_the_session_even_when_its_host_is_gone() {
     let directory = sandbox.dir(TERMINALS, "s");
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(directory.join("agent"), "/stale\n").unwrap();
-    let output = sandbox.run(
-        &terminal_script(
-            "h",
-            RemoteHost::Live,
-            "s",
-            "Renommée",
-            None,
-            None,
-            "true",
-            (80, 24),
-        )
-        .unwrap(),
-    );
+    let output = sandbox.run(&terminal_script(
+        "h",
+        RemoteHost::Live,
+        "s",
+        "Renommée",
+        None,
+        None,
+        "true",
+        (80, 24),
+    ));
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("soreno-host not found"));
     assert_eq!(
@@ -813,5 +854,5 @@ fn soreno_attach_lists_live_runs_but_its_own_and_attaches_the_chosen_one() {
     terminal.shows("prêt");
     terminal.send(b"\x1c");
     assert_eq!(terminal.exit_code(), 0);
-    assert_eq!(sandbox.probe(TERMINALS, "s"), (RemoteHost::Live, None));
+    assert_eq!(sandbox.probe(TERMINALS, "s"), RemoteHost::Live);
 }

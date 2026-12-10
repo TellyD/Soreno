@@ -114,6 +114,7 @@ vi.mock("../../data/agentSessionsApi", () => ({
   listLiveServiceSessions: vi.fn(),
   listOrphanRuns: vi.fn(),
   stopOrphanRuns: vi.fn(),
+  refreshRemoteRuns: vi.fn(),
   saveAgentSession: vi.fn(),
   deleteAgentSession: vi.fn(),
   startAgentSession: vi.fn(),
@@ -408,6 +409,7 @@ beforeEach(() => {
   vi.mocked(api.listAgentSshPortForwards).mockResolvedValue([]);
   vi.mocked(api.listLiveServiceSessions).mockResolvedValue([]);
   vi.mocked(api.listOrphanRuns).mockResolvedValue([]);
+  vi.mocked(api.refreshRemoteRuns).mockResolvedValue();
   vi.mocked(api.startAgentSshPortForward).mockResolvedValue({
     forwards: [],
     ignoredPorts: [],

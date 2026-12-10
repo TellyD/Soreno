@@ -329,6 +329,7 @@ export function sshConnectionState({
                 statuses.some(
                   (status) =>
                     status?.state === "exited" &&
+                    !status.detached &&
                     status.exitCode !== null &&
                     status.exitCode !== 0,
                 )

@@ -483,8 +483,7 @@ fn commands_use_and_validate_the_session_working_directory() {
     service.service_id = Some("web".into());
     service.working_directory = Some(service_directory.to_string_lossy().into());
 
-    let command =
-        local_command_with_environment(&saved_project, &service, &[], None, false).unwrap();
+    let command = local_command_with_environment(&saved_project, &service, &[], false).unwrap();
     let argv = command
         .get_argv()
         .iter()
@@ -496,7 +495,7 @@ fn commands_use_and_validate_the_session_working_directory() {
     );
 
     service.working_directory = Some(root.join("missing").to_string_lossy().into());
-    assert!(local_command_with_environment(&saved_project, &service, &[], None, false).is_err());
+    assert!(local_command_with_environment(&saved_project, &service, &[], false).is_err());
 
     let mut remote = ssh_project("remote");
     remote.path = "/srv/project".into();

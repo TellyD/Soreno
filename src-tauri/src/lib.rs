@@ -211,6 +211,7 @@ pub fn run() {
             commands::agents::agent_busy_service_sessions,
             commands::agents::agent_live_service_sessions,
             commands::agents::agent_orphan_runs,
+            commands::agents::agent_refresh_remote_runs,
             commands::agents::agent_stop_orphan_runs,
             commands::agents::agent_omp_update_available,
             commands::agents::agent_update_omp,

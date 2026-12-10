@@ -1,8 +1,8 @@
 #[cfg(windows)]
 use super::windows_command;
 use super::{
-    remote_host, remote_legacy, validate_local_directory, AgentProject, AgentSession, RemoteHost,
-    Result, SshConnection, MISSING_EXECUTABLE_EXIT_CODE,
+    remote_host, validate_local_directory, AgentProject, AgentSession, RemoteHost, Result,
+    SshConnection, MISSING_EXECUTABLE_EXIT_CODE,
 };
 use portable_pty::{CommandBuilder, PtySize};
 
@@ -102,30 +102,19 @@ pub(super) fn host_terminal_command(
         remote_prompt,
         &posix_command_in_with_environment(directory, session, environment, false),
         (size.cols, size.rows),
-    )?;
+    );
     crate::ssh::command(connection, &script)
 }
 pub(super) fn local_command_with_environment(
     project: &AgentProject,
     session: &AgentSession,
     environment: &[(String, String)],
-    remote_agent: Option<&str>,
     keep_screen: bool,
 ) -> Result<CommandBuilder> {
     let directory = session
         .working_directory
         .as_deref()
         .unwrap_or(&project.path);
-    // A live dtach run started before soreno-host: attached through a remote terminal.
-    if project.environment.kind == "ssh" {
-        let connection = project.environment.ssh_connection()?;
-        return remote_legacy::terminal_command(
-            connection,
-            &session.id,
-            &remote_host::listing_lines(&terminal_label(project, session), remote_agent),
-            session.executable.is_empty(),
-        );
-    }
     validate_local_directory(directory)?;
     #[cfg(unix)]
     let mut command = {
