@@ -14,6 +14,7 @@ import type {
 import { AgentProjectForm, AgentProjectGroupForm } from "./AgentForms";
 import { GitCloneForm } from "./GitCloneForm";
 import { SshProjectFields } from "./SshProjectFields";
+import { button } from "../ui/testButton";
 import { setInputValue } from "../ui/testInput";
 import { deferred } from "../../testing/deferred";
 
@@ -146,16 +147,6 @@ function expectNotification(message: string, tone = "error") {
   expect(getNotifications()).toContainEqual(
     expect.objectContaining({ message, tone }),
   );
-}
-function button(text: string) {
-  const result = [
-    ...document.querySelectorAll<HTMLButtonElement>("button"),
-  ].find(
-    (item) =>
-      item.textContent === text || item.getAttribute("aria-label") === text,
-  );
-  if (!result) throw new Error(`Missing button: ${text}`);
-  return result;
 }
 function options(text: string) {
   const summary = [...document.querySelectorAll<HTMLElement>("summary")].find(
