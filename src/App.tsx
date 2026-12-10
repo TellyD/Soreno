@@ -80,7 +80,7 @@ import {
 } from "./data/projectLinkApi";
 import { readPreference, writePreference } from "./data/localStoragePreference";
 import type { KanbanIssueSelection } from "./domain/kanban";
-import { isMacOS } from "./domain/keyboard";
+import { isMacOS, isModalOpen } from "./domain/keyboard";
 import type { Note } from "./domain/notes";
 import { selectStatusBarSaveStateText } from "./domain/saveStatus";
 import { agentTextSizeOptions, defaultAppSettings } from "./data/settingsApi";
@@ -419,7 +419,7 @@ function App() {
         (isMacOS
           ? !event.metaKey || event.ctrlKey
           : !event.ctrlKey || event.metaKey) ||
-        document.querySelector('[aria-modal="true"]')
+        isModalOpen()
       )
         return;
       event.preventDefault();
@@ -471,7 +471,7 @@ function App() {
         !mod ||
         !(toggle || expand) ||
         !rightPanelAvailable ||
-        document.querySelector('[aria-modal="true"]')
+        isModalOpen()
       )
         return;
       event.preventDefault();
@@ -515,7 +515,7 @@ function App() {
         (isMacOS
           ? !event.metaKey || event.ctrlKey
           : !event.ctrlKey || event.metaKey) ||
-        document.querySelector('[aria-modal="true"]') ||
+        isModalOpen() ||
         // A focused Design preview zooms with the same chords.
         (event.target as Element | null)?.closest?.(".design-canvas")
       )
@@ -545,9 +545,8 @@ function App() {
   }, [agentBoard, isAgentsView, t, updateSettings]);
 
   useEffect(() => {
-    const modalSelector = '[aria-modal="true"]';
     const openSettings = () => {
-      if (!document.querySelector(modalSelector)) setSettingsSection("general");
+      if (!isModalOpen()) setSettingsSection("general");
     };
     // Capture phase: a focused terminal would otherwise send the chord as input.
     function handleShortcut(event: KeyboardEvent) {
@@ -557,7 +556,7 @@ function App() {
         (isMacOS
           ? !event.metaKey || event.ctrlKey
           : !event.ctrlKey || event.metaKey) ||
-        document.querySelector(modalSelector)
+        isModalOpen()
       )
         return;
       // shortcut: during bootstrap no modal is rendered yet, so Ctrl+, then Ctrl+Shift+P queue both dialogs; gate on bootstrap if users hit it.

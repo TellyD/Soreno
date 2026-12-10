@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { isMacOS } from "../domain/keyboard";
+import { isMacOS, isModalOpen } from "../domain/keyboard";
 import {
   emptyNavigationHistory,
   recordLocation,
@@ -94,7 +94,7 @@ export function useNavigationHistory<T>(
         (isMacOS
           ? !event.metaKey || event.ctrlKey
           : !event.ctrlKey || event.metaKey) ||
-        document.querySelector('[aria-modal="true"]') ||
+        isModalOpen() ||
         !goRef.current(step)
       )
         return;
@@ -105,8 +105,7 @@ export function useNavigationHistory<T>(
       if (event.button !== 3 && event.button !== 4) return;
       // The webview would otherwise step its own history, including a Design frame's.
       event.preventDefault();
-      if (!document.querySelector('[aria-modal="true"]'))
-        goRef.current(event.button === 3 ? -1 : 1);
+      if (!isModalOpen()) goRef.current(event.button === 3 ? -1 : 1);
     }
     document.addEventListener("keydown", goFromKeyboard);
     document.addEventListener("mouseup", goFromMouse);

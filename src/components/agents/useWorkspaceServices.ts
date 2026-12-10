@@ -16,7 +16,11 @@ import {
   agentServiceCatalog,
   servicesScope,
 } from "../../domain/agentWorkspaceView";
-import { isMacOS, isPanelToggleChord } from "../../domain/keyboard";
+import {
+  isMacOS,
+  isModalOpen,
+  isPanelToggleChord,
+} from "../../domain/keyboard";
 import {
   portReferences,
   resolveServices,
@@ -501,11 +505,7 @@ export function useWorkspaceServices({
     if (hidden || boardSelected || !viewKey) return;
     // Capture phase: a focused terminal would otherwise send the chord as input.
     function toggleServices(event: KeyboardEvent) {
-      if (
-        !isPanelToggleChord(event, "j", isMacOS) ||
-        document.querySelector('[aria-modal="true"]')
-      )
-        return;
+      if (!isPanelToggleChord(event, "j", isMacOS) || isModalOpen()) return;
       event.preventDefault();
       event.stopPropagation();
       toggleOpenRef.current();

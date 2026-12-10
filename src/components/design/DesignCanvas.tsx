@@ -42,7 +42,11 @@ import {
   type DesignHandle,
   type DesignView,
 } from "../../domain/designCanvas";
-import { isImeComposing, isTextFieldTarget } from "../../domain/keyboard";
+import {
+  isImeComposing,
+  isModalOpen,
+  isTextFieldTarget,
+} from "../../domain/keyboard";
 import { useI18n } from "../../i18n";
 import { useTheme } from "../../theme/ThemeProvider";
 import { Button } from "../ui/Button";
@@ -382,7 +386,7 @@ export function DesignCanvas(
       event.altKey ||
       isImeComposing(event) ||
       isTextFieldTarget(event.target) ||
-      document.querySelector('[aria-modal="true"]')
+      isModalOpen()
     )
       return;
     const command = event.ctrlKey || event.metaKey;

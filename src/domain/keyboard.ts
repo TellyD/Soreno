@@ -1,5 +1,8 @@
 export const isMacOS = import.meta.env.TAURI_ENV_PLATFORM === "darwin";
 
+export const isModalOpen = () =>
+  document.querySelector('[aria-modal="true"]') !== null;
+
 // keyCode 229 marks IME keydowns in engines that do not set isComposing.
 export function isImeComposing(
   event: Pick<KeyboardEvent, "isComposing" | "keyCode">,

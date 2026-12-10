@@ -43,6 +43,7 @@ import {
   type ProjectFileListing,
 } from "../../domain/projectFiles";
 import { gitPathParts } from "../../domain/projectGit";
+import { isModalOpen } from "../../domain/keyboard";
 import {
   forgetRecentProjectFile,
   forgetRecentProjectFiles,
@@ -593,10 +594,7 @@ export function ProjectExplorer({
       row ?? (focusRequest.toolbarFallback ? refreshRef.current : null);
     if (!target) return;
     row?.scrollIntoView?.({ block: "nearest" });
-    if (
-      !focusRequest.scrollOnly &&
-      !window.document.querySelector('[aria-modal="true"]')
-    )
+    if (!focusRequest.scrollOnly && !isModalOpen())
       target.focus({ preventScroll: true });
   }, [expanded, focusRequest, listings, loadingDirectories]);
 
@@ -1031,9 +1029,7 @@ export function ProjectExplorer({
                   aria-label={menuTarget?.path ?? s.fileActions}
                   render={<MenuSurface className="agent-actions-menu" />}
                   finalFocus={() =>
-                    window.document.querySelector('[aria-modal="true"]')
-                      ? false
-                      : (menuRowRef.current ?? true)
+                    isModalOpen() ? false : (menuRowRef.current ?? true)
                   }
                 >
                   {fileActions(menuTarget)}

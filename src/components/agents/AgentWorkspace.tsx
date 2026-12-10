@@ -78,7 +78,7 @@ import { pruneRecentProjectFiles } from "../../domain/recentProjectFiles";
 import type { ForgeKind } from "../../domain/forge";
 import type { KanbanIssueSelection } from "../../domain/kanban";
 import type { KanbanIssueAgentRequest } from "../../domain/kanbanAgent";
-import { isMacOS } from "../../domain/keyboard";
+import { isMacOS, isModalOpen } from "../../domain/keyboard";
 import type { GitMergeConflict } from "../../domain/mergeConflictAgent";
 import {
   gitErrorCode,
@@ -792,7 +792,7 @@ export function AgentWorkspace({
         event.isComposing ||
         event.altKey ||
         (!event.ctrlKey && !event.metaKey) ||
-        document.querySelector('[aria-modal="true"]')
+        isModalOpen()
       ) {
         return;
       }
@@ -1191,12 +1191,7 @@ export function AgentWorkspace({
   }, [projectLinkRequest, hasLoaded]);
   useEffect(() => {
     function handleSessionShortcut(event: KeyboardEvent) {
-      if (
-        event.isComposing ||
-        event.altKey ||
-        document.querySelector('[aria-modal="true"]')
-      )
-        return;
+      if (event.isComposing || event.altKey || isModalOpen()) return;
       if (event.key === "Tab" && event.ctrlKey && !event.metaKey) {
         if (!showAdjacentSession.current(event.shiftKey ? -1 : 1)) return;
       } else if (
@@ -1396,7 +1391,7 @@ export function AgentWorkspace({
       boardSelected ||
       !selectedSession ||
       pinnedSessionIds.has(selectedSession.id) ||
-      document.querySelector('[aria-modal="true"]')
+      isModalOpen()
     )
       return false;
     // Unmounting a focused input fires no blur, and the issue title saves on blur.

@@ -59,6 +59,7 @@ import { errorMessage } from "../../domain/errors";
 import {
   isImeComposing,
   isMacOS,
+  isModalOpen,
   isTextFieldTarget,
 } from "../../domain/keyboard";
 import { useFileDropTarget } from "../../hooks/useFileDropTarget";
@@ -225,7 +226,7 @@ export function DesignBoardView({
         event.altKey ||
         isImeComposing(event) ||
         isTextFieldTarget(event.target) ||
-        document.querySelector('[aria-modal="true"]')
+        isModalOpen()
       )
         return;
       if (key === "/" && !event.ctrlKey && !event.metaKey) {
