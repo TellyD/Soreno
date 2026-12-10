@@ -4,7 +4,7 @@ import { paletteColorOptions } from "./palette";
 const palette = Object.fromEntries(
   paletteColorOptions.map(({ id, color }) => [id, color]),
 );
-// Gray is too pale behind a white initial; red, lime and fuchsia are avatar-only.
+// Gray is too pale behind a white initial.
 // Interleaved so consecutive picks differ in hue.
 const avatarColors = [
   palette.blue,
@@ -13,9 +13,9 @@ const avatarColors = [
   palette.green,
   palette.pink,
   palette.teal,
-  "#d64545",
-  "#7a9a2e",
-  "#b45cc8",
+  palette.red,
+  palette.lime,
+  palette.fuchsia,
   palette.terracotta,
 ];
 

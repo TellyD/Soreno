@@ -6,6 +6,9 @@ type PaletteColorId =
   | "amber"
   | "teal"
   | "terracotta"
+  | "red"
+  | "lime"
+  | "fuchsia"
   | "gray";
 
 type PaletteColorOption = {
@@ -21,5 +24,8 @@ export const paletteColorOptions: PaletteColorOption[] = [
   { color: "#d28b36", id: "amber" },
   { color: "#37a3a5", id: "teal" },
   { color: "#c0674f", id: "terracotta" },
+  { color: "#d64545", id: "red" },
+  { color: "#7a9a2e", id: "lime" },
+  { color: "#b45cc8", id: "fuchsia" },
   { color: "#7f8a99", id: "gray" },
 ];

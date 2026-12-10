@@ -22,13 +22,16 @@
   font-weight: 650;
 }
 
+/* Eleven swatches fill the popover width; smaller than the default swatch to fit. */
 .appearance-color-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
 }
 
-.appearance-color-option {
+.appearance-color-row .appearance-color-option {
+  --swatch-size: 28px;
+  --swatch-dot-size: 20px;
   --swatch-hover-border: var(--border-strong);
   --swatch-selected-border: var(--text-heading);
 }
