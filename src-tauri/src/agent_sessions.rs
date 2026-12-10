@@ -594,8 +594,8 @@ fn process_directory(pid: u32) -> Option<String> {
     );
     system.process(pid)?.cwd()?.to_str().map(str::to_owned)
 }
-/// Marks every process of one run for the Unix stop sweep.
-fn run_token(db: &Connection) -> Result<String> {
+/// A random row id; as a run token, it marks every process of the run for the Unix stop sweep.
+fn new_id(db: &Connection) -> Result<String> {
     crate::sqlite::random_id(db).map_err(|e| e.to_string())
 }
 #[cfg(unix)]
@@ -2065,7 +2065,7 @@ impl AgentSessions {
         }
         #[cfg(unix)]
         let run_token =
-            run_token(&store.db).or_else(|error| launch_session.rollback(&store.db, error))?;
+            new_id(&store.db).or_else(|error| launch_session.rollback(&store.db, error))?;
         let host_command = match (remote_host, &project.environment.ssh) {
             (Some(host @ (RemoteHost::Absent | RemoteHost::Live)), Some(connection)) => Some(
                 host_terminal_command(
@@ -2398,7 +2398,7 @@ impl AgentSessions {
             let snapshot = conversation::snapshot(&store.db, session_id)?;
             let local_files = (project.environment.kind != "ssh")
                 .then(|| attachment_directory(&store.attachment_instance_directory, session_id));
-            let token = run_token(&store.db)?;
+            let token = new_id(&store.db)?;
             store.starting_conversations.insert(session_id.into());
             (
                 project,

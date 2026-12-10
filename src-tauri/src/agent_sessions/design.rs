@@ -5,9 +5,9 @@ mod frame_layout;
 pub(super) mod launch_policy;
 
 use super::{
-    conversations, conversations::Provider, get, id, lock, put, require_project, require_session,
-    runtime_status, text, validate_project, AgentEnvironment, AgentProject, AgentSession,
-    AgentSessionMessage, AgentSessions, PromptAttachment, Result,
+    conversations, conversations::Provider, get, id, lock, new_id, put, require_project,
+    require_session, runtime_status, text, validate_project, AgentEnvironment, AgentProject,
+    AgentSession, AgentSessionMessage, AgentSessions, PromptAttachment, Result,
 };
 use crate::sqlite::table_column_exists;
 use frame_file::{meta_after, meta_size, parse_frame};
@@ -507,8 +507,7 @@ impl AgentSessions {
                 project.id
             }
         };
-        let session_id =
-            crate::sqlite::random_id(&lock(&self.store)?.db).map_err(|error| error.to_string())?;
+        let session_id = new_id(&lock(&self.store)?.db)?;
         self.save_session(AgentSession {
             id: session_id.clone(),
             project_id,
@@ -544,7 +543,7 @@ impl AgentSessions {
         session_id: &str,
     ) -> Result<DesignBoard> {
         let store = lock(&self.store)?;
-        let board_id = crate::sqlite::random_id(&store.db).map_err(|error| error.to_string())?;
+        let board_id = new_id(&store.db)?;
         store
             .db
             .execute(
@@ -837,8 +836,7 @@ impl AgentSessions {
                 return Err(NOT_RUNNING.into());
             }
             let (found, frames) = selected_frames(&store.db, board_id, frame_ids)?;
-            let message_id =
-                crate::sqlite::random_id(&store.db).map_err(|error| error.to_string())?;
+            let message_id = new_id(&store.db)?;
             (found, frames, message_id)
         };
         let picked = match frame_ids {
