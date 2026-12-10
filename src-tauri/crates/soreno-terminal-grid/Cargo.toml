@@ -1,7 +1,7 @@
 [package]
 name = "soreno-terminal-grid"
 version = "0.1.0"
-description = "Moteur de terminal de Soreno : émulation et trames de grille, sans Tauri"
+description = "Soreno's terminal engine: emulation and grid frames, without Tauri"
 edition = "2021"
 license = "MIT"
 publish = false

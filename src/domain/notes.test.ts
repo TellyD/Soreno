@@ -21,7 +21,7 @@ describe("deriveNoteTitle", () => {
   });
 
   it("falls back for empty content", () => {
-    expect(deriveNoteTitle("   \n")).toBe("Sans titre");
+    expect(deriveNoteTitle("   \n")).toBe("Untitled");
   });
 
   it("ignores internal blank-line markers", () => {

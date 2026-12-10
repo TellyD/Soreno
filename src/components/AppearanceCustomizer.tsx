@@ -38,11 +38,11 @@ export function AppearanceCustomizer({
     }
 
     return appearanceIconOptions.filter((option) =>
-      `${option.label} ${option.id}`
+      `${t(`appearance.icon.${option.id}`)} ${option.id}`
         .toLocaleLowerCase(locale)
         .includes(normalizedQuery),
     );
-  }, [query, locale]);
+  }, [query, locale, t]);
 
   return (
     <>
@@ -87,10 +87,11 @@ export function AppearanceCustomizer({
         <div className="appearance-icon-grid">
           {filteredIconOptions.map((option) => {
             const Icon = option.icon;
+            const label = t(`appearance.icon.${option.id}`);
 
             return (
               <IconButton
-                aria-label={option.label}
+                aria-label={label}
                 aria-pressed={icon === option.id}
                 className="appearance-icon-option"
                 disabled={disabled}
@@ -98,7 +99,7 @@ export function AppearanceCustomizer({
                 onClick={() => onSelectIcon(option.id)}
                 selected={icon === option.id}
                 size="large"
-                title={option.label}
+                title={label}
               >
                 <Icon aria-hidden="true" />
               </IconButton>

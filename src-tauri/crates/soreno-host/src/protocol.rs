@@ -225,7 +225,7 @@ impl Payload<'_> {
         let (head, rest) = self
             .0
             .split_first_chunk::<N>()
-            .ok_or_else(|| invalid("trame tronquée"))?;
+            .ok_or_else(|| invalid("truncated frame"))?;
         self.0 = rest;
         Ok(*head)
     }
@@ -239,7 +239,7 @@ impl Payload<'_> {
         if self.0.is_empty() {
             Ok(())
         } else {
-            Err(invalid("trame trop longue"))
+            Err(invalid("frame too long"))
         }
     }
 }
@@ -252,14 +252,14 @@ pub fn decode(tag: u8, payload: &[u8]) -> io::Result<Frame> {
             let kind = match fields.take::<1>()? {
                 [0] => Kind::Terminal,
                 [1] => Kind::Pipes,
-                _ => return Err(invalid("type de session inconnu")),
+                _ => return Err(invalid("unknown session kind")),
             };
             let run = fields.take::<RUN_LENGTH>()?;
             if !run
                 .iter()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
             {
-                return Err(invalid("identifiant de run invalide"));
+                return Err(invalid("invalid run id"));
             }
             fields.end()?;
             Frame::Hello {
@@ -323,7 +323,7 @@ pub fn decode(tag: u8, payload: &[u8]) -> io::Result<Frame> {
             id: fields.u64()?,
             payload: fields.0.to_vec(),
         },
-        _ => return Err(invalid("trame inconnue")),
+        _ => return Err(invalid("unknown frame")),
     };
     Ok(frame)
 }
@@ -347,7 +347,7 @@ pub fn read_frame(reader: &mut impl Read) -> io::Result<Option<Frame>> {
         _ => PAYLOAD_LIMIT,
     };
     if length > limit {
-        return Err(invalid("trame trop grande"));
+        return Err(invalid("frame too large"));
     }
     let mut payload = vec![0; length];
     reader.read_exact(&mut payload)?;
@@ -379,7 +379,7 @@ mod tests {
             },
             Frame::Stderr(b"oops".to_vec()),
             Frame::Exit(-1),
-            Frame::Error("refusé".into()),
+            Frame::Error("refused".into()),
             Frame::Attach {
                 version: VERSION,
                 offset: 7,

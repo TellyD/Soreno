@@ -115,7 +115,7 @@ pub(crate) fn request_changes(
             if !has_commit(&project, oid)? {
                 return Err(GitError::new(
                     "stale",
-                    "La demande a changé sur la forge. Actualisez-la avant de réessayer.",
+                    "The request changed on the forge. Refresh it before retrying.",
                 ));
             }
         }
@@ -129,7 +129,7 @@ pub(crate) fn request_changes(
                 None,
             )?
             .stdout,
-            "Base de fusion",
+            "Merge base",
         )
     })?;
     let files = super::facade::range_files(&project, &base, source.head_oid)?;
@@ -163,9 +163,8 @@ pub(crate) fn request_checkout(
                 oid,
             });
         }
-        let oid = commit_of(project, &tracking)?.ok_or_else(|| {
-            GitError::new("missingBranch", "La branche de la demande est introuvable.")
-        })?;
+        let oid = commit_of(project, &tracking)?
+            .ok_or_else(|| GitError::new("missingBranch", "The request branch was not found."))?;
         Ok(GitCheckoutBranch {
             name: format!("{remote}/{local}"),
             remote: true,

@@ -301,7 +301,7 @@ fn scan_worktree_entry(
             WorktreeFingerprint::Skipped,
         ));
     }
-    let root = root.expect("la racine disque doit exister pour une empreinte");
+    let root = root.expect("the disk root must exist for a fingerprint");
     let Some(DiskEntry {
         mode,
         size,

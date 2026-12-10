@@ -42,7 +42,7 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const CALLER_CHECK: Duration = Duration::from_secs(1);
 const DISCONNECTED: &str = "Soreno is not connected to this session.";
 const TOO_SLOW: &str =
-    "Connexion trop lente pour suivre la sortie : rouvrez la session, le programme continue.";
+    "Connection too slow to keep up with the output: reopen the session, the program keeps running.";
 
 pub struct Spawn {
     pub dir: PathBuf,
@@ -60,10 +60,10 @@ fn message(error: impl std::fmt::Display) -> String {
 pub fn spawn(request: Spawn) -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(message)?;
     let dir = cwd.join(&request.dir);
-    let exe = session::exe_path().ok_or("Chemin de soreno-host introuvable.")?;
+    let exe = session::exe_path().ok_or("soreno-host path not found.")?;
     session::enter(&dir).map_err(message)?;
     if session::connect().is_some() {
-        return Err("La session est déjà active.".into());
+        return Err("The session is already running.".into());
     }
     for name in [SOCKET, HOST, CODE, JOURNAL, STDERR, CLIENTS, ACTIVITY] {
         let _ = fs::remove_file(name);
@@ -107,7 +107,7 @@ pub fn spawn(request: Spawn) -> Result<(), String> {
             match answer.split_first() {
                 Some((b'+', _)) => Ok(()),
                 Some((_, reason)) => Err(String::from_utf8_lossy(reason).into_owned()),
-                None => Err("L'hôte s'est arrêté au démarrage.".into()),
+                None => Err("The host stopped during startup.".into()),
             }
         }
     }
@@ -232,13 +232,13 @@ fn start(launch: &Launch) -> io::Result<Program> {
     let (program, args) = launch
         .program
         .split_first()
-        .ok_or_else(|| io::Error::other("Programme manquant."))?;
+        .ok_or_else(|| io::Error::other("Missing program."))?;
     // The `soreno` CLI the program runs reaches Soreno through this master.
     let mut socket = OsString::from("host:");
     socket.push(launch.dir.join(SOCKET));
     let failed = |error: &dyn std::fmt::Display| {
         io::Error::other(format!(
-            "Impossible de lancer {} : {error}",
+            "Cannot start {}: {error}",
             Path::new(program).display()
         ))
     };
@@ -265,7 +265,7 @@ fn start(launch: &Launch) -> io::Result<Program> {
             drop(pair.slave);
             let pid = child
                 .process_id()
-                .ok_or_else(|| failed(&"processus introuvable"))?;
+                .ok_or_else(|| failed(&"process not found"))?;
             let output = pair
                 .master
                 .try_clone_reader()
@@ -623,7 +623,7 @@ impl Master {
                     } if id.is_none() => {
                         if !SUPPORTED.contains(&version) {
                             let refused = Frame::Error(format!(
-                                "Version du protocole {version} non prise en charge par l'hôte."
+                                "Protocol version {version} is not supported by the host."
                             ));
                             let _ = protocol::write_frame(&mut &stream, &refused);
                             break;

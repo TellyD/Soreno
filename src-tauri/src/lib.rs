@@ -67,7 +67,7 @@ pub fn run() {
                     let handle = app.handle().clone();
                     std::thread::spawn(move || {
                         if let Err(error) = handle.deep_link().register_all() {
-                            eprintln!("Enregistrement du schéma soreno:// : {error}");
+                            eprintln!("Registering the soreno:// scheme: {error}");
                         }
                     });
                 }
@@ -175,7 +175,7 @@ pub fn run() {
                 std::thread::sleep(std::time::Duration::from_secs(10));
                 let sessions = saving.state::<agent_sessions::AgentSessions>();
                 if let Err(error) = sessions.save_terminal_histories() {
-                    eprintln!("Historique des terminaux : {error}");
+                    eprintln!("Terminal histories: {error}");
                 }
             });
             app.manage(state);

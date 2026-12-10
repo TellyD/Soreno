@@ -74,11 +74,11 @@ export function installBridge(api, config) {
       if (typeof sessionId !== "string" || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(sessionId)
         || typeof sessionFile !== "string" || sessionFile.length > 4096
         || sessionFile.includes("\0") || !isAbsolute(sessionFile)) {
-        throw new Error("La conversation active ne fournit pas de référence persistante exploitable.");
+        throw new Error("The active conversation does not provide a usable persistent reference.");
       }
       if (!established && config.expectedSessionId && sessionId !== config.expectedSessionId) {
         rejected = true;
-        throw new Error("La conversation ouverte ne correspond pas à celle demandée. Reprise interrompue.");
+        throw new Error("The open conversation does not match the requested one. Resume stopped.");
       }
       const name = manager.getSessionName();
       const materialized = existsSync(sessionFile);
@@ -108,7 +108,7 @@ export function installBridge(api, config) {
       if (!snapshot.error) { established = true; notified = false; }
     } catch {
       // Retry on the next tick. Never write CLI history or let bridge I/O break it.
-      notify("Impossible d’enregistrer la liaison de conversation ; la reprise n’est pas garantie.");
+      notify("Cannot save the conversation link; resuming is not guaranteed.");
     }
     if (rejected) { clearInterval(timer); stopObservingSubagents(); context.shutdown(); }
   }

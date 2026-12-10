@@ -19,7 +19,7 @@ import {
   type DesignTarget,
 } from "../../domain/design";
 import { designReadingOrder } from "../../domain/designCanvas";
-import { errorMessage } from "../../domain/errors";
+import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
 import { useLastAgentPreset } from "../../hooks/useKanbanController";
 import { useI18n } from "../../i18n";
 import { notifyError } from "../../notifications";
@@ -56,6 +56,7 @@ export function DesignImplement({
   options: DesignImplementOptions;
 }) {
   const { t } = useI18n();
+  const formatError = useBackendErrorFormatter();
   const { settings } = useAppSettings();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const id = useId();
@@ -106,7 +107,7 @@ export function DesignImplement({
       setLastPreset(preset.executable);
       setForm(null);
     } catch (reason) {
-      notifyError(errorMessage(reason));
+      notifyError(formatError(reason));
     } finally {
       setStarting(false);
     }

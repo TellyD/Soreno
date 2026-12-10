@@ -5,12 +5,12 @@ base="$HOME/.cache/soreno"
 sessions="$base/sessions"
 
 fail() {
-  printf 'soreno-attach : %s\n' "$1" >&2
+  printf 'soreno-attach: %s\n' "$1" >&2
   exit 1
 }
 
-[ "$#" -le 1 ] || fail "usage : soreno-attach [session]"
-[ -t 0 ] && [ -t 1 ] || fail "un terminal est nécessaire (ssh -t)."
+[ "$#" -le 1 ] || fail "usage: soreno-attach [session]"
+[ -t 0 ] && [ -t 1 ] || fail "a terminal is required (ssh -t)."
 
 # Sets `$exe` to the soreno-host of the session's master, else any installed one, as `SESSION_HOST`
 # in remote_host.rs.
@@ -36,20 +36,20 @@ label() {
   [ -n "$name" ] || name=${1##*/}
   case $status in
     *'"clients":0'*) printf '%s' "$name" ;;
-    *) printf '%s · rattachée' "$name" ;;
+    *) printf '%s · attached' "$name" ;;
   esac
 }
 
 attach() {
-  live "$1" || fail "session introuvable ou arrêtée."
-  printf 'Ctrl+\\ pour se détacher sans arrêter la session.\n'
+  live "$1" || fail "session not found or stopped."
+  printf 'Ctrl+\\ to detach without stopping the session.\n'
   # The host gives the size back to the other clients itself.
   exec "$exe" attach --tty "$1"
 }
 
 if [ "$#" -eq 1 ]; then
-  case $1 in ???????????????????????????????? ) ;; *) fail "session invalide." ;; esac
-  case $1 in *[!0-9a-f]*) fail "session invalide." ;; esac
+  case $1 in ???????????????????????????????? ) ;; *) fail "invalid session." ;; esac
+  case $1 in *[!0-9a-f]*) fail "invalid session." ;; esac
   attach "$sessions/$1"
 fi
 
@@ -60,10 +60,10 @@ for dir in "$sessions"/*; do
   eval "session_$count=\$dir"
   printf '%2d  %s\n' "$count" "$(label "$dir")"
 done
-[ "$count" -gt 0 ] || fail "aucune session Soreno active sur ce serveur."
+[ "$count" -gt 0 ] || fail "no active Soreno session on this server."
 # Some mobile clients send CR LF: an empty line re-prompts instead of quitting.
 while :; do
-  printf 'Session à rattacher (1-%d, q pour quitter) : ' "$count"
+  printf 'Session to attach (1-%d, q to quit): ' "$count"
   read -r choice || exit 0
   [ "$choice" != q ] || exit 0
   case $choice in '' | *[!0-9]*) continue ;; esac

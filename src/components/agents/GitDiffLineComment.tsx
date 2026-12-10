@@ -7,7 +7,7 @@ import {
   diffLineRangeLabel,
   type DiffLineSelection,
 } from "../../domain/diffLineComment";
-import { errorMessage } from "../../domain/errors";
+import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
 import { gitPathParts } from "../../domain/projectGit";
 import { isImeComposing } from "../../domain/keyboard";
 import { useAgentSessionMessage } from "../../hooks/useAgentSessionMessage";
@@ -47,6 +47,7 @@ export function GitDiffLineComment({
   onClose: () => void;
 }) {
   const s = useGitStrings();
+  const formatError = useBackendErrorFormatter();
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<{
     name: string;
@@ -57,7 +58,10 @@ export function GitDiffLineComment({
     sent && delivery
       ? delivery.status === "delivered"
         ? s.lineCommentDelivery.delivered(sent.name)
-        : s.lineCommentDelivery[delivery.status](sent.name, delivery.error)
+        : s.lineCommentDelivery[delivery.status](
+            sent.name,
+            delivery.error && formatError(delivery.error),
+          )
       : "";
   const [chosenId, setChosenId] = useState<string | null>(null);
   const [shownSelection, setShownSelection] = useState(selection);
@@ -93,7 +97,7 @@ export function GitDiffLineComment({
         setSent({ name: target.name, message });
       }
     } catch (error) {
-      notifyError(errorMessage(error));
+      notifyError(formatError(error));
     } finally {
       setSending(false);
     }

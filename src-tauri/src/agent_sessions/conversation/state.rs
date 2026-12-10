@@ -80,8 +80,8 @@ impl State {
                         Ok(())
                     } else {
                         Err(format!(
-                            "OMP a refusé le message : {}",
-                            field("error").unwrap_or("raison inconnue")
+                            "OMP rejected the message: {}",
+                            field("error").unwrap_or("unknown reason")
                         ))
                     });
                 }

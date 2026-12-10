@@ -16,7 +16,7 @@ import {
   agentConversationBtwRequest,
   agentConversationGoalRequest,
 } from "../domain/agentConversationCommands";
-import { errorMessage } from "../domain/errors";
+import { useBackendErrorFormatter } from "./useBackendErrorFormatter";
 
 type Action = AgentConversationRecord | { type: "soreno_reset" };
 type Request = (
@@ -72,6 +72,10 @@ export function useAgentConversation(
   hasRun: boolean,
   runRevision: number,
 ) {
+  // Latest formatter: `fail` stays stable so the subscription effect never restarts for it.
+  const latestFormatError = useBackendErrorFormatter();
+  const formatError = useRef(latestFormatError);
+  formatError.current = latestFormatError;
   const [state, dispatch] = useReducer(reducer, initialAgentConversationState);
   // OMP answers once its plugins are loaded: until then the view is still starting.
   const [loaded, setLoaded] = useState(false);
@@ -83,7 +87,11 @@ export function useAgentConversation(
   const subscribed = useRef(Promise.resolve(false));
 
   const fail = useCallback((reason: unknown) => {
-    dispatch({ type: "response", success: false, error: errorMessage(reason) });
+    dispatch({
+      type: "response",
+      success: false,
+      error: formatError.current(reason),
+    });
   }, []);
 
   /** Resolves to whether the command reached OMP; a failure is shown as an error notice. */

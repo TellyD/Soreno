@@ -1,4 +1,5 @@
 import { useI18n } from "../../i18n";
+import { localizeBackendError } from "../../i18n/backendErrors";
 import {
   agentConversationStringsEn,
   agentConversationStringsFr,
@@ -267,7 +268,8 @@ const en = {
   notificationFinished: "Turn finished",
   notificationTurnFailed: "Turn failed",
   notificationSeveral: (count: number) => `${count} sessions need you`,
-  notificationFailed: (error: string) => `System notification failed: ${error}`,
+  notificationFailed: (error: string) =>
+    localizeBackendError(error, "en") ?? `System notification failed: ${error}`,
   editProject: "Edit project",
   customizeProject: "Customize icon and color",
   projectImage: "Custom image",
@@ -371,6 +373,7 @@ const en = {
   issueAgentBusy: "Another operation is in progress. Please try again.",
   chooseFolder: "Choose a folder…",
   pickFolderTitle: "Choose a project folder",
+  pickSshKeyTitle: "Choose an SSH private key",
   pickingFolder: "Choosing folder…",
   sshConnection: "SSH connection",
   sshNewConnection: "New SSH connection",
@@ -547,8 +550,9 @@ const en = {
   operationGitInaccessible:
     "The repository folder can’t be reached. Check that it still exists and is accessible.",
   operationGitMalformed: "Git returned an unexpected response.",
-  // Backend details are written in French only.
-  operationGitMalformedDetail: (_detail: string) => "",
+  // Backend details are written in English only.
+  operationGitMalformedDetail: (detail: string) => detail,
+  backendError: (message: string) => localizeBackendError(message, "en"),
   operationGitTooLarge: "Git returned too much data to display.",
   operationFileBinary: "This binary file can’t be edited.",
   operationFileEncoding: "This file or path isn’t UTF-8 encoded.",
@@ -918,6 +922,7 @@ const fr: typeof en = {
   notificationTurnFailed: "Échec du tour",
   notificationSeveral: (count: number) => `${count} sessions vous attendent`,
   notificationFailed: (error: string) =>
+    localizeBackendError(error, "fr") ??
     `Notification système impossible : ${error}`,
   editProject: "Modifier le projet",
   customizeProject: "Personnaliser l’icône et la couleur",
@@ -1024,6 +1029,7 @@ const fr: typeof en = {
   issueAgentBusy: "Une autre opération est en cours. Réessayez.",
   chooseFolder: "Choisir un dossier…",
   pickFolderTitle: "Choisir un dossier de projet",
+  pickSshKeyTitle: "Choisir une clé privée SSH",
   pickingFolder: "Sélection du dossier…",
   sshConnection: "Connexion SSH",
   sshNewConnection: "Nouvelle connexion SSH",
@@ -1202,7 +1208,8 @@ const fr: typeof en = {
   operationGitInaccessible:
     "Le dossier du dépôt est inaccessible. Vérifiez qu’il existe toujours et qu’il est accessible.",
   operationGitMalformed: "Git a renvoyé une réponse inattendue.",
-  operationGitMalformedDetail: (detail: string) => detail,
+  operationGitMalformedDetail: (_detail: string) => "",
+  backendError: (message: string) => localizeBackendError(message, "fr"),
   operationGitTooLarge: "Git a renvoyé trop de données pour être affichées.",
   operationFileBinary: "Ce fichier binaire n’est pas éditable.",
   operationFileEncoding: "Ce fichier ou ce chemin n’est pas encodé en UTF-8.",

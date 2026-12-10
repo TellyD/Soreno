@@ -865,28 +865,6 @@ export function useAgentSessions(
     [execute],
   );
 
-  const synchronizeServiceSessions = useCallback(
-    async (
-      projectId: string,
-      services: ProjectService | readonly ProjectService[],
-    ) => {
-      const requested = values(services);
-      if (requested.length === 0) return true;
-      return runServiceOperation(
-        projectId,
-        requested.map((service) => service.id),
-        async () => {
-          const snapshot = workspaceRef.current;
-          for (const service of requested)
-            await saveServiceSession(
-              serviceSession(snapshot, projectId, service),
-            );
-        },
-      );
-    },
-    [runServiceOperation, saveServiceSession],
-  );
-
   const startServices = useCallback(
     async (
       projectId: string,
@@ -1121,7 +1099,6 @@ export function useAgentSessions(
     waitForProjectAppearance,
     hasPendingProjectAppearance,
     updateStatuses,
-    synchronizeServiceSessions,
     startServices,
     stopServices,
     restartService,

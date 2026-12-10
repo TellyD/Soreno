@@ -29,7 +29,7 @@ pub(crate) fn take() -> Option<SshProjectLink> {
 pub(crate) fn open(app: &AppHandle, urls: &[Url]) {
     let Some(link) = urls.iter().rev().find_map(|url| {
         parse(url)
-            .inspect_err(|error| eprintln!("Lien Soreno ignoré : {error}"))
+            .inspect_err(|error| eprintln!("Ignored Soreno link: {error}"))
             .ok()
     }) else {
         return;
@@ -42,7 +42,7 @@ pub(crate) fn open(app: &AppHandle, urls: &[Url]) {
 fn parse(url: &Url) -> Result<SshProjectLink, String> {
     if url.scheme() != "soreno" || url.host_str() != Some("open") || !matches!(url.path(), "" | "/")
     {
-        return Err("seul soreno://open est pris en charge.".into());
+        return Err("only soreno://open is supported.".into());
     }
     let (mut host, mut user, mut port, mut path, mut name) = (None, None, None, None, None);
     for (key, value) in url.query_pairs() {
@@ -57,23 +57,23 @@ fn parse(url: &Url) -> Result<SshProjectLink, String> {
         }
     }
     let ssh = SshConnection {
-        host: host.ok_or("hôte SSH manquant.")?,
+        host: host.ok_or("missing SSH host.")?,
         user,
         port: port
-            .map(|port| port.parse().map_err(|_| "port SSH invalide."))
+            .map(|port| port.parse().map_err(|_| "invalid SSH port."))
             .transpose()?,
         identity_file: None,
         host_key: None,
     };
     crate::ssh::validate(&ssh)?;
-    let path = path.ok_or("dossier SSH manquant.")?;
+    let path = path.ok_or("missing SSH folder.")?;
     crate::ssh::validate_path(&path)?;
     let name = name.map(|name| name.trim().to_string());
     if name
         .as_ref()
         .is_some_and(|name| name.chars().count() > 200 || name.chars().any(char::is_control))
     {
-        return Err("nom de projet invalide.".into());
+        return Err("invalid project name.".into());
     }
     Ok(SshProjectLink {
         ssh,

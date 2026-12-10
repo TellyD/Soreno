@@ -122,7 +122,7 @@ pub(super) fn parse_probe(output: &[u8]) -> Result<RemoteHost> {
     serde_json::from_slice::<HostStatus>(output)
         .ok()
         .and_then(|status| status.host())
-        .ok_or_else(|| "Réponse SSH inattendue lors de la détection de la session.".into())
+        .ok_or_else(|| "Unexpected SSH response while detecting the session.".into())
 }
 
 pub(super) fn probe(
@@ -154,7 +154,7 @@ exec "$exe" list "$HOME/.cache/soreno/sessions""#,
 
 fn parse_list(output: &[u8]) -> Result<Vec<Entry>> {
     serde_json::from_slice(output)
-        .map_err(|_| "Réponse SSH inattendue lors de la lecture des sessions du serveur.".into())
+        .map_err(|_| "Unexpected SSH response while reading the server's sessions.".into())
 }
 
 fn runs_of(entries: Vec<Entry>) -> std::collections::HashMap<String, RemoteRun> {
@@ -280,7 +280,7 @@ fn spawn_lines(
 
 fn attach_lines(root: &str, session_id: &str, listing: &str) -> String {
     format!(
-        "d={}\n{listing}\n{SESSION_HOST}\n[ -n \"$exe\" ] || {{ printf 'soreno-host introuvable pour cette session.\\n' >&2; exit 1; }}\nexec \"$exe\" attach \"$d\"",
+        "d={}\n{listing}\n{SESSION_HOST}\n[ -n \"$exe\" ] || {{ printf 'soreno-host not found for this session.\\n' >&2; exit 1; }}\nexec \"$exe\" attach \"$d\"",
         session_dir(root, session_id)
     )
 }
@@ -414,7 +414,7 @@ for k in {keys}; do
   "$exe" stop "$d" & stopping="$stopping $!"
 done
 for p in $stopping; do
-  wait "$p" || {{ printf 'Une session soreno-host ne s’est pas arrêtée.\n' >&2; exit 1; }}
+  wait "$p" || {{ printf 'A soreno-host session did not stop.\n' >&2; exit 1; }}
 done
 for k in {keys}; do d="$base/$k"; {PURGE_PROMPT}; rm -rf -- "$d" || exit 1; done"#
     )
@@ -479,7 +479,7 @@ pub(super) fn clipboard_directory_script(root: &str, session_id: &str) -> String
 }
 
 pub(super) fn clipboard_directory(output: Vec<u8>, root: &str, session_id: &str) -> Result<String> {
-    const INVALID: &str = "Chemin du presse-papiers distant invalide.";
+    const INVALID: &str = "Invalid remote clipboard path.";
     let path = String::from_utf8(output).map_err(|_| INVALID.to_string())?;
     let suffix = format!("/.cache/soreno/{root}/{}/clipboard", key(session_id));
     if !path.starts_with('/') || path.chars().any(char::is_control) || !path.ends_with(&suffix) {

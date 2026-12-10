@@ -29,7 +29,7 @@ import {
   type DesignBoard,
   type DesignLaunch,
 } from "../../domain/design";
-import { errorMessage } from "../../domain/errors";
+import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
 import { useAgentSessionMessage } from "../../hooks/useAgentSessionMessage";
 import { useDesignBoard } from "../../hooks/useDesignBoard";
 import { useI18n } from "../../i18n";
@@ -148,6 +148,7 @@ export function DesignWorkspace({
   registerTransitionGuard,
 }: DesignWorkspaceProps) {
   const { t } = useI18n();
+  const formatError = useBackendErrorFormatter();
   const design = useDesignBoard(visible, registerTransitionGuard);
   const { board, boards } = design;
   const [form, setForm] = useState<BoardForm | null>(null);
@@ -207,7 +208,9 @@ export function DesignWorkspace({
     setBusyFrames((list) => list.filter((item) => item.sentId !== delivery.id));
     notifyError(
       delivery.error
-        ? t("design.deliveryFailedReason", { reason: delivery.error })
+        ? t("design.deliveryFailedReason", {
+            reason: formatError(delivery.error),
+          })
         : t("design.deliveryFailed"),
     );
     // Several failures: the first refills an empty draft, each one is notified.
@@ -368,7 +371,7 @@ export function DesignWorkspace({
         await design.renameBoard(form.board.id, values.name);
       setForm(null);
     } catch (reason) {
-      notifyError(errorMessage(reason));
+      notifyError(formatError(reason));
     } finally {
       setPending(false);
     }
@@ -388,7 +391,7 @@ export function DesignWorkspace({
       const restarted = sessions.find((item) => item.id === edited.sessionId);
       if (running && restarted) onStart(restarted);
     } catch (reason) {
-      notifyError(errorMessage(reason));
+      notifyError(formatError(reason));
     } finally {
       setPending(false);
     }
@@ -410,7 +413,7 @@ export function DesignWorkspace({
       setDeleting(null);
     } catch (reason) {
       setDeleting(remaining);
-      notifyError(errorMessage(reason));
+      notifyError(formatError(reason));
     } finally {
       const left = new Set(remaining.map(({ id }) => id));
       forgetBoards(
@@ -473,7 +476,7 @@ export function DesignWorkspace({
             if (title)
               design
                 .renameBoard(boardId, title)
-                .catch((reason) => notifyError(errorMessage(reason)));
+                .catch((reason) => notifyError(formatError(reason)));
             setSentPrompts((list) => [
               ...list,
               { boardId, draft, sent, delivery: sent },

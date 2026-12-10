@@ -42,7 +42,7 @@ pub(super) fn listen(app_data_dir: &Path) -> io::Result<String> {
                     let _ = connection.set_read_timeout(Some(std::time::Duration::from_secs(300)));
                     thread::spawn(move || serve(connection));
                 }
-                Err(error) => eprintln!("Connexion du CLI soreno : {error}"),
+                Err(error) => eprintln!("soreno CLI connection: {error}"),
             }
         }
     });
@@ -91,7 +91,7 @@ pub(super) fn listen(_app_data_dir: &Path) -> io::Result<String> {
     let mut instance = pipe::create(&wide, true)?;
     thread::spawn(move || loop {
         if let Err(error) = pipe::connect(&instance) {
-            eprintln!("Connexion du CLI soreno : {error}");
+            eprintln!("soreno CLI connection: {error}");
         } else {
             thread::spawn(move || {
                 let mut connection = std::fs::File::from(instance);
@@ -102,7 +102,7 @@ pub(super) fn listen(_app_data_dir: &Path) -> io::Result<String> {
         instance = match pipe::create(&wide, false) {
             Ok(next) => next,
             Err(error) => {
-                eprintln!("Écoute du CLI soreno : {error}");
+                eprintln!("soreno CLI listener: {error}");
                 return;
             }
         };

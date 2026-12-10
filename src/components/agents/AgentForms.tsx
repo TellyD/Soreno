@@ -610,7 +610,7 @@ export function AgentProjectForm({
             : []),
           ...linearChoices.projects.map((item) => {
             const owner = linearOwners.get(item.id);
-            // shortcut: the hint never shrinks, so many long team names squeeze the project name; truncate it if multi-team projects become common.
+            // shortcut: the hint keeps up to half the row (Select.css), so long team lists cut the project name short; favor the name if multi-team projects become common.
             const hint =
               [
                 multipleWorkspaces ? linearWorkspaceName(item.workspace) : "",

@@ -26,6 +26,7 @@ import type {
   AgentTaskMemberStatus,
 } from "../../domain/agentSessions";
 import { errorMessage } from "../../domain/errors";
+import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
 import type { ForgeRemote } from "../../domain/forge";
 import {
   canDeleteTaskBranches,
@@ -127,6 +128,7 @@ export function TaskFinishDialog({
   onClose: () => void;
 }) {
   const s = useAgentStrings();
+  const formatError = useBackendErrorFormatter();
   const titleId = useId();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -161,7 +163,7 @@ export function TaskFinishDialog({
       ]);
       if (request === generation.current) setLoaded({ statuses, forges });
     } catch (reason) {
-      if (request === generation.current) setLoadError(errorMessage(reason));
+      if (request === generation.current) setLoadError(formatError(reason));
     }
   }, [task]);
   useEffect(() => {
@@ -211,7 +213,7 @@ export function TaskFinishDialog({
       );
       setAsked((current) => new Set(current).add(status.worktreeProjectId));
     } catch (reason) {
-      notifyError(errorMessage(reason));
+      notifyError(formatError(reason));
     }
   }
 
@@ -362,7 +364,7 @@ export function TaskFinishDialog({
       );
       onClose();
     } catch (reason) {
-      notifyError(errorMessage(reason));
+      notifyError(formatError(reason));
     }
   }
 

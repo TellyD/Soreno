@@ -30,7 +30,7 @@ impl AgentSessions {
         services: Vec<AgentServiceDirectory>,
     ) -> Result<Vec<AgentServiceBranch>> {
         if services.len() > 64 {
-            return Err("Un projet ne peut pas déclarer plus de 64 services.".into());
+            return Err("A project cannot declare more than 64 services.".into());
         }
         let project = self.project(project_id)?;
         let mut ids = HashSet::with_capacity(services.len());
@@ -39,10 +39,7 @@ impl AgentSessions {
             .map(|service| {
                 id(&service.service_id)?;
                 if !ids.insert(service.service_id.clone()) {
-                    return Err(format!(
-                        "Identifiant de service dupliqué : {}.",
-                        service.service_id
-                    ));
+                    return Err(format!("Duplicate service ID: {}.", service.service_id));
                 }
                 let service_project = AgentProject {
                     path: service.cwd,

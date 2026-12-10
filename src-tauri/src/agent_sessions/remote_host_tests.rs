@@ -522,7 +522,7 @@ fn attaching_relabels_the_session_even_when_its_host_is_gone() {
         (80, 24),
     ));
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("soreno-host introuvable"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("soreno-host not found"));
     assert_eq!(
         std::fs::read_to_string(directory.join("label")).unwrap(),
         "Renommée\n"
@@ -712,7 +712,7 @@ fn soreno_attach_needs_a_terminal() {
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(
             String::from_utf8(output.stderr).unwrap(),
-            "soreno-attach : un terminal est nécessaire (ssh -t).\n"
+            "soreno-attach: a terminal is required (ssh -t).\n"
         );
     }
 }
@@ -792,11 +792,11 @@ fn soreno_attach_refuses_an_invalid_session_key() {
     let upper = key("s").to_uppercase();
     for argument in ["../../etc", "0123", upper.as_str()] {
         let mut terminal = Terminal::new(&sandbox, &[argument], None);
-        terminal.shows("soreno-attach : session invalide.");
+        terminal.shows("soreno-attach: invalid session.");
         assert_eq!(terminal.exit_code(), 1);
     }
     let mut terminal = Terminal::new(&sandbox, &[&key("s")], None);
-    terminal.shows("soreno-attach : session introuvable ou arrêtée.");
+    terminal.shows("soreno-attach: session not found or stopped.");
     assert_eq!(terminal.exit_code(), 1);
 }
 
@@ -806,7 +806,7 @@ fn soreno_attach_lists_live_runs_but_its_own_and_attaches_the_chosen_one() {
     let sandbox = Sandbox::new("attach-menu");
     let host = sandbox.host_path();
     let mut terminal = Terminal::new(&sandbox, &[], None);
-    terminal.shows("soreno-attach : aucune session Soreno active sur ce serveur.");
+    terminal.shows("soreno-attach: no active Soreno session on this server.");
     assert_eq!(terminal.exit_code(), 1);
 
     sandbox.spawn(
@@ -842,7 +842,7 @@ fn soreno_attach_lists_live_runs_but_its_own_and_attaches_the_chosen_one() {
 
     let own = sandbox.dir(TERMINALS, "own");
     let mut terminal = Terminal::new(&sandbox, &[], Some(&own));
-    terminal.shows("Session à rattacher (1-1, q pour quitter) : ");
+    terminal.shows("Session to attach (1-1, q to quit): ");
     let screen = terminal.screen();
     assert!(screen.contains(" 1  Revue\r\n"), "{screen}");
     assert!(
@@ -850,7 +850,7 @@ fn soreno_attach_lists_live_runs_but_its_own_and_attaches_the_chosen_one() {
         "{screen}"
     );
     terminal.send(b"1\r");
-    terminal.shows("Ctrl+\\ pour se détacher sans arrêter la session.");
+    terminal.shows("Ctrl+\\ to detach without stopping the session.");
     terminal.shows("prêt");
     terminal.send(b"\x1c");
     assert_eq!(terminal.exit_code(), 0);

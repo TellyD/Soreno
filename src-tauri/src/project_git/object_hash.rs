@@ -14,7 +14,7 @@ impl ObjectFormat {
             "sha256" => Ok(Self::Sha256),
             _ => Err(super::GitError::new(
                 "malformed",
-                "Format d’objet Git non pris en charge.",
+                "Unsupported Git object format.",
             )),
         }
     }

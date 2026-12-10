@@ -33,7 +33,7 @@ fn read_stored_workspaces() -> Result<Vec<StoredWorkspace>> {
         Ok(stored) => Ok(parse_stored_workspaces(&stored)),
         Err(keyring::Error::NoEntry) => Ok(Vec::new()),
         Err(error) => Err(request_failed(format!(
-            "Impossible de lire la clé d’API Linear ({}).",
+            "Could not read the Linear API key ({}).",
             storage_detail(&error)
         ))),
     }
@@ -51,7 +51,7 @@ pub(super) fn store_workspaces(
             Ok(()) | Err(keyring::Error::NoEntry) => {}
             Err(error) => {
                 return Err(request_failed(format!(
-                    "Impossible de supprimer la clé d’API Linear ({}).",
+                    "Could not delete the Linear API key ({}).",
                     storage_detail(&error)
                 )))
             }
@@ -60,13 +60,13 @@ pub(super) fn store_workspaces(
         let stored = serde_json::to_string(&workspaces).map_err(request_failed)?;
         entry.set_password(&stored).map_err(|error| {
             request_failed(format!(
-                "Impossible d’enregistrer la clé d’API Linear ({}).",
+                "Could not save the Linear API key ({}).",
                 storage_detail(&error)
             ))
         })?;
         if read_stored_workspaces()? != workspaces {
             return Err(request_failed(
-                "La clé d’API Linear enregistrée n’a pas pu être vérifiée.",
+                "The saved Linear API key could not be verified.",
             ));
         }
     }
@@ -81,21 +81,18 @@ fn keyring_entry() -> Result<keyring::Entry> {
     let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT);
     #[cfg(windows)]
     let entry = keyring::Entry::new_with_target(KEYRING_TARGET, KEYRING_SERVICE, KEYRING_ACCOUNT);
-    entry.map_err(|error| {
-        request_failed(format!(
-            "Impossible d’ouvrir le stockage sécurisé ({error})."
-        ))
-    })
+    entry.map_err(|error| request_failed(format!("Could not open secure storage ({error}).")))
 }
 
 fn storage_detail(error: &keyring::Error) -> String {
+    // shortcut: this keyring advice reaches the UI as the English detail of [Kanban/linearRequest]; give it its own code if Linux users hit it.
     #[cfg(target_os = "linux")]
     if matches!(
         error,
         keyring::Error::PlatformFailure(_) | keyring::Error::NoStorageAccess(_)
     ) {
         return format!(
-            "aucun trousseau Secret Service accessible : installez ou déverrouillez GNOME Keyring ou KWallet. {error}"
+            "no accessible Secret Service keyring: install or unlock GNOME Keyring or KWallet. {error}"
         );
     }
     error.to_string()

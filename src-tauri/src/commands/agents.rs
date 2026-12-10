@@ -150,20 +150,24 @@ pub(crate) async fn agent_conversation_launch_model(
 pub(crate) async fn agent_ssh_pick_identity(
     app: AppHandle,
     window: Window,
+    title: String,
 ) -> Result<Option<String>, String> {
+    if title.trim().is_empty() || title.len() > 256 || title.contains('\0') {
+        return Err("Title is empty, too long or contains a NUL character.".into());
+    }
     super::run_blocking(move || {
         app.dialog()
             .file()
             .set_parent(&window)
-            .set_title("Choisir une clé privée SSH")
+            .set_title(title)
             .blocking_pick_file()
             .map(|selected| {
                 selected
                     .into_path()
-                    .map_err(|_| "Le sélecteur n’a pas retourné un fichier local.".to_string())?
+                    .map_err(|_| "The picker did not return a local file.".to_string())?
                     .into_os_string()
                     .into_string()
-                    .map_err(|_| "Le chemin de la clé SSH n’est pas Unicode.".to_string())
+                    .map_err(|_| "The SSH key path is not Unicode.".to_string())
             })
             .transpose()
     })
@@ -178,7 +182,7 @@ pub(crate) async fn agent_pick_project_directory(
     title: String,
 ) -> Result<Option<AgentProjectDirectory>, String> {
     if title.trim().is_empty() || title.len() > 256 || title.contains('\0') {
-        return Err("Titre vide, trop long ou contenant un caractère nul.".into());
+        return Err("Title is empty, too long or contains a NUL character.".into());
     }
     super::run_blocking(move || {
         let directory =
@@ -192,7 +196,7 @@ pub(crate) async fn agent_pick_project_directory(
             .map(|selected| {
                 selected
                     .into_path()
-                    .map_err(|_| "Le sélecteur n’a pas retourné un chemin local.".to_string())
+                    .map_err(|_| "The picker did not return a local path.".to_string())
                     .and_then(|path| {
                         agent_sessions::resolve_picked_project_directory(&environment, path)
                     })
@@ -714,7 +718,7 @@ fn deliver_messages(app: AppHandle, session_id: String) {
             Ok(MessageDelivery::Changed) => (true, false),
             Ok(MessageDelivery::Finished { changed }) => (changed, true),
             Err(error) => {
-                eprintln!("Livraison des messages de {session_id} : {error}");
+                eprintln!("Message delivery for {session_id}: {error}");
                 return;
             }
         };
@@ -766,22 +770,24 @@ pub(crate) async fn agent_attach_file(
         request
             .headers()
             .get(name)
-            .ok_or_else(|| format!("En-tête {name} manquant."))?
+            .ok_or_else(|| format!("Missing {name} header."))?
             .to_str()
             .map(str::to_owned)
-            .map_err(|_| format!("En-tête {name} invalide."))
+            .map_err(|_| format!("Invalid {name} header."))
     };
     let session_id = header("x-soreno-session-id")?;
     let filename = String::from_utf8(
         STANDARD
             .decode(header("x-soreno-file-name")?)
-            .map_err(|_| "Nom de pièce jointe non base64.".to_string())?,
+            .map_err(|_| "Attachment name is not base64.".to_string())?,
     )
-    .map_err(|_| "Nom de pièce jointe non UTF-8.".to_string())?;
+    .map_err(|_| "Attachment name is not UTF-8.".to_string())?;
     let bytes = match request.body() {
         InvokeBody::Raw(bytes) if bytes.len() <= AGENT_ATTACHMENT_LIMIT => bytes.clone(),
-        InvokeBody::Raw(_) => return Err("Pièce jointe locale limitée à 32 Mio.".into()),
-        _ => return Err("Corps de pièce jointe binaire requis.".into()),
+        InvokeBody::Raw(_) => {
+            return Err("[Session/attachmentTooLarge] Attachments are limited to 32 MiB.".into())
+        }
+        _ => return Err("Binary attachment body required.".into()),
     };
     blocking(app, move |state| {
         state.attach_file(&session_id, &filename, &bytes)

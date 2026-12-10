@@ -17,7 +17,7 @@ pub(crate) fn restore(
         if snapshot.head.is_none() {
             return Err(GitError::new(
                 "unborn",
-                "Créez un premier commit avant de restaurer des fichiers.",
+                "Create a first commit before restoring files.",
             ));
         }
         for path in &paths {
@@ -25,7 +25,7 @@ pub(crate) fn restore(
             if file.is_some_and(|file| file.conflict || file.submodule) {
                 return Err(GitError::new(
                     "unsupportedPath",
-                    format!("Ce chemin en conflit ou gitlink ne peut pas être restauré : {path}"),
+                    format!("This conflicted or gitlink path cannot be restored: {path}"),
                 ));
             }
         }
@@ -38,7 +38,7 @@ pub(crate) fn restore(
         let before_rest = files_except(snapshot, &selected);
         let before_stashes = list_backup_oids(project)?;
         let message = format!(
-            "Soreno · restauration · {}",
+            "Soreno · restore · {}",
             Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
         );
         let stash_error = execute(
@@ -62,10 +62,7 @@ pub(crate) fn restore(
             Ok(Some(oid)) => oid,
             Ok(None) => {
                 return Err(stash_error.unwrap_or_else(|| {
-                    GitError::new(
-                        "failed",
-                        "Git n’a pas créé la sauvegarde de restauration attendue.",
-                    )
+                    GitError::new("failed", "Git did not create the expected restore backup.")
                 }));
             }
             Err(error) => return Err(stash_error.unwrap_or(error)),
@@ -74,14 +71,14 @@ pub(crate) fn restore(
         if after_index != before_index {
             return Err(invariant_error(
                 &backup_oid,
-                "L’index Git a changé pendant la restauration.",
+                "The Git index changed during the restore.",
             ));
         }
         let after = repository(project).map_err(|error| backup_error(error, &backup_oid))?;
         if files_except(&after, &selected) != before_rest {
             return Err(invariant_error(
                 &backup_oid,
-                "Des fichiers non sélectionnés ont changé pendant la restauration.",
+                "Unselected files changed during the restore.",
             ));
         }
         if after
@@ -92,11 +89,11 @@ pub(crate) fn restore(
         {
             return Err(invariant_error(
                 &backup_oid,
-                "Les changements sélectionnés n’ont pas tous été restaurés.",
+                "Not all selected changes were restored.",
             ));
         }
         Ok(GitMutationResult {
-            message: "Fichiers restaurés avec une sauvegarde Git.".into(),
+            message: "Files restored with a Git backup.".into(),
             oid: Some(backup_oid),
             warning: None,
         })
@@ -118,7 +115,7 @@ fn list_backup_oids(project: &AgentProject) -> Result<Vec<String>, GitError> {
         None,
     )?;
     let text = String::from_utf8(output.stdout)
-        .map_err(|_| GitError::new("malformed", "Liste de sauvegardes non UTF-8."))?;
+        .map_err(|_| GitError::new("malformed", "Backup list is not UTF-8."))?;
     text.lines()
         .map(|oid| {
             validate_oid(oid)?;
@@ -131,7 +128,7 @@ fn require_idle_snapshot(snapshot: &GitRepository) -> Result<(), GitError> {
     if snapshot.operation.is_some() {
         return Err(GitError::new(
             "operation",
-            "Terminez ou annulez l’opération Git en cours avant cette mutation.",
+            "Finish or abort the ongoing Git operation before this mutation.",
         ));
     }
     Ok(())
@@ -171,9 +168,7 @@ fn ensure_no_pathspec_collision(
         }) {
             return Err(GitError::new(
                 "pathCollision",
-                format!(
-                    "Le chemin sélectionné est devenu un dossier contenant des changements non sélectionnés : {path}"
-                ),
+                format!("The selected path became a folder containing unselected changes: {path}"),
             ));
         }
     }
@@ -204,7 +199,7 @@ fn created_stash(project: &AgentProject, before: &[String]) -> Result<Option<Str
 fn backup_error(mut error: GitError, oid: &str) -> GitError {
     error
         .message
-        .push_str(&format!("\nSauvegarde Git conservée : {oid}."));
+        .push_str(&format!("\nGit backup kept: {oid}."));
     error
 }
 

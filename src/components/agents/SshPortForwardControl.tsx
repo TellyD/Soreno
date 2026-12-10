@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as api from "../../data/agentSessionsApi";
 import type { SshPortForward } from "../../domain/agentSessions";
+import { errorMessage } from "../../domain/errors";
 import {
   dismissNotification,
   notifyError,
@@ -15,6 +16,7 @@ import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { useDismissibleLayer } from "../ui/useDismissibleLayer";
 import { useAgentStrings } from "./agentStrings";
+import { formatOperationError } from "./operationError";
 
 type SshPortForwardControlProps = {
   address: string;
@@ -82,8 +84,13 @@ export function SshPortForwardControl({
         notifyWarning(s.sshForwardIgnored(result.ignoredPorts), {
           key: `${noticeKey}:ignored`,
         });
-    } catch {
-      fail(s.sshForwardStartError);
+    } catch (reason) {
+      fail(
+        formatOperationError(s, {
+          message: errorMessage(reason),
+          context: s.sshForwardStartError,
+        }),
+      );
     } finally {
       setPending(false);
       onBusyChange(false);

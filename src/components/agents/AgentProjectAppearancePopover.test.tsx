@@ -141,7 +141,7 @@ it("keeps a catalog icon picked while an image import is still converting", asyn
   vi.mocked(importAgentProjectIcon).mockReturnValueOnce(pending.promise);
   await render();
   await chooseFile(new File(["image"], "logo.png", { type: "image/png" }));
-  await act(async () => button("Voyage").click());
+  await act(async () => button("appearance.icon.plane").click());
   await act(async () => pending.resolve(image));
   expect(onSave).toHaveBeenLastCalledWith("p1", {
     icon: "plane",
@@ -160,15 +160,15 @@ it("sends each pick as its own delta and keeps showing the latest one until it s
   onSave.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
   await render();
   await act(async () => button("palette.blue").click());
-  await act(async () => button("Voyage").click());
+  await act(async () => button("appearance.icon.plane").click());
   expect(onSave.mock.calls).toEqual([
     ["p1", { color: "#608ef8" }],
     ["p1", { icon: "plane", iconDataUrl: null }],
   ]);
   await act(async () => first.resolve(true));
   expect(button("palette.blue").getAttribute("aria-pressed")).toBe("true");
-  expect(button("Voyage").getAttribute("aria-pressed")).toBe("true");
+  expect(button("appearance.icon.plane").getAttribute("aria-pressed")).toBe("true");
   await act(async () => second.resolve(true));
   // Settled picks show the project as stored again.
-  expect(button("Lancement").getAttribute("aria-pressed")).toBe("true");
+  expect(button("appearance.icon.rocket").getAttribute("aria-pressed")).toBe("true");
 });

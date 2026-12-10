@@ -177,7 +177,7 @@ fn display_scope_priority_and_parent_deadline_are_thread_local_and_restored() {
 
     let panic = std::panic::catch_unwind(|| {
         let _ = with_background_display_reads(&original, || -> Result<(), GitError> {
-            panic!("panic attendue");
+            panic!("expected panic");
         });
     });
     assert!(panic.is_err());
@@ -351,7 +351,7 @@ fn foreground_pool_full_keeps_the_existing_eviction_policy() {
         PoolPolicy::Foreground,
     ) {
         PoolEntryResult::Entry(entry) => entry,
-        _ => panic!("le premier plan doit libérer une entrée inactive"),
+        _ => panic!("the foreground must free an idle entry"),
     };
     assert!(Arc::ptr_eq(
         state.pool.lock().unwrap().entries.get(&key).unwrap(),
@@ -404,7 +404,7 @@ fn background_existing_saturated_scope_does_not_fall_back() {
         PoolPolicy::Background,
     ) {
         PoolEntryResult::Entry(selected) => selected,
-        _ => panic!("la portée existante doit conserver son admission"),
+        _ => panic!("the existing scope must keep its admission"),
     };
     assert!(Arc::ptr_eq(&selected, &entry));
     assert!(selected.admission.acquire(Instant::now()).is_none());
@@ -490,7 +490,7 @@ fn stopping_live_scope_is_not_replaced_early_and_keeps_its_admissions() {
         .unwrap()
     {
         PoolEntryResult::Entry(entry) => entry,
-        _ => panic!("la portée arrêtée doit être remplacée après sa terminaison"),
+        _ => panic!("the stopped scope must be replaced after it ends"),
     };
     caller.join().unwrap();
     assert!(Arc::ptr_eq(&replacement.admission, &admission));
@@ -554,7 +554,7 @@ fn unnotified_pool_release_is_rechecked_after_a_bounded_wait() {
     let deadline = Instant::now() + Duration::from_millis(250);
     loop {
         pool = wait_for_pool_change(&state, pool, deadline)
-            .expect("la baisse d’Arc sans notification doit être réévaluée avant l’échéance");
+            .expect("an Arc drop without notification must be re-evaluated before the deadline");
         if pool.entries.values().any(pool_entry_evictable) {
             break;
         }
@@ -682,7 +682,7 @@ fn transmission_wins_before_cancellation() {
         Some(true)
     );
     assert_eq!(
-        mark_mutation_uncertain(transport_error("déconnexion"), transmission_possible).uncertain,
+        mark_mutation_uncertain(transport_error("disconnected"), transmission_possible).uncertain,
         Some(true)
     );
     assert!(state.mutation_uncertain());

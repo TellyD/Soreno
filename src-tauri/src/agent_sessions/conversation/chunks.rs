@@ -37,11 +37,11 @@ pub(super) fn reassemble(pending: &mut Option<Chunks>, frame: &Value) -> Result<
 fn add_chunk(pending: &mut Option<Chunks>, frame: &Value) -> Result<Option<String>> {
     let frame = ChunkFrame::deserialize(frame).map_err(|error| error.to_string())?;
     if frame.count == 0 || frame.index >= frame.count || frame.byte_length > CHUNKED_LIMIT {
-        return Err("Fragment RPC invalide.".into());
+        return Err("Invalid RPC fragment.".into());
     }
     if frame.index == 0 {
         if pending.is_some() {
-            return Err("Séquence de fragments RPC interrompue.".into());
+            return Err("RPC fragment sequence interrupted.".into());
         }
         *pending = Some(Chunks {
             id: frame.chunk_id.clone(),
@@ -51,32 +51,32 @@ fn add_chunk(pending: &mut Option<Chunks>, frame: &Value) -> Result<Option<Strin
             bytes: Vec::new(),
         });
     }
-    let chunks = pending.as_mut().ok_or("Fragment RPC hors séquence.")?;
+    let chunks = pending.as_mut().ok_or("RPC fragment out of sequence.")?;
     if chunks.id != frame.chunk_id
         || chunks.next != frame.index
         || chunks.count != frame.count
         || chunks.byte_length != frame.byte_length
     {
-        return Err("Fragments RPC entrelacés ou incohérents.".into());
+        return Err("Interleaved or inconsistent RPC fragments.".into());
     }
     let bytes = STANDARD
         .decode(frame.data.as_bytes())
-        .map_err(|_| "Fragment RPC illisible.")?;
+        .map_err(|_| "Unreadable RPC fragment.")?;
     if chunks.bytes.len() + bytes.len() > chunks.byte_length {
-        return Err("Fragments RPC plus longs qu’annoncé.".into());
+        return Err("RPC fragments longer than announced.".into());
     }
     chunks.bytes.extend_from_slice(&bytes);
     chunks.next += 1;
     if chunks.next < chunks.count {
         return Ok(None);
     }
-    let chunks = pending.take().ok_or("Fragment RPC hors séquence.")?;
+    let chunks = pending.take().ok_or("RPC fragment out of sequence.")?;
     if chunks.bytes.len() != chunks.byte_length {
-        return Err("Fragments RPC de longueur inattendue.".into());
+        return Err("RPC fragments of unexpected length.".into());
     }
-    let text = String::from_utf8(chunks.bytes).map_err(|_| "Fragments RPC non UTF-8.")?;
+    let text = String::from_utf8(chunks.bytes).map_err(|_| "RPC fragments are not UTF-8.")?;
     match serde_json::from_str::<Value>(&text) {
         Ok(Value::Object(_)) => Ok(Some(text)),
-        _ => Err("Fragments RPC sans objet JSON.".into()),
+        _ => Err("RPC fragments without a JSON object.".into()),
     }
 }

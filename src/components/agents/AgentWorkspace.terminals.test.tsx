@@ -689,13 +689,13 @@ it("customizes the sidebar icon from the row menu: reset to the folder, then cat
       return persist(id, appearance);
     },
   );
-  await click("Lancement", popover()!);
+  await click("appearance.icon.rocket", popover()!);
   // Neither the workspace nor the popover goes busy while the pick is saved.
   expect(button("Créer").disabled).toBe(false);
-  expect(button("Objectif", popover()!).disabled).toBe(false);
-  await click("Objectif", popover()!);
-  await click("Réussite", popover()!);
-  expect(button("Réussite", popover()!).getAttribute("aria-pressed")).toBe(
+  expect(button("appearance.icon.target", popover()!).disabled).toBe(false);
+  await click("appearance.icon.target", popover()!);
+  await click("appearance.icon.trophy", popover()!);
+  expect(button("appearance.icon.trophy", popover()!).getAttribute("aria-pressed")).toBe(
     "true",
   );
   await act(async () => save.resolve());
@@ -710,7 +710,7 @@ it("customizes the sidebar icon from the row menu: reset to the folder, then cat
     { icon: "trophy", iconDataUrl: null },
   ]);
   expect(api.saveAgentProject).not.toHaveBeenCalled();
-  expect(button("Réussite", popover()!).getAttribute("aria-pressed")).toBe(
+  expect(button("appearance.icon.trophy", popover()!).getAttribute("aria-pressed")).toBe(
     "true",
   );
   await act(async () =>
@@ -736,13 +736,13 @@ it("persists a pick from a reopened popover after a pending save, and a later re
     },
   );
   await action("Soreno", "Personnaliser l’icône et la couleur");
-  await click("Lancement", popover()!);
+  await click("appearance.icon.rocket", popover()!);
   await act(async () =>
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
   );
   await action("Soreno", "Personnaliser l’icône et la couleur");
-  await click("Objectif", popover()!);
-  await click("Réussite", popover()!);
+  await click("appearance.icon.target", popover()!);
+  await click("appearance.icon.trophy", popover()!);
   await act(async () =>
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
   );
@@ -765,7 +765,7 @@ it("persists a pick from a reopened popover after a pending save, and a later re
   );
   await action("Renamed", "Personnaliser l’icône et la couleur");
   expect(
-    button("Réussite", popover("Renamed")!).getAttribute("aria-pressed"),
+    button("appearance.icon.trophy", popover("Renamed")!).getAttribute("aria-pressed"),
   ).toBe("true");
 });
 
@@ -786,13 +786,13 @@ it("persists the latest pick when a reopened popover picks while an earlier save
     },
   );
   await action("Soreno", "Personnaliser l’icône et la couleur");
-  await click("Lancement", popover()!);
-  await click("Objectif", popover()!);
+  await click("appearance.icon.rocket", popover()!);
+  await click("appearance.icon.target", popover()!);
   await act(async () =>
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
   );
   await action("Soreno", "Personnaliser l’icône et la couleur");
-  await click("Réussite", popover()!);
+  await click("appearance.icon.trophy", popover()!);
   await act(async () => save.resolve());
   expect(
     vi
@@ -802,7 +802,7 @@ it("persists the latest pick when a reopened popover picks while an earlier save
   expect(data.projects.find((item) => item.id === project.id)?.icon).toBe(
     "trophy",
   );
-  expect(button("Réussite", popover()!).getAttribute("aria-pressed")).toBe(
+  expect(button("appearance.icon.trophy", popover()!).getAttribute("aria-pressed")).toBe(
     "true",
   );
 });
@@ -829,7 +829,7 @@ it("keeps a color picked in a closed popover when a reopened one picks an icon b
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
   );
   await action("Soreno", "Personnaliser l’icône et la couleur");
-  await click("Objectif", popover()!);
+  await click("appearance.icon.target", popover()!);
   await act(async () =>
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
   );
@@ -846,7 +846,7 @@ it("keeps a color picked in a closed popover when a reopened one picks an icon b
   expect(button("palette.blue", popover()!).getAttribute("aria-pressed")).toBe(
     "true",
   );
-  expect(button("Objectif", popover()!).getAttribute("aria-pressed")).toBe(
+  expect(button("appearance.icon.target", popover()!).getAttribute("aria-pressed")).toBe(
     "true",
   );
 });

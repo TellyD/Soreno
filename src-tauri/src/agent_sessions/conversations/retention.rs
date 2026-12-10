@@ -151,7 +151,7 @@ pub(in crate::agent_sessions) fn remove_remote_launch_directories(
         return;
     }
     if let Err(error) = crate::ssh::run(connection, &remove_remote_script(names), None, 64) {
-        eprintln!("Suppression des dossiers de lancement SSH : {error}");
+        eprintln!("Deleting SSH launch folders: {error}");
     }
 }
 

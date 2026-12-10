@@ -29,6 +29,7 @@ pub(super) struct NewIssue {
     pub(super) description: Option<String>,
     pub(super) linear: bool,
     pub(super) project: Option<String>,
+    pub(super) team: Option<String>,
 }
 
 pub(super) struct IssueEdit {
@@ -495,10 +496,12 @@ pub(super) fn create(
         .map(|description| restore_images(files_dir, description))
         .transpose()?;
     // shortcut: local Kanban images restored into a new Linear issue are not uploaded, so Linear shows them broken; upload them once the issue exists if agents copy images across sources.
+    let team = issue.team.as_deref();
     let create_linear = |request: LinearIssueRequest| {
         block_on(linear::create_requested_issue(
             request.linked_issue_id.as_deref(),
             request.linear_project_id.as_deref(),
+            team,
             &request.title,
             request.description.as_deref(),
         ))
@@ -528,14 +531,22 @@ pub(super) fn create(
             kanban::trimmed(issue.project.as_deref()).map(str::to_owned),
             linear,
         )
-        .map_err(|error| match error.strip_prefix(PROJECT_CHOICE) {
-            Some(names) => Failure::new(
-                Status::Usage,
-                format!(
-                    "This group session must name the issue's project: --project with one of {names}."
-                ),
-            ),
-            None => error.into(),
+        .map_err(|error| {
+            if let Some(names) = error.strip_prefix(PROJECT_CHOICE) {
+                Failure::new(
+                    Status::Usage,
+                    format!(
+                        "This group session must name the issue's project: --project with one of {names}."
+                    ),
+                )
+            } else if let Some(teams) = error.strip_prefix(linear::TEAM_CHOICE) {
+                Failure::new(
+                    Status::Usage,
+                    format!("Name the Linear team: --team with one of {teams}."),
+                )
+            } else {
+                error.into()
+            }
         })?;
     let handle =
         issue_handle(sessions, caller, &created).unwrap_or_else(|_| created.identifier.clone());

@@ -14,41 +14,40 @@ impl AgentEnvironment {
     pub(super) fn ssh_connection(&self) -> Result<&crate::ssh::SshConnection> {
         self.ssh
             .as_ref()
-            .ok_or_else(|| "Connexion SSH manquante.".into())
+            .ok_or_else(|| "Missing SSH connection.".into())
     }
 }
 
 pub(crate) fn validate_environment(environment: &AgentEnvironment) -> Result<()> {
     match environment.kind.as_str() {
         "local" if environment.distribution.is_none() && environment.ssh.is_none() => Ok(()),
-        "local" => Err(
-            "Un environnement local ne doit pas définir de distribution WSL ni de connexion SSH."
-                .into(),
-        ),
+        "local" => {
+            Err("A local environment must not set a WSL distribution or an SSH connection.".into())
+        }
         "wsl" if environment.ssh.is_none() => {
             text(
                 environment
                     .distribution
                     .as_deref()
-                    .ok_or("Choisissez une distribution WSL.")?,
+                    .ok_or("Choose a WSL distribution.")?,
                 "Distribution",
                 256,
             )?;
             if cfg!(windows) {
                 Ok(())
             } else {
-                Err("WSL est disponible uniquement sous Windows.".into())
+                Err("WSL is only available on Windows.".into())
             }
         }
-        "wsl" => Err("Un environnement WSL ne doit pas définir de connexion SSH.".into()),
+        "wsl" => Err("A WSL environment must not set an SSH connection.".into()),
         "ssh" if environment.distribution.is_none() => crate::ssh::validate(
             environment
                 .ssh
                 .as_ref()
-                .ok_or("Choisissez une connexion SSH.")?,
+                .ok_or("Choose an SSH connection.")?,
         ),
-        "ssh" => Err("Un environnement SSH ne doit pas définir de distribution WSL.".into()),
-        _ => Err("Environnement inconnu.".into()),
+        "ssh" => Err("An SSH environment must not set a WSL distribution.".into()),
+        _ => Err("Unknown environment.".into()),
     }
 }
 
@@ -57,35 +56,37 @@ fn local_directory_name(path: &Path) -> Result<Option<String>> {
         .map(|name| {
             name.to_str()
                 .map(str::to_owned)
-                .ok_or("Le nom du dossier n’est pas un texte Unicode valide.".into())
+                .ok_or("The folder name is not valid Unicode.".into())
         })
         .transpose()
 }
 pub(super) fn validate_local_directory(path: &str) -> Result<Option<String>> {
-    text(path, "Dossier", 4096)?;
+    text(path, "Folder", 4096)?;
     #[cfg(windows)]
     if parse_wsl_unc(path).is_some() {
-        return Err("Un dossier WSL doit utiliser l’environnement WSL correspondant.".into());
+        return Err("A WSL folder must use the matching WSL environment.".into());
     }
     let path = Path::new(path);
     if !path.is_absolute() {
-        return Err("Le dossier local doit utiliser un chemin absolu.".into());
+        return Err("The local folder must use an absolute path.".into());
     }
     let metadata = std::fs::metadata(path).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => "Le dossier sélectionné n’existe plus.".into(),
-        std::io::ErrorKind::PermissionDenied => {
-            "Permission refusée pour lire le dossier sélectionné.".into()
+        std::io::ErrorKind::NotFound => {
+            "[Env/folderMissing] The selected folder no longer exists.".into()
         }
-        _ => format!("Impossible de vérifier le dossier sélectionné : {error}"),
+        std::io::ErrorKind::PermissionDenied => {
+            "[Env/folderPermissionDenied] Permission denied to read the selected folder.".into()
+        }
+        _ => format!("Could not check the selected folder: {error}"),
     })?;
     if !metadata.is_dir() {
-        return Err("Le chemin sélectionné est un fichier, pas un dossier.".into());
+        return Err("[Env/notAFolder] The selected path is a file, not a folder.".into());
     }
     std::fs::read_dir(path).map_err(|error| match error.kind() {
         std::io::ErrorKind::PermissionDenied => {
-            "Permission refusée pour parcourir le dossier sélectionné.".into()
+            "[Env/folderPermissionDenied] Permission denied to browse the selected folder.".into()
         }
-        _ => format!("Impossible de parcourir le dossier sélectionné : {error}"),
+        _ => format!("Could not browse the selected folder: {error}"),
     })?;
     local_directory_name(path)
 }
@@ -94,9 +95,12 @@ pub(super) fn posix_directory_name(path: &str) -> Option<String> {
     (!path.is_empty()).then(|| path.rsplit('/').next().unwrap().to_owned())
 }
 pub(super) fn validate_linux_path(path: &str) -> Result<()> {
-    text(path, "Dossier WSL", 4096)?;
+    text(path, "WSL folder", 4096)?;
     if !path.starts_with('/') {
-        return Err("WSL exige un chemin Linux absolu (ex. /home/vous/projet).".into());
+        return Err(
+            "[Env/wslPathNotAbsolute] WSL needs an absolute Linux path (e.g. /home/you/project)."
+                .into(),
+        );
     }
     Ok(())
 }
@@ -129,22 +133,23 @@ pub(super) fn normalize_wsl_unc_environment(
 ) -> Result<(AgentEnvironment, String)> {
     match environment.kind.as_str() {
         "local" if environment.distribution.is_none() && environment.ssh.is_none() => {}
-        "local" => return Err(
-            "Un environnement local ne doit pas définir de distribution WSL ni de connexion SSH."
-                .into(),
-        ),
+        "local" => {
+            return Err(
+                "A local environment must not set a WSL distribution or an SSH connection.".into(),
+            )
+        }
         "wsl" if environment.ssh.is_none() => text(
             environment
                 .distribution
                 .as_deref()
-                .ok_or("Choisissez une distribution WSL.")?,
+                .ok_or("Choose a WSL distribution.")?,
             "Distribution",
             256,
         )?,
         "ssh" if environment.distribution.is_none() && environment.ssh.is_some() => {
             return Ok((environment.clone(), path.to_owned()))
         }
-        _ => return Err("Environnement inconnu ou paramètres incompatibles.".into()),
+        _ => return Err("Unknown environment or incompatible settings.".into()),
     }
     let Some((distribution, path)) = parse_wsl_unc(path) else {
         return Ok((environment.clone(), path.to_owned()));
@@ -153,7 +158,7 @@ pub(super) fn normalize_wsl_unc_environment(
     if environment.kind == "wsl"
         && !distribution.eq_ignore_ascii_case(environment.distribution.as_deref().unwrap())
     {
-        return Err("Ce dossier appartient à une autre distribution WSL. Sélectionnez un dossier dans la bonne distribution.".into());
+        return Err("[Env/wslOtherDistribution] This folder belongs to another WSL distribution. Select a folder in the right distribution.".into());
     }
     Ok((
         if environment.kind == "wsl" {
@@ -207,7 +212,8 @@ pub(super) fn migrate_local_wsl_unc_projects(db: &mut Connection) -> Result<()> 
 }
 #[cfg(any(windows, test))]
 pub(super) fn parse_wsl_path_output(bytes: Vec<u8>) -> Result<String> {
-    let mut path = String::from_utf8(bytes).map_err(|_| "Réponse WSL non UTF-8.".to_string())?;
+    let mut path =
+        String::from_utf8(bytes).map_err(|_| "WSL response is not UTF-8.".to_string())?;
     if path.ends_with('\n') {
         path.pop();
     }
@@ -223,7 +229,10 @@ pub(super) fn require_wsl_distribution(distribution: &str) -> Result<()> {
     {
         Ok(())
     } else {
-        Err("Distribution WSL introuvable. Actualisez les environnements.".into())
+        Err(
+            "[Env/wslDistributionNotFound] WSL distribution not found. Refresh the environments."
+                .into(),
+        )
     }
 }
 #[cfg(windows)]
@@ -231,7 +240,7 @@ fn probe_wsl_directory(distribution: &str, path: &str) -> Result<()> {
     let mut probe = std::process::Command::new("wsl.exe");
     probe.args([
         "--distribution", distribution, "--cd", path, "--exec", "sh", "-c",
-        "test -d \"$1\" || { printf 'Le dossier WSL n’existe pas.\\n' >&2; exit 10; }; test -r \"$1\" || { printf 'Le dossier WSL n’est pas lisible.\\n' >&2; exit 11; }; test -x \"$1\" || { printf 'Le dossier WSL n’est pas accessible.\\n' >&2; exit 12; }; test \"$(pwd -P)\" = \"$(cd -- \"$1\" && pwd -P)\" || { printf 'Le dossier de travail WSL est incorrect.\\n' >&2; exit 13; }",
+        "test -d \"$1\" || { printf 'The WSL folder does not exist.\\n' >&2; exit 10; }; test -r \"$1\" || { printf 'The WSL folder is not readable.\\n' >&2; exit 11; }; test -x \"$1\" || { printf 'The WSL folder is not accessible.\\n' >&2; exit 12; }; test \"$(pwd -P)\" = \"$(cd -- \"$1\" && pwd -P)\" || { printf 'The WSL working folder is incorrect.\\n' >&2; exit 13; }",
         "soreno", path,
     ]);
     probe_output(probe).map(|_| ())
@@ -246,16 +255,16 @@ fn validate_wsl_directory(environment: &AgentEnvironment, path: &str) -> Result<
 }
 #[cfg(not(windows))]
 fn validate_wsl_directory(_environment: &AgentEnvironment, _path: &str) -> Result<Option<String>> {
-    Err("WSL est disponible uniquement sous Windows.".into())
+    Err("WSL is only available on Windows.".into())
 }
 fn validate_ssh_directory(environment: &AgentEnvironment, path: &str) -> Result<Option<String>> {
-    text(path, "Dossier SSH", 4096)?;
+    text(path, "SSH folder", 4096)?;
     crate::ssh::validate_path(path)?;
     let quoted = crate::ssh::quote(path);
     crate::ssh::run(
         environment.ssh_connection()?,
         &format!(
-            "test -d {quoted} || {{ printf 'Le dossier SSH n’existe pas.\\n' >&2; exit 10; }}; test -r {quoted} || {{ printf 'Le dossier SSH n’est pas lisible.\\n' >&2; exit 11; }}; test -x {quoted} || {{ printf 'Le dossier SSH n’est pas accessible.\\n' >&2; exit 12; }}"
+            "test -d {quoted} || {{ printf 'The SSH folder does not exist.\\n' >&2; exit 10; }}; test -r {quoted} || {{ printf 'The SSH folder is not readable.\\n' >&2; exit 11; }}; test -x {quoted} || {{ printf 'The SSH folder is not accessible.\\n' >&2; exit 12; }}"
         ),
         None,
         4096,
@@ -271,7 +280,7 @@ pub(crate) fn validate_project_directory(
         "local" => validate_local_directory(path),
         "wsl" => validate_wsl_directory(environment, path),
         "ssh" => validate_ssh_directory(environment, path),
-        _ => Err("Environnement inconnu.".into()),
+        _ => Err("Unknown environment.".into()),
     }
 }
 #[cfg(any(windows, test))]
@@ -292,7 +301,7 @@ pub(crate) fn project_filesystem_directory(
     validate_environment(environment)?;
     if let Some(path) = path {
         if path.len() > 4096 || path.contains('\0') {
-            return Err("Dossier trop long ou contenant un caractère nul.".into());
+            return Err("Folder too long or contains a NUL character.".into());
         }
     }
     match environment.kind.as_str() {
@@ -306,10 +315,13 @@ pub(crate) fn project_filesystem_directory(
                 path,
             )));
             #[cfg(not(windows))]
-            return Err("WSL est disponible uniquement sous Windows.".into());
+            return Err("WSL is only available on Windows.".into());
         }
-        "ssh" => Err("Un dossier SSH ne peut pas être converti en chemin local ni ouvert par le sélecteur natif.".into()),
-        _ => Err("Environnement inconnu.".into()),
+        "ssh" => Err(
+            "An SSH folder cannot be converted to a local path or opened by the native picker."
+                .into(),
+        ),
+        _ => Err("Unknown environment.".into()),
     }
 }
 pub(crate) fn picker_default_directory(
@@ -332,13 +344,13 @@ pub(super) fn resolve_wsl_host_path(
     let distribution = environment
         .distribution
         .as_deref()
-        .ok_or("Choisissez une distribution WSL.")?;
+        .ok_or("Choose a WSL distribution.")?;
     require_wsl_distribution(distribution)?;
     if selected.starts_with('/') {
         return Ok(selected);
     }
     if !Path::new(&selected).is_absolute() {
-        return Err("Sélectionnez un chemin absolu Windows ou WSL.".into());
+        return Err("Select an absolute Windows or WSL path.".into());
     }
     let mut command = std::process::Command::new("wsl.exe");
     command.args([
@@ -361,13 +373,13 @@ pub(crate) fn resolve_picked_project_directory(
 ) -> Result<AgentProjectDirectory> {
     validate_environment(environment)?;
     if environment.kind == "ssh" {
-        return Err("Le sélecteur de dossier natif ne prend pas en charge les chemins SSH.".into());
+        return Err("The native folder picker does not support SSH paths.".into());
     }
     let selected = selected
         .into_os_string()
         .into_string()
-        .map_err(|_| "Le chemin sélectionné n’est pas un texte Unicode valide.")?;
-    text(&selected, "Dossier", 4096)?;
+        .map_err(|_| "The selected path is not valid Unicode.")?;
+    text(&selected, "Folder", 4096)?;
     #[cfg(windows)]
     let (environment, selected) = normalize_wsl_unc_environment(environment, &selected)?;
     #[cfg(not(windows))]
@@ -409,13 +421,13 @@ pub(crate) fn resolve_picked_project_directory(
 #[cfg(any(windows, test))]
 pub(super) fn parse_wsl(bytes: &[u8]) -> Result<Vec<String>> {
     if bytes.len() % 2 != 0 {
-        return Err("Réponse WSL UTF-16LE invalide.".into());
+        return Err("Invalid UTF-16LE WSL response.".into());
     }
     let words: Vec<u16> = bytes
         .chunks_exact(2)
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
         .collect();
-    let decoded = String::from_utf16(&words).map_err(|_| "Réponse WSL UTF-16LE invalide.")?;
+    let decoded = String::from_utf16(&words).map_err(|_| "Invalid UTF-16LE WSL response.")?;
     let mut names = Vec::new();
     for line in decoded.trim_start_matches('\u{feff}').lines() {
         let name = line.trim().trim_matches('\0').trim();
@@ -423,7 +435,7 @@ pub(super) fn parse_wsl(bytes: &[u8]) -> Result<Vec<String>> {
             continue;
         }
         if name.len() > 256 || name.chars().any(char::is_control) {
-            return Err("Nom de distribution WSL invalide.".into());
+            return Err("Invalid WSL distribution name.".into());
         }
         if !names.iter().any(|existing| existing == name) {
             names.push(name.to_owned());
@@ -517,21 +529,15 @@ fn probe(
         .stderr(Stdio::piped());
     let mut child = command
         .spawn()
-        .map_err(|e| format!("Commande indisponible : {e}. Vérifiez qu’elle est installée."))?;
+        .map_err(|e| format!("Command unavailable: {e}. Check that it is installed."))?;
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
         // A failed write shows in the command's status.
         thread::spawn(move || {
             let _ = stdin.write_all(input);
         });
     }
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or("Sortie de commande indisponible.")?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or("Sortie de commande indisponible.")?;
+    let stdout = child.stdout.take().ok_or("Command output unavailable.")?;
+    let stderr = child.stderr.take().ok_or("Command output unavailable.")?;
     let (sender, receiver) = mpsc::channel();
     for (is_stdout, stream) in [
         (true, Box::new(stdout) as Box<dyn Read + Send>),
@@ -552,7 +558,7 @@ fn probe(
             result => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("La commande ne répond pas : {result:?}."));
+                return Err(format!("The command is not responding: {result:?}."));
             }
         }
     };
@@ -561,7 +567,7 @@ fn probe(
     for _ in 0..2 {
         let (is_stdout, data) = receiver
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .map_err(|_| "Délai de commande dépassé.")?;
+            .map_err(|_| "Command timed out.")?;
         let data = data.map_err(|e| e.to_string())?;
         if is_stdout {
             output = data;
@@ -581,10 +587,7 @@ fn probe(
         } else {
             String::from_utf8_lossy(detail).into_owned()
         };
-        return Err(format!(
-            "La commande a échoué ({status}) : {}",
-            detail.trim()
-        ));
+        return Err(format!("The command failed ({status}): {}", detail.trim()));
     }
     Ok(output)
 }

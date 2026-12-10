@@ -35,7 +35,7 @@ impl WslRun {
             .environment
             .distribution
             .as_deref()
-            .ok_or("Choisissez une distribution WSL.")?;
+            .ok_or("Choose a WSL distribution.")?;
         require_wsl_distribution(distribution)?;
         validate_linux_path(directory)?;
         let mut probe = std::process::Command::new("wsl.exe");
@@ -48,10 +48,7 @@ impl WslRun {
         if !directory.starts_with("/tmp/soreno-agent.")
             || directory.chars().any(char::is_whitespace)
         {
-            return Err(
-                "WSL : création du répertoire de contrôle impossible. Vérifiez /bin/kill et /tmp."
-                    .into(),
-            );
+            return Err("WSL: cannot create the control folder. Check /bin/kill and /tmp.".into());
         }
         Ok(Self {
             distribution: distribution.into(),
@@ -135,7 +132,7 @@ rm -f -- "$1.stopping/pid"; rmdir -- "$1.stopping"
 impl Drop for WslRun {
     fn drop(&mut self) {
         if let Err(error) = self.stop() {
-            eprintln!("Nettoyage WSL : {error}");
+            eprintln!("WSL cleanup: {error}");
         }
     }
 }
@@ -221,10 +218,10 @@ $p = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{payload}')) |
 $c = Get-Command -Name ([Management.Automation.WildcardPattern]::Escape($p.executable)) -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $c) {{ exit {MISSING_EXECUTABLE_EXIT_CODE} }}
 $ext = [IO.Path]::GetExtension($c.Path)
-if ($ext -in '.cmd','.bat') {{ throw 'Utilisez le lanceur .ps1 ou .exe, pas .cmd/.bat (arguments non sûrs via cmd).' }}
+if ($ext -in '.cmd','.bat') {{ throw 'Use the .ps1 or .exe launcher, not .cmd/.bat (arguments are unsafe through cmd).' }}
 {prelude}
 if ($ext -eq '.ps1') {{
-  if (-not $p.ps1ArgsSafe) {{ throw 'Arguments non représentables via .ps1 sous Windows PowerShell 5.1 (vide, guillemet double ou espace avec antislash final). Utilisez un exécutable .exe direct ou WSL.' }}
+  if (-not $p.ps1ArgsSafe) {{ throw 'Arguments cannot be passed to a .ps1 under Windows PowerShell 5.1 (empty, double quote, or space with a trailing backslash). Use a direct .exe executable or WSL.' }}
   $a = @($p.args); & $c.Path @a; if ($null -eq $LASTEXITCODE) {{ exit 0 }}; exit $LASTEXITCODE
 }}
 $i = New-Object Diagnostics.ProcessStartInfo
@@ -260,9 +257,9 @@ pub(super) fn ensure_windows_command_line(command: &CommandBuilder, group: bool)
         return Ok(());
     }
     Err(if group {
-        "La commande de l’agent de groupe dépasse la limite de Windows (32 767 caractères). Retirez des dépôts du groupe ou raccourcissez leurs chemins."
+        "[Env/groupCommandLineTooLong] The group agent command exceeds the Windows limit (32,767 characters). Remove repositories from the group or shorten their paths."
     } else {
-        "La commande de lancement dépasse la limite de Windows (32 767 caractères). Raccourcissez les arguments de la session."
+        "[Env/commandLineTooLong] The launch command exceeds the Windows limit (32,767 characters). Shorten the session arguments."
     }
     .into())
 }

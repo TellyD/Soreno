@@ -106,13 +106,13 @@ pub(crate) fn initialize(app_data: &Path) -> Result<()> {
     }
     KNOWN_HOSTS_DIR
         .set(path)
-        .map_err(|_| "Le transport SSH est déjà initialisé.".into())
+        .map_err(|_| "The SSH transport is already initialized.".into())
 }
 
 pub(crate) fn validate(connection: &SshConnection) -> Result<()> {
     validate_host(&connection.host)?;
     if connection.port == Some(0) {
-        return Err("Le port SSH doit être compris entre 1 et 65535.".into());
+        return Err("The SSH port must be between 1 and 65535.".into());
     }
     if let Some(user) = &connection.user {
         if user.is_empty()
@@ -122,20 +122,22 @@ pub(crate) fn validate(connection: &SshConnection) -> Result<()> {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "._-@\\".contains(c))
         {
-            return Err("Utilisateur SSH invalide.".into());
+            return Err("[SSH/invalidUser] Invalid SSH user.".into());
         }
     }
     if let Some(path) = &connection.identity_file {
         if path.len() > 4096 || path.chars().any(char::is_control) || !Path::new(path).is_absolute()
         {
-            return Err("La clé SSH doit utiliser un chemin local absolu valide.".into());
+            return Err(
+                "[SSH/invalidKeyPath] The SSH key must be a valid absolute local path.".into(),
+            );
         }
         if Path::new(path)
             .extension()
             .and_then(|extension| extension.to_str())
             .is_some_and(|extension| extension.eq_ignore_ascii_case("pub"))
         {
-            return Err("Indiquez la clé privée SSH, pas le fichier de clé publique .pub.".into());
+            return Err("Choose the private SSH key, not the .pub public key file.".into());
         }
     }
     if let Some(key) = &connection.host_key {
@@ -151,13 +153,13 @@ fn validate_host(host: &str) -> Result<()> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || ".-_:%".contains(c))
     {
-        return Err("Indiquez un nom de serveur, une adresse IP ou un alias OpenSSH (sans utilisateur ni options).".into());
+        return Err("[SSH/invalidHost] Enter a server name, an IP address or an OpenSSH alias (no user or options).".into());
     }
     Ok(())
 }
 pub(crate) fn validate_path(path: &str) -> Result<()> {
     if !path.starts_with('/') || path.len() > 4096 || path.contains('\0') {
-        return Err("Le dossier SSH doit être un chemin POSIX absolu valide.".into());
+        return Err("The SSH folder must be a valid absolute POSIX path.".into());
     }
     Ok(())
 }
@@ -171,7 +173,7 @@ pub(crate) fn login_shell_script(script: &str) -> String {
 
 fn parse_key(value: &str) -> Result<Vec<u8>> {
     if value.len() > 16384 || value.chars().any(char::is_control) {
-        return Err("Clé du serveur SSH invalide.".into());
+        return Err("Invalid SSH server key.".into());
     }
     let parts: Vec<_> = value.split(' ').collect();
     if parts.len() != 2
@@ -184,19 +186,19 @@ fn parse_key(value: &str) -> Result<Vec<u8>> {
         ]
         .contains(&parts[0])
     {
-        return Err("Type de clé du serveur SSH invalide.".into());
+        return Err("Invalid SSH server key type.".into());
     }
     let bytes = STANDARD
         .decode(parts[1])
-        .map_err(|_| "Clé du serveur SSH non base64.".to_string())?;
+        .map_err(|_| "SSH server key is not base64.".to_string())?;
     let length = bytes
         .get(..4)
         .map(|n| u32::from_be_bytes(n.try_into().unwrap()) as usize)
-        .ok_or("Clé du serveur SSH tronquée.")?;
+        .ok_or("Truncated SSH server key.")?;
     if bytes.get(4..4usize.saturating_add(length)) != Some(parts[0].as_bytes())
         || bytes.len() <= 4 + length
     {
-        return Err("Clé du serveur SSH incompatible avec son type.".into());
+        return Err("SSH server key does not fit its type.".into());
     }
     Ok(bytes)
 }
@@ -216,12 +218,10 @@ const LEGACY_PINNED_ALIAS: &str = "telaoi-pinned";
 
 fn pinned_hosts(key: &str) -> Result<(PathBuf, &'static str)> {
     parse_key(key)?;
-    let _guard = PIN_WRITE
-        .lock()
-        .map_err(|_| "État de confiance SSH indisponible.")?;
+    let _guard = PIN_WRITE.lock().map_err(|_| "SSH trust state is locked.")?;
     let dir = KNOWN_HOSTS_DIR
         .get()
-        .ok_or("Transport SSH non initialisé.")?;
+        .ok_or("SSH transport not initialized.")?;
     let path = dir.join(format!("{:x}", Sha256::digest(key.as_bytes())));
     let content = |alias: &str| format!("{alias} {key}\n");
     match create_private_file(&path) {
@@ -235,7 +235,7 @@ fn pinned_hosts(key: &str) -> Result<(PathBuf, &'static str)> {
             let alias = [PINNED_ALIAS, LEGACY_PINNED_ALIAS]
                 .into_iter()
                 .find(|alias| existing == content(alias).as_bytes())
-                .ok_or("Le fichier de confiance SSH a été modifié. Refus de connexion.")?;
+                .ok_or("The SSH trust file was modified. Connection refused.")?;
             Ok((path, alias))
         }
         Err(error) => Err(error.to_string()),
@@ -245,11 +245,11 @@ fn pinned_hosts(key: &str) -> Result<(PathBuf, &'static str)> {
 fn openssh_path(path: &Path) -> Result<String> {
     let path = path
         .to_str()
-        .ok_or("Chemin de confiance SSH non Unicode.")?
+        .ok_or("SSH trust path is not Unicode.")?
         .replace('\\', "/")
         .replace('%', "%%");
     if path.contains(['\"', '\n', '\r']) {
-        return Err("Chemin de confiance SSH incompatible.".into());
+        return Err("SSH trust path is not supported.".into());
     }
     Ok(format!("\"{path}\""))
 }
@@ -309,7 +309,7 @@ pub(crate) fn arguments(connection: &SshConnection) -> Result<Vec<String>> {
 }
 pub(crate) fn command(connection: &SshConnection, script: &str) -> Result<Command> {
     if script.contains('\0') {
-        return Err("Commande SSH contenant un caractère nul.".into());
+        return Err("SSH command contains a null character.".into());
     }
     let mut command = Command::new("ssh");
     command.args(arguments(connection)?).args([
@@ -383,7 +383,7 @@ pub(crate) fn run(
 
 pub(crate) fn failure_message(stderr: &[u8]) -> String {
     format!(
-        "Connexion ou commande SSH échouée : {}",
+        "SSH connection or command failed: {}",
         String::from_utf8_lossy(stderr).trim()
     )
 }
@@ -391,7 +391,7 @@ pub(crate) fn failure_message(stderr: &[u8]) -> String {
 fn checked_output(output: SshOutput) -> Result<Vec<u8>> {
     if output.status != 0 {
         return Err(format!(
-            "{}\nVérifiez l’identité du serveur, votre clé ou ssh-agent, et les droits du compte.",
+            "{}\nCheck the server identity, your key or ssh-agent, and the account permissions.",
             failure_message(&output.stderr)
         ));
     }
@@ -403,7 +403,7 @@ fn retry_ready(
     attempts: usize,
     delay: Duration,
 ) -> Result<()> {
-    let mut last_error = "Connexion SSH indisponible.".to_owned();
+    let mut last_error = "SSH connection not ready.".to_owned();
     for attempt in 0..attempts {
         match probe() {
             Ok(()) => return Ok(()),
@@ -413,7 +413,7 @@ fn retry_ready(
             thread::sleep(delay);
         }
     }
-    Err(format!("Connexion SSH non stabilisée : {last_error}"))
+    Err(format!("SSH connection did not stabilize: {last_error}"))
 }
 
 pub(crate) fn wait_ready(connection: &SshConnection) -> Result<()> {
@@ -481,11 +481,11 @@ fn output(
 }
 
 pub(crate) fn openssh_unavailable(error: std::io::Error) -> String {
-    format!("OpenSSH indisponible : {error}. Installez le client OpenSSH et vérifiez le PATH.")
+    format!("OpenSSH unavailable: {error}. Install the OpenSSH client and check PATH.")
 }
 
 fn timed_out() -> String {
-    "Délai SSH dépassé. Vérifiez le réseau et le serveur avant de réessayer.".into()
+    "SSH timed out. Check the network and the server before retrying.".into()
 }
 
 // Bounded stdout, stderr, stdin and wall time; no shell is invoked on the client.
@@ -496,7 +496,7 @@ fn process_output(
     timeout: Duration,
 ) -> Result<SshOutput> {
     if limit > 8 * 1024 * 1024 || input.is_some_and(|bytes| bytes.len() > 4 * 1024 * 1024) {
-        return Err("Commande SSH trop volumineuse.".into());
+        return Err("SSH command too large.".into());
     }
     command
         .stdin(if input.is_some() {
@@ -538,7 +538,7 @@ fn process_output(
                 .map_err(|e| e.to_string())
                 .and_then(|_| {
                     if data.len() > cap {
-                        Err("Réponse SSH trop volumineuse.".into())
+                        Err("SSH response too large.".into())
                     } else {
                         Ok(data)
                     }
@@ -601,7 +601,7 @@ fn openssh_config_command(connection: &SshConnection) -> Result<Command> {
 pub(crate) fn openssh_config(connection: &SshConnection) -> Result<String> {
     let command = openssh_config_command(connection)?;
     String::from_utf8(output(command, None, 256 * 1024, TIMEOUT)?)
-        .map_err(|_| "Configuration OpenSSH non UTF-8.".into())
+        .map_err(|_| "OpenSSH configuration is not UTF-8.".into())
 }
 
 struct DiscoveryKnownHosts {
@@ -612,7 +612,7 @@ impl DiscoveryKnownHosts {
     fn create() -> Result<Self> {
         let dir = KNOWN_HOSTS_DIR
             .get()
-            .ok_or("Transport SSH non initialisé.")?;
+            .ok_or("SSH transport not initialized.")?;
         loop {
             let id = DISCOVERY_FILES.fetch_add(1, Ordering::Relaxed);
             let path = dir.join(format!("discovery-{}-{id}", std::process::id()));
@@ -663,15 +663,17 @@ fn validate_discovery_config(config: &str) -> Result<String> {
     if value("proxyjump ").is_some_and(|value| value != "none")
         || value("proxycommand ").is_some_and(|value| value != "none")
     {
-        return Err("Pour un serveur via ProxyJump/ProxyCommand, vérifiez d’abord son identité avec OpenSSH dans un terminal, puis utilisez Parcourir sans épingler de clé ici.".into());
+        return Err("[SSH/proxyHostKey] For a server behind ProxyJump/ProxyCommand, first verify its identity with OpenSSH in a terminal, then use Browse without pinning a key here.".into());
     }
-    validate_host(value("hostname ").ok_or("Nom du serveur absent de la configuration OpenSSH.")?)?;
+    validate_host(
+        value("hostname ").ok_or("Server name missing from the OpenSSH configuration.")?,
+    )?;
     value("port ")
         .and_then(|value| value.parse::<u16>().ok())
         .filter(|port| *port > 0)
-        .ok_or("Port SSH invalide.")?;
+        .ok_or("Invalid SSH port.")?;
     let algorithms = value("hostkeyalgorithms ")
-        .ok_or("Algorithmes de clé d’hôte absents de la configuration OpenSSH.")?
+        .ok_or("Host key algorithms missing from the OpenSSH configuration.")?
         .split(',')
         .filter(|algorithm| {
             [
@@ -688,7 +690,7 @@ fn validate_discovery_config(config: &str) -> Result<String> {
         .collect::<Vec<_>>()
         .join(",");
     if algorithms.is_empty() {
-        return Err("Aucun algorithme de clé d’hôte pris en charge n’est autorisé par la configuration OpenSSH.".into());
+        return Err("The OpenSSH configuration allows no supported host key algorithm.".into());
     }
     Ok(algorithms)
 }
@@ -717,14 +719,14 @@ fn read_discovered_keys(path: &Path, process_result: Result<Vec<u8>>) -> Result<
         .read_to_end(&mut data)
         .map_err(|error| error.to_string())?;
     if data.len() > DISCOVERY_FILE_LIMIT {
-        return Err("Clés SSH reçues trop volumineuses.".into());
+        return Err("Received SSH keys are too large.".into());
     }
-    let text = String::from_utf8(data).map_err(|_| "Clés SSH non UTF-8.")?;
+    let text = String::from_utf8(data).map_err(|_| "SSH keys are not UTF-8.")?;
     let mut keys = Vec::<SshHostKey>::new();
     for line in text.lines() {
         let parts: Vec<_> = line.split_whitespace().collect();
         if parts.len() != 3 || parts[0].len() > 4096 || parts[0].chars().any(char::is_control) {
-            return Err("Fichier de découverte des clés SSH invalide.".into());
+            return Err("Invalid SSH key discovery file.".into());
         }
         let key = format!("{} {}", parts[1], parts[2]);
         let bytes = parse_key(&key)?;
@@ -739,7 +741,7 @@ fn read_discovered_keys(path: &Path, process_result: Result<Vec<u8>>) -> Result<
         return Ok(keys);
     }
     process_result?;
-    Err("Aucune clé SSH reçue du serveur.".into())
+    Err("The server sent no SSH key.".into())
 }
 
 /// Discovery is not authentication. Only explicit fingerprint confirmation may
@@ -771,21 +773,24 @@ pub(crate) fn browse(
 }
 fn parse_listing(data: &[u8]) -> Result<SshDirectoryListing> {
     if !data.ends_with(&[0]) {
-        return Err("Réponse de dossiers SSH incomplète.".into());
+        return Err("Incomplete SSH folder listing.".into());
     }
     let mut fields = data[..data.len() - 1].split(|byte| *byte == 0);
-    let path = String::from_utf8(fields.next().ok_or("Dossier SSH absent.")?.to_vec())
-        .map_err(|_| "Dossier SSH non Unicode.")?;
+    let path = String::from_utf8(fields.next().ok_or("Missing SSH folder.")?.to_vec())
+        .map_err(|_| "SSH folder is not Unicode.")?;
     validate_path(&path)?;
     let mut directories = Vec::new();
     for field in fields {
         let name =
-            String::from_utf8(field.to_vec()).map_err(|_| "Nom de dossier SSH non Unicode.")?;
+            String::from_utf8(field.to_vec()).map_err(|_| "SSH folder name is not Unicode.")?;
         if name.is_empty() || name == "." || name == ".." || name.contains('/') {
-            return Err("Nom de dossier SSH invalide.".into());
+            return Err("Invalid SSH folder name.".into());
         }
         if directories.len() >= 10_000 {
-            return Err("Trop de sous-dossiers SSH : saisissez un chemin plus précis.".into());
+            return Err(
+                "[SSH/tooManyDirectories] Too many SSH subfolders: enter a more specific path."
+                    .into(),
+            );
         }
         let entry_path = format!("{}/{}", path.trim_end_matches('/'), name);
         validate_path(&entry_path)?;

@@ -6,7 +6,7 @@ use super::{
 pub(super) fn missing_primary() -> GitError {
     GitError::new(
         "missingPrimaryWorktree",
-        "Ce dépôt bare n’a pas de worktree principal dans lequel fusionner.",
+        "This bare repository has no primary worktree to merge into.",
     )
 }
 
@@ -24,7 +24,9 @@ pub(super) fn merge_into_primary(
     if primary_branch != Some(base) {
         return Err(GitError::new(
             "stale",
-            format!("Le worktree principal n’est plus sur « {base} ». Actualisez la liste avant de fusionner."),
+            format!(
+                "The primary worktree is no longer on \"{base}\". Refresh the list before merging."
+            ),
         ));
     }
     let target_project = AgentProject {
@@ -51,27 +53,27 @@ pub(super) fn merge_into_primary(
                 .is_empty();
         if unresolved {
             let location = if conflicts.is_empty() {
-                format!("« {expected_branch} »")
+                format!("\"{expected_branch}\"")
             } else {
-                format!("« {expected_branch} » : {}", conflicts.join(", "))
+                format!("\"{expected_branch}\": {}", conflicts.join(", "))
             };
             return Err(GitError::new(
                 "mergeConflict",
                 format!(
-                    "Conflits non résolus dans {location}. La fusion de « {base} » reste en cours dans ce worktree : résolvez les conflits dans Changes, commitez la fusion, puis relancez « Fusionner dans {base} »."
+                    "Unresolved conflicts in {location}. The merge of \"{base}\" is still in progress in this worktree: resolve the conflicts in Changes, commit the merge, then run \"Merge into {base}\" again."
                 ),
             ));
         }
         return Err(GitError::new(
             "sourceMergePending",
-            format!("Une fusion reste en cours dans le worktree « {expected_branch} » : commitez-la dans Changes, puis relancez « Fusionner dans {base} »."),
+            format!("A merge is still in progress in the \"{expected_branch}\" worktree: commit it in Changes, then run \"Merge into {base}\" again."),
         ));
     }
     require_idle_snapshot(target_state.operation.as_deref())?;
     if !target_state.files.is_empty() {
         return Err(GitError::new(
             "worktreeDirty",
-            "Commitez ou annulez les changements du worktree avant de le fusionner.",
+            "Commit or discard the worktree changes before merging it.",
         ));
     }
     if target_state.head.as_deref() != Some(expected_head)
@@ -79,7 +81,7 @@ pub(super) fn merge_into_primary(
     {
         return Err(GitError::new(
             "stale",
-            "Le worktree a changé. Actualisez la liste avant de fusionner.",
+            "The worktree has changed. Refresh the list before merging.",
         ));
     }
     require_primary_ready(rooted, base, base_head)?;
@@ -189,7 +191,7 @@ fn merge_base_into_worktree(
         return Err(GitError::new(
             "mergeConflict",
             format!(
-                "« {base} » a avancé et entre en conflit avec « {branch} » : {}. La fusion de « {base} » reste en cours dans ce worktree : résolvez les conflits dans Changes, commitez la fusion, puis relancez « Fusionner dans {base} ».",
+                "\"{base}\" has moved ahead and conflicts with \"{branch}\": {}. The merge of \"{base}\" is still in progress in this worktree: resolve the conflicts in Changes, commit the merge, then run \"Merge into {base}\" again.",
                 conflicts.join(", ")
             ),
         ));
@@ -207,7 +209,7 @@ fn require_primary_ready(
     if !state.files.is_empty() {
         return Err(GitError::new(
             "primaryDirty",
-            format!("Le worktree principal (« {base} ») doit être propre avant la fusion."),
+            format!("The primary worktree (\"{base}\") must be clean before merging."),
         ));
     }
     if state.head.as_deref() != Some(expected_head)
@@ -216,7 +218,7 @@ fn require_primary_ready(
     {
         return Err(GitError::new(
             "stale",
-            "Le worktree principal a changé. Actualisez la liste avant de fusionner.",
+            "The primary worktree has changed. Refresh the list before merging.",
         ));
     }
     Ok(())
@@ -238,9 +240,7 @@ fn merge_options_override(
     ) {
         Ok(_) => Err(GitError::new(
             "mergeOptions",
-            format!(
-                "Supprimez la configuration « {key} » avant de fusionner cette branche avec Soreno."
-            ),
+            format!("Remove the \"{key}\" setting before merging this branch with Soreno."),
         )),
         Err(error) if error.code == "failed" => {
             execute(
@@ -283,7 +283,7 @@ fn merge_primary(
                 None,
             ) {
                 error.message.push_str(&format!(
-                    " La fusion du worktree principal n’a pas pu être annulée : {}",
+                    " The primary worktree merge could not be aborted: {}",
                     abort_error.message
                 ));
             }
@@ -317,7 +317,7 @@ fn verify_primary_integration(
         return Err(GitError::new(
             "mergeIncomplete",
             format!(
-                "Impossible de confirmer l’intégration de la branche dans « {base} ». Le worktree est conservé."
+                "Could not confirm that the branch was integrated into \"{base}\". The worktree was kept."
             ),
         ));
     }
@@ -340,7 +340,7 @@ fn is_first_parent_ancestor(
         None,
     )?;
     let text = std::str::from_utf8(&output.stdout)
-        .map_err(|_| GitError::new("malformed", "Historique Git non UTF-8."))?;
+        .map_err(|_| GitError::new("malformed", "Git history is not UTF-8."))?;
     for oid in text.lines() {
         validate_oid(oid)?;
         if oid == ancestor {

@@ -638,7 +638,7 @@ fn keeps_a_branch_that_advances_after_removal_preparation() {
         &confirmed.path,
         &confirmed.head,
         None,
-        "Worktree supprimé.",
+        "Worktree deleted.",
     )
     .unwrap();
 

@@ -1754,7 +1754,7 @@ fn hook_payload_rejects_a_relative_working_directory() {
         .error
         .as_deref()
         .unwrap()
-        .contains("incompatibles"));
+        .contains("Incompatible"));
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -1791,10 +1791,15 @@ fn codex_missing_hook_requests_approval_and_retries_with_the_native_selector() {
     prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
     reconcile(&db, &session, &project, false).unwrap();
 
-    let fields = fields(&db, &session).unwrap();
-    assert_eq!(fields.resume, "approval");
-    assert_eq!(fields.error.as_deref(), Some(MISSING_LINK));
-    assert!(fields.conversation.is_none());
+    let current = fields(&db, &session).unwrap();
+    assert_eq!(current.resume, "approval");
+    assert_eq!(current.error.as_deref(), Some(MISSING_LINK));
+    assert!(current.conversation.is_none());
+
+    let mut legacy = get(&db, &session.id).unwrap().unwrap();
+    legacy.conversation_error = Some(LEGACY_MISSING_LINK.into());
+    put(&db, &session.id, &legacy).unwrap();
+    assert_eq!(fields(&db, &session).unwrap().resume, "approval");
 
     let retry = prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
     assert_eq!(&retry.args[retry.args.len() - 2..], ["resume", "--version"]);
@@ -2067,7 +2072,7 @@ fn omp_history_requires_a_native_title_slot_or_legacy_session_header() {
         std::fs::write(&file, format!("{invalid_title}\n{header}\n")).unwrap();
         assert!(verify_history(&project, &conversation)
             .unwrap_err()
-            .contains("Titre initial"));
+            .contains("Invalid initial title"));
     }
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -2155,7 +2160,7 @@ fn rollback_failure_keeps_the_launch_error_explicit() {
         .rollback::<()>(&db, "pre-spawn failed".into())
         .unwrap_err();
     assert!(error.contains("pre-spawn failed"), "{error}");
-    assert!(error.contains("Restauration"), "{error}");
+    assert!(error.contains("Could not restore"), "{error}");
     assert!(error.contains("restore blocked"), "{error}");
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -2276,7 +2281,7 @@ fn reconcile_reports_only_valid_live_working_state() {
         .error
         .as_deref()
         .unwrap()
-        .contains("invalides"));
+        .contains("Invalid"));
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -2323,7 +2328,7 @@ fn lifecycle_preserves_links_and_blocks_invalid_sidecars_and_headers() {
         switched.executable = executable.into();
         assert!(session_saved(&db, Some(&renamed), &switched)
             .unwrap_err()
-            .contains("ne peut pas changer"));
+            .contains("cannot switch"));
     }
 
     let second_id = "22222222-2222-4222-8222-222222222222";
@@ -2342,11 +2347,11 @@ fn lifecycle_preserves_links_and_blocks_invalid_sidecars_and_headers() {
     reconcile(&db, &renamed, &project, false).unwrap();
     let invalid = fields(&db, &renamed).unwrap();
     assert_eq!(invalid.conversation.as_ref().unwrap().session_id, second_id);
-    assert!(invalid.error.as_deref().unwrap().contains("incompatibles"));
+    assert!(invalid.error.as_deref().unwrap().contains("Incompatible"));
     let run_count = std::fs::read_dir(&links).unwrap().count();
     assert!(prepare_launch(&db, &links, &renamed, &project, None, &[])
         .unwrap_err()
-        .contains("ne peut pas être reprise"));
+        .contains("cannot be resumed"));
     assert_eq!(std::fs::read_dir(&links).unwrap().count(), run_count);
     let mut wrong_run = first_record.clone();
     wrong_run.run_id = Some("00000000000000000000000000000000".into());
@@ -2366,11 +2371,11 @@ fn lifecycle_preserves_links_and_blocks_invalid_sidecars_and_headers() {
     history(&second_file, "pi", first_id);
     assert!(prepare_launch(&db, &links, &renamed, &project, None, &[])
         .unwrap_err()
-        .contains("ne correspond pas"));
+        .contains("does not match"));
     std::fs::write(&second_file, "{}\n").unwrap();
     assert!(prepare_launch(&db, &links, &renamed, &project, None, &[])
         .unwrap_err()
-        .contains("type incorrect"));
+        .contains("wrong type"));
     assert_eq!(std::fs::read_dir(&links).unwrap().count(), run_count);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -2401,7 +2406,7 @@ fn omp_existing_and_parallel_agents_get_exact_resume_arguments_and_unique_runs()
     .unwrap();
     assert!(prepare_launch(&db, &links, &omp, &project, None, &[])
         .unwrap_err()
-        .contains("Titre initial"));
+        .contains("Invalid initial title"));
     assert_eq!(get_data(&db, &omp.id).unwrap().unwrap(), linked_data);
     assert_eq!(std::fs::read_dir(&links).unwrap().count(), run_count);
     std::fs::write(
@@ -2422,7 +2427,7 @@ fn omp_existing_and_parallel_agents_get_exact_resume_arguments_and_unique_runs()
     assert_eq!(unconfirmed.error.as_deref(), Some(MISSING_LINK));
     assert!(prepare_launch(&db, &links, &omp, &project, None, &[])
         .unwrap_err()
-        .contains("aucune liaison"));
+        .contains("conversation link"));
 
     let mut existing = omp.clone();
     existing.id = "existing".into();

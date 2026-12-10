@@ -51,7 +51,7 @@ pub(super) fn add_instruction(
             if add_developer_instructions(args, &text, windows_local) {
                 add_writable_roots(args, [directory.to_owned()], windows_local);
             } else if design {
-                return Err("Impossible de transmettre la consigne Design à Codex : le chemin du dossier privé ou une option developer_instructions contient un caractère non pris en charge.".into());
+                return Err("Could not pass the Design instructions to Codex: the private folder path or a developer_instructions option contains an unsupported character.".into());
             }
             // The designer's permission profile opens its own network access.
             if !design {

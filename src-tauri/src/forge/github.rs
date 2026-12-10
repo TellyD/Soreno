@@ -47,16 +47,11 @@ checks: commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ contexts(fir
     let repository = data
         .get("repository")
         .filter(|repository| !repository.is_null())
-        .ok_or_else(|| malformed("dépôt"))?;
+        .ok_or_else(|| malformed("repository"))?;
     let pull = repository
         .get("pullRequest")
         .filter(|pull| !pull.is_null())
-        .ok_or_else(|| {
-            GitError::new(
-                "notFound",
-                format!("La pull request #{number} est introuvable."),
-            )
-        })?;
+        .ok_or_else(|| GitError::new("notFound", format!("Pull request #{number} not found.")))?;
     let (merge_methods, delete_branch_on_merge) = settings(repository);
     let summary = summary(pull);
     let mut reviewers: Vec<Reviewer> = Vec::new();
@@ -157,7 +152,7 @@ pub(super) fn merge(
             "forge",
             Some(str_at(&response, "/message"))
                 .filter(|message| !message.is_empty())
-                .unwrap_or("La pull request n’a pas été fusionnée."),
+                .unwrap_or("The pull request was not merged."),
         ));
     }
     Ok(())
@@ -182,7 +177,7 @@ pub(super) fn update(
             if id.is_empty() {
                 return Err(GitError::new(
                     "notFound",
-                    format!("La pull request #{number} est introuvable."),
+                    format!("Pull request #{number} not found."),
                 ));
             }
             cli.graphql(

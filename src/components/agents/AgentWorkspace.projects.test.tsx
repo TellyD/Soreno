@@ -1894,7 +1894,7 @@ it("customizes a group's icon from its menu and keeps it after a rename", async 
     )!;
   let menu = await context("Replier le groupe · Suite", true);
   await click("Personnaliser l’icône et la couleur", menu);
-  await click("Lancement", popover("Suite"));
+  await click("appearance.icon.rocket", popover("Suite"));
   expect(api.updateAgentProjectGroupAppearance).toHaveBeenCalledExactlyOnceWith(
     "g1",
     { icon: "rocket", iconDataUrl: null },
@@ -1912,7 +1912,7 @@ it("customizes a group's icon from its menu and keeps it after a rename", async 
   menu = await context("Replier le groupe · Suite 2", true);
   await click("Personnaliser l’icône et la couleur", menu);
   expect(
-    button("Lancement", popover("Suite 2")).getAttribute("aria-pressed"),
+    button("appearance.icon.rocket", popover("Suite 2")).getAttribute("aria-pressed"),
   ).toBe("true");
 });
 

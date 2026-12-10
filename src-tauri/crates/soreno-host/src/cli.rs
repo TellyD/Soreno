@@ -13,14 +13,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-const USAGE: &str = "usage : soreno-host spawn <D> <terminal|pipes> <cols> <rows> -- <programme> \
-[args…] | attach [--tty] <D> | status <D> | list <racine> | stop <D>… | gc <base> | --version";
+const USAGE: &str = "usage: soreno-host spawn <D> <terminal|pipes> <cols> <rows> -- <program> \
+[args…] | attach [--tty] <D> | status <D> | list <root> | stop <D>… | gc <base> | --version";
 const STOP_WAIT: Duration = Duration::from_secs(10);
 
 pub fn main() -> ! {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let code = run(&args).unwrap_or_else(|message| {
-        eprintln!("soreno-host : {message}");
+        eprintln!("soreno-host: {message}");
         1
     });
     std::process::exit(code)
@@ -244,7 +244,7 @@ fn stop(dirs: &[PathBuf]) -> i32 {
             }
         };
         if !closed {
-            eprintln!("soreno-host : {} ne s'est pas arrêtée.", dir.display());
+            eprintln!("soreno-host: {} did not stop.", dir.display());
             code = 1;
         }
     }

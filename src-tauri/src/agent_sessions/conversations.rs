@@ -51,9 +51,12 @@ use std::{
 };
 
 const PREFIX_LIMIT: u64 = 64 * 1024;
-const MISSING_LINK: &str = "Le lancement précédent n’a publié aucune liaison de conversation.";
-const MISSING_HISTORY: &str = "L’historique Pi/OMP lié n’existe plus.";
-const SIDECAR_TOO_LARGE: &str = "Métadonnées de conversation trop volumineuses.";
+const MISSING_LINK: &str = "The previous launch did not publish a conversation link.";
+// Persisted as the conversation error by earlier versions.
+const LEGACY_MISSING_LINK: &str =
+    "Le lancement précédent n’a publié aucune liaison de conversation.";
+const MISSING_HISTORY: &str = "The linked Pi/OMP history no longer exists.";
+const SIDECAR_TOO_LARGE: &str = "Conversation metadata is too large.";
 pub(super) const INITIAL_PROMPT_MESSAGE: &str =
     "An initial prompt can only start a new agent conversation.";
 const BRIDGE: &str = include_str!("pi_omp_bridge.mjs");
@@ -258,7 +261,7 @@ pub(super) fn session_saved(
     {
         if next_provider.map(Provider::as_str) != Some(conversation.provider.as_str()) {
             return Err(
-                "Cette session est liée à une conversation. Son exécutable ne peut pas changer de fournisseur."
+                "[Session/linkedProviderChange] This session is linked to a conversation. Its executable cannot switch to another provider."
                     .into(),
             );
         }
@@ -355,20 +358,17 @@ pub(super) fn fields(db: &Connection, session: &AgentSession) -> Result<Conversa
         Err(error) => {
             return Ok(ConversationFields::unlinked(
                 "select",
-                Some(format!(
-                    "Métadonnées de conversation internes invalides : {error}"
-                )),
+                Some(format!("Invalid internal conversation metadata: {error}")),
             ))
         }
     };
     let linked = record.conversation.is_some();
-    let provider_error = (record.provider != provider.as_str()).then(|| {
-        "Les métadonnées de conversation appartiennent à un autre fournisseur.".to_string()
-    });
+    let provider_error = (record.provider != provider.as_str())
+        .then(|| "The conversation metadata belongs to another provider.".to_string());
     let error = provider_error.or(record.conversation_error);
     Ok(ConversationFields {
         conversation: record.conversation,
-        resume: if provider == Provider::Codex && error.as_deref() == Some(MISSING_LINK) {
+        resume: if provider == Provider::Codex && error.as_deref().is_some_and(missing_link) {
             "approval".into()
         } else if record.resume == "new" && record.provider == provider.as_str() {
             "new".into()
@@ -465,7 +465,7 @@ impl PreparedLaunch {
         match restored {
             Ok(()) => Err(launch_error),
             Err(error) => Err(format!(
-                "{launch_error} Restauration de la conversation impossible : {error}"
+                "{launch_error} Could not restore the conversation: {error}"
             )),
         }
     }
@@ -476,7 +476,7 @@ fn attach_generation(generation: Option<Arc<Mutex<u64>>>) -> Result<Arc<Mutex<u6
     {
         let mut current = generation
             .lock()
-            .map_err(|_| "État des métadonnées distant indisponible (verrou empoisonné).")?;
+            .map_err(|_| "Remote metadata state unavailable (poisoned lock).")?;
         *current = current.wrapping_add(1);
     }
     Ok(generation)
@@ -508,9 +508,7 @@ pub(super) fn prepare_attach(
                 store_sidecar(Path::new(&metadata_path), &run_id, Some(&provider), &data)?;
                 reconcile(db, session, project, true)?;
                 if let Some(error) = fields(db, session)?.error {
-                    return Err(format!(
-                        "Métadonnées de conversation distantes invalides : {error}"
-                    ));
+                    return Err(format!("Invalid remote conversation metadata: {error}"));
                 }
             }
             let remote_directory = remote_metadata_path
@@ -531,7 +529,7 @@ pub(super) fn prepare_attach(
             metadata_path: Some(_),
             ..
         }) if session.kind != "service" => {
-            return Err("Chemin du sidecar distant absent pour cette exécution SSH.".into())
+            return Err("Remote sidecar path missing for this SSH run.".into())
         }
         _ => (None, None, None),
     };
@@ -577,8 +575,8 @@ pub(super) fn prepare_launch(
             .and_then(|conversation| conversation.session_file.as_deref())
         {
             if !history_exists(project, transcript)? {
-                let record = get(db, &session.id)?
-                    .ok_or("Métadonnées de conversation internes absentes.")?;
+                let record =
+                    get(db, &session.id)?.ok_or("Internal conversation metadata missing.")?;
                 reset_unmaterialized(db, &session.id, record, false)?;
                 fields = self::fields(db, session)?;
             }
@@ -588,8 +586,7 @@ pub(super) fn prepare_launch(
         if let Some(conversation) = &fields.conversation {
             let session_file = conversation.session_file.as_deref().unwrap();
             if !history_exists(project, session_file)? {
-                let record =
-                    get(db, &session.id)?.ok_or("Métadonnées Pi/OMP internes absentes.")?;
+                let record = get(db, &session.id)?.ok_or("Internal Pi/OMP metadata missing.")?;
                 if record.history_verified {
                     return Err(MISSING_HISTORY.into());
                 }
@@ -598,7 +595,7 @@ pub(super) fn prepare_launch(
             } else {
                 verify_history(project, conversation)?;
                 let mut record =
-                    get(db, &session.id)?.ok_or("Métadonnées Pi/OMP internes absentes.")?;
+                    get(db, &session.id)?.ok_or("Internal Pi/OMP metadata missing.")?;
                 if !record.history_verified {
                     record.history_verified = true;
                     put(db, &session.id, &record)?;
@@ -607,24 +604,23 @@ pub(super) fn prepare_launch(
         }
     }
     if let Some(error) = &fields.error {
-        let missing_hook_link = provider.uses_hooks() && error == MISSING_LINK;
+        let missing_hook_link = provider.uses_hooks() && missing_link(error);
         if !missing_hook_link
-            && (fields.conversation.is_some() || !fields.pending || error != MISSING_LINK)
+            && (fields.conversation.is_some() || !fields.pending || !missing_link(error))
         {
             return Err(format!(
-                "La conversation liée ne peut pas être reprise : {error}"
+                "The linked conversation cannot be resumed: {error}"
             ));
         }
     }
     let separator = validate_args(&session.args, provider, fields.resume != "new")?;
 
     let run_id = new_id(db)?;
-    std::fs::create_dir_all(links_dir).map_err(|error| {
-        format!("Impossible de créer le dossier des liens de conversation : {error}")
-    })?;
+    std::fs::create_dir_all(links_dir)
+        .map_err(|error| format!("Could not create the conversation links folder: {error}"))?;
     let run_dir = links_dir.join(&run_id);
     std::fs::create_dir(&run_dir)
-        .map_err(|error| format!("Impossible de créer le lien de conversation : {error}"))?;
+        .map_err(|error| format!("Could not create the conversation link: {error}"))?;
     let metadata_path = run_dir.join("metadata.json");
     let bridge_path = run_dir.join("soreno.ts");
     let hook_path = run_dir.join("conversation-hook.sh");
@@ -652,9 +648,8 @@ pub(super) fn prepare_launch(
         if remote {
             upload_remote(project, &execution_hook_path, POSIX_HOOK_SCRIPT.as_bytes())?;
         } else {
-            std::fs::write(&hook_path, POSIX_HOOK_SCRIPT).map_err(|error| {
-                format!("Impossible d’écrire le hook de conversation : {error}")
-            })?;
+            std::fs::write(&hook_path, POSIX_HOOK_SCRIPT)
+                .map_err(|error| format!("Could not write the conversation hook: {error}"))?;
         }
     }
     let claude_settings = if provider == Provider::Claude {
@@ -701,9 +696,8 @@ pub(super) fn prepare_launch(
                 Some(path)
             } else {
                 let path = run_dir.join("create.yml");
-                std::fs::write(&path, "autoResume: false\n").map_err(|error| {
-                    format!("Impossible d’écrire la configuration OMP : {error}")
-                })?;
+                std::fs::write(&path, "autoResume: false\n")
+                    .map_err(|error| format!("Could not write the OMP configuration: {error}"))?;
                 Some(execution_path(project, &path)?)
             }
         } else {
@@ -725,7 +719,7 @@ pub(super) fn prepare_launch(
             upload_remote(project, &execution_bridge_path, bridge.as_bytes())?;
         } else {
             std::fs::write(&bridge_path, bridge)
-                .map_err(|error| format!("Impossible d’écrire le pont Pi/OMP : {error}"))?;
+                .map_err(|error| format!("Could not write the Pi/OMP bridge: {error}"))?;
         }
     }
 
@@ -741,7 +735,7 @@ pub(super) fn prepare_launch(
     record.metadata_path = Some(
         metadata_path
             .to_str()
-            .ok_or("Le chemin du sidecar de conversation n’est pas Unicode.")?
+            .ok_or("The conversation sidecar path is not Unicode.")?
             .into(),
     );
     record.resume = if fields.conversation.is_some() {
@@ -853,6 +847,10 @@ pub(super) fn prepare_launch(
         new_conversation: (fields.conversation.is_none() && fields.resume == "new")
             .then_some(separator.is_none()),
     })
+}
+
+fn missing_link(error: &str) -> bool {
+    error == MISSING_LINK || error == LEGACY_MISSING_LINK
 }
 
 #[cfg(test)]

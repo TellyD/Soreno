@@ -26,14 +26,14 @@ pub(super) fn read_text(project: &AgentProject, args: &[&str]) -> Result<String,
     let output = execute(project, args, GitOperation::Read, None)?;
     String::from_utf8(output.stdout)
         .map(|text| text.trim_end_matches(['\r', '\n']).to_owned())
-        .map_err(|_| GitError::new("malformed", "Git a retourné un texte non UTF-8."))
+        .map_err(|_| GitError::new("malformed", "Git returned non-UTF-8 text."))
 }
 
 fn read_path(project: &AgentProject, args: &[&str]) -> Result<String, GitError> {
     let output = execute(project, args, GitOperation::Read, None)?;
     String::from_utf8(output.stdout)
         .map(|text| text.strip_suffix('\n').unwrap_or(&text).to_owned())
-        .map_err(|_| GitError::new("malformed", "Git a retourné un chemin non UTF-8."))
+        .map_err(|_| GitError::new("malformed", "Git returned a non-UTF-8 path."))
 }
 
 pub(super) fn version_cache() -> &'static Mutex<HashMap<String, String>> {
@@ -117,17 +117,17 @@ pub(super) fn version(project: &AgentProject) -> Result<String, GitError> {
             })
         }?;
         let text = String::from_utf8(output.stdout)
-            .map_err(|_| GitError::new("malformed", "Version Git non UTF-8."))?;
+            .map_err(|_| GitError::new("malformed", "Git version is not UTF-8."))?;
         let version = text
             .trim()
             .strip_prefix("git version ")
-            .ok_or_else(|| GitError::new("malformed", "Réponse de version Git invalide."))?;
+            .ok_or_else(|| GitError::new("malformed", "Invalid Git version response."))?;
         let parsed = parse_version(version)
-            .ok_or_else(|| GitError::new("malformed", "Version Git invalide."))?;
+            .ok_or_else(|| GitError::new("malformed", "Invalid Git version."))?;
         if parsed < MINIMUM_GIT {
             return Err(GitError::new(
                 "old",
-                format!("Git 2.35 ou plus récent est requis (version détectée : {version})."),
+                format!("Git 2.35 or later is required (detected version: {version})."),
             ));
         }
         Ok(version.into())
@@ -159,13 +159,13 @@ pub(super) fn parse_version(value: &str) -> Option<(u32, u32, u32)> {
 
 fn canonical_identity_path(project: &AgentProject, value: String) -> Result<String, GitError> {
     if value.is_empty() || value.contains('\0') {
-        return Err(GitError::new("malformed", "Chemin Git invalide."));
+        return Err(GitError::new("malformed", "Invalid Git path."));
     }
     if matches!(project.environment.kind.as_str(), "wsl" | "ssh") {
         if !value.starts_with('/') {
             return Err(GitError::new(
                 "malformed",
-                "Git n’a pas retourné un chemin distant absolu.",
+                "Git did not return an absolute remote path.",
             ));
         }
         if project.environment.kind == "ssh" {
@@ -175,12 +175,10 @@ fn canonical_identity_path(project: &AgentProject, value: String) -> Result<Stri
         return Ok(value);
     }
     std::fs::canonicalize(&value)
-        .map_err(|error| {
-            GitError::new("inaccessible", format!("Chemin Git inaccessible : {error}"))
-        })?
+        .map_err(|error| GitError::new("inaccessible", format!("Git path inaccessible: {error}")))?
         .into_os_string()
         .into_string()
-        .map_err(|_| GitError::new("malformed", "Chemin Git non Unicode."))
+        .map_err(|_| GitError::new("malformed", "Git path is not Unicode."))
 }
 
 pub(super) fn empty_repository(
@@ -220,16 +218,16 @@ pub(super) fn parse_fast_metadata(
     {
         return Err(GitError::new(
             "malformed",
-            "Git a retourné des métadonnées de dépôt invalides.",
+            "Git returned invalid repository metadata.",
         ));
     }
     let path = |bytes: &[u8]| {
         std::str::from_utf8(bytes)
             .map(str::to_owned)
-            .map_err(|_| GitError::new("malformed", "Chemin Git non UTF-8."))
+            .map_err(|_| GitError::new("malformed", "Git path is not UTF-8."))
     };
     let format = std::str::from_utf8(fields[4])
-        .map_err(|_| GitError::new("malformed", "Format d’objet Git non UTF-8."))?;
+        .map_err(|_| GitError::new("malformed", "Git object format is not UTF-8."))?;
     Ok(Some((
         path(fields[1])?,
         path(fields[2])?,
@@ -254,7 +252,7 @@ fn identified_repository(
     } else {
         canonical_identity_path(
             project,
-            root.ok_or_else(|| GitError::new("malformed", "Racine Git absente."))?,
+            root.ok_or_else(|| GitError::new("malformed", "Git root missing."))?,
         )?
     };
     Ok(empty_repository(
@@ -276,7 +274,7 @@ fn discover_repository_slow(
     let bare = match read_text(project, &["rev-parse", "--is-bare-repository"]) {
         Ok(value) if value == "true" => true,
         Ok(value) if value == "false" => false,
-        Ok(_) => return Err(GitError::new("malformed", "Type de dépôt Git invalide.")),
+        Ok(_) => return Err(GitError::new("malformed", "Invalid Git repository type.")),
         Err(error) if error.code == "notRepo" => {
             return Ok(empty_repository("notRepository", None, version));
         }

@@ -186,7 +186,7 @@ pub(super) fn ensure_not_task_owned(db: &Connection, project_ids: &[String]) -> 
     for project_id in project_ids {
         if let Some(branch) = owning_task_branch(db, project_id)? {
             return Err(format!(
-                "Ce projet appartient au worktree « {branch} ». Supprimez ce worktree pour le retirer."
+                "This project belongs to the worktree “{branch}”. Delete that worktree to remove it."
             ));
         }
     }
@@ -198,13 +198,13 @@ pub(super) fn overview(db: &Connection, project_id: &str) -> Result<Option<group
     let Some(task) = query_tasks(db, "WHERE project_id=?1", project_id)?.pop() else {
         return Ok(None);
     };
-    let group = groups::get_group(db, &task.group_id)?.ok_or("Groupe introuvable.")?;
+    let group = groups::get_group(db, &task.group_id)?.ok_or("Group not found.")?;
     let members = task
         .members
         .iter()
         .map(|member| {
             let worktree: AgentProject = get(db, "agent_projects", &member.worktree_project_id)?
-                .ok_or("Projet introuvable.")?;
+                .ok_or("Project not found.")?;
             let source: Option<AgentProject> =
                 get(db, "agent_projects", &member.source_project_id)?;
             Ok((
@@ -227,11 +227,11 @@ fn next_port_offset(db: &Connection, group_id: &str) -> Result<u16> {
     (1..=u16::MAX / 100)
         .map(|step| step * 100)
         .find(|offset| !used.contains(offset))
-        .ok_or_else(|| "Plus aucun décalage de ports libre pour ce groupe.".into())
+        .ok_or_else(|| "No free port offset left for this group.".into())
 }
 fn validate_excluded_services(services: &[String]) -> Result<()> {
     if services.len() > EXCLUDED_SERVICE_LIMIT {
-        return Err("Trop de services exclus.".into());
+        return Err("Too many excluded services.".into());
     }
     services.iter().try_for_each(|service| id(service))
 }
@@ -271,7 +271,7 @@ impl TaskCreation<'_> {
                 .zip(&self.sources)
                 .any(|(worktree, (_, project_id))| &worktree.id != project_id)
         {
-            return Err("Les projets ne correspondent pas à la réservation du worktree.".into());
+            return Err("The projects do not match the worktree reservation.".into());
         }
         for project in worktrees.iter().chain([&folder]) {
             validate_project(project)?;
@@ -302,10 +302,10 @@ impl TaskCreation<'_> {
         .map_err(|e| e.to_string())?;
         let mut store = lock(&self.owner.store)?;
         if !store.git_busy {
-            return Err("La réservation Git du worktree a expiré.".into());
+            return Err("The worktree's Git reservation has expired.".into());
         }
         if project_count(&store.db)? + worktrees.len() as i64 + 1 > PROJECT_LIMIT {
-            return Err(format!("Limite de {PROJECT_LIMIT} projets atteinte."));
+            return Err(format!("[Session/projectLimit] {PROJECT_LIMIT}"));
         }
         let tx = store.db.transaction().map_err(|e| e.to_string())?;
         for project in worktrees.iter().chain([&folder]) {
@@ -381,12 +381,12 @@ impl TaskDeletion<'_> {
         let stopped = self
             .stopped
             .as_ref()
-            .ok_or("Arrêtez les sessions du worktree avant de le supprimer.")?;
+            .ok_or("Stop the worktree's sessions before deleting it.")?;
         if project_ids
             .iter()
             .any(|project_id| !stopped.project_ids.contains(project_id))
         {
-            return Err("Ce projet n’appartient pas au worktree.".into());
+            return Err("This project does not belong to the worktree.".into());
         }
         self.lease
             .delete_projects(StoppedProjects { project_ids }, SessionEnd::Worktree)
@@ -403,35 +403,35 @@ impl AgentSessions {
     }
     pub(crate) fn begin_task_creation(&self, input: &AgentTaskInput) -> Result<TaskCreation<'_>> {
         if !groups::valid_group_id(&input.id) {
-            return Err("Identifiant de worktree invalide.".into());
+            return Err("Invalid worktree ID.".into());
         }
         if !groups::valid_group_id(&input.group_id) {
-            return Err("Identifiant de groupe invalide.".into());
+            return Err("Invalid group ID.".into());
         }
         if input.source_project_ids.is_empty() || input.source_project_ids.len() > TASK_MEMBER_LIMIT
         {
-            return Err("Choisissez entre 1 et 32 dépôts pour le worktree.".into());
+            return Err("Choose between 1 and 32 repositories for the worktree.".into());
         }
         let mut unique = HashSet::new();
         for project_id in &input.source_project_ids {
             id(project_id)?;
             if !unique.insert(project_id.as_str()) {
-                return Err("Un dépôt apparaît deux fois dans le worktree.".into());
+                return Err("A repository appears twice in the worktree.".into());
             }
         }
         validate_excluded_services(&input.excluded_services)?;
         let _connection_change = lock(&self.connection_changes)?;
         let mut store = lock(&self.store)?;
         if store.closing {
-            return Err("L’application est en cours de fermeture.".into());
+            return Err("Soreno is closing.".into());
         }
         if store.git_busy {
-            return Err("Une opération Git est déjà en cours.".into());
+            return Err("[Git/busy] A Git operation is already in progress.".into());
         }
         if get_task(&store.db, &input.id)?.is_some() {
-            return Err("Un worktree avec cet identifiant existe déjà.".into());
+            return Err("A worktree with this ID already exists.".into());
         }
-        let group = groups::get_group(&store.db, &input.group_id)?.ok_or("Groupe introuvable.")?;
+        let group = groups::get_group(&store.db, &input.group_id)?.ok_or("Group not found.")?;
         let project_id = task_project_id(&input.id);
         let mut sources = Vec::with_capacity(input.source_project_ids.len());
         for source_id in group
@@ -441,24 +441,19 @@ impl AgentSessions {
         {
             let source = require_project(&store, source_id)?;
             if project_disconnected(&store.db, source_id)? {
-                return Err(format!(
-                    "{} : ce projet SSH est déconnecté. Reconnectez-le avant de créer le worktree.",
-                    source.name
-                ));
+                return Err("[SSH/projectDisconnected] This SSH project is disconnected. Reconnect it first.".into());
             }
             sources.push((source, worktree_project_id(&input.id, sources.len())));
         }
         if sources.len() != input.source_project_ids.len() {
-            return Err("Chaque dépôt du worktree doit appartenir au groupe.".into());
+            return Err("Every worktree repository must belong to the group.".into());
         }
         let environment = sources[0].0.environment.clone();
         if sources
             .iter()
             .any(|(source, _)| !same_agent_environment(&source.environment, &environment))
         {
-            return Err(
-                "Les dépôts d’un worktree de groupe doivent être sur la même machine.".into(),
-            );
+            return Err("A group worktree's repositories must be on the same machine.".into());
         }
         for candidate in sources
             .iter()
@@ -466,11 +461,11 @@ impl AgentSessions {
             .chain([&project_id])
         {
             if get::<AgentProject>(&store.db, "agent_projects", candidate)?.is_some() {
-                return Err("Un projet avec cet identifiant existe déjà.".into());
+                return Err("A project with this ID already exists.".into());
             }
         }
         if project_count(&store.db)? + sources.len() as i64 + 1 > PROJECT_LIMIT {
-            return Err(format!("Limite de {PROJECT_LIMIT} projets atteinte."));
+            return Err(format!("[Session/projectLimit] {PROJECT_LIMIT}"));
         }
         let port_offset = next_port_offset(&store.db, &input.group_id)?;
         // Creating a task is an explicit action that may reach, and start, the server.
@@ -487,20 +482,20 @@ impl AgentSessions {
 
     pub(crate) fn begin_task_deletion(&self, task_id: &str) -> Result<TaskDeletion<'_>> {
         if !groups::valid_group_id(task_id) {
-            return Err("Identifiant de worktree invalide.".into());
+            return Err("Invalid worktree ID.".into());
         }
         let mut store = lock(&self.store)?;
         if store.closing {
-            return Err("L’application est en cours de fermeture.".into());
+            return Err("Soreno is closing.".into());
         }
         if store.git_busy {
-            return Err("Une opération Git est déjà en cours.".into());
+            return Err("[Git/busy] A Git operation is already in progress.".into());
         }
-        let task = get_task(&store.db, task_id)?.ok_or("Worktree introuvable.")?;
+        let task = get_task(&store.db, task_id)?.ok_or("Worktree not found.")?;
         let folder = require_project(&store, &task.project_id)?;
         if project_disconnected(&store.db, &folder.id)? {
             return Err(
-                "Ce projet SSH est déconnecté. Reconnectez-le avant de supprimer le worktree."
+                "[SSH/projectDisconnected] This SSH project is disconnected. Reconnect it first."
                     .into(),
             );
         }
@@ -534,10 +529,10 @@ impl AgentSessions {
     /// Each member's source and worktree projects, in member order.
     pub(crate) fn task_members(&self, task_id: &str) -> Result<Vec<(AgentProject, AgentProject)>> {
         if !groups::valid_group_id(task_id) {
-            return Err("Identifiant de worktree invalide.".into());
+            return Err("Invalid worktree ID.".into());
         }
         let store = lock(&self.store)?;
-        let task = get_task(&store.db, task_id)?.ok_or("Worktree introuvable.")?;
+        let task = get_task(&store.db, task_id)?.ok_or("Worktree not found.")?;
         // shortcut: a source project removed from Soreno while its task remains makes Finish fail for the whole task (deletion still works); read the layout through the member worktree if users remove sources first.
         task.members
             .iter()
@@ -556,15 +551,15 @@ impl AgentSessions {
         worktree_project_id: &str,
     ) -> Result<(GitOperationLease<'_>, AgentProject)> {
         if !groups::valid_group_id(task_id) {
-            return Err("Identifiant de worktree invalide.".into());
+            return Err("Invalid worktree ID.".into());
         }
         let mut store = lock(&self.store)?;
-        let task = get_task(&store.db, task_id)?.ok_or("Worktree introuvable.")?;
+        let task = get_task(&store.db, task_id)?.ok_or("Worktree not found.")?;
         let member = task
             .members
             .iter()
             .find(|member| member.worktree_project_id == worktree_project_id)
-            .ok_or("Ce projet n’appartient pas au worktree.")?;
+            .ok_or("This project does not belong to the worktree.")?;
         let worktree = require_project_connected(&store, worktree_project_id)?;
         let lease = self.lease_git_operation(&mut store, &member.source_project_id)?;
         Ok((lease, worktree))

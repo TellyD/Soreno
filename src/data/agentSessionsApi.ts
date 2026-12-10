@@ -55,8 +55,8 @@ export const browseAgentSsh = (
   connection: SshConnection,
   path: string | null,
 ) => invoke<SshBrowseResult>("agent_ssh_browse", { connection, path });
-export const pickAgentSshIdentity = () =>
-  invoke<string | null>("agent_ssh_pick_identity");
+export const pickAgentSshIdentity = (title: string) =>
+  invoke<string | null>("agent_ssh_pick_identity", { title });
 export const saveAgentProject = (project: AgentProject) =>
   invoke<void>("agent_save_project", { project });
 export const updateAgentProjectAppearance = (

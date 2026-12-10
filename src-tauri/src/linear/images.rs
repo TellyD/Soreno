@@ -198,7 +198,7 @@ async fn upload_image(
     }
     if !status.is_success() {
         return Err(request_failed(format!(
-            "l’envoi de l’image a échoué (HTTP {}).",
+            "image upload failed (HTTP {}).",
             status.as_u16()
         )));
     }
@@ -334,14 +334,16 @@ async fn download_image(
             break response;
         }
         if redirects == MAX_IMAGE_REDIRECTS {
-            return Err(request_failed("l’image Linear est redirigée trop de fois."));
+            return Err(request_failed(
+                "the Linear image is redirected too many times.",
+            ));
         }
         redirects += 1;
         let location = response
             .headers()
             .get(LOCATION)
             .and_then(|value| value.to_str().ok())
-            .ok_or_else(|| request_failed("la redirection de l’image Linear est invalide."))?;
+            .ok_or_else(|| request_failed("the Linear image redirect is invalid."))?;
         (url, authorized) = redirect_target(&url, location)?;
     };
     let status = response.status();
@@ -353,7 +355,7 @@ async fn download_image(
     }
     if !status.is_success() {
         return Err(request_failed(format!(
-            "le téléchargement de l’image a échoué (HTTP {}).",
+            "image download failed (HTTP {}).",
             status.as_u16()
         )));
     }
@@ -370,14 +372,13 @@ async fn download_image(
         }
         bytes.extend_from_slice(&chunk);
     }
-    let (extension, _) = images::image_type(&bytes).ok_or_else(|| {
-        request_failed("l’image Linear n’est pas une image PNG, JPEG, GIF ou WebP.")
-    })?;
+    let (extension, _) = images::image_type(&bytes)
+        .ok_or_else(|| request_failed("the Linear image is not a PNG, JPEG, GIF or WebP image."))?;
     Ok((extension, bytes))
 }
 
 fn image_too_large() -> String {
-    request_failed("l’image Linear dépasse 25 Mo.")
+    request_failed("the Linear image exceeds 25 MiB.")
 }
 
 // Redirects are followed by hand: reqwest re-sends Authorization on later same-host hops.
@@ -393,18 +394,16 @@ fn download_client() -> Result<reqwest::Client> {
 fn redirect_target(current: &Url, location: &str) -> Result<(Url, bool)> {
     let next = current
         .join(location)
-        .map_err(|_| request_failed("la redirection de l’image Linear est invalide."))?;
+        .map_err(|_| request_failed("the Linear image redirect is invalid."))?;
     if next.scheme() != "https" {
-        return Err(request_failed(
-            "la redirection de l’image Linear n’est pas en https.",
-        ));
+        return Err(request_failed("the Linear image redirect is not https."));
     }
     let authorized = linear_upload_url(next.as_str()).is_ok();
     Ok((next, authorized))
 }
 
 fn linear_upload_url(url: &str) -> Result<Url> {
-    let not_upload = || request_failed("cette adresse n’est pas une image envoyée sur Linear.");
+    let not_upload = || request_failed("this address is not an image uploaded to Linear.");
     let parsed = Url::parse(url).map_err(|_| not_upload())?;
     if parsed.scheme() != "https"
         || parsed.host_str() != Some(LINEAR_UPLOADS_HOST)

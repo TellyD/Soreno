@@ -275,7 +275,7 @@ fn remote_project_end_to_end() {
     );
     assert!(run_output(&connection, "yes bounded", None, 64)
         .unwrap_err()
-        .contains("volumineuse"));
+        .contains("too large"));
     assert_eq!(
         run(&connection, "printf reusable", None, 16).unwrap(),
         b"reusable"

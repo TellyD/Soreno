@@ -200,14 +200,14 @@ fn remote_reads_use_the_remaining_budget_and_keep_timeout_classification() {
     })
     .unwrap();
 
-    let budget = remote_read_error("Délai SSH dépassé.".into(), true);
+    let budget = remote_read_error("SSH timed out.".into(), true);
     assert_eq!(budget.code, "timeout");
-    assert!(budget.message.contains("lecture Git complète"));
-    let normal = remote_read_error("Délai SSH dépassé.".into(), false);
+    assert!(budget.message.contains("full Git read"));
+    let normal = remote_read_error("SSH timed out.".into(), false);
     assert_eq!(normal.code, "timeout");
-    assert!(!normal.message.contains("lecture Git complète"));
+    assert!(!normal.message.contains("full Git read"));
     assert_eq!(
-        remote_read_error("Connexion SSH interrompue.".into(), false).code,
+        remote_read_error("SSH connection interrupted.".into(), false).code,
         "inaccessible"
     );
 }
@@ -1784,7 +1784,7 @@ fn unstaged_submodule_comparison_returns_submodule_metadata() {
 fn failure_with_status(code: &str, status: &[u8]) -> SnapshotFailure {
     let project = local_project("project", "Projet", Path::new("/"));
     SnapshotFailure {
-        error: GitError::new(code, "échec"),
+        error: GitError::new(code, "failure"),
         status: Some((project, status.to_vec())),
     }
 }

@@ -16,7 +16,7 @@ use std::{
 };
 
 const INVALID_CLIPBOARD_IMAGE: &str =
-    "Le presse-papiers ne contient pas une image PNG, JPEG, GIF ou WebP valide.";
+    "[Session/invalidClipboardImage] The clipboard does not hold a valid PNG, JPEG, GIF or WebP image.";
 
 pub(super) fn clipboard_image_extension(mime_type: &str, bytes: &[u8]) -> Result<&'static str> {
     let (media_type, extension) =
@@ -33,13 +33,13 @@ pub(super) fn remote_clipboard_directory_script() -> &'static str {
     "set -eu; umask 077; dir=$(mktemp -d /tmp/soreno-agent-XXXXXXXXXX); printf '%s' \"$dir\""
 }
 pub(super) fn remote_clipboard_directory(output: Vec<u8>) -> Result<String> {
-    let path = String::from_utf8(output)
-        .map_err(|_| "Chemin temporaire distant non UTF-8.".to_string())?;
+    let path =
+        String::from_utf8(output).map_err(|_| "Remote temporary path is not UTF-8.".to_string())?;
     let suffix = path
         .strip_prefix(REMOTE_CLIPBOARD_DIRECTORY_PREFIX)
-        .ok_or("Chemin temporaire distant invalide.")?;
+        .ok_or("Invalid remote temporary path.")?;
     if !is_mktemp_token(suffix) {
-        return Err("Chemin temporaire distant invalide.".into());
+        return Err("Invalid remote temporary path.".into());
     }
     Ok(path)
 }
@@ -59,14 +59,14 @@ pub(super) fn uploaded_image_path(
     directory: &str,
     extension: &str,
 ) -> Result<String> {
-    let path = String::from_utf8(output)
-        .map_err(|_| "Chemin de l’image distante non UTF-8.".to_string())?;
+    let path =
+        String::from_utf8(output).map_err(|_| "Remote image path is not UTF-8.".to_string())?;
     if !has_mktemp_token_between(
         &path,
         &format!("{directory}/image-"),
         &format!("/image.{extension}"),
     ) {
-        return Err("Chemin de l’image distante invalide.".into());
+        return Err("Invalid remote image path.".into());
     }
     Ok(path)
 }
@@ -96,13 +96,13 @@ pub(super) fn uploaded_attachment_path(
     filename: &str,
 ) -> Result<String> {
     let path = String::from_utf8(output)
-        .map_err(|_| "Chemin de la pièce jointe distante non UTF-8.".to_string())?;
+        .map_err(|_| "Remote attachment path is not UTF-8.".to_string())?;
     if !has_mktemp_token_between(
         &path,
         &format!("{directory}/file-"),
         &format!("/{filename}"),
     ) {
-        return Err("Chemin de la pièce jointe distante invalide.".into());
+        return Err("Invalid remote attachment path.".into());
     }
     Ok(path)
 }
@@ -116,14 +116,14 @@ pub(super) fn attachment_filename(filename: &str) -> Result<()> {
         || filename.contains(['/', '\\'])
         || matches!(filename, "." | "..")
     {
-        return Err("Nom de pièce jointe invalide.".into());
+        return Err("Invalid attachment name.".into());
     }
     Ok(())
 }
 #[cfg(any(windows, test))]
 pub(super) fn windows_attachment_filename(filename: &str) -> Result<()> {
     if filename.contains(':') {
-        return Err("Nom de pièce jointe invalide sous Windows.".into());
+        return Err("Invalid attachment name on Windows.".into());
     }
     Ok(())
 }
@@ -156,12 +156,12 @@ pub(super) fn create_unique_attachment_directory(parent: &Path, prefix: &str) ->
                     std::os::unix::fs::PermissionsExt::from_mode(0o700),
                 ) {
                     let _ = std::fs::remove_dir(&directory);
-                    return Err(format!("Impossible de protéger la pièce jointe : {error}"));
+                    return Err(format!("Could not protect the attachment: {error}"));
                 }
                 return Ok(directory);
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(format!("Impossible de préparer la pièce jointe : {error}")),
+            Err(error) => return Err(format!("Could not prepare the attachment: {error}")),
         }
     }
 }
@@ -171,7 +171,7 @@ pub(super) fn write_local_attachment(
     bytes: &[u8],
 ) -> Result<String> {
     if bytes.len() > AGENT_ATTACHMENT_LIMIT {
-        return Err("Pièce jointe locale limitée à 32 Mio.".into());
+        return Err("[Session/attachmentTooLarge] Attachments are limited to 32 MiB.".into());
     }
     let transfer_directory = create_unique_attachment_directory(directory, "file")?;
     let path = transfer_directory.join(filename);
@@ -202,37 +202,37 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
         .write(true)
         .create_new(true)
         .open(path)
-        .map_err(|error| format!("Impossible d’enregistrer la pièce jointe : {error}"))?;
+        .map_err(|error| format!("Could not save the attachment: {error}"))?;
     file.write_all(bytes)
-        .map_err(|error| format!("Impossible d’enregistrer la pièce jointe : {error}"))?;
+        .map_err(|error| format!("Could not save the attachment: {error}"))?;
     #[cfg(unix)]
     std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600))
-        .map_err(|error| format!("Impossible de protéger la pièce jointe : {error}"))?;
+        .map_err(|error| format!("Could not protect the attachment: {error}"))?;
     Ok(())
 }
 fn utf8_path(path: PathBuf) -> Result<String> {
     path.into_os_string()
         .into_string()
-        .map_err(|_| "Chemin temporaire local non UTF-8.".into())
+        .map_err(|_| "Local temporary path is not UTF-8.".into())
 }
 /// Starts each launch with an empty private directory for the session.
 pub(super) fn reset_session_attachment_directory(directory: &Path) -> Result<()> {
     cleanup_attachment_directory(directory)?;
     std::fs::create_dir(directory)
-        .map_err(|error| format!("Impossible de préparer la pièce jointe : {error}"))?;
+        .map_err(|error| format!("Could not prepare the attachment: {error}"))?;
     #[cfg(unix)]
     std::fs::set_permissions(
         directory,
         std::os::unix::fs::PermissionsExt::from_mode(0o700),
     )
-    .map_err(|error| format!("Impossible de protéger la pièce jointe : {error}"))?;
+    .map_err(|error| format!("Could not protect the attachment: {error}"))?;
     Ok(())
 }
 pub(super) fn cleanup_attachment_directory(directory: &Path) -> Result<()> {
     match std::fs::remove_dir_all(directory) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(format!(
-            "Impossible de supprimer les pièces jointes : {error}"
-        )),
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("Could not delete the attachments: {error}"))
+        }
         _ => Ok(()),
     }
 }
@@ -269,7 +269,7 @@ impl RemoteClipboard {
     }
     pub(super) fn directory(state: &mut RemoteClipboardState) -> Result<String> {
         if state.closed {
-            return Err("Cette session est terminée.".into());
+            return Err("[Session/ended] This session has ended.".into());
         }
         if let Some(directory) = &state.directory {
             return Ok(directory.clone());
@@ -323,7 +323,7 @@ impl RemoteClipboard {
     ) -> Result<String> {
         let mut state = lock(&self.state)?;
         if state.closed {
-            return Err("Cette session est terminée.".into());
+            return Err("[Session/ended] This session has ended.".into());
         }
         // Launching a persistent session recreates its directory, so these files get their own.
         let directory = remote_clipboard_directory(crate::ssh::run(
@@ -432,7 +432,7 @@ pub(super) fn agent_local_path(environment: &AgentEnvironment, path: String) -> 
     }
     #[cfg(not(windows))]
     {
-        Err("WSL est disponible uniquement sous Windows.".into())
+        Err("WSL is only available on Windows.".into())
     }
 }
 /// Writes `bytes` where this run's agent can read them and returns its quoted terminal path.
@@ -443,7 +443,7 @@ pub(super) fn attach_file_to(
     bytes: &[u8],
 ) -> Result<String> {
     if lock(&runtime.output)?.exited {
-        return Err("Cette session est terminée.".into());
+        return Err("[Session/ended] This session has ended.".into());
     }
     attach_file_in(
         &runtime.local_attachment_directory,
@@ -467,7 +467,7 @@ pub(super) fn attach_file_in(
             let directory = lock(local_directory)?;
             let directory = directory
                 .as_deref()
-                .ok_or("Dossier temporaire local indisponible.")?;
+                .ok_or("Local temporary folder unavailable.")?;
             agent_local_path(
                 environment,
                 write_local_attachment(directory, filename, bytes)?,
@@ -475,13 +475,15 @@ pub(super) fn attach_file_in(
         }
         "ssh" => {
             if bytes.len() > AGENT_ATTACHMENT_LIMIT {
-                return Err("Pièce jointe SSH limitée à 32 Mio.".into());
+                return Err(
+                    "[Session/attachmentTooLarge] Attachments are limited to 32 MiB.".into(),
+                );
             }
             remote_clipboard
-                .ok_or("Transfert SSH indisponible pour cette session.")?
+                .ok_or("SSH transfer unavailable for this session.")?
                 .upload_file(filename, bytes)?
         }
-        _ => return Err("Environnement inconnu.".into()),
+        _ => return Err("Unknown environment.".into()),
     };
     Ok(terminal_attachment_path(environment, &resolved))
 }
@@ -492,7 +494,7 @@ pub(super) fn validate_prompt_attachments(
     for attachment in attachments {
         attachment_filename(&attachment.filename)?;
         if attachment.bytes.len() > AGENT_ATTACHMENT_LIMIT {
-            return Err("Pièce jointe limitée à 32 Mio.".into());
+            return Err("[Session/attachmentTooLarge] Attachments are limited to 32 MiB.".into());
         }
         #[cfg(windows)]
         if environment.kind != "ssh" {
@@ -512,16 +514,16 @@ pub(super) fn write_prompt_attachments(
     validate_prompt_attachments(environment, attachments)?;
     match environment.kind.as_str() {
         "local" | "wsl" => {
-            let directory = local_directory.ok_or("Dossier temporaire local indisponible.")?;
+            let directory = local_directory.ok_or("Local temporary folder unavailable.")?;
             agent_local_path(
                 environment,
                 write_local_prompt_attachments(directory, attachments)?,
             )
         }
         "ssh" => remote_clipboard
-            .ok_or("Transfert SSH indisponible pour cette session.")?
+            .ok_or("SSH transfer unavailable for this session.")?
             .upload_prompt_files(attachments),
-        _ => Err("Environnement inconnu.".into()),
+        _ => Err("Unknown environment.".into()),
     }
 }
 pub(super) fn prompt_with_attachments(

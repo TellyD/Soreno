@@ -1123,7 +1123,7 @@ fn invalid_project_appearance_change_leaves_the_stored_project_untouched() {
         state
             .update_project_appearance("missing", AgentProjectAppearanceChange::default())
             .unwrap_err(),
-        "Projet introuvable."
+        "Project not found."
     );
 }
 

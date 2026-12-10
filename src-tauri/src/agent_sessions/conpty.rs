@@ -22,10 +22,10 @@ pub(super) fn ensure_loaded() -> Result<(), String> {
     CONPTY
         .get_or_init(|| {
             let executable = std::env::current_exe()
-                .map_err(|error| format!("Impossible de localiser l’exécutable : {error}"))?;
+                .map_err(|error| format!("Cannot locate the executable: {error}"))?;
             let directory = executable
                 .parent()
-                .ok_or("L’exécutable n’a pas de dossier parent.")?
+                .ok_or("The executable has no parent folder.")?
                 .join("conpty")
                 .join(ARCH);
             load_from(&directory)
@@ -38,7 +38,7 @@ pub(super) fn ensure_loaded() -> Result<(), String> {
 pub(super) fn load_from(directory: &Path) -> Result<usize, String> {
     if !directory.is_absolute() {
         return Err(format!(
-            "Le dossier ConPTY doit être absolu : {}",
+            "The ConPTY folder must be absolute: {}",
             directory.display()
         ));
     }
@@ -46,13 +46,13 @@ pub(super) fn load_from(directory: &Path) -> Result<usize, String> {
     let host = directory.join("OpenConsole.exe");
     if !dll.is_file() {
         return Err(format!(
-            "Ressource ConPTY absente ou invalide : {}",
+            "ConPTY resource missing or invalid: {}",
             dll.display()
         ));
     }
     if !host.is_file() {
         return Err(format!(
-            "Hôte ConPTY absent ou invalide : {}",
+            "ConPTY host missing or invalid: {}",
             host.display()
         ));
     }
@@ -69,7 +69,7 @@ pub(super) fn load_from(directory: &Path) -> Result<usize, String> {
         );
         if handle.is_null() {
             return Err(format!(
-                "Impossible de charger la ressource ConPTY {} : {}",
+                "Cannot load the ConPTY resource {}: {}",
                 dll.display(),
                 std::io::Error::last_os_error()
             ));
@@ -82,7 +82,7 @@ pub(super) fn load_from(directory: &Path) -> Result<usize, String> {
             if GetProcAddress(handle, export.as_ptr()).is_none() {
                 FreeLibrary(handle);
                 return Err(format!(
-                    "Ressource ConPTY invalide : export {} absent de {}",
+                    "Invalid ConPTY resource: export {} missing from {}",
                     String::from_utf8_lossy(&export[..export.len() - 1]),
                     dll.display()
                 ));
@@ -92,7 +92,7 @@ pub(super) fn load_from(directory: &Path) -> Result<usize, String> {
         if named_handle.is_null() || named_handle != handle {
             FreeLibrary(handle);
             return Err(format!(
-                "Conflit de chargement ConPTY : {} n’est pas le module résolu par nom.",
+                "ConPTY load conflict: {} is not the module resolved by name.",
                 dll.display()
             ));
         }

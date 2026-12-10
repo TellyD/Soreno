@@ -19,7 +19,7 @@ impl Drop for ReadDeadlineGuard {
 pub(super) fn read_timeout_error() -> GitError {
     GitError::new(
         "timeout",
-        "La lecture Git complète a dépassé son délai global de 30 secondes.",
+        "The full Git read exceeded its overall 30-second time limit.",
     )
 }
 

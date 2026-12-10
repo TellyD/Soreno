@@ -33,8 +33,8 @@ const INSTRUCTIONS_LIMIT: usize = 16 * 1024;
 /// The design instruction of a native Windows Codex designer, in its private directory: its
 /// launch line, which repeats Codex's hook runners, cannot hold it under Windows' limit.
 const INSTRUCTION_FILENAME: &str = "design-instructions.md";
-const BOARD_NOT_FOUND: &str = "Tableau introuvable.";
-const FRAME_NOT_FOUND: &str = "Cadre introuvable.";
+const BOARD_NOT_FOUND: &str = "Board not found.";
+const FRAME_NOT_FOUND: &str = "Frame not found.";
 /// Goes to the agent: in English.
 pub(super) const BOARD_CHANGED: &str =
     "the design board linked to this session changed; the frame was not saved.";
@@ -111,7 +111,7 @@ pub(super) fn instruction(directory: Option<&str>) -> String {
 pub(super) fn instruction_file(directory: &str) -> Result<String> {
     let path = std::path::Path::new(directory).join(INSTRUCTION_FILENAME);
     std::fs::write(&path, instruction(Some(directory)))
-        .map_err(|error| format!("Impossible d’écrire la consigne Design : {error}"))?;
+        .map_err(|error| format!("Could not write the Design instructions: {error}"))?;
     Ok(format!(
         "Soreno design board. Before any other step, read {} and follow it for every request.",
         path.display()
@@ -226,16 +226,16 @@ fn require_frame_id(value: &str) -> Result<()> {
     if valid_frame_id(value) {
         Ok(())
     } else {
-        Err("Identifiant de cadre invalide.".into())
+        Err("Invalid frame ID.".into())
     }
 }
 
 fn board_name(value: &str) -> Result<String> {
     let name = value.trim();
     if name.is_empty() || name.chars().count() > BOARD_NAME_LIMIT {
-        return Err("Nommez le tableau (100 caractères au plus).".into());
+        return Err("Name the board (100 characters max).".into());
     }
-    text(name, "Nom du tableau", 512)?;
+    text(name, "Board name", 512)?;
     Ok(name.into())
 }
 
@@ -341,7 +341,7 @@ fn validate_geometry(x: f64, y: f64, width: f64, height: f64) -> Result<()> {
             .iter()
             .all(|value| (MIN_SIZE..=MAX_SIZE).contains(value))
     {
-        return Err("Position ou taille de cadre invalide.".into());
+        return Err("Invalid frame position or size.".into());
     }
     Ok(())
 }
@@ -425,14 +425,14 @@ fn frame(db: &Connection, board_id: &str, frame_id: &str) -> Result<DesignFrame>
 /// `~/.soreno/design`, created when missing.
 fn design_directory() -> Result<String> {
     let path = std::env::home_dir()
-        .ok_or("Dossier personnel introuvable.")?
+        .ok_or("Home folder not found.")?
         .join(".soreno")
         .join("design");
     std::fs::create_dir_all(&path)
-        .map_err(|error| format!("Impossible de créer le dossier Design : {error}"))?;
+        .map_err(|error| format!("Could not create the Design folder: {error}"))?;
     path.into_os_string()
         .into_string()
-        .map_err(|_| "Chemin du dossier Design invalide.".into())
+        .map_err(|_| "Invalid Design folder path.".into())
 }
 
 impl AgentSessions {
@@ -473,11 +473,11 @@ impl AgentSessions {
         let Some(provider @ (Provider::Claude | Provider::Codex)) =
             conversations::provider(executable)
         else {
-            return Err("Choisissez Claude Code ou Codex.".into());
+            return Err("Choose Claude Code or Codex.".into());
         };
         let args = launch_policy::launch_args(provider, launch)?;
         let project_id = match project_id {
-            Some(PROJECT_ID) => return Err("Projet introuvable.".into()),
+            Some(PROJECT_ID) => return Err("Project not found.".into()),
             Some(project_id) => {
                 id(project_id)?;
                 require_project(&*lock(&self.store)?, project_id)?.id
@@ -580,8 +580,8 @@ impl AgentSessions {
             let store = lock(&self.store)?;
             require_session(&store, &board(&store.db, board_id)?.session_id)?
         };
-        let provider = conversations::provider(&session.executable)
-            .ok_or("Agent du tableau non pris en charge.")?;
+        let provider =
+            conversations::provider(&session.executable).ok_or("Unsupported board agent.")?;
         let args = launch_policy::launch_args(provider, launch)?;
         self.save_session(AgentSession { args, ..session })?;
         board(&lock(&self.store)?.db, board_id)
@@ -634,13 +634,13 @@ impl AgentSessions {
         validate_geometry(frame.x, frame.y, frame.width, frame.height)?;
         let title = frame.title.trim();
         if title.is_empty() || title.chars().count() > TITLE_LIMIT || title.contains('\0') {
-            return Err("Titre de cadre vide ou trop long (255 caractères au plus).".into());
+            return Err("Frame title empty or too long (255 characters max).".into());
         }
         parse_frame(frame.html.as_bytes())?;
         let restored = self.kanban(|db, _| {
             board(db, &frame.board_id)?;
             if !query_frames(db, &frame.board_id, Some(&frame.id))?.is_empty() {
-                return Err("Un cadre porte déjà cet identifiant.".into());
+                return Err("A frame already has this ID.".into());
             }
             ensure_frame_capacity(db, &frame.board_id)?;
             db.execute(
@@ -726,7 +726,7 @@ impl AgentSessions {
     }
 }
 
-pub(super) const NOT_RUNNING: &str = "Démarrez l’agent pour lui transmettre le design.";
+pub(super) const NOT_RUNNING: &str = "[Design/notRunning] Start the agent to send it the design.";
 
 impl AgentSessions {
     /// Replaces the session's previous board, if any.
@@ -735,9 +735,9 @@ impl AgentSessions {
         id(board_id)?;
         self.kanban(|db, _| {
             let session: AgentSession =
-                get(db, "agent_sessions", session_id)?.ok_or("Session introuvable.")?;
+                get(db, "agent_sessions", session_id)?.ok_or("Session not found.")?;
             if session.design || session.kind == "service" {
-                return Err("Seul un agent de code peut être lié à un tableau Design.".into());
+                return Err("Only a coding agent can be linked to a Design board.".into());
             }
             board(db, board_id).map(|_| ())
         })?;
@@ -782,15 +782,13 @@ impl AgentSessions {
         if instructions.is_some_and(|instructions| {
             instructions.len() > INSTRUCTIONS_LIMIT || instructions.contains('\0')
         }) {
-            return Err(
-                "Instructions trop longues (16 Kio au plus) ou contenant un caractère nul.".into(),
-            );
+            return Err("Instructions too long (16 KiB max) or contain a NUL character.".into());
         }
         let store = lock(&self.store)?;
         let (found, frames) =
             selected_frames(&store.db, &selection.board_id, Some(&selection.frame_ids))?;
         if frames.is_empty() {
-            return Err("Ce tableau ne contient aucun cadre.".into());
+            return Err("This board has no frames.".into());
         }
         let screens = frames
             .iter()
@@ -830,7 +828,7 @@ impl AgentSessions {
         let (found, frames, message_id) = {
             let store = lock(&self.store)?;
             if require_session(&store, session_id)?.design {
-                return Err("Seul un agent de code peut recevoir un tableau Design.".into());
+                return Err("Only a coding agent can receive a Design board.".into());
             }
             if runtime_status(&store, session_id)?.state != "running" {
                 return Err(NOT_RUNNING.into());

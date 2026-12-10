@@ -4,7 +4,7 @@ use std::path::{Component, Path};
 
 pub(crate) fn validate_relative_path(value: &str) -> Result<(), GitError> {
     if value.is_empty() || value.len() > 4096 || value.contains('\0') {
-        return Err(GitError::new("invalidPath", "Chemin Git invalide."));
+        return Err(GitError::new("invalidPath", "Invalid Git path."));
     }
     let bytes = value.as_bytes();
     let windows_absolute = bytes.len() >= 3
@@ -22,7 +22,7 @@ pub(crate) fn validate_relative_path(value: &str) -> Result<(), GitError> {
     {
         return Err(GitError::new(
             "invalidPath",
-            "Le chemin doit être relatif, normalisé, sans traversée ni composant .git.",
+            "The path must be relative and normalized, with no traversal or .git component.",
         ));
     }
     Ok(())
@@ -76,21 +76,21 @@ pub(crate) fn validate_ref_name(value: &str) -> Result<(), GitError> {
             .chars()
             .any(|character| character.is_control() || " ~^:?*[\\".contains(character));
     if invalid {
-        return Err(GitError::new("invalidRef", "Référence Git invalide."));
+        return Err(GitError::new("invalidRef", "Invalid Git reference."));
     }
     Ok(())
 }
 
 pub(crate) fn validate_oid(value: &str) -> Result<(), GitError> {
     if !matches!(value.len(), 40 | 64) || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(GitError::new("invalidOid", "OID Git invalide."));
+        return Err(GitError::new("invalidOid", "Invalid Git OID."));
     }
     Ok(())
 }
 
 pub(crate) fn oid_output(bytes: &[u8], subject: &str) -> Result<String, GitError> {
     let oid = std::str::from_utf8(bytes)
-        .map_err(|_| GitError::new("malformed", format!("{subject} non UTF-8.")))?
+        .map_err(|_| GitError::new("malformed", format!("{subject} is not UTF-8.")))?
         .trim();
     validate_oid(oid)?;
     Ok(oid.to_owned())

@@ -231,7 +231,7 @@ fn stalled_client_is_cut_without_affecting_the_others() {
     loop {
         match protocol::read_frame(&mut stalled) {
             Ok(Some(Frame::Output { .. })) => {}
-            Ok(Some(Frame::Error(message))) => assert!(message.contains("trop lente"), "{message}"),
+            Ok(Some(Frame::Error(message))) => assert!(message.contains("too slow"), "{message}"),
             Ok(Some(frame)) => panic!("unexpected {frame:?}"),
             Ok(None) | Err(_) => break,
         }
@@ -462,7 +462,7 @@ fn spawn_reports_a_program_that_cannot_start_and_status_absent() {
     assert_eq!(absent.status.code(), Some(1));
     assert_eq!(
         protocol::read_frame(&mut absent.stdout.as_slice()).unwrap(),
-        Some(Frame::Error("Session absente.".into()))
+        Some(Frame::Error("Session not found.".into()))
     );
 }
 

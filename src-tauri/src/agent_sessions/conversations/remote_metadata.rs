@@ -146,7 +146,7 @@ impl RemoteSidecarSync {
         let generation = self
             .generation
             .lock()
-            .map_err(|_| "État des métadonnées distant indisponible (verrou empoisonné).")?;
+            .map_err(|_| "Remote metadata state unavailable (poisoned lock).")?;
         Ok((std::fs::read(&self.local_path)
             .ok()
             .and_then(|data| parse_sidecar(&data).ok())
@@ -159,7 +159,7 @@ impl RemoteSidecarSync {
         let current = self
             .generation
             .lock()
-            .map_err(|_| "État des métadonnées distant indisponible (verrou empoisonné).")?;
+            .map_err(|_| "Remote metadata state unavailable (poisoned lock).")?;
         // A refresh that changes nothing is not a new report: keep the sidecar's mtime.
         if *current == generation && std::fs::read(&self.local_path).ok().as_deref() != Some(data) {
             store_sidecar(&self.local_path, &self.run_id, Some(&self.provider), data)?;
@@ -187,8 +187,8 @@ pub(super) fn parse_remote_sidecar(output: Vec<u8>) -> Result<Option<Vec<u8>>> {
     match output.split_first() {
         Some((b'm', [])) => Ok(None),
         Some((b'f', data)) if data.len() as u64 <= PREFIX_LIMIT => Ok(Some(data.to_vec())),
-        Some((b'i', [])) => Err("Le sidecar distant n’est pas un fichier ordinaire.".into()),
-        _ => Err("Réponse SSH inattendue lors de la lecture du sidecar distant.".into()),
+        Some((b'i', [])) => Err("The remote sidecar is not a regular file.".into()),
+        _ => Err("Unexpected SSH response while reading the remote sidecar.".into()),
     }
 }
 

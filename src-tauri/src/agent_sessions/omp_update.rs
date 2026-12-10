@@ -48,7 +48,7 @@ fn parse_models(output: &str) -> Result<serde_json::Value> {
                 .get_mut("models")
                 .map(serde_json::Value::take)
         })
-        .ok_or_else(|| "Liste des modèles d’OMP illisible.".into())
+        .ok_or_else(|| "Unreadable OMP model list.".into())
 }
 
 /// `omp`'s stdout, or its error output when it fails; `directory` is entered first.
@@ -81,7 +81,7 @@ fn run(
         )
         .map_err(|failure| match failure {
             CommandFailure::Io(error) => error,
-            CommandFailure::Timeout => "OMP n’a pas répondu à temps.".into(),
+            CommandFailure::Timeout => "OMP did not respond in time.".into(),
         })?;
         (output.status.success(), output.stdout, output.stderr)
     };
@@ -107,11 +107,11 @@ fn command(
                 .environment
                 .distribution
                 .as_deref()
-                .ok_or("Distribution WSL manquante.")?,
+                .ok_or("Missing WSL distribution.")?,
             script,
         ));
         #[cfg(not(windows))]
-        return Err("WSL n’est disponible que sous Windows.".into());
+        return Err("WSL is only available on Windows.".into());
     }
     #[cfg(unix)]
     {

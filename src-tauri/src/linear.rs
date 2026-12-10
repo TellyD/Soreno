@@ -25,21 +25,21 @@ const LABEL_BATCH_SIZE: usize = 250;
 static OWNERS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
 
 pub(crate) const MISSING_API_KEY_MESSAGE: &str =
-    "[Kanban/linearMissingKey] Aucune clé d’API Linear n’est configurée.";
-const AUTH_ERROR_MESSAGE: &str = "[Kanban/linearAuth] Linear a refusé la clé d’API.";
+    "[Kanban/linearMissingKey] No Linear API key is configured.";
+const AUTH_ERROR_MESSAGE: &str = "[Kanban/linearAuth] Linear rejected the API key.";
 pub(crate) const FORBIDDEN_MESSAGE: &str =
-    "[Kanban/linearForbidden] La clé d’API Linear n’a pas le droit de faire cette modification.";
+    "[Kanban/linearForbidden] The Linear API key is not allowed to make this change.";
 const RATE_LIMIT_MESSAGE: &str =
-    "[Kanban/linearRateLimit] Limite de requêtes Linear atteinte. Réessayez plus tard.";
+    "[Kanban/linearRateLimit] Linear rate limit reached. Try again later.";
 const UNAVAILABLE_MESSAGE: &str =
-    "[Kanban/linearUnavailable] Linear est injoignable. Réessayez plus tard.";
-const NO_TEAM_MESSAGE: &str =
-    "[Kanban/linearNoTeam] Aucune équipe Linear n’est accessible avec cette clé.";
+    "[Kanban/linearUnavailable] Linear is unreachable. Try again later.";
+const NO_TEAM_MESSAGE: &str = "[Kanban/linearNoTeam] No Linear team is accessible with this key.";
 const PROJECT_NOT_LINKED_MESSAGE: &str =
-    "[Kanban/linearProjectNotLinked] Ce projet n’est lié à aucun projet Linear.";
+    "[Kanban/linearProjectNotLinked] This project is not linked to any Linear project.";
 pub(crate) const NOT_FOUND_MESSAGE: &str =
-    "[Kanban/linearNotFound] Aucun workspace Linear connecté ne contient cet élément.";
-const AMBIGUOUS_WORKSPACE_MESSAGE: &str = "[Kanban/linearWorkspaceAmbiguous] Plusieurs workspaces Linear sont connectés : liez le projet de cette session à un projet Linear.";
+    "[Kanban/linearNotFound] No connected Linear workspace contains this item.";
+/// Prefixes the teams an agent's Linear issue can go to, when it must name one.
+pub(crate) const TEAM_CHOICE: &str = "[Kanban/linearTeamChoice] Linear team: ";
 
 /// A connected workspace as the frontend lists it; its key never leaves the backend.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -215,28 +215,8 @@ pub async fn load_board(
     links: &ProjectLinks,
 ) -> Result<LinearKanbanBoard> {
     let workspaces = stored_workspaces()?;
-    if workspaces.is_empty() {
-        return Err(MISSING_API_KEY_MESSAGE.into());
-    }
     let client = linear_client()?;
-
-    let mut teams = Vec::new();
-    for workspace in &workspaces {
-        let nodes = graphql::<TeamsData>(&client, &workspace.api_key, TEAMS_QUERY, json!({}))
-            .await
-            .map_err(|error| in_workspace(error, workspace.label()))?
-            .teams
-            .nodes;
-        if workspaces.len() > 1 {
-            remember(nodes.iter().map(|team| team.id.as_str()), &workspace.id);
-        }
-        teams.extend(nodes.into_iter().map(|team| LinearTeam {
-            team,
-            workspace: workspace.name.clone(),
-            workspace_id: workspace.id.clone(),
-        }));
-    }
-    sort_teams(&mut teams);
+    let teams = workspace_teams(&client, &workspaces).await?;
     let selected = select_team(&teams, team_id.as_deref()).ok_or(NO_TEAM_MESSAGE)?;
     let team = selected.team.clone();
     let api_key = workspaces
@@ -385,12 +365,13 @@ pub async fn create_issue(
     create(&client, &api_key, input, links).await
 }
 
-/// Creates an agent's issue in the team and Linear project of `linked_issue_id`, else in
-/// `linear_project_id` and one of its teams, else in the team the board shows by default, which
-/// needs a single connected workspace.
+/// Creates an agent's issue in the team and Linear project of `linked_issue_id`, else in the team
+/// keyed `team_key`, with `linear_project_id` when that project spans the team, else in
+/// `linear_project_id` and one of its teams, else in the first team of the only connected workspace.
 pub async fn create_requested_issue(
     linked_issue_id: Option<&str>,
     linear_project_id: Option<&str>,
+    team_key: Option<&str>,
     title: &str,
     description: Option<&str>,
 ) -> Result<KanbanIssue> {
@@ -425,25 +406,23 @@ pub async fn create_requested_issue(
             .project
             .teams
             .nodes;
-            let team = teams.into_iter().next().ok_or(NO_TEAM_MESSAGE)?;
-            (api_key, team.id, Some(id.to_owned()))
-        }
-        // shortcut: ignores the team picked on the board (a front-end preference), pass it here if several teams prove common.
-        (None, None) => {
-            let api_key = match stored_workspaces()?.as_slice() {
-                [] => return Err(MISSING_API_KEY_MESSAGE.into()),
-                [workspace] => workspace.api_key.clone(),
-                _ => return Err(AMBIGUOUS_WORKSPACE_MESSAGE.into()),
-            };
-            let teams = graphql::<TeamsData>(&client, &api_key, TEAMS_QUERY, json!({}))
-                .await?
-                .teams
-                .nodes;
+            // shortcut: a `Workspace/KEY` team never matches here, so its issue loses the linked project; match the project's workspace too if agents need both.
+            // shortcut: only the project's first 50 teams are read, so a team beyond them is filed without the project; page them if projects that wide appear.
             let team = teams
                 .into_iter()
-                .min_by(|left, right| kanban::compare_names(&left.name, &right.name))
-                .ok_or(NO_TEAM_MESSAGE)?;
-            (api_key, team.id, None)
+                .find(|team| team_key.is_none_or(|key| team.key.eq_ignore_ascii_case(key.trim())));
+            match team {
+                Some(team) => (api_key, team.id, Some(id.to_owned())),
+                None if team_key.is_some() => {
+                    let (api_key, team_id) = keyed_team(&client, team_key).await?;
+                    (api_key, team_id, None)
+                }
+                None => return Err(NO_TEAM_MESSAGE.into()),
+            }
+        }
+        (None, None) => {
+            let (api_key, team_id) = keyed_team(&client, team_key).await?;
+            (api_key, team_id, None)
         }
     };
     let mut input = json!({ "teamId": team_id, "title": title });
@@ -454,6 +433,104 @@ pub async fn create_requested_issue(
         input["projectId"] = json!(project_id);
     }
     create(&client, &api_key, input, &ProjectLinks::default()).await
+}
+
+/// Every team the keys read, grouped by workspace.
+async fn workspace_teams(
+    client: &reqwest::Client,
+    workspaces: &[StoredWorkspace],
+) -> Result<Vec<LinearTeam>> {
+    if workspaces.is_empty() {
+        return Err(MISSING_API_KEY_MESSAGE.into());
+    }
+    let mut teams = Vec::new();
+    for workspace in workspaces {
+        let nodes = graphql::<TeamsData>(client, &workspace.api_key, TEAMS_QUERY, json!({}))
+            .await
+            .map_err(|error| in_workspace(error, workspace.label()))?
+            .teams
+            .nodes;
+        if workspaces.len() > 1 {
+            remember(nodes.iter().map(|team| team.id.as_str()), &workspace.id);
+        }
+        teams.extend(nodes.into_iter().map(|team| LinearTeam {
+            team,
+            workspace: workspace.name.clone(),
+            workspace_id: workspace.id.clone(),
+        }));
+    }
+    sort_teams(&mut teams);
+    Ok(teams)
+}
+
+/// The API key and id of the team an agent's issue goes to.
+// shortcut: ignores the team picked on the board (a front-end preference), pass it here if several teams prove common.
+async fn keyed_team(client: &reqwest::Client, team_key: Option<&str>) -> Result<(String, String)> {
+    let workspaces = stored_workspaces()?;
+    // shortcut: only each workspace's first 250 teams are read, so a key shared with a team beyond them looks unique; query the key per workspace if workspaces that large appear.
+    // shortcut: one workspace with a revoked key fails every lookup, even `Workspace/KEY` in another, as the board does; fetch only the named workspace if stale keys prove common.
+    let teams = workspace_teams(client, &workspaces).await?;
+    let team = agent_team(&teams, team_key, workspaces.len())?;
+    let api_key = workspaces
+        .iter()
+        .find(|workspace| workspace.id == team.workspace_id)
+        .map(|workspace| workspace.api_key.clone())
+        .ok_or(NO_TEAM_MESSAGE)?;
+    Ok((api_key, team.team.id.clone()))
+}
+
+/// The team keyed `team_key` (`KEY` or `Workspace/KEY`, since keys are only unique per
+/// workspace), else the first team of the only workspace; otherwise the error lists the keys to
+/// choose from.
+fn agent_team<'a>(
+    teams: &'a [LinearTeam],
+    team_key: Option<&str>,
+    workspaces: usize,
+) -> Result<&'a LinearTeam> {
+    if teams.is_empty() {
+        return Err(NO_TEAM_MESSAGE.into());
+    }
+    let team = match team_key {
+        Some(key) => {
+            // Keys contain no `/`; workspace names may.
+            let (workspace, key) = key
+                .rsplit_once('/')
+                .map_or((None, key), |(workspace, key)| {
+                    (Some(workspace.trim().to_lowercase()), key)
+                });
+            let mut found = teams.iter().filter(|team| {
+                team.team.key.eq_ignore_ascii_case(key.trim())
+                    && workspace
+                        .as_ref()
+                        .is_none_or(|workspace| team.workspace.to_lowercase() == *workspace)
+            });
+            found.next().filter(|_| found.next().is_none())
+        }
+        None if workspaces == 1 => teams.first(),
+        None => None,
+    };
+    team.ok_or_else(|| {
+        let shared = |key: &str| {
+            teams
+                .iter()
+                .filter(|team| team.team.key.eq_ignore_ascii_case(key))
+                .nth(1)
+                .is_some()
+        };
+        let choices = teams
+            .iter()
+            .map(|team| {
+                let (key, name) = (&team.team.key, &team.team.name);
+                match team.workspace.as_str() {
+                    workspace if shared(key) => format!("{workspace}/{key} ({name})"),
+                    "" => format!("{key} ({name})"),
+                    workspace => format!("{key} ({name}, {workspace})"),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("{TEAM_CHOICE}{choices}")
+    })
 }
 
 /// Applies a new title, description and/or state to an issue in one mutation.
@@ -546,7 +623,7 @@ pub async fn delete_comment(comment_id: &str) -> Result<()> {
     )
     .await?
     .comment_delete;
-    confirmed(payload, "Le commentaire n’a pas été supprimé.")
+    confirmed(payload, "The comment was not deleted.")
 }
 
 pub async fn delete_issue(issue_id: &str) -> Result<()> {
@@ -560,7 +637,7 @@ pub async fn delete_issue(issue_id: &str) -> Result<()> {
     )
     .await?
     .issue_delete;
-    confirmed(payload, "L’issue n’a pas été supprimée.")
+    confirmed(payload, "The issue was not deleted.")
 }
 
 /// Reuses a team label of the same name, ignoring case, instead of creating a duplicate.

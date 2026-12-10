@@ -1,7 +1,9 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import * as api from "../../data/agentSessionsApi";
 import type { SshPortForward } from "../../domain/agentSessions";
+import { errorMessage } from "../../domain/errors";
 import type { AgentStrings } from "./agentStrings";
+import { formatOperationError } from "./operationError";
 
 export function browserServiceUrl(url: string): URL | null {
   let parsed: URL;
@@ -75,8 +77,11 @@ export async function openServiceUrl(
     const port = serviceUrlPort(parsed);
     try {
       target = forwardedServiceUrl(parsed, await localPortFor(projectId, port));
-    } catch {
-      return s.serviceUrlForwardError(port);
+    } catch (reason) {
+      return formatOperationError(s, {
+        message: errorMessage(reason),
+        context: s.serviceUrlForwardError(port),
+      });
     }
   }
   try {

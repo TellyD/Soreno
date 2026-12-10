@@ -32,7 +32,7 @@ fn only_favorite_or_linked_sessions_can_be_closed() {
 
     assert_eq!(
         state.set_session_closed("plain", true).unwrap_err(),
-        "Seule une session favorite, liée à une issue ou automatisée peut être fermée sans être supprimée."
+        "Only a favorite, issue-linked or automated session can be closed without being deleted."
     );
     state.set_session_closed("favorite", true).unwrap();
     state.set_session_closed("linked", true).unwrap();
@@ -42,7 +42,7 @@ fn only_favorite_or_linked_sessions_can_be_closed() {
     assert_eq!(closed_ids(&state), ["linked"]);
     assert_eq!(
         state.set_session_closed("missing", true).unwrap_err(),
-        "Session introuvable."
+        "Session not found."
     );
 }
 
@@ -94,7 +94,7 @@ fn a_closed_session_cannot_be_started_until_reopened() {
 
     assert_eq!(
         state.start("a", 80, 24, None).unwrap_err(),
-        "Rouvrez cette session avant de la démarrer."
+        "Reopen this session before starting it."
     );
     assert_ne!(state.statuses().unwrap()[0].state, "running");
 

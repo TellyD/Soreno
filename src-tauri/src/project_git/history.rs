@@ -66,15 +66,15 @@ pub(crate) fn history(
         let date = fields.next().ok_or_else(malformed_history)?;
         let subject = fields.next().ok_or_else(malformed_history)?;
         let references = fields.next().ok_or_else(malformed_history)?;
-        let oid = text(oid, "OID de commit")?;
+        let oid = text(oid, "Commit OID")?;
         validate_oid(&oid)?;
         commits.push(GitCommit {
             oid,
             parents: parse_parents(parents)?,
             references: parse_references(references)?,
-            author: text(author, "auteur de commit")?,
-            date: text(date, "date de commit")?,
-            subject: text(subject, "sujet de commit")?,
+            author: text(author, "Commit author")?,
+            date: text(date, "Commit date")?,
+            subject: text(subject, "Commit subject")?,
         });
     }
     let has_more = commits.len() > PAGE_SIZE;
@@ -106,7 +106,7 @@ pub(crate) fn commit_comparison(
     reading::commit_comparison(project, oid, path)?.ok_or_else(|| {
         GitError::new(
             "stalePath",
-            "Ce chemin ne figure pas dans les changements de ce commit.",
+            "This path is not among the changes of this commit.",
         )
     })
 }
@@ -124,12 +124,12 @@ pub(crate) fn path_prefix(project: &AgentProject) -> Result<Option<String>, GitE
         Err(error) if error.code == "notRepo" => return Ok(None),
         Err(error) => return Err(error),
     };
-    let prefix = text(&output.stdout, "préfixe Git")?;
+    let prefix = text(&output.stdout, "Git prefix")?;
     let prefix = prefix.strip_suffix('\n').unwrap_or(&prefix);
     if let Some(directory) = prefix.strip_suffix('/') {
         validate_relative_path(directory)?;
     } else if !prefix.is_empty() {
-        return Err(GitError::new("malformed", "Préfixe Git invalide."));
+        return Err(GitError::new("malformed", "Invalid Git prefix."));
     }
     Ok(Some(prefix.to_owned()))
 }
@@ -141,7 +141,7 @@ fn optional_head(project: &AgentProject) -> Result<Option<String>, GitError> {
         GitOperation::Read,
         None,
     ) {
-        Ok(output) => oid_output(&output.stdout, "OID de HEAD").map(Some),
+        Ok(output) => oid_output(&output.stdout, "HEAD OID").map(Some),
         Err(error) if error.code == "failed" => Ok(None),
         Err(error) => Err(error),
     }
@@ -166,7 +166,7 @@ fn history_roots(project: &AgentProject) -> Result<Vec<String>, GitError> {
         if line.is_empty() {
             continue;
         }
-        let oid = text(line, "racine d’historique")?;
+        let oid = text(line, "History root")?;
         validate_oid(&oid)?;
         if seen.insert(oid.clone()) {
             roots.push(oid);
@@ -188,7 +188,7 @@ fn validate_roots(roots: &[String]) -> Result<Vec<String>, GitError> {
 }
 
 fn parse_parents(bytes: &[u8]) -> Result<Vec<String>, GitError> {
-    text(bytes, "parents de commit")?
+    text(bytes, "Commit parents")?
         .split_whitespace()
         .map(|parent| {
             validate_oid(parent)?;
@@ -199,7 +199,7 @@ fn parse_parents(bytes: &[u8]) -> Result<Vec<String>, GitError> {
 
 fn parse_references(bytes: &[u8]) -> Result<Vec<GitCommitReference>, GitError> {
     let mut references = Vec::new();
-    for decoration in text(bytes, "références de commit")?
+    for decoration in text(bytes, "Commit references")?
         .split(", ")
         .filter(|value| !value.is_empty())
     {
@@ -243,13 +243,13 @@ fn parse_references(bytes: &[u8]) -> Result<Vec<GitCommitReference>, GitError> {
 }
 
 fn malformed_history() -> GitError {
-    GitError::new("malformed", "Git a retourné un historique incomplet.")
+    GitError::new("malformed", "Git returned an incomplete history.")
 }
 
 fn text(bytes: &[u8], label: &str) -> Result<String, GitError> {
     std::str::from_utf8(bytes)
         .map(str::to_owned)
-        .map_err(|_| GitError::new("malformed", format!("{label} non UTF-8.")))
+        .map_err(|_| GitError::new("malformed", format!("{label} is not UTF-8.")))
 }
 
 #[cfg(test)]
