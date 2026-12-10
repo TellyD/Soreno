@@ -9,7 +9,7 @@ Usage:
   soreno issue show [<ID>]
   soreno issue list [--status S] [--project P]
   soreno issue create --title T [--description-file F] [--linear] [--project P]
-  soreno issue update [<ID>] [--title T] [--description-file F] [--status S] --expect-revision R [--summary S]
+  soreno issue update [<ID>] [--title T] [--description-file F] [--status S] --expect-revision R
   soreno issue comment [<ID>] --body-file F
   soreno design board list
   soreno design guide
@@ -26,7 +26,6 @@ Options:
   --description-file F    the issue description, Markdown
   --linear                issue create: create it in Linear instead of the local Kanban
   --expect-revision R     issue update: the revision `issue show` printed; refused if the issue changed since
-  --summary S             issue update: what changed, one sentence; required when the description changes
   --body-file F           issue comment: the comment, Markdown
   --board B               design frame list/show: a board id from `design board list`; default: this session's board
   --file F                design frame put: the frame's HTML
@@ -68,7 +67,6 @@ const VALUES: &[&str] = &[
     "--title",
     "--description-file",
     "--expect-revision",
-    "--summary",
     "--body-file",
     "--file",
     "--board",
@@ -137,7 +135,6 @@ pub fn parse(args: &[String], stdin: &mut dyn Read) -> Result<Parsed, ArgError> 
                 "--description-file",
                 "--status",
                 "--expect-revision",
-                "--summary",
             ],
         ),
         ["issue", "comment", ..] => (issue_comment, &["--body-file"]),
@@ -237,26 +234,18 @@ fn issue_update(options: &mut Options) -> Result<Command, ArgError> {
     let expect_revision = options.required("--expect-revision")?;
     let title = options.value("--title");
     let status = options.value("--status");
-    let summary = options.value("--summary");
-    let has_description = options
-        .values
-        .iter()
-        .any(|(name, _)| *name == "--description-file");
-    if title.is_none() && !has_description && status.is_none() {
+    let description = options.text("--description-file")?;
+    if title.is_none() && description.is_none() && status.is_none() {
         return Err(usage(
             "issue update needs --title, --description-file or --status",
         ));
     }
-    if has_description && summary.is_none() {
-        return Err(usage("--summary is required when the description changes"));
-    }
     Ok(Command::IssueUpdate {
         id,
         title,
-        description: options.text("--description-file")?,
+        description,
         status,
         expect_revision,
-        summary,
     })
 }
 
@@ -386,21 +375,14 @@ mod tests {
     }
 
     #[test]
-    fn update_needs_a_change_and_a_summary_for_the_description() {
+    fn update_needs_a_change() {
         assert!(matches!(
             run("issue update --expect-revision r", ""),
             Err(ArgError::Usage(_))
         ));
-        assert!(matches!(
-            run(
-                "issue update --expect-revision r --description-file -",
-                "new"
-            ),
-            Err(ArgError::Usage(_))
-        ));
         assert_eq!(
             run(
-                "issue update SOR-2 --expect-revision r --description-file - --summary Rewrote",
+                "issue update SOR-2 --expect-revision r --description-file -",
                 "new"
             ),
             call(
@@ -410,7 +392,6 @@ mod tests {
                     description: Some("new".into()),
                     status: None,
                     expect_revision: "r".into(),
-                    summary: Some("Rewrote".into()),
                 },
                 false,
             )
@@ -424,7 +405,6 @@ mod tests {
                     description: None,
                     status: Some("In-Review".into()),
                     expect_revision: "r".into(),
-                    summary: None,
                 },
                 false,
             )

@@ -41,7 +41,6 @@ pub enum Command {
         /// A workflow state name of the issue's team.
         status: Option<String>,
         expect_revision: String,
-        summary: Option<String>,
     },
     IssueComment {
         id: Option<String>,

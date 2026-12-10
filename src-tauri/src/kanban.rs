@@ -18,7 +18,7 @@ mod pull_requests;
 mod reading;
 
 use branch_name::branch_name;
-pub(crate) use comments::{create_comment, delete_comment, replace_description};
+pub(crate) use comments::{create_comment, delete_comment};
 pub(crate) use labels::{create_label, required_label_name};
 use labels::{label_row, team_labels};
 pub(crate) use pull_requests::extract_pull_requests;
