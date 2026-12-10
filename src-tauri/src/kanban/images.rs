@@ -19,7 +19,13 @@ pub(crate) const IMAGE_NOT_FOUND_MESSAGE: &str = "[Kanban/imageNotFound] Image i
 pub(crate) const MAX_PROMPT_IMAGES: usize = 6;
 const DIRECTORY: &str = "kanban-images";
 const INVALID_NAME_MESSAGE: &str = "[Kanban/invalidImageName] Nom d’image invalide.";
-const EXTENSIONS: [&str; 4] = ["png", "jpg", "gif", "webp"];
+/// Extension and media type of each image type Kanban accepts.
+pub(crate) const IMAGE_TYPES: [(&str, &str); 4] = [
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("gif", "image/gif"),
+    ("webp", "image/webp"),
+];
 const ABANDON_DELAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub(crate) fn directory(app_data_dir: &Path) -> PathBuf {
@@ -36,14 +42,9 @@ pub(crate) fn allow_asset_scope(app: &tauri::AppHandle, app_data_dir: &Path) -> 
 
 /// The extension and media type the signature of `bytes` gives, if a supported image.
 pub(crate) fn image_type(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
-    [
-        ("png", "image/png"),
-        ("jpg", "image/jpeg"),
-        ("gif", "image/gif"),
-        ("webp", "image/webp"),
-    ]
-    .into_iter()
-    .find(|(_, media_type)| valid_image_signature(media_type, bytes))
+    IMAGE_TYPES
+        .into_iter()
+        .find(|(_, media_type)| valid_image_signature(media_type, bytes))
 }
 
 /// `<32 lowercase hex>.<extension>`, the only names Soreno gives Kanban images.
@@ -53,7 +54,7 @@ fn name_extension(name: &str) -> Option<&str> {
         && stem
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        && EXTENSIONS.contains(&extension))
+        && IMAGE_TYPES.iter().any(|(known, _)| *known == extension))
     .then_some(extension)
 }
 

@@ -152,13 +152,12 @@ fn percent_decoded(text: &str) -> Option<String> {
     String::from_utf8(decoded).ok()
 }
 
+/// Only Kanban image names reach here, so an extension other than png, jpg or gif is webp.
 fn content_type(extension: &str) -> &'static str {
-    match extension {
-        "png" => "image/png",
-        "jpg" => "image/jpeg",
-        "gif" => "image/gif",
-        _ => "image/webp",
-    }
+    images::IMAGE_TYPES
+        .iter()
+        .find(|(known, _)| *known == extension)
+        .map_or("image/webp", |(_, media_type)| media_type)
 }
 
 /// Returns the asset URL to embed in Markdown; Linear serves it only to authenticated members.
