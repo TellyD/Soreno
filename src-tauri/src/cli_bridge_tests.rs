@@ -1,6 +1,7 @@
 use super::*;
-use crate::agent_sessions::{AgentEnvironment, AgentProject, AgentSession};
+use crate::agent_sessions::AgentSession;
 use crate::kanban::KanbanIssueCreateInput;
+use crate::project_git::test_fixtures::local_project;
 
 const FILES_DIR: &str = "/tmp/soreno-cli-files/";
 const IMAGE_NAME: &str = "0123456789abcdef0123456789abcdef.png";
@@ -26,19 +27,7 @@ fn fixture() -> Fixture {
     ));
     let sessions = AgentSessions::open(&directory).unwrap();
     sessions
-        .save_project(AgentProject {
-            id: "project".into(),
-            name: "Projet".into(),
-            path: std::env::temp_dir().to_string_lossy().into(),
-            environment: AgentEnvironment {
-                kind: "local".into(),
-                distribution: None,
-                ssh: None,
-            },
-            icon_data_url: None,
-            icon: None,
-            color: None,
-        })
+        .save_project(local_project("project", "Projet", &std::env::temp_dir()))
         .unwrap();
     sessions
         .save_session(AgentSession {

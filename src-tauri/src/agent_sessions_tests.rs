@@ -1,19 +1,7 @@
 use super::*;
 
 fn project() -> AgentProject {
-    AgentProject {
-        id: "project".into(),
-        name: "Projet".into(),
-        path: std::env::temp_dir().to_string_lossy().into(),
-        environment: AgentEnvironment {
-            kind: "local".into(),
-            distribution: None,
-            ssh: None,
-        },
-        icon_data_url: None,
-        icon: None,
-        color: None,
-    }
+    crate::project_git::test_fixtures::local_project("project", "Projet", &std::env::temp_dir())
 }
 pub(super) fn memory_state() -> AgentSessions {
     AgentSessions::from_connection(Connection::open_in_memory().unwrap()).unwrap()
