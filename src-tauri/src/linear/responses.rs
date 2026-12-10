@@ -172,7 +172,7 @@ pub(super) struct ProjectTeamsData {
 
 #[derive(Debug, Deserialize)]
 pub(super) struct RawProjectTeams {
-    pub(super) teams: Connection<RawIdRef>,
+    pub(super) teams: Connection<KanbanTeam>,
 }
 
 #[derive(Debug, Deserialize)]
