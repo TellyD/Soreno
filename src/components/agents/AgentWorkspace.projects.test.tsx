@@ -1912,7 +1912,9 @@ it("customizes a group's icon from its menu and keeps it after a rename", async 
   menu = await context("Replier le groupe · Suite 2", true);
   await click("Personnaliser l’icône et la couleur", menu);
   expect(
-    button("appearance.icon.rocket", popover("Suite 2")).getAttribute("aria-pressed"),
+    button("appearance.icon.rocket", popover("Suite 2")).getAttribute(
+      "aria-pressed",
+    ),
   ).toBe("true");
 });
 

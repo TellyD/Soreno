@@ -695,9 +695,9 @@ it("customizes the sidebar icon from the row menu: reset to the folder, then cat
   expect(button("appearance.icon.target", popover()!).disabled).toBe(false);
   await click("appearance.icon.target", popover()!);
   await click("appearance.icon.trophy", popover()!);
-  expect(button("appearance.icon.trophy", popover()!).getAttribute("aria-pressed")).toBe(
-    "true",
-  );
+  expect(
+    button("appearance.icon.trophy", popover()!).getAttribute("aria-pressed"),
+  ).toBe("true");
   await act(async () => save.resolve());
   // Picks made while a save is pending are merged into the next delta.
   expect(
@@ -710,9 +710,9 @@ it("customizes the sidebar icon from the row menu: reset to the folder, then cat
     { icon: "trophy", iconDataUrl: null },
   ]);
   expect(api.saveAgentProject).not.toHaveBeenCalled();
-  expect(button("appearance.icon.trophy", popover()!).getAttribute("aria-pressed")).toBe(
-    "true",
-  );
+  expect(
+    button("appearance.icon.trophy", popover()!).getAttribute("aria-pressed"),
+  ).toBe("true");
   await act(async () =>
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
   );
@@ -765,7 +765,9 @@ it("persists a pick from a reopened popover after a pending save, and a later re
   );
   await action("Renamed", "Personnaliser l’icône et la couleur");
   expect(
-    button("appearance.icon.trophy", popover("Renamed")!).getAttribute("aria-pressed"),
+    button("appearance.icon.trophy", popover("Renamed")!).getAttribute(
+      "aria-pressed",
+    ),
   ).toBe("true");
 });
 
@@ -802,9 +804,9 @@ it("persists the latest pick when a reopened popover picks while an earlier save
   expect(data.projects.find((item) => item.id === project.id)?.icon).toBe(
     "trophy",
   );
-  expect(button("appearance.icon.trophy", popover()!).getAttribute("aria-pressed")).toBe(
-    "true",
-  );
+  expect(
+    button("appearance.icon.trophy", popover()!).getAttribute("aria-pressed"),
+  ).toBe("true");
 });
 
 it("keeps a color picked in a closed popover when a reopened one picks an icon before it is saved", async () => {
@@ -846,9 +848,9 @@ it("keeps a color picked in a closed popover when a reopened one picks an icon b
   expect(button("palette.blue", popover()!).getAttribute("aria-pressed")).toBe(
     "true",
   );
-  expect(button("appearance.icon.target", popover()!).getAttribute("aria-pressed")).toBe(
-    "true",
-  );
+  expect(
+    button("appearance.icon.target", popover()!).getAttribute("aria-pressed"),
+  ).toBe("true");
 });
 
 it("creates a WSL project with the small plus and locks existing project paths without losing selection", async () => {

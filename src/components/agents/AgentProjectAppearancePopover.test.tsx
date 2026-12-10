@@ -167,8 +167,12 @@ it("sends each pick as its own delta and keeps showing the latest one until it s
   ]);
   await act(async () => first.resolve(true));
   expect(button("palette.blue").getAttribute("aria-pressed")).toBe("true");
-  expect(button("appearance.icon.plane").getAttribute("aria-pressed")).toBe("true");
+  expect(button("appearance.icon.plane").getAttribute("aria-pressed")).toBe(
+    "true",
+  );
   await act(async () => second.resolve(true));
   // Settled picks show the project as stored again.
-  expect(button("appearance.icon.rocket").getAttribute("aria-pressed")).toBe("true");
+  expect(button("appearance.icon.rocket").getAttribute("aria-pressed")).toBe(
+    "true",
+  );
 });
