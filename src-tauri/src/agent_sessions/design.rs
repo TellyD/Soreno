@@ -17,8 +17,6 @@ use serde::{Deserialize, Serialize};
 
 /// Local project of the boards attached to no project.
 pub(super) const PROJECT_ID: &str = "design";
-pub(super) const FRAME_PREFIX: &str = "design-frame-";
-pub(super) const FRAME_SUFFIX: &str = ".html";
 pub(super) const FRAME_LIMIT: usize = 512 * 1024;
 const FRAME_ID_LIMIT: usize = 100;
 pub(super) const FRAME_CAPACITY: i64 = 500;
@@ -733,25 +731,18 @@ impl AgentSessions {
 pub(super) const NOT_RUNNING: &str = "Démarrez l’agent pour lui transmettre le design.";
 
 impl AgentSessions {
-    /// Replaces the session's previous board, if any, after dropping the frame files its running
-    /// agent wrote for that board and Soreno did not ingest yet.
+    /// Replaces the session's previous board, if any.
     pub fn link_design_session(&self, session_id: &str, board_id: &str) -> Result<()> {
         id(session_id)?;
         id(board_id)?;
-        let changed = self.kanban(|db, _| {
+        self.kanban(|db, _| {
             let session: AgentSession =
                 get(db, "agent_sessions", session_id)?.ok_or("Session introuvable.")?;
             if session.design || session.kind == "service" {
                 return Err("Seul un agent de code peut être lié à un tableau Design.".into());
             }
-            board(db, board_id)?;
-            Ok(session_board(db, session_id)?.as_deref() != Some(board_id))
+            board(db, board_id).map(|_| ())
         })?;
-        // Purge while still linked to the old board: a frame scanned meanwhile goes there or is refused.
-        if changed {
-            self.discard_design_frames(session_id)?;
-        }
-        // shortcut: frames the agent writes for the previous board between the purge and the switch, or after the switch before it reads the new link message, land in the new board; tie frame files to a link generation if users hit it.
         self.kanban(|db, _| {
             db.execute(
                 "DELETE FROM design_board_sessions WHERE session_id=?1",

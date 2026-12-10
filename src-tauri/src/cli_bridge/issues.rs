@@ -496,24 +496,18 @@ pub(super) fn create(
         .map(|description| restore_images(files_dir, description))
         .transpose()?;
     // shortcut: local Kanban images restored into a new Linear issue are not uploaded, so Linear shows them broken; upload them once the issue exists if agents copy images across sources.
-    let create_linear = |request: LinearIssueRequest| match request {
-        LinearIssueRequest::Create {
-            linked_issue_id,
-            linear_project_id,
-            title,
-            description,
-        } => block_on(linear::create_requested_issue(
-            linked_issue_id.as_deref(),
-            linear_project_id.as_deref(),
-            &title,
-            description.as_deref(),
+    let create_linear = |request: LinearIssueRequest| {
+        block_on(linear::create_requested_issue(
+            request.linked_issue_id.as_deref(),
+            request.linear_project_id.as_deref(),
+            &request.title,
+            request.description.as_deref(),
         ))
         .map(|created| CreatedIssue {
             id: created.id,
             identifier: created.identifier,
             source: KanbanSource::Linear,
-        }),
-        LinearIssueRequest::Update { .. } => unreachable!("creating an issue never edits one"),
+        })
     };
     let linked_linear = caller
         .linked_issue

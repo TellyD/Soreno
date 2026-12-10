@@ -271,19 +271,8 @@ export const en = {
     "Linear rejected the API key of the {detail} workspace.",
   "kanban.error.openLink": "Could not open the link.",
   "kanban.error.projectNotFound": "This project no longer exists.",
-  "kanban.error.requestClaimFailed":
-    "The agent’s request could not be picked up.",
-  "kanban.error.requestImagePlaceholder":
-    "The agent’s edit references an image placeholder this session does not know; nothing was changed.",
-  "kanban.error.requestInvalidJson": "The agent’s request is not valid JSON.",
-  "kanban.error.requestNotRegular":
-    "The agent’s request is not a regular file.",
   "kanban.error.requestProject":
     "The agent must name the project of the group this issue concerns ({detail}).",
-  "kanban.error.requestTooLarge":
-    "The agent’s request is too large (64 KiB maximum).",
-  "kanban.error.requestSummary":
-    "The agent changed the description without saying what it changed; nothing was changed.",
   "kanban.error.sessionHasIssue":
     "This agent session is already linked to an issue.",
   "kanban.error.sessionNotLinked":
@@ -296,12 +285,8 @@ export const en = {
     "Created in Linear, but the local issue could not be removed: {detail}",
   "kanban.issueRequest.created":
     "“{session}” created issue {identifier}: {title}",
-  "kanban.issueRequest.failed":
-    "“{session}” could not create issue “{title}”: {error}",
   "kanban.issueRequest.open": "Open",
   "kanban.issueRequest.updated": "“{session}” updated issue {identifier}",
-  "kanban.issueRequest.updateFailed":
-    "“{session}” could not update its issue: {error}",
   "kanban.issue.activity": "Activity",
   "kanban.issue.assignee": "Assignee",
   "kanban.issue.branchCopied": "Branch name copied: {branch}",

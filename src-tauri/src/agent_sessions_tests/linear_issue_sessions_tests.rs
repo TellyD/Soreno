@@ -111,8 +111,9 @@ fn a_linear_link_survives_reinitialization_and_reopening_the_store() {
     assert_eq!(linear_links(&state), [live("lin-1", "ENG-1", "a")]);
     assert_eq!(state.workspace().unwrap().linear_project_links.len(), 1);
     assert_eq!(
-        kanban_issue_sessions::linked_linear_issue(&lock(&state.store).unwrap().db, "a")
+        issue_requests::linked_issue(&lock(&state.store).unwrap().db, "a")
             .unwrap()
+            .map(|issue| issue.id)
             .as_deref(),
         Some("lin-1")
     );
@@ -140,7 +141,7 @@ fn deleting_the_session_ends_its_linear_link() {
         (None, Some("session"))
     );
     assert_eq!(
-        kanban_issue_sessions::linked_linear_issue(&lock(&state.store).unwrap().db, "a").unwrap(),
+        issue_requests::linked_issue(&lock(&state.store).unwrap().db, "a").unwrap(),
         None
     );
 }

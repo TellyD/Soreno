@@ -348,8 +348,6 @@ export type AgentTaskMemberStatus = {
   operation: string | null;
 };
 
-export const taskProjectId = (taskId: string) => `task-${taskId}`;
-
 export type AgentSessionEndReason =
   "session" | "project" | "worktree" | "merged";
 

@@ -73,7 +73,7 @@ impl AgentSessions {
         self.kanban(|db, _| ingest_frame(db, session_id, board_id, frame_id, frame))
     }
 
-    /// Creates the issue the caller asks for, by the file protocol's rules.
+    /// Creates the issue the caller asks for.
     pub(crate) fn cli_create_issue(
         &self,
         caller: &Caller,
@@ -114,8 +114,7 @@ impl AgentSessions {
             session_name: caller.session_name.clone(),
             title: title.to_owned(),
             updated,
-            issue: Some(issue),
-            error: None,
+            issue,
         })
         .unwrap_or_default()
     }

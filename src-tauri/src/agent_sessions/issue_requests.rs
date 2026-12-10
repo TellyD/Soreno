@@ -1,42 +1,19 @@
-//! Launch instructions pointing agents to the `soreno` CLI, and the legacy file protocol: Kanban
-//! issues that agents request by writing a JSON file into their private directory, and the HTML
-//! frames that design board agents, or coding agents linked to a board, write there.
-mod local_files;
-mod payload;
-
+//! Launch instructions pointing agents to the `soreno` CLI, and the rules placing the issues
+//! they create.
 use super::{
     codex_overrides::{add_developer_instructions, add_network_access, add_writable_roots},
-    conversation::{self, ConversationProcess},
+    conversation,
     conversations::{self, Provider},
-    design, groups, kanban_issue_sessions, lock, require_session, AgentSession, AgentSessions,
-    RemoteClipboard, Result, Runtime, Store,
+    design, groups, AgentSession, AgentSessions, Result,
 };
 use crate::{
-    kanban::{self, KanbanIssueCreateInput, KanbanIssueInput, KanbanSource},
+    kanban::{self, KanbanIssueCreateInput, KanbanSource},
     linear,
-};
-use local_files::{read_local_file, read_local_request};
-pub(super) use payload::IssueContent;
-use payload::{
-    has_image_placeholder, parse_request, IssueEdit, Request, IMAGE_PLACEHOLDER_REFUSED,
 };
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
-use std::{
-    collections::{HashMap, HashSet},
-    path::PathBuf,
-    sync::{Arc, Mutex, Weak},
-};
 
-const REQUEST_PREFIX: &str = "kanban-issue-";
-const REQUEST_SUFFIX: &str = ".json";
-const REQUEST_STEM_LIMIT: usize = 100;
-const REQUEST_LIMIT: usize = 64 * 1024;
-/// The agent may still be writing the file: invalid content is retried for this many scans.
-const PARSE_ATTEMPTS: u8 = 3;
 const APPEND_SYSTEM_PROMPT: &str = "--append-system-prompt";
-const STOPPED: &str = "Session arrêtée avant le traitement de la demande.";
-const NOT_REGULAR: &str = "[Kanban/requestNotRegular] La demande n’est pas un fichier ordinaire.";
 
 /// Launch-time pointer to the CLI; no quote: a native Windows Codex launch passes it as a TOML
 /// literal string.
@@ -110,158 +87,6 @@ fn add_claude_instruction(args: &mut Vec<String>, options: usize, text: String) 
     }
 }
 
-/// Files a watcher picks in its run's private directory: `<prefix><stem><suffix>`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Requests {
-    Kanban,
-    DesignFrames,
-}
-
-impl Requests {
-    fn affixes(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Kanban => (REQUEST_PREFIX, REQUEST_SUFFIX),
-            Self::DesignFrames => (design::FRAME_PREFIX, design::FRAME_SUFFIX),
-        }
-    }
-
-    fn limit(self) -> usize {
-        match self {
-            Self::Kanban => REQUEST_LIMIT,
-            Self::DesignFrames => design::FRAME_LIMIT,
-        }
-    }
-
-    /// The stem of a valid name: letters, digits, `.`, `_` or `-`.
-    fn stem(self, name: &str) -> Option<&str> {
-        let (prefix, suffix) = self.affixes();
-        name.strip_prefix(prefix)
-            .and_then(|rest| rest.strip_suffix(suffix))
-            .filter(|stem| design::valid_frame_id(stem))
-    }
-
-    /// An invalid content may be a file still being written; an oversized one never completes.
-    fn complete(self, bytes: &[u8]) -> bool {
-        bytes.len() > self.limit()
-            || match self {
-                Self::Kanban => parse_request(bytes).is_ok(),
-                Self::DesignFrames => design::frame_file::parse_frame(bytes).is_ok(),
-            }
-    }
-}
-
-/// Follows one run of a session; failure counts belong to that run only.
-// shortcut: the file protocol only serves sessions launched with its old instruction; remove the watcher and its request files in the next version.
-pub struct IssueRequestWatcher {
-    session_id: String,
-    run: WatchedRun,
-    /// The board's hidden session, which writes design frames only.
-    design: bool,
-    failures: HashMap<String, u8>,
-    /// Requests whose file could not be claimed: handling them again would duplicate the issue.
-    skipped: HashSet<String>,
-}
-
-impl IssueRequestWatcher {
-    /// Moves the file out of the scanned names, then reads it; `None` when another watcher
-    /// sharing the directory claimed it first.
-    fn claim(&mut self, request: &IssueRequest, message_id: &str) -> Option<Result<Vec<u8>>> {
-        let name = &request.name;
-        let claimed = self
-            .run
-            .upgrade()
-            .ok_or_else(|| STOPPED.to_owned())
-            .and_then(|run| {
-                claim_request(
-                    &run,
-                    request.requests,
-                    name,
-                    &format!("{name}.{message_id}.claimed"),
-                )
-            });
-        match claimed {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                self.skipped.insert(name.to_owned());
-                Some(Err(format!(
-                    "[Kanban/requestClaimFailed] Impossible de prendre en charge la demande ({error})."
-                )))
-            }
-        }
-    }
-}
-
-enum WatchedRun {
-    Terminal(Weak<Runtime>),
-    Conversation(Weak<ConversationProcess>),
-}
-
-impl WatchedRun {
-    fn upgrade(&self) -> Option<Run> {
-        match self {
-            Self::Terminal(run) => run.upgrade().map(Run::Terminal),
-            Self::Conversation(run) => run.upgrade().map(Run::Conversation),
-        }
-    }
-}
-
-pub(super) enum Run {
-    Terminal(Arc<Runtime>),
-    Conversation(Arc<ConversationProcess>),
-}
-
-impl Run {
-    /// The session's current run, exited or not.
-    pub(super) fn current(store: &Store, session_id: &str) -> Option<Self> {
-        match store.runtimes.get(session_id) {
-            Some(run) => Some(Self::Terminal(run.clone())),
-            None => store
-                .omp_conversations
-                .get(session_id)
-                .map(|run| Self::Conversation(run.clone())),
-        }
-    }
-
-    pub(super) fn exited(&self) -> Result<bool> {
-        Ok(match self {
-            Self::Terminal(run) => lock(&run.output)?.exited,
-            Self::Conversation(run) => run.exited(),
-        })
-    }
-
-    /// The run's private directory: local, else on the SSH server.
-    pub(super) fn files(&self) -> (&Mutex<Option<PathBuf>>, Option<&RemoteClipboard>) {
-        match self {
-            Self::Terminal(run) => (
-                &run.local_attachment_directory,
-                run.remote_clipboard.as_ref(),
-            ),
-            Self::Conversation(run) => (&run.local_files, run.remote_files.get()),
-        }
-    }
-}
-
-/// A request ready to handle; its payload is read again once claimed.
-pub struct IssueRequest {
-    name: String,
-    requests: Requests,
-    /// The board a design frame was scanned for: it is not saved once the session draws elsewhere.
-    board_id: Option<String>,
-}
-
-impl IssueRequest {
-    /// A design frame: it goes to `handle_design_frame`.
-    pub fn is_design(&self) -> bool {
-        self.requests == Requests::DesignFrames
-    }
-}
-
-pub enum IssueRequestScan {
-    Stopped,
-    Idle,
-    Request(IssueRequest),
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatedIssue {
@@ -270,54 +95,36 @@ pub struct CreatedIssue {
     pub source: KanbanSource,
 }
 
-/// A Linear request: an issue to create next to the session's linked Linear issue, else in the
-/// Linear project linked to the request's project; or an edit of the session's linked issue.
+/// A Linear issue to create next to the session's linked Linear issue, else in the Linear
+/// project linked to the request's project.
 #[derive(Debug, PartialEq)]
-pub enum LinearIssueRequest {
-    Create {
-        linked_issue_id: Option<String>,
-        linear_project_id: Option<String>,
-        title: String,
-        description: Option<String>,
-    },
-    Update {
-        issue: CreatedIssue,
-        title: Option<String>,
-        description: Option<String>,
-    },
+pub struct LinearIssueRequest {
+    pub linked_issue_id: Option<String>,
+    pub linear_project_id: Option<String>,
+    pub title: String,
+    pub description: Option<String>,
 }
 
-/// Returns the created or edited issue.
+/// Returns the created issue.
 pub type LinearIssueCreator<'a> = &'a dyn Fn(LinearIssueRequest) -> Result<CreatedIssue>;
 
+pub(in crate::agent_sessions) struct IssueContent {
+    pub(in crate::agent_sessions) title: String,
+    pub(in crate::agent_sessions) description: Option<String>,
+    pub(in crate::agent_sessions) linear: bool,
+    /// The group member the issue concerns, as the group prompt names it.
+    pub(in crate::agent_sessions) project: Option<String>,
+}
+
+/// An issue an agent session created, or edited when `updated`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KanbanIssueRequestEvent {
     pub session_id: String,
     pub session_name: String,
     pub title: String,
-    /// The request edits the session's linked issue instead of creating one.
     pub updated: bool,
-    pub issue: Option<CreatedIssue>,
-    pub error: Option<String>,
-}
-
-pub struct IssueRequestOutcome {
-    pub event: KanbanIssueRequestEvent,
-    /// The reply was queued to the session.
-    pub queued: bool,
-    /// The caller starts the session's delivery worker.
-    pub start_worker: bool,
-}
-
-pub struct DesignFrameOutcome {
-    pub session_id: String,
-    /// The board whose frames changed; `None` when the error was replied to the agent.
-    pub board_id: Option<String>,
-    /// The error reply was queued to the session.
-    pub queued: bool,
-    /// The caller starts the session's delivery worker.
-    pub start_worker: bool,
+    pub issue: CreatedIssue,
 }
 
 /// The project of the session's linked issue, else the session's own project unless it is a
@@ -456,415 +263,7 @@ pub(super) fn linked_issue(db: &Connection, session_id: &str) -> Result<Option<C
     .map_err(|error| error.to_string())
 }
 
-fn reply(title: &str, updated: bool, result: &Result<CreatedIssue>) -> String {
-    match (result, updated) {
-        (Ok(issue), false) => format!(
-            "Soreno: Kanban issue {} \"{title}\" created.",
-            issue.identifier
-        ),
-        (Ok(issue), true) => format!("Soreno: Kanban issue {} updated.", issue.identifier),
-        (Err(error), false) => {
-            let error = kanban::untagged_error(error);
-            format!("Soreno: the Kanban issue \"{title}\" could not be created: {error}")
-        }
-        (Err(error), true) => {
-            let error = kanban::untagged_error(error);
-            format!("Soreno: the linked Kanban issue could not be updated: {error}")
-        }
-    }
-}
-
-/// One SSH call for every kind: prints the first request's name, then its content.
-pub(super) fn remote_request_script(
-    directory: &str,
-    kinds: &[Requests],
-    skipped: &HashSet<String>,
-) -> String {
-    let skipped = skipped
-        .iter()
-        .map(|name| {
-            format!(
-                "  case $f in {}) continue ;; esac\n",
-                crate::ssh::quote(name)
-            )
-        })
-        .collect::<String>();
-    let loops = kinds
-        .iter()
-        .map(|requests| {
-            let (prefix, suffix) = requests.affixes();
-            format!(
-                "for f in {prefix}*{suffix}; do\n  case $f in *[!A-Za-z0-9._-]*) continue ;; esac\n{skipped}  [ -f \"$f\" ] && [ ! -h \"$f\" ] && [ ${{#f}} -gt {} ] && [ ${{#f}} -le {} ] || continue\n  printf '%s\\n' \"$f\"\n  exec head -c {} -- \"$f\"\ndone\n",
-                prefix.len() + suffix.len(),
-                prefix.len() + REQUEST_STEM_LIMIT + suffix.len(),
-                requests.limit() + 1,
-            )
-        })
-        .collect::<String>();
-    format!(
-        "cd -- {} 2>/dev/null || exit 0\n{loops}",
-        crate::ssh::quote(directory)
-    )
-}
-
-impl RemoteClipboard {
-    fn read_issue_request(
-        &self,
-        kinds: &[Requests],
-        skipped: &HashSet<String>,
-    ) -> Result<Option<(Requests, String, Vec<u8>)>> {
-        let mut state = lock(&self.state)?;
-        let directory = Self::directory(&mut state)?;
-        let limit = kinds.iter().map(|requests| requests.limit()).max();
-        let output = crate::ssh::run(
-            &state.connection,
-            &remote_request_script(&directory, kinds, skipped),
-            None,
-            limit.unwrap_or_default() + 256,
-        )?;
-        let Some(split) = output.iter().position(|byte| *byte == b'\n') else {
-            return Ok(None);
-        };
-        let (requests, name) = std::str::from_utf8(&output[..split])
-            .ok()
-            .and_then(|name| {
-                let requests = kinds
-                    .iter()
-                    .copied()
-                    .find(|requests| requests.stem(name).is_some())?;
-                Some((requests, name))
-            })
-            .ok_or("Nom de demande d’issue distante invalide.")?;
-        Ok(Some((
-            requests,
-            name.to_owned(),
-            output[split + 1..].to_vec(),
-        )))
-    }
-
-    fn claim_issue_request(
-        &self,
-        requests: Requests,
-        name: &str,
-        claimed: &str,
-    ) -> Result<Option<Result<Vec<u8>>>> {
-        let mut state = lock(&self.state)?;
-        let directory = Self::directory(&mut state)?;
-        let output = crate::ssh::run(
-            &state.connection,
-            &remote_claim_script(&directory, requests, name, claimed),
-            None,
-            requests.limit() + 256,
-        )?;
-        if output.is_empty() {
-            return Ok(None);
-        }
-        if let Some(bytes) = output.strip_prefix(b"claimed\n") {
-            return Ok(Some(Ok(bytes.to_vec())));
-        }
-        if output == b"irregular\n" {
-            return Ok(Some(Err(NOT_REGULAR.into())));
-        }
-        Err("Réponse de prise en charge distante invalide.".into())
-    }
-}
-
-/// Prints `claimed` then the claimed content, or `irregular` for a non-regular file, and deletes
-/// it; prints nothing when the request is already gone.
-pub(super) fn remote_claim_script(
-    directory: &str,
-    requests: Requests,
-    name: &str,
-    claimed: &str,
-) -> String {
-    let (name, claimed) = (crate::ssh::quote(name), crate::ssh::quote(claimed));
-    format!(
-        "cd -- {} || exit 1\nif mv -- {name} {claimed}; then\n  status=0\n  if [ -f {claimed} ] && [ ! -h {claimed} ]; then\n    echo claimed\n    head -c {} -- {claimed} || status=1\n  else\n    echo irregular\n  fi\n  rm -f -- {claimed}\n  exit $status\nelif [ -e {name} ] || [ -h {name} ]; then\n  exit 1\nfi\n",
-        crate::ssh::quote(directory),
-        requests.limit() + 1,
-    )
-}
-
-fn read_request(
-    run: &Run,
-    kinds: &[Requests],
-    skipped: &HashSet<String>,
-) -> Result<Option<(Requests, String, Vec<u8>)>> {
-    let (local, remote) = run.files();
-    if let Some(directory) = lock(local)?.clone() {
-        return read_local_request(&directory, kinds, skipped);
-    }
-    match remote {
-        Some(remote) => remote.read_issue_request(kinds, skipped),
-        None => Ok(None),
-    }
-}
-
-/// Renames the request out of the scanned names so a single watcher handles it, then reads and
-/// deletes the claimed file: the name may now hold a newer request than the scanned one.
-/// `None`: another watcher sharing the directory already claimed it; the inner error: the claimed
-/// file could not be read.
-fn claim_request(
-    run: &Run,
-    requests: Requests,
-    name: &str,
-    claimed: &str,
-) -> Result<Option<Result<Vec<u8>>>> {
-    let (local, remote) = run.files();
-    if let Some(directory) = lock(local)?.clone() {
-        let claimed = directory.join(claimed);
-        return match std::fs::rename(directory.join(name), &claimed) {
-            Ok(()) => {
-                let bytes =
-                    read_local_file(&claimed, requests.limit()).map_err(|error| error.to_string());
-                // A leftover claimed file is never scanned again.
-                let _ = std::fs::remove_file(claimed);
-                Ok(Some(bytes))
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.to_string()),
-        };
-    }
-    match remote {
-        Some(remote) => remote.claim_issue_request(requests, name, claimed),
-        None => Err(STOPPED.into()),
-    }
-}
-
-/// Deletes a request file of the run, never following a link.
-fn remove_request(run: &Run, name: &str) -> Result<()> {
-    let (local, remote) = run.files();
-    if let Some(directory) = lock(local)?.clone() {
-        return match std::fs::remove_file(directory.join(name)) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
-            _ => Ok(()),
-        };
-    }
-    remote.map_or(Ok(()), |remote| remote.remove_private(name))
-}
-
 impl AgentSessions {
-    /// Watches the session's current run when it is an agent; `None` for terminals and services.
-    pub fn issue_request_watcher(&self, session_id: &str) -> Result<Option<IssueRequestWatcher>> {
-        let store = lock(&self.store)?;
-        let session = require_session(&store, session_id)?;
-        let run = if session.kind == conversation::KIND {
-            store
-                .omp_conversations
-                .get(session_id)
-                .map(|run| WatchedRun::Conversation(Arc::downgrade(run)))
-        } else if session.kind == "service"
-            || conversations::provider(&session.executable).is_none()
-        {
-            return Ok(None);
-        } else {
-            store
-                .runtimes
-                .get(session_id)
-                .map(|run| WatchedRun::Terminal(Arc::downgrade(run)))
-        };
-        Ok(run.map(|run| IssueRequestWatcher {
-            session_id: session_id.to_owned(),
-            run,
-            design: session.design,
-            failures: HashMap::new(),
-            skipped: HashSet::new(),
-        }))
-    }
-
-    /// Removes the design frame files the session's live run left unclaimed; bounded so an agent
-    /// still writing cannot keep it looping, and fails if frames remain so the link is not switched.
-    pub(super) fn discard_design_frames(&self, session_id: &str) -> Result<()> {
-        let Some(run) = Run::current(&*lock(&self.store)?, session_id) else {
-            return Ok(());
-        };
-        if run.exited()? {
-            return Ok(());
-        }
-        for _ in 0..design::FRAME_CAPACITY {
-            let Some((_, name, _)) =
-                read_request(&run, &[Requests::DesignFrames], &HashSet::new())?
-            else {
-                return Ok(());
-            };
-            remove_request(&run, &name)?;
-        }
-        if read_request(&run, &[Requests::DesignFrames], &HashSet::new())?.is_some() {
-            return Err(
-                "Trop de cadres Design en attente : réessayez une fois l’agent arrêté.".into(),
-            );
-        }
-        Ok(())
-    }
-
-    /// Looks for one request file; unreadable directories are retried on the next scan.
-    pub fn scan_issue_request(
-        &self,
-        watcher: &mut IssueRequestWatcher,
-    ) -> Result<IssueRequestScan> {
-        let Some(run) = watcher.run.upgrade() else {
-            return Ok(IssueRequestScan::Stopped);
-        };
-        if !self.is_watched_run(&watcher.session_id, &run)? {
-            return Ok(IssueRequestScan::Stopped);
-        }
-        // A coding session draws in its linked board, if any, beside its Kanban requests.
-        let board_id = design::session_board(&lock(&self.store)?.db, &watcher.session_id)?;
-        let kinds: &[Requests] = match (watcher.design, &board_id) {
-            (true, _) => &[Requests::DesignFrames],
-            (false, Some(_)) => &[Requests::Kanban, Requests::DesignFrames],
-            (false, None) => &[Requests::Kanban],
-        };
-        // shortcut: an unreadable request file hides every request after it, the other kind's included, until it is removed; skip it by name if agents leave such files.
-        let Some((requests, name, bytes)) =
-            read_request(&run, kinds, &watcher.skipped).ok().flatten()
-        else {
-            return Ok(IssueRequestScan::Idle);
-        };
-        let board_id = (requests == Requests::DesignFrames)
-            .then_some(board_id)
-            .flatten();
-        if requests.complete(&bytes) {
-            watcher.failures.remove(&name);
-            return Ok(IssueRequestScan::Request(IssueRequest {
-                name,
-                requests,
-                board_id,
-            }));
-        }
-        let failures = watcher.failures.entry(name.clone()).or_default();
-        *failures += 1;
-        if *failures < PARSE_ATTEMPTS {
-            return Ok(IssueRequestScan::Idle);
-        }
-        watcher.failures.remove(&name);
-        Ok(IssueRequestScan::Request(IssueRequest {
-            name,
-            requests,
-            board_id,
-        }))
-    }
-
-    /// Claims the request file, creates or edits the issue and queues the reply; `None` when
-    /// another watcher sharing the directory claimed it first. A request asking for Linear, or
-    /// from a session linked to a Linear issue, goes to `linear`, which is `Ok(None)` while
-    /// Soreno holds no Linear key and the key read error when the keychain fails.
-    pub fn handle_issue_request(
-        &self,
-        watcher: &mut IssueRequestWatcher,
-        request: IssueRequest,
-        linear: Result<Option<LinearIssueCreator<'_>>>,
-    ) -> Result<Option<IssueRequestOutcome>> {
-        let (session_name, project_id, linked_linear_issue, message_id, agent) = {
-            let store = lock(&self.store)?;
-            let session = require_session(&store, &watcher.session_id)?;
-            let message_id =
-                crate::sqlite::random_id(&store.db).map_err(|error| error.to_string())?;
-            let agent = agent_name(&session);
-            (
-                session.display_name().to_owned(),
-                session.project_id,
-                kanban_issue_sessions::linked_linear_issue(&store.db, &watcher.session_id)?,
-                message_id,
-                agent,
-            )
-        };
-        let content = match watcher.claim(&request, &message_id) {
-            None => return Ok(None),
-            Some(bytes) => bytes.and_then(|bytes| parse_request(&bytes)),
-        };
-        let (title, updated) = match &content {
-            Ok(Request::Create(content)) => (content.title.clone(), false),
-            Ok(Request::Update(edit)) => (
-                edit.title.clone().unwrap_or_else(|| request.name.clone()),
-                true,
-            ),
-            // shortcut: an invalid `update` request (no field, blank title) is reported as a failed creation, though its error names the cause; keep the flag through validation if agents get confused.
-            Err(_) => (request.name.clone(), false),
-        };
-        let result = content.and_then(|content| match content {
-            Request::Create(content) => self.create_requested_issue(
-                &watcher.session_id,
-                &project_id,
-                linked_linear_issue,
-                content,
-                linear,
-            ),
-            Request::Update(edit) => {
-                self.update_linked_issue(&watcher.session_id, agent, edit, linear)
-            }
-        });
-        let sent = self.send_message(
-            &watcher.session_id,
-            &message_id,
-            &reply(&title, updated, &result),
-        );
-        let (issue, error) = match result {
-            Ok(issue) => (Some(issue), None),
-            Err(error) => (None, Some(error)),
-        };
-        Ok(Some(IssueRequestOutcome {
-            event: KanbanIssueRequestEvent {
-                session_id: watcher.session_id.clone(),
-                session_name,
-                title,
-                updated,
-                issue,
-                error,
-            },
-            queued: sent.is_ok(),
-            start_worker: sent.is_ok_and(|(_, start_worker)| start_worker),
-        }))
-    }
-
-    /// Claims the frame file and stores it in the session's board; only an error is replied.
-    pub fn handle_design_frame(
-        &self,
-        watcher: &mut IssueRequestWatcher,
-        request: IssueRequest,
-    ) -> Result<Option<DesignFrameOutcome>> {
-        let message_id = {
-            let store = lock(&self.store)?;
-            crate::sqlite::random_id(&store.db).map_err(|error| error.to_string())?
-        };
-        let frame_id = Requests::DesignFrames
-            .stem(&request.name)
-            .ok_or("Nom de cadre invalide.")?
-            .to_owned();
-        let Some(bytes) = watcher.claim(&request, &message_id) else {
-            return Ok(None);
-        };
-        let result = bytes
-            .and_then(|bytes| design::frame_file::parse_frame(&bytes))
-            .and_then(|frame| {
-                let board_id = request.board_id.clone().ok_or(design::BOARD_CHANGED)?;
-                self.kanban(|db, _| {
-                    design::ingest_frame(db, &watcher.session_id, &board_id, &frame_id, frame)
-                })?;
-                Ok(board_id)
-            });
-        let (board_id, sent) = match result {
-            Ok(board_id) => (Some(board_id), None),
-            Err(error) => (
-                None,
-                Some(self.send_message(
-                    &watcher.session_id,
-                    &message_id,
-                    &format!(
-                        "Soreno: the design frame \"{frame_id}\" was not saved: {}",
-                        kanban::untagged_error(&error)
-                    ),
-                )),
-            ),
-        };
-        Ok(Some(DesignFrameOutcome {
-            session_id: watcher.session_id.clone(),
-            board_id,
-            queued: sent.as_ref().is_some_and(Result::is_ok),
-            start_worker: sent.is_some_and(|sent| sent.is_ok_and(|(_, start_worker)| start_worker)),
-        }))
-    }
-
     /// Creates the issue an agent asks for: in Linear when asked or when the session works on a
     /// Linear issue, else locally.
     pub(super) fn create_requested_issue(
@@ -878,7 +277,7 @@ impl AgentSessions {
         let linear = content.linear || linked_linear_issue.is_some();
         let named = content.project.as_deref();
         match create_linear {
-            Ok(Some(create_linear)) if linear => create_linear(LinearIssueRequest::Create {
+            Ok(Some(create_linear)) if linear => create_linear(LinearIssueRequest {
                 // Linear places an issue next to the linked one, whatever project this names.
                 linear_project_id: match linked_linear_issue {
                     Some(_) => None,
@@ -911,76 +310,5 @@ impl AgentSessions {
                 })
             }),
         }
-    }
-
-    /// A Linear issue is never edited locally: without a Linear key the edit fails.
-    fn update_linked_issue(
-        &self,
-        session_id: &str,
-        agent: &str,
-        edit: IssueEdit,
-        update_linear: Result<Option<LinearIssueCreator<'_>>>,
-    ) -> Result<CreatedIssue> {
-        if edit
-            .description
-            .as_deref()
-            .is_some_and(has_image_placeholder)
-        {
-            return Err(IMAGE_PLACEHOLDER_REFUSED.into());
-        }
-        let description = edit.description;
-        let issue = self
-            .kanban(|db, _| linked_issue(db, session_id))?
-            .ok_or(kanban_issue_sessions::NOT_LINKED_MESSAGE)?;
-        if issue.source == KanbanSource::Linear {
-            let update_linear = update_linear?.ok_or(linear::MISSING_API_KEY_MESSAGE)?;
-            return update_linear(LinearIssueRequest::Update {
-                issue,
-                title: edit.title,
-                description,
-            });
-        }
-        self.kanban(|db, _| {
-            if let Some(title) = edit.title {
-                kanban::update_issue(
-                    db,
-                    &issue.id,
-                    KanbanIssueInput {
-                        title: Some(title),
-                        ..KanbanIssueInput::default()
-                    },
-                )?;
-            }
-            if let Some(description) = description {
-                // A local issue keeps no history: the signed comment says what the agent changed.
-                kanban::replace_description(
-                    db,
-                    &issue.id,
-                    &description,
-                    &format!("{}\n\n— {agent} via Soreno", edit.summary),
-                )?;
-            }
-            Ok(issue)
-        })
-    }
-
-    fn is_watched_run(&self, session_id: &str, run: &Run) -> Result<bool> {
-        let store = lock(&self.store)?;
-        Ok(match run {
-            Run::Terminal(run) => {
-                store
-                    .runtimes
-                    .get(session_id)
-                    .is_some_and(|current| Arc::ptr_eq(current, run))
-                    && !lock(&run.output)?.exited
-            }
-            Run::Conversation(run) => {
-                store
-                    .omp_conversations
-                    .get(session_id)
-                    .is_some_and(|current| Arc::ptr_eq(current, run))
-                    && !run.exited()
-            }
-        })
     }
 }

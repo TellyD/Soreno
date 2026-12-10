@@ -1,8 +1,7 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useCallback } from "react";
 import * as api from "../../data/agentSessionsApi";
 import type { SshPortForward } from "../../domain/agentSessions";
-import { type AgentStrings, useAgentStrings } from "./agentStrings";
+import type { AgentStrings } from "./agentStrings";
 
 export function browserServiceUrl(url: string): URL | null {
   let parsed: URL;
@@ -24,7 +23,7 @@ export function isLoopbackHost(hostname: string): boolean {
   );
 }
 
-export function serviceUrlPort(url: URL): number {
+function serviceUrlPort(url: URL): number {
   return Number(url.port || (url.protocol === "https:" ? 443 : 80));
 }
 
@@ -59,6 +58,7 @@ async function localPortFor(projectId: string, port: number) {
   return forward.localPort;
 }
 
+/** Resolves to an error message to notify, or null once the URL is open. */
 export async function openServiceUrl(
   url: string,
   projectId: string,
@@ -85,13 +85,4 @@ export async function openServiceUrl(
   } catch {
     return s.urlOpenError;
   }
-}
-
-/** Resolves to an error message to notify, or null once the URL is open. */
-export function useServiceUrlOpener(projectId: string, ssh: boolean) {
-  const s = useAgentStrings();
-  return useCallback(
-    (url: string) => openServiceUrl(url, projectId, ssh, s),
-    [projectId, ssh, s],
-  );
 }

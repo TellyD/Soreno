@@ -457,7 +457,7 @@ fn a_deleted_frame_is_restored_as_it_was_once() {
 
 #[cfg(unix)]
 #[test]
-fn a_design_agent_gets_the_design_instruction_and_its_frames_are_ingested() {
+fn a_design_agent_launches_with_the_design_instruction() {
     use std::os::unix::fs::PermissionsExt;
 
     let (state, directory) = board_state();
@@ -511,50 +511,6 @@ fn a_design_agent_gets_the_design_instruction_and_its_frames_are_ingested() {
     )
         .as_str()
     ));
-
-    std::fs::write(private.join("kanban-issue-a.json"), r#"{"title": "A"}"#).unwrap();
-    let frame = private.join("design-frame-home.html");
-    std::fs::write(&frame, "<!DOCTYPE html><title>Home</title>").unwrap();
-    let mut watcher = state
-        .issue_request_watcher(&board.session_id)
-        .unwrap()
-        .unwrap();
-    assert!(matches!(
-        state.scan_issue_request(&mut watcher).unwrap(),
-        IssueRequestScan::Idle
-    ));
-    assert!(frame.exists());
-    std::fs::write(&frame, "<!DOCTYPE html><title>Home</title></html>\n").unwrap();
-    let handle = |watcher: &mut IssueRequestWatcher| {
-        let IssueRequestScan::Request(found) = state.scan_issue_request(watcher).unwrap() else {
-            panic!("frame expected");
-        };
-        state.handle_design_frame(watcher, found).unwrap().unwrap()
-    };
-    let outcome = handle(&mut watcher);
-    assert_eq!(outcome.board_id.as_deref(), Some(board.id.as_str()));
-    assert!(!outcome.queued);
-    assert!(!private.join("design-frame-home.html").exists());
-    assert_eq!(state.design_frames(&board.id).unwrap()[0].title, "Home");
-
-    std::fs::write(
-        private.join("design-frame-big.html"),
-        vec![b'a'; design::FRAME_LIMIT + 1],
-    )
-    .unwrap();
-    let outcome = handle(&mut watcher);
-    assert!(outcome.board_id.is_none() && outcome.queued);
-    let replies = state.session_messages(&board.session_id).unwrap();
-    assert!(replies[0]
-        .body
-        .starts_with("Soreno: the design frame \"big\" was not saved"));
-    assert!(matches!(
-        state.scan_issue_request(&mut watcher).unwrap(),
-        IssueRequestScan::Idle
-    ));
-    assert!(private.join("kanban-issue-a.json").exists());
-    assert_eq!(state.design_frames(&board.id).unwrap().len(), 1);
-
     state.stop(&board.session_id).unwrap();
     state.shutdown();
     std::fs::remove_dir_all(&directory).unwrap();
@@ -613,6 +569,44 @@ fn a_coding_session_follows_one_board_until_either_is_deleted() {
     state.link_design_session("coder", &second.id).unwrap();
     state.delete_session("coder").unwrap();
     assert!(links(&state).is_empty());
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn a_coding_agent_writes_only_into_the_board_it_is_still_linked_to() {
+    let (state, directory) = board_state();
+    let a = create_board(&state, Some("project"), &directory);
+    let b = create_board(&state, Some("project"), &directory);
+    coder(&state);
+    let titles = |board: &DesignBoard| -> Vec<String> {
+        state
+            .design_frames(&board.id)
+            .unwrap()
+            .into_iter()
+            .map(|frame| frame.title)
+            .collect()
+    };
+
+    state.link_design_session("coder", &a.id).unwrap();
+    state
+        .cli_put_frame("coder", &a.id, "home", "<title>Home</title></html>")
+        .unwrap();
+    assert_eq!(titles(&a), ["Home"]);
+
+    state.link_design_session("coder", &b.id).unwrap();
+    assert_eq!(
+        state.cli_put_frame("coder", &a.id, "home", "<title>Late</title></html>"),
+        Err(design::BOARD_CHANGED.into())
+    );
+    assert_eq!(titles(&a), ["Home"]);
+    assert!(titles(&b).is_empty());
+
+    state.unlink_design_session("coder").unwrap();
+    assert_eq!(
+        state.cli_put_frame("coder", &b.id, "home", "<title>Late</title></html>"),
+        Err(design::BOARD_CHANGED.into())
+    );
+    assert!(titles(&b).is_empty());
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
@@ -686,84 +680,6 @@ fn a_running_agent_is_told_to_read_the_board_with_the_cli() {
     assert!(update
         .body
         .contains("was updated (the user picked `home` Home)"));
-    state.stop("coder").unwrap();
-    state.shutdown();
-    std::fs::remove_dir_all(&directory).unwrap();
-}
-
-#[cfg(unix)]
-#[test]
-fn a_linked_coding_agent_draws_in_an_empty_board() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let (state, directory) = board_state();
-    let board = create_board(&state, Some("project"), &directory);
-    let executable = directory.join("claude");
-    std::fs::write(&executable, "#!/bin/sh\nexec sleep 30\n").unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
-    state
-        .save_session(AgentSession {
-            id: "coder".into(),
-            executable: executable.to_str().unwrap().into(),
-            args: Vec::new(),
-            ..session()
-        })
-        .unwrap();
-    state.link_design_session("coder", &board.id).unwrap();
-    state.start("coder", 80, 24, None).unwrap();
-    let runtime = state.runtime("coder").unwrap().unwrap();
-    let private = lock(&runtime.local_attachment_directory)
-        .unwrap()
-        .clone()
-        .unwrap();
-    let mut watcher = state.issue_request_watcher("coder").unwrap().unwrap();
-
-    std::fs::write(
-        private.join("design-frame-home.html"),
-        "<title>Home</title></html>",
-    )
-    .unwrap();
-    let IssueRequestScan::Request(found) = state.scan_issue_request(&mut watcher).unwrap() else {
-        panic!("frame expected");
-    };
-    let outcome = state
-        .handle_design_frame(&mut watcher, found)
-        .unwrap()
-        .unwrap();
-    assert_eq!(outcome.board_id.as_deref(), Some(board.id.as_str()));
-    assert_eq!(state.design_frames(&board.id).unwrap()[0].title, "Home");
-
-    // A relink drops the frame the agent wrote for the previous board before Soreno read it.
-    let second = create_board(&state, Some("project"), &directory);
-    let pending = private.join("design-frame-home.html");
-    std::fs::write(&pending, "<title>Other</title></html>").unwrap();
-    state.link_design_session("coder", &second.id).unwrap();
-    assert!(!pending.exists());
-    assert_eq!(state.design_frames(&board.id).unwrap()[0].title, "Home");
-    assert!(state.design_frames(&second.id).unwrap().is_empty());
-    // A frame scanned for one board is never saved in the board linked since.
-    std::fs::write(&pending, "<title>Late</title></html>").unwrap();
-    let IssueRequestScan::Request(found) = state.scan_issue_request(&mut watcher).unwrap() else {
-        panic!("frame expected");
-    };
-    state.link_design_session("coder", &board.id).unwrap();
-    state.handle_design_frame(&mut watcher, found).unwrap();
-    let frames = state.design_frames(&board.id).unwrap();
-    assert_eq!((frames.len(), frames[0].title.as_str()), (1, "Home"));
-    assert!(state.design_frames(&second.id).unwrap().is_empty());
-
-    // Unlinked, the session's frame files are no longer picked.
-    state.unlink_design_session("coder").unwrap();
-    std::fs::write(
-        private.join("design-frame-card.html"),
-        "<title>Card</title></html>",
-    )
-    .unwrap();
-    assert!(matches!(
-        state.scan_issue_request(&mut watcher).unwrap(),
-        IssueRequestScan::Idle
-    ));
-    assert_eq!(state.design_frames(&board.id).unwrap().len(), 1);
     state.stop("coder").unwrap();
     state.shutdown();
     std::fs::remove_dir_all(&directory).unwrap();

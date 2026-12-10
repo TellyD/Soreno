@@ -5,8 +5,7 @@ import type {
   KanbanIssueSelection,
 } from "../domain/kanban";
 import { useI18n } from "../i18n";
-import { notifyError, notifyInfo } from "../notifications";
-import { useKanbanErrorFormatter } from "./useKanbanErrorFormatter";
+import { notifyInfo } from "../notifications";
 
 /** Subscribes for the owner's lifetime; the latest `onRequest` is always called. */
 export function useKanbanIssueRequests(
@@ -35,40 +34,26 @@ export function useKanbanIssueRequests(
   }, []);
 }
 
-/** Announces every agent-requested Kanban issue creation or edit, whichever view is open; "Open" calls the latest `onOpenIssue`. */
+/** Announces every Kanban issue an agent created or edited, whichever view is open; "Open" calls the latest `onOpenIssue`. */
 export function useKanbanIssueRequestNotifications(
   onOpenIssue: (issue: KanbanIssueSelection) => void,
 ) {
   const { t } = useI18n();
-  const formatError = useKanbanErrorFormatter();
   const onOpenIssueRef = useRef(onOpenIssue);
   onOpenIssueRef.current = onOpenIssue;
 
-  useKanbanIssueRequests(({ error, issue, sessionName, title, updated }) => {
-    if (issue) {
-      notifyInfo(
-        t(
-          updated
-            ? "kanban.issueRequest.updated"
-            : "kanban.issueRequest.created",
-          { identifier: issue.identifier, session: sessionName, title },
-        ),
-        {
-          action: {
-            label: t("kanban.issueRequest.open"),
-            onAction: () => onOpenIssueRef.current(issue),
-          },
-        },
-      );
-      return;
-    }
-    notifyError(
+  useKanbanIssueRequests(({ issue, sessionName, title, updated }) => {
+    notifyInfo(
       t(
-        updated
-          ? "kanban.issueRequest.updateFailed"
-          : "kanban.issueRequest.failed",
-        { error: formatError(error ?? ""), session: sessionName, title },
+        updated ? "kanban.issueRequest.updated" : "kanban.issueRequest.created",
+        { identifier: issue.identifier, session: sessionName, title },
       ),
+      {
+        action: {
+          label: t("kanban.issueRequest.open"),
+          onAction: () => onOpenIssueRef.current(issue),
+        },
+      },
     );
   });
 }
