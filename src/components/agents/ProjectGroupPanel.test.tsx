@@ -658,7 +658,7 @@ it("shows each repository's state in a group worktree's branches and offers to f
   expect(agentApi.readAgentTaskFinishStatus).toHaveBeenCalledWith("t1");
   await act(async () =>
     [...host.querySelectorAll<HTMLButtonElement>("button")]
-      .find((item) => item.textContent === "Terminer")!
+      .find((item) => item.textContent === "Terminer…")!
       .click(),
   );
   expect(onFinish).toHaveBeenCalledOnce();

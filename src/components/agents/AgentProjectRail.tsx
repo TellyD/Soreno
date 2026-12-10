@@ -621,7 +621,7 @@ export function AgentProjectRail({
           render={<MenuItem leading={<CircleCheck />} />}
           onClick={() => finishTask(task)}
         >
-          {s.finishTask}
+          {s.openFinishTask}
         </ContextMenu.Item>
         <ContextMenu.Item
           nativeButton

@@ -2599,7 +2599,7 @@ describe("finishing a task", () => {
     });
   }
   async function finish() {
-    await action("feat/x", "Terminer");
+    await action("feat/x", "Terminer…");
     await vi.waitFor(() =>
       expect(button("Terminer", dialog()).disabled).toBe(false),
     );
@@ -2709,7 +2709,7 @@ describe("finishing a task", () => {
       return { oid: null, message: "", warning: null };
     });
     await render();
-    await action("feat/x", "Terminer");
+    await action("feat/x", "Terminer…");
     await vi.waitFor(() =>
       expect(button("Terminer", dialog()).disabled).toBe(false),
     );

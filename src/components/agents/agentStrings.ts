@@ -202,6 +202,7 @@ const en = {
   finishTaskBlocked: (repositories: string) =>
     `${repositories}: commit first or keep as is`,
   finishTask: "Finish",
+  openFinishTask: "Finish…",
   finishTaskRunning: (branch: string) => `Finishing ${branch}`,
   finishTaskDone: (branch: string) => `${branch} is finished`,
   finishTaskFailed: (branch: string) => `${branch} is not finished`,
@@ -844,6 +845,7 @@ const fr: typeof en = {
   finishTaskBlocked: (repositories: string) =>
     `${repositories} : commitez d’abord ou gardez tel quel`,
   finishTask: "Terminer",
+  openFinishTask: "Terminer…",
   finishTaskRunning: (branch: string) => `Fin de ${branch}`,
   finishTaskDone: (branch: string) => `${branch} est terminé`,
   finishTaskFailed: (branch: string) => `${branch} n’est pas terminé`,

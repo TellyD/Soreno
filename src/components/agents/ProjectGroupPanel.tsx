@@ -1,5 +1,6 @@
 import {
   CheckCircle2,
+  CircleCheck,
   LoaderCircle,
   Plus,
   Sparkles,
@@ -1212,10 +1213,10 @@ export function ProjectGroupPanel({
                   task ? (
                     <Button
                       size="small"
-                      startIcon={<CheckCircle2 />}
+                      startIcon={<CircleCheck />}
                       onClick={task.onFinish}
                     >
-                      <span className="git-sync-label">{s.finishTask}</span>
+                      <span className="git-sync-label">{s.openFinishTask}</span>
                     </Button>
                   ) : undefined
                 }
