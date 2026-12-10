@@ -2269,6 +2269,23 @@ export function AgentWorkspace({
       void launch(session);
     return true;
   }
+  /** The session a project reopens on: the last one shown there, else a running one, else its first. */
+  function resumableSession(projectId: string) {
+    const sessions = visibleSessions.filter(
+      (session) => session.projectId === projectId,
+    );
+    const lastId =
+      selectedSession?.projectId === projectId
+        ? selection.sessionId
+        : lastSessionByProject.current[projectId];
+    return (
+      (lastId
+        ? sessions.find((session) => session.id === lastId)
+        : undefined) ??
+      sessions.find((session) => statusOf(session.id)?.state === "running") ??
+      sessions[0]
+    );
+  }
   async function selectProject(project: AgentProject) {
     if (
       closing.current ||
@@ -2279,19 +2296,7 @@ export function AgentWorkspace({
     if (!(await prepareProjectNavigation(project.id))) return false;
     if (sshTransitionRef.current || (isBusy() && closingSessionId === null))
       return false;
-    const sessions = visibleSessions.filter(
-      (session) => session.projectId === project.id,
-    );
-    const lastId =
-      selectedSession?.projectId === project.id
-        ? selection.sessionId
-        : lastSessionByProject.current[project.id];
-    const session =
-      (lastId
-        ? sessions.find((session) => session.id === lastId)
-        : undefined) ??
-      sessions.find((session) => statusOf(session.id)?.state === "running") ??
-      sessions[0];
+    const session = resumableSession(project.id);
     if (session) await selectSession(session, false, true);
     else showProject(project.id);
     return true;
@@ -2928,12 +2933,9 @@ export function AgentWorkspace({
       task.projectId,
       ...task.members.map((member) => member.worktreeProjectId),
     ];
-    if (
-      selectedProject &&
-      projectIds.includes(selectedProject.id) &&
-      !(await prepareProjectNavigation(null, true))
-    )
-      return false;
+    const leaving =
+      !!selectedProject && projectIds.includes(selectedProject.id);
+    if (leaving && !(await prepareProjectNavigation(null, true))) return false;
     const deletion = await deleteTaskRecord(
       task.id,
       deleteBranches,
@@ -2942,8 +2944,30 @@ export function AgentWorkspace({
     );
     if (!deletion) return false;
     deletion.warnings.forEach((warning) => notifyWarning(warning));
-    if (selection.projectId && projectIds.includes(selection.projectId))
-      setSelection({ projectId: null, sessionId: null });
+    if (leaving) {
+      // Back to the project the task came from rather than the first rail project.
+      const group = projectGroups.find((item) => item.id === task.groupId);
+      const sources = [
+        ...task.members.map((member) => member.sourceProjectId),
+        group?.groupProjectId,
+      ].filter(
+        (id): id is string =>
+          !!id && orderedProjects.some((project) => project.id === id),
+      );
+      // shortcut: reads sessions from before the finish run, so a settled session cleaned up during it can be picked and the project opens without one; resolve against the reloaded workspace if users report it.
+      const target =
+        sources.find((id) =>
+          visibleSessions.some(
+            (session) => session.id === lastSessionByProject.current[id],
+          ),
+        ) ?? sources[0];
+      const session = target ? resumableSession(target) : undefined;
+      if (session) lastSessionByProject.current[session.projectId] = session.id;
+      setSelection({
+        projectId: target ?? null,
+        sessionId: session?.id ?? null,
+      });
+    }
     refreshBranches();
     return true;
   }

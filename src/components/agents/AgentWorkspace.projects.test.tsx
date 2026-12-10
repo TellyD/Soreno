@@ -2553,20 +2553,22 @@ it("starts the task agent even when the reload after its creation fails", async 
   expect(api.createAgentTask).toHaveBeenCalledTimes(1);
 });
 
-it("asks before deleting a task and stops its sessions before removing it", async () => {
+it("asks before deleting a task, stops its sessions before removing it, then returns to its source project", async () => {
   enableTaskGroup();
   addTask();
-  data.sessions.push({
-    ...session,
-    id: "task-agent",
-    projectId: "task-t1",
-    name: "Task agent",
-  });
+  data.sessions.push(
+    { ...session, id: "task-agent", projectId: "task-t1", name: "Task agent" },
+    { ...session, id: "docs-agent", projectId: "p2", name: "Docs agent" },
+  );
   data.statuses.push({
     sessionId: "task-agent",
     state: "running",
     exitCode: null,
   });
+  localStorage.setItem(
+    "soreno.agents.selection.v1",
+    JSON.stringify({ projectId: "task-t1", sessionId: "task-agent" }),
+  );
   await render();
 
   await action("feat/x", "Supprimer le worktree…");
@@ -2588,6 +2590,7 @@ it("asks before deleting a task and stops its sessions before removing it", asyn
   await vi.waitFor(() =>
     expect(container.querySelector(".agent-worktree-name")).toBeNull(),
   );
+  expect(button("Docs agent").getAttribute("aria-current")).toBe("page");
 });
 
 describe("finishing a task", () => {
