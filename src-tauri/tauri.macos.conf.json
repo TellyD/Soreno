@@ -9,6 +9,7 @@
         "minHeight": 620,
         "decorations": true,
         "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
         "dragDropEnabled": false,
         "shadow": true
       }
