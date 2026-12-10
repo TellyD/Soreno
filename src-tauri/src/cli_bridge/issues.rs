@@ -240,26 +240,34 @@ pub(super) fn show(
 ) -> Outcome {
     let target = resolve(sessions, caller, id)?;
     let handle = issue_handle(sessions, caller, &target.created())?;
-    let (detail, status): (KanbanIssueDetail, String) = match target {
+    let (mut detail, status, revision): (KanbanIssueDetail, String, String) = match target {
         Target::Local { id, .. } => sessions.kanban(|db, _| {
             let detail = kanban::load_issue(db, &id)?;
             let status = kanban::state_name(db, &detail.state_id)?;
-            Ok((detail, status))
+            let revision = detail.updated_at.clone();
+            Ok((detail, status, revision))
         })?,
+        // The revision read with the status: a change after it then fails the next update.
         Target::Linear(header) => {
             let links = sessions.linear_project_links()?;
             (
                 block_on(linear::load_issue(&header.id, &links))?,
                 header.state,
+                header.updated_at,
             )
         }
     };
     let mut description = detail.description.clone().unwrap_or_default();
     let mut files = Vec::new();
     let mut skipped = Vec::new();
+    let mut linked = description.clone();
+    for comment in &detail.comments {
+        linked.push('\n');
+        linked.push_str(&comment.body);
+    }
     let images = block_on(linear::images::issue_images(
         sessions.kanban_images_directory(),
-        &description,
+        &linked,
         IMAGE_BYTES,
     ));
     {
@@ -273,7 +281,11 @@ pub(super) fn show(
                         &sha256_hex(&url)[..12]
                     );
                     let path = format!("{files_dir}{name}");
+                    // shortcut: substring replace breaks an image URL that extends another one (`U` and `U?x`), Linear and Kanban URLs end in unique ids; map whole URLs if it shows up.
                     description = description.replace(&url, &path);
+                    for comment in &mut detail.comments {
+                        comment.body = comment.body.replace(&url, &path);
+                    }
                     targets.insert(path, url);
                     files.push(OutputFile {
                         name,
@@ -305,7 +317,7 @@ pub(super) fn show(
         KanbanSource::Local => "local",
         KanbanSource::Linear => "linear",
     };
-    let revision = &detail.updated_at;
+    let revision = &revision;
     let mut text = format!(
         "{}: {}\nStatus: {status}\n",
         detail.identifier, detail.title
