@@ -19,12 +19,6 @@
     background-color 120ms ease;
 }
 
-.app-switch-small {
-  --app-switch-width: 28px;
-  --app-switch-height: 16px;
-  --app-switch-thumb-size: 10px;
-}
-
 .app-switch[data-checked] {
   border-color: var(--button-primary-bg);
   background: var(--button-primary-bg);

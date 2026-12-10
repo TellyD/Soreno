@@ -45,15 +45,6 @@
   --app-select-icon-size: var(--icon-size-xs);
 }
 
-.app-select-large {
-  --app-select-height: var(--control-height-large);
-  --app-select-padding-x: 11px;
-  --app-select-gap: 9px;
-  --app-select-radius: 7px;
-  --app-select-font-size: 13px;
-  --app-select-icon-size: var(--icon-size-lg);
-}
-
 .app-select-start-icon,
 .app-select-chevron {
   display: inline-flex;

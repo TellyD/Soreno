@@ -36,15 +36,6 @@
   --app-input-height: var(--control-height-medium);
 }
 
-.app-input-large {
-  --app-input-height: var(--control-height-large);
-  --app-input-padding-x: 11px;
-  --app-input-gap: 8px;
-  --app-input-radius: 6px;
-  --app-input-font-size: 13px;
-  --app-input-icon-size: var(--icon-size-lg);
-}
-
 .app-input:hover:not(.app-input-disabled) {
   border-color: var(--border-strong);
   background: var(--surface-hover);

@@ -7,14 +7,12 @@ type ColorSwatchProps = Omit<
 > & {
   color: string;
   selected: boolean;
-  size?: "small" | "medium";
 };
 
 export function ColorSwatch({
   className,
   color,
   selected,
-  size = "medium",
   style,
   type = "button",
   ...props
@@ -22,9 +20,7 @@ export function ColorSwatch({
   return (
     <button
       aria-pressed={selected}
-      className={["app-color-swatch", `app-color-swatch-${size}`, className]
-        .filter(Boolean)
-        .join(" ")}
+      className={["app-color-swatch", className].filter(Boolean).join(" ")}
       style={{ "--swatch-color": color, ...style } as CSSProperties}
       type={type}
       {...props}
