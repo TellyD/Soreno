@@ -29,7 +29,7 @@ pub fn enter(dir: &Path) -> io::Result<()> {
     let metadata = fs::symlink_metadata(dir)?;
     if !metadata.is_dir() || metadata.uid() != euid() {
         return Err(io::Error::other(format!(
-            "{} n'est pas un dossier de session valide.",
+            "{} is not a valid session directory.",
             dir.display()
         )));
     }

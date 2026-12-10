@@ -538,10 +538,10 @@ class RelayTests(unittest.TestCase):
         }
         failures = (
             ("uncertain-timeout", {"timeout": True, "terminated": False}, "timeout", False),
-            ("uncertain-io", {"io_error": "capture impossible", "terminated": False}, "io", False),
+            ("uncertain-io", {"io_error": "capture failed", "terminated": False}, "io", False),
             ("uncertain-termination", {"terminated": False}, "io", False),
             ("confirmed-timeout", {"timeout": True}, "timeout", True),
-            ("confirmed-io", {"io_error": "capture impossible"}, "io", True),
+            ("confirmed-io", {"io_error": "capture failed"}, "io", True),
         )
         command = ["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"]
         for preflight, prefix in (("config", []), ("gitlink", [safe])):

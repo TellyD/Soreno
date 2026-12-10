@@ -6,7 +6,7 @@ const LABEL_PALETTE: [&str; 8] = [
     "#5e6ad2", "#26b5ce", "#4cb782", "#f2c94c", "#f2994a", "#eb5757", "#bb87fc", "#95a2b3",
 ];
 const LABEL_NAME_MESSAGE: &str =
-    "[Kanban/invalidLabelName] Nom du label vide ou trop long (255 caractères maximum).";
+    "[Kanban/invalidLabelName] Label name is empty or too long (255 characters max).";
 
 pub(super) fn team_labels(db: &Connection, team_id: &str) -> Result<Vec<KanbanLabel>> {
     let mut labels = db

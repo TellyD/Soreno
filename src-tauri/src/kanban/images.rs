@@ -11,14 +11,14 @@ use tauri::Manager;
 
 pub(crate) const MAX_IMAGE_BYTES: usize = 25 * 1024 * 1024;
 pub(crate) const IMAGE_TOO_LARGE_MESSAGE: &str =
-    "[Kanban/imageTooLarge] Les images sont limitées à 25 Mo.";
+    "[Kanban/imageTooLarge] Images are limited to 25 MiB.";
 pub(crate) const IMAGE_TYPE_MESSAGE: &str =
-    "[Kanban/imageType] Seules les images PNG, JPEG, GIF ou WebP peuvent être ajoutées.";
-pub(crate) const IMAGE_NOT_FOUND_MESSAGE: &str = "[Kanban/imageNotFound] Image introuvable.";
+    "[Kanban/imageType] Only PNG, JPEG, GIF or WebP images can be added.";
+pub(crate) const IMAGE_NOT_FOUND_MESSAGE: &str = "[Kanban/imageNotFound] Image not found.";
 // Mirrors KANBAN_PROMPT_IMAGE_LIMIT in src/domain/kanbanAgent.ts.
 pub(crate) const MAX_PROMPT_IMAGES: usize = 6;
 const DIRECTORY: &str = "kanban-images";
-const INVALID_NAME_MESSAGE: &str = "[Kanban/invalidImageName] Nom d’image invalide.";
+const INVALID_NAME_MESSAGE: &str = "[Kanban/invalidImageName] Invalid image name.";
 /// Extension and media type of each image type Kanban accepts.
 pub(crate) const IMAGE_TYPES: [(&str, &str); 4] = [
     ("png", "image/png"),

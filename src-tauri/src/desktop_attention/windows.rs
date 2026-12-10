@@ -78,7 +78,7 @@ pub(super) fn show(
 }
 
 fn toast_error(error: ::windows::core::Error) -> String {
-    format!("Notification Windows impossible : {}", error.message())
+    format!("Windows notification failed: {}", error.message())
 }
 
 // Portable and `tauri dev` builds have no Start menu shortcut carrying the AUMID: without this
@@ -88,7 +88,7 @@ fn register_app_id(app: &AppIdentity) -> Result<(), String> {
     if fs::read(&icon).ok().as_deref() != Some(NOTIFICATION_ICON) {
         fs::create_dir_all(app.data_dir)
             .and_then(|()| fs::write(&icon, NOTIFICATION_ICON))
-            .map_err(|error| format!("Icône de notification impossible à écrire : {error}"))?;
+            .map_err(|error| format!("Cannot write the notification icon: {error}"))?;
     }
 
     let key_path = wide(format!(r"Software\Classes\AppUserModelId\{}", app.id));
@@ -139,7 +139,7 @@ fn set_string_value(key: HKEY, name: &str, value: &OsStr) -> Result<(), String> 
 }
 
 fn registration_error(status: u32) -> String {
-    format!("Enregistrement de Soreno pour les notifications impossible (code {status}).")
+    format!("Cannot register Soreno for notifications (code {status}).")
 }
 
 fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {

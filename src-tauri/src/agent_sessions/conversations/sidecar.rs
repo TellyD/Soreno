@@ -158,17 +158,13 @@ pub(super) fn read_sidecar(path: &Path) -> Result<Option<Vec<u8>>> {
     let mut file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => {
-            return Err(format!(
-                "Impossible de lire les métadonnées de conversation : {error}"
-            ))
-        }
+        Err(error) => return Err(format!("Could not read the conversation metadata: {error}")),
     };
     let mut data = Vec::new();
     file.by_ref()
         .take(PREFIX_LIMIT + 1)
         .read_to_end(&mut data)
-        .map_err(|error| format!("Impossible de lire les métadonnées de conversation : {error}"))?;
+        .map_err(|error| format!("Could not read the conversation metadata: {error}"))?;
     if data.len() as u64 > PREFIX_LIMIT {
         return Err(SIDECAR_TOO_LARGE.into());
     }
@@ -185,15 +181,13 @@ pub(super) fn store_sidecar(
     if data.len() as u64 > PREFIX_LIMIT {
         return Err(SIDECAR_TOO_LARGE.into());
     }
-    let sidecar = parse_sidecar(data)
-        .map_err(|error| format!("Métadonnées de conversation invalides : {error}"))?;
+    let sidecar =
+        parse_sidecar(data).map_err(|error| format!("Invalid conversation metadata: {error}"))?;
     if sidecar.version != 1
         || sidecar.run_id != run_id
         || provider.is_some_and(|provider| sidecar.provider != provider)
     {
-        return Err(
-            "Métadonnées de conversation incompatibles (version, exécution ou fournisseur).".into(),
-        );
+        return Err("Incompatible conversation metadata (version, run or provider).".into());
     }
     let mut tmp_path = metadata_path.as_os_str().to_owned();
     tmp_path.push(".tmp");
@@ -205,13 +199,11 @@ pub(super) fn store_sidecar(
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(&tmp_path).map_err(|error| {
-        format!("Impossible d’écrire les métadonnées de conversation : {error}")
-    })?;
-    file.write_all(data).map_err(|error| {
-        format!("Impossible d’écrire les métadonnées de conversation : {error}")
-    })?;
-    std::fs::rename(tmp_path, metadata_path).map_err(|error| {
-        format!("Impossible d’installer les métadonnées de conversation : {error}")
-    })
+    let mut file = options
+        .open(&tmp_path)
+        .map_err(|error| format!("Could not write the conversation metadata: {error}"))?;
+    file.write_all(data)
+        .map_err(|error| format!("Could not write the conversation metadata: {error}"))?;
+    std::fs::rename(tmp_path, metadata_path)
+        .map_err(|error| format!("Could not install the conversation metadata: {error}"))
 }

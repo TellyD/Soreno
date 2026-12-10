@@ -151,7 +151,7 @@ impl Relay {
                 StartError::Fallback { cache: false }
             } else {
                 StartError::Error(transport_error(&format!(
-                    "Impossible de lancer le relais Git WSL : {error}"
+                    "Could not start the WSL Git relay: {error}"
                 )))
             }
         })?;
@@ -165,7 +165,7 @@ impl Relay {
             let _ = child.kill();
             let _ = child.wait();
             StartError::Error(transport_error(&format!(
-                "Impossible d’isoler le relais Git WSL : {error}"
+                "Could not isolate the WSL Git relay: {error}"
             )))
         })?;
         #[cfg(test)]
@@ -173,13 +173,13 @@ impl Relay {
             profile.ownership = phase_started.elapsed();
         }
         let stdin = child.stdin.take().ok_or_else(|| {
-            StartError::Error(transport_error("Entrée du relais Git WSL indisponible."))
+            StartError::Error(transport_error("WSL Git relay input unavailable."))
         })?;
         let stdout = child.stdout.take().ok_or_else(|| {
-            StartError::Error(transport_error("Sortie du relais Git WSL indisponible."))
+            StartError::Error(transport_error("WSL Git relay output unavailable."))
         })?;
         let stderr = child.stderr.take().ok_or_else(|| {
-            StartError::Error(transport_error("Erreurs du relais Git WSL indisponibles."))
+            StartError::Error(transport_error("WSL Git relay errors unavailable."))
         })?;
 
         let (writer, writer_receiver) = mpsc::sync_channel(0);
@@ -307,12 +307,12 @@ impl Relay {
             Ok(_) => {
                 return RelayResult::Result(Err(GitError::new(
                     "inputTooLarge",
-                    "La requête Git dépasse la limite du transport WSL.",
+                    "The Git request exceeds the WSL transport limit.",
                 )))
             }
             Err(error) => {
                 return RelayResult::Result(Err(transport_error(&format!(
-                    "Impossible d’encoder la requête Git WSL : {error}"
+                    "Could not encode the WSL Git request: {error}"
                 ))))
             }
         };
@@ -333,7 +333,7 @@ impl Relay {
             JobTransmission::Failed => {
                 self.stop(true);
                 return RelayResult::Broken(transport_error(
-                    "Impossible d’envoyer la lecture au relais Git WSL.",
+                    "Could not send the read to the WSL Git relay.",
                 ));
             }
         }
@@ -343,7 +343,7 @@ impl Relay {
                 self.stop(false);
                 super::super::block_mutations(true, false);
                 return RelayResult::Broken(transport_error(&format!(
-                    "Impossible d’écrire vers le relais Git WSL : {error}"
+                    "Could not write to the WSL Git relay: {error}"
                 )));
             }
             Err(_) => {
@@ -356,7 +356,7 @@ impl Relay {
             Ok(_) => {
                 self.stop(true);
                 return RelayResult::Broken(transport_error(
-                    "Le relais Git WSL a retourné une réponse inattendue.",
+                    "The WSL Git relay returned an unexpected response.",
                 ));
             }
             Err(error) => {
@@ -366,9 +366,7 @@ impl Relay {
         };
         if self.protocol_broken.load(Ordering::Acquire) {
             self.stop(true);
-            return RelayResult::Broken(transport_error(
-                "Le relais Git WSL a envoyé des réponses excédentaires.",
-            ));
+            return RelayResult::Broken(transport_error("The WSL Git relay sent extra responses."));
         }
         let result = self.convert(response, job.mutation);
         if matches!(&result, RelayResult::Fallback | RelayResult::Result(_)) {
@@ -388,7 +386,7 @@ impl Relay {
             Ok(Err(error)) => Err(transport_error(&error)),
             Err(RecvTimeoutError::Timeout) => Err(read_timeout_error()),
             Err(RecvTimeoutError::Disconnected) => {
-                Err(transport_error("Le flux du relais Git WSL est fermé."))
+                Err(transport_error("The WSL Git relay stream is closed."))
             }
         }
     }
@@ -399,7 +397,7 @@ impl Relay {
             return RelayResult::Broken(if response.kind == "timeout" {
                 read_timeout_error()
             } else {
-                transport_error("La terminaison de Git dans WSL n’a pas pu être confirmée.")
+                transport_error("Could not confirm that Git ended in WSL.")
             });
         }
         match response.kind.as_str() {
@@ -412,19 +410,19 @@ impl Relay {
             }
             "outputTooLarge" => RelayResult::Result(Err(GitError::new(
                 "outputTooLarge",
-                "La sortie Git dépasse la limite de 8 Mio.",
+                "Git output exceeds the 8 MiB limit.",
             ))),
             "badRequest" => RelayResult::Result(Err(GitError::new(
                 "malformed",
                 response
                     .message
-                    .unwrap_or_else(|| "Requête Git WSL refusée.".into()),
+                    .unwrap_or_else(|| "WSL Git request refused.".into()),
             ))),
             "io" => RelayResult::Result(Err(transport_error(
                 response
                     .message
                     .as_deref()
-                    .unwrap_or("Le relais Git WSL a rencontré une erreur d’entrée/sortie."),
+                    .unwrap_or("The WSL Git relay hit an input/output error."),
             ))),
             "ok" | "git" => {
                 let stdout = match decode_capture(&response.stdout, STDOUT_LIMIT) {
@@ -440,7 +438,7 @@ impl Relay {
                 } else {
                     use std::os::windows::process::ExitStatusExt;
                     let Some(code) = response.status.filter(|code| *code >= 0) else {
-                        return RelayResult::Broken(transport_error("Statut Git WSL invalide."));
+                        return RelayResult::Broken(transport_error("Invalid WSL Git status."));
                     };
                     let status = std::process::ExitStatus::from_raw(code as u32);
                     RelayResult::Result(Err(super::super::command_failure(
@@ -454,9 +452,7 @@ impl Relay {
                     )))
                 }
             }
-            _ => RelayResult::Broken(transport_error(
-                "Type de réponse du relais Git WSL invalide.",
-            )),
+            _ => RelayResult::Broken(transport_error("Invalid WSL Git relay response type.")),
         }
     }
 

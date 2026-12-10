@@ -262,7 +262,7 @@ pub(super) fn write_pipe(
                 Ok(0) => {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::WriteZero,
-                        "impossible d’écrire vers Git",
+                        "could not write to Git",
                     ));
                 }
                 Ok(count) => written += count,

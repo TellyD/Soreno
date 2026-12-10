@@ -89,12 +89,10 @@ pub(super) fn parse_probe(output: &[u8]) -> Result<(RemoteHost, Option<i32>)> {
     match output {
         b"absent" => Ok((RemoteHost::Absent, None)),
         b"legacy" => Ok((RemoteHost::Legacy, None)),
-        b"inspection_error" => {
-            Err("Impossible d’inspecter le processus dtach sur le serveur SSH.".into())
-        }
+        b"inspection_error" => Err("Could not inspect the dtach process on the SSH server.".into()),
         _ => {
             let status: serde_json::Value = serde_json::from_slice(output)
-                .map_err(|_| "Réponse SSH inattendue lors de la détection de la session.")?;
+                .map_err(|_| "Unexpected SSH response while detecting the session.")?;
             match status.get("state").and_then(serde_json::Value::as_str) {
                 Some("live") => Ok((RemoteHost::Live, None)),
                 Some("exited") => Ok((
@@ -105,7 +103,7 @@ pub(super) fn parse_probe(output: &[u8]) -> Result<(RemoteHost, Option<i32>)> {
                         .and_then(|code| i32::try_from(code).ok()),
                 )),
                 Some("absent") => Ok((RemoteHost::Absent, None)),
-                _ => Err("Réponse SSH inattendue lors de la détection de la session.".into()),
+                _ => Err("Unexpected SSH response while detecting the session.".into()),
             }
         }
     }
@@ -142,7 +140,7 @@ fn live_script(session_ids: &[String]) -> String {
 }
 
 fn parse_live(output: &[u8], session_ids: &[String]) -> Result<Vec<String>> {
-    let unexpected = || "Réponse SSH inattendue lors de la détection des services.".to_owned();
+    let unexpected = || "Unexpected SSH response while detecting services.".to_owned();
     let mut answered = vec![false; session_ids.len()];
     let mut live = Vec::new();
     for line in output.split(|byte| *byte == b'\n') {
@@ -256,7 +254,7 @@ fn spawn_lines(
 
 fn attach_lines(root: &str, session_id: &str, listing: &str) -> String {
     format!(
-        "d={}\n{listing}\n{SESSION_HOST}\n[ -n \"$exe\" ] || {{ printf 'soreno-host introuvable pour cette session.\\n' >&2; exit 1; }}\nexec \"$exe\" attach \"$d\"",
+        "d={}\n{listing}\n{SESSION_HOST}\n[ -n \"$exe\" ] || {{ printf 'soreno-host not found for this session.\\n' >&2; exit 1; }}\nexec \"$exe\" attach \"$d\"",
         session_dir(root, session_id)
     )
 }
@@ -291,7 +289,7 @@ pub(super) fn terminal_script(
             )
         )),
         RemoteHost::Live => Ok(attach_lines(TERMINALS, session_id, &listing)),
-        RemoteHost::Legacy => Err("Une session dtach se rattache par son terminal.".into()),
+        RemoteHost::Legacy => Err("A dtach session reattaches through its terminal.".into()),
     }
 }
 
@@ -319,7 +317,7 @@ pub(super) fn conversation_script(
             )
         )),
         RemoteHost::Live => Ok(attach_lines(CONVERSATIONS, session_id, "")),
-        RemoteHost::Legacy => Err("Une session dtach se rattache par son terminal.".into()),
+        RemoteHost::Legacy => Err("A dtach session reattaches through its terminal.".into()),
     }
 }
 
@@ -392,7 +390,7 @@ for k in {keys}; do
   "$exe" stop "$d" & stopping="$stopping $!"
 done
 for p in $stopping; do
-  wait "$p" || {{ printf 'Une session soreno-host ne s’est pas arrêtée.\n' >&2; exit 1; }}
+  wait "$p" || {{ printf 'A soreno-host session did not stop.\n' >&2; exit 1; }}
 done
 {}
 for k in {keys}; do d="$base/$k"; {PURGE_PROMPT}; rm -rf -- "$d" || exit 1; done"#,
@@ -456,7 +454,7 @@ fn parse_orphans(
         label: String,
     }
     let entries: Vec<Entry> = serde_json::from_slice(output)
-        .map_err(|_| "Réponse SSH inattendue lors de la recherche des sessions perdues.")?;
+        .map_err(|_| "Unexpected SSH response while looking for lost sessions.")?;
     Ok(entries
         .into_iter()
         .filter(|entry| {
@@ -474,7 +472,7 @@ pub(super) fn clipboard_directory_script(root: &str, session_id: &str) -> String
 }
 
 pub(super) fn clipboard_directory(output: Vec<u8>, root: &str, session_id: &str) -> Result<String> {
-    const INVALID: &str = "Chemin du presse-papiers distant invalide.";
+    const INVALID: &str = "Invalid remote clipboard path.";
     let path = String::from_utf8(output).map_err(|_| INVALID.to_string())?;
     let suffix = format!("/.cache/soreno/{root}/{}/clipboard", key(session_id));
     if !path.starts_with('/') || path.chars().any(char::is_control) || !path.ends_with(&suffix) {

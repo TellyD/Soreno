@@ -42,11 +42,11 @@ pub(crate) fn remotes(project: &AgentProject) -> Result<Vec<GitRemote>, GitError
             let url = resolved
                 .fetch
                 .first()
-                .ok_or_else(|| GitError::new("malformed", "URL distante absente."))?;
+                .ok_or_else(|| GitError::new("malformed", "Missing remote URL."))?;
             let push = resolved
                 .push
                 .first()
-                .ok_or_else(|| GitError::new("malformed", "URL d’envoi distante absente."))?;
+                .ok_or_else(|| GitError::new("malformed", "Missing remote push URL."))?;
             let url = display_url(url);
             let push = display_url(push);
             let ambiguous = resolved.fetch.len() != 1 || resolved.push.len() != 1;
@@ -91,7 +91,10 @@ pub(crate) fn fetch(
     mutations::with_mutation(sessions, project_id, version, move |project, snapshot| {
         require_no_operation(snapshot)?;
         fetch_remote(project, &remote, &expected_url)?;
-        Ok(result("Dépôt distant actualisé.", snapshot.head.clone()))
+        Ok(result(
+            "Remote repository refreshed.",
+            snapshot.head.clone(),
+        ))
     })
 }
 
@@ -111,7 +114,7 @@ pub(crate) fn pull(
             if !snapshot.files.is_empty() {
                 return Err(GitError::new(
                     "dirty",
-                    "Commitez ou remisez les changements avant un pull avec rebase.",
+                    "Commit or stash your changes before pulling with rebase.",
                 ));
             }
             require_safe_rebase_index(project)?;
@@ -119,39 +122,36 @@ pub(crate) fn pull(
         if snapshot.files.iter().any(|file| file.conflict) {
             return Err(GitError::new(
                 "conflict",
-                "Résolvez tous les conflits avant de tirer.",
+                "Resolve all conflicts before pulling.",
             ));
         }
         let branch = snapshot.branch.as_deref().ok_or_else(|| {
-            GitError::new(
-                "detached",
-                "Une branche locale doit être active pour tirer.",
-            )
+            GitError::new("detached", "A local branch must be checked out to pull.")
         })?;
         let upstream = snapshot.upstream.as_deref().ok_or_else(|| {
-            GitError::new("noUpstream", "La branche active n’a pas de branche amont.")
+            GitError::new("noUpstream", "The current branch has no upstream branch.")
         })?;
         validate_ref_name(branch)?;
         let configured_remote = unique_config_value(
             project,
             &format!("branch.{branch}.remote"),
-            "La branche active doit avoir un seul dépôt distant amont.",
+            "The current branch must have exactly one upstream remote.",
         )?;
         if configured_remote != remote {
             return Err(GitError::new(
                 "wrongUpstream",
-                "La branche amont n’appartient pas au dépôt distant confirmé.",
+                "The upstream branch does not belong to the confirmed remote.",
             ));
         }
         let merge = unique_config_value(
             project,
             &format!("branch.{branch}.merge"),
-            "La branche active doit avoir une seule source amont.",
+            "The current branch must have exactly one upstream source.",
         )?;
         let destination = merge.strip_prefix("refs/heads/").ok_or_else(|| {
             GitError::new(
                 "wrongUpstream",
-                "La source amont doit être une branche distante canonique.",
+                "The upstream source must be a canonical remote branch.",
             )
         })?;
         validate_ref_name(destination)?;
@@ -159,14 +159,14 @@ pub(crate) fn pull(
         if upstream != canonical_upstream {
             return Err(GitError::new(
                 "wrongUpstream",
-                "Le suivi de la branche amont utilise un mapping non canonique.",
+                "The upstream branch tracking uses a non-canonical mapping.",
             ));
         }
         let upstream_ref = format!("refs/remotes/{canonical_upstream}");
         if snapshot.head.is_none() {
             return Err(GitError::new(
                 "unborn",
-                "Créez un premier commit avant de tirer.",
+                "Create a first commit before pulling.",
             ));
         }
         let before = local_state(project)?;
@@ -174,7 +174,7 @@ pub(crate) fn pull(
         if local_state(project)? != before {
             return Err(GitError::new(
                 "stale",
-                "HEAD, l’index ou la copie de travail a changé pendant le fetch.",
+                "HEAD, the index or the working tree changed during the fetch.",
             ));
         }
         oid_output(
@@ -189,7 +189,7 @@ pub(crate) fn pull(
                 None,
             )?
             .stdout,
-            "OID de la branche amont",
+            "Upstream branch OID",
         )?;
         if rebase {
             require_no_untracked_upstream_collisions(project, &upstream_ref)?;
@@ -202,7 +202,7 @@ pub(crate) fn pull(
             {
                 return Err(GitError::new(
                     "diverged",
-                    "La branche locale et sa branche amont ont divergé : utilisez Pull avec rebase.",
+                    "The local branch and its upstream branch have diverged: use Pull with rebase.",
                 ));
             }
             let mut args = NETWORK_CONFIG.to_vec();
@@ -225,9 +225,9 @@ pub(crate) fn pull(
                 None,
             )?
             .stdout,
-            "OID de HEAD",
+            "HEAD OID",
         )?;
-        Ok(result("Branche synchronisée.", Some(oid)))
+        Ok(result("Branch synced.", Some(oid)))
     })
 }
 
@@ -245,10 +245,7 @@ pub(crate) fn push(
     mutations::with_mutation(sessions, project_id, version, move |project, snapshot| {
         require_no_operation(snapshot)?;
         let current = snapshot.branch.as_deref().ok_or_else(|| {
-            GitError::new(
-                "detached",
-                "Une branche locale doit être active pour publier.",
-            )
+            GitError::new("detached", "A local branch must be checked out to publish.")
         })?;
         validate_ref_name(current)?;
         confirm_remote(project, &remote, &expected_url, true)?;
@@ -274,7 +271,7 @@ pub(crate) fn push(
             &refspec,
         ]);
         network_execute(project, &args)?;
-        Ok(result("Branche publiée.", snapshot.head.clone()))
+        Ok(result("Branch published.", snapshot.head.clone()))
     })
 }
 
@@ -339,7 +336,7 @@ fn config_values(project: &AgentProject, key: &str) -> Result<Vec<String>, GitEr
         None,
     )?;
     let text = String::from_utf8(output.stdout)
-        .map_err(|_| GitError::new("malformed", "Configuration Git non UTF-8."))?;
+        .map_err(|_| GitError::new("malformed", "Git configuration is not UTF-8."))?;
     let mut values = text
         .strip_suffix('\0')
         .unwrap_or(&text)
@@ -349,7 +346,7 @@ fn config_values(project: &AgentProject, key: &str) -> Result<Vec<String>, GitEr
     if values.pop().as_deref() != Some(MARKER) {
         return Err(GitError::new(
             "malformed",
-            "Impossible de vérifier la configuration Git.",
+            "Could not verify the Git configuration.",
         ));
     }
     Ok(values)
@@ -373,7 +370,7 @@ fn require_safe_remote_config(project: &AgentProject, remote: &str) -> Result<()
     } else {
         Err(GitError::new(
             "unsafeRemote",
-            "La configuration remote.vcs personnalisée est interdite.",
+            "A custom remote.vcs setting is not allowed.",
         ))
     }
 }
@@ -418,7 +415,7 @@ fn remote_names(project: &AgentProject) -> Result<Vec<String>, GitError> {
 fn raw_remote_names(project: &AgentProject) -> Result<Vec<String>, GitError> {
     let output = execute(project, &["remote"], GitOperation::Read, None)?;
     let text = String::from_utf8(output.stdout)
-        .map_err(|_| GitError::new("malformed", "Liste de dépôts distants non UTF-8."))?;
+        .map_err(|_| GitError::new("malformed", "Remote list is not UTF-8."))?;
     Ok(text
         .lines()
         .filter(|name| !name.is_empty())
@@ -443,16 +440,16 @@ fn remote_urls(project: &AgentProject, name: &str, pushing: bool) -> Result<Vec<
         )?
     };
     let text = String::from_utf8(output.stdout)
-        .map_err(|_| GitError::new("malformed", "URL distante non UTF-8."))?;
+        .map_err(|_| GitError::new("malformed", "Remote URL is not UTF-8."))?;
     let urls = text
         .lines()
         .map(|url| {
-            validate_plain_value(url, "URL distante invalide.")?;
+            validate_plain_value(url, "Invalid remote URL.")?;
             Ok(url.to_owned())
         })
         .collect::<Result<Vec<_>, GitError>>()?;
     if urls.is_empty() {
-        return Err(GitError::new("malformed", "URL distante absente."));
+        return Err(GitError::new("malformed", "Missing remote URL."));
     }
     Ok(urls)
 }
@@ -466,9 +463,9 @@ pub(crate) fn resolve_candidate(project: &AgentProject, url: &str) -> Result<Str
     )
     .map_err(redact_error)?;
     let resolved = String::from_utf8(output.stdout)
-        .map_err(|_| GitError::new("malformed", "URL distante résolue non UTF-8."))?;
+        .map_err(|_| GitError::new("malformed", "Resolved remote URL is not UTF-8."))?;
     let resolved = resolved.trim_end_matches(['\r', '\n']);
-    validate_plain_value(resolved, "URL distante résolue invalide.")?;
+    validate_plain_value(resolved, "Invalid resolved remote URL.")?;
     Ok(resolved.to_owned())
 }
 
@@ -476,7 +473,7 @@ fn require_unambiguous(remote: &ResolvedRemote) -> Result<(), GitError> {
     if remote.fetch.len() != 1 || remote.push.len() != 1 {
         return Err(GitError::new(
             "ambiguousRemote",
-            "Ce dépôt distant possède plusieurs URL de lecture ou d’envoi.",
+            "This remote has several fetch or push URLs.",
         ));
     }
     Ok(())
@@ -489,16 +486,13 @@ fn validate_remote_name(value: &str) -> Result<(), GitError> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
     {
-        return Err(GitError::new(
-            "invalidRemote",
-            "Nom de dépôt distant invalide.",
-        ));
+        return Err(GitError::new("invalidRemote", "Invalid remote name."));
     }
     Ok(())
 }
 
 fn validate_confirmation(value: &str) -> Result<(), GitError> {
-    validate_plain_value(value, "Confirmation d’URL invalide.")
+    validate_plain_value(value, "Invalid URL confirmation.")
 }
 
 fn validate_plain_value(value: &str, message: &str) -> Result<(), GitError> {
@@ -513,11 +507,11 @@ fn validate_plain_value(value: &str, message: &str) -> Result<(), GitError> {
 }
 
 pub(crate) fn validate_remote_url(value: &str) -> Result<(), GitError> {
-    validate_plain_value(value, "URL distante invalide.")?;
+    validate_plain_value(value, "Invalid remote URL.")?;
     if value.contains("::") {
         return Err(GitError::new(
             "unsafeUrl",
-            "Les assistants de transport Git personnalisés sont interdits.",
+            "Custom Git transport helpers are not allowed.",
         ));
     }
     if is_windows_path(value) {
@@ -525,11 +519,11 @@ pub(crate) fn validate_remote_url(value: &str) -> Result<(), GitError> {
     }
     if value.contains("://") {
         let url =
-            Url::parse(value).map_err(|_| GitError::new("invalidUrl", "URL distante invalide."))?;
+            Url::parse(value).map_err(|_| GitError::new("invalidUrl", "Invalid remote URL."))?;
         if url.query().is_some() || url.fragment().is_some() || contains_encoded_control(value) {
             return Err(GitError::new(
                 "unsafeUrl",
-                "Les paramètres et fragments d’URL distante sont interdits.",
+                "Remote URL parameters and fragments are not allowed.",
             ));
         }
         return match url.scheme() {
@@ -540,7 +534,7 @@ pub(crate) fn validate_remote_url(value: &str) -> Result<(), GitError> {
                 {
                     Err(GitError::new(
                         "unsafeUrl",
-                        "Une URL HTTPS distante ne doit pas contenir d’identifiants.",
+                        "A remote HTTPS URL must not contain credentials.",
                     ))
                 } else {
                     validate_host(url.host_str().unwrap())
@@ -554,7 +548,7 @@ pub(crate) fn validate_remote_url(value: &str) -> Result<(), GitError> {
                 {
                     Err(GitError::new(
                         "unsafeUrl",
-                        "Les identifiants SSH distants sont invalides.",
+                        "Invalid remote SSH credentials.",
                     ))
                 } else {
                     Ok(())
@@ -565,14 +559,14 @@ pub(crate) fn validate_remote_url(value: &str) -> Result<(), GitError> {
                     || url.host_str().is_some_and(|host| host != "localhost")
                     || !url.path().starts_with('/')
                 {
-                    Err(GitError::new("unsafeUrl", "URL file distante invalide."))
+                    Err(GitError::new("unsafeUrl", "Invalid remote file URL."))
                 } else {
                     Ok(())
                 }
             }
             _ => Err(GitError::new(
                 "unsafeUrl",
-                "Seuls HTTPS, SSH, file et les chemins locaux sont autorisés.",
+                "Only HTTPS, SSH, file and local paths are allowed.",
             )),
         };
     }
@@ -586,13 +580,13 @@ pub(crate) fn validate_remote_url(value: &str) -> Result<(), GitError> {
         if let Some(host) = authority.strip_prefix("git@") {
             validate_host(host)?;
             if path.is_empty() || path.starts_with('-') {
-                return Err(GitError::new("unsafeUrl", "URL SCP distante invalide."));
+                return Err(GitError::new("unsafeUrl", "Invalid remote SCP URL."));
             }
             return Ok(());
         }
         return Err(GitError::new(
             "unsafeUrl",
-            "Seules les URL SCP de forme git@hôte:chemin sont autorisées.",
+            "Only SCP URLs of the form git@host:path are allowed.",
         ));
     }
     Ok(())
@@ -605,7 +599,7 @@ fn validate_host(host: &str) -> Result<(), GitError> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b".:-[]".contains(&byte))
     {
-        Err(GitError::new("unsafeUrl", "Hôte Git distant invalide."))
+        Err(GitError::new("unsafeUrl", "Invalid remote Git host."))
     } else {
         Ok(())
     }
@@ -659,7 +653,7 @@ fn local_state(project: &AgentProject) -> Result<LocalState, GitError> {
                 None,
             )?
             .stdout,
-            "OID de HEAD",
+            "HEAD OID",
         )?,
         branch: execute(
             project,
@@ -693,20 +687,20 @@ fn require_safe_rebase_index(project: &AgentProject) -> Result<(), GitError> {
     if !output.ends_with(&[0]) {
         return Err(GitError::new(
             "malformed",
-            "Impossible de vérifier les marqueurs de l’index Git.",
+            "Could not verify the Git index flags.",
         ));
     }
     for entry in output[..output.len() - 1].split(|byte| *byte == 0) {
         if entry.len() < 3 || entry[1] != b' ' {
             return Err(GitError::new(
                 "malformed",
-                "Impossible de vérifier les marqueurs de l’index Git.",
+                "Could not verify the Git index flags.",
             ));
         }
         if entry[0] == b'S' || entry[0].is_ascii_lowercase() {
             return Err(GitError::new(
                 "dirty",
-                "Retirez les marqueurs assume-unchanged et skip-worktree avant un pull avec rebase.",
+                "Remove the assume-unchanged and skip-worktree flags before pulling with rebase.",
             ));
         }
     }
@@ -798,7 +792,7 @@ fn require_no_untracked_upstream_collisions(
     }) {
         return Err(GitError::new(
             "dirty",
-            "Un fichier local non suivi ou ignoré serait écrasé par le rebase.",
+            "An untracked or ignored local file would be overwritten by the rebase.",
         ));
     }
     Ok(())
@@ -841,14 +835,14 @@ fn paths_overlap(left: &[u8], right: &[u8]) -> bool {
 fn malformed_rebase_paths() -> GitError {
     GitError::new(
         "malformed",
-        "Impossible de vérifier les collisions de chemins du rebase.",
+        "Could not verify path collisions for the rebase.",
     )
 }
 
 fn too_many_rebase_paths() -> GitError {
     GitError::new(
         "tooManyFiles",
-        "Trop de chemins ont changé pour vérifier le rebase de façon sûre.",
+        "Too many paths changed to verify the rebase safely.",
     )
 }
 
@@ -921,7 +915,7 @@ fn rebase_onto(
             if conflicts == Ok(true) {
                 return Err(GitError::new(
                     "rebaseConflict",
-                    "Le rebase a rencontré un conflit et a été automatiquement abandonné.",
+                    "The rebase hit a conflict and was aborted automatically.",
                 ));
             }
             if conflicts == Ok(false) {
@@ -963,7 +957,7 @@ fn require_no_operation(snapshot: &GitRepository) -> Result<(), GitError> {
     if snapshot.operation.is_some() {
         Err(GitError::new(
             "operation",
-            "Terminez ou annulez l’opération Git en cours avant cette mutation distante.",
+            "Finish or abort the ongoing Git operation before this remote mutation.",
         ))
     } else {
         Ok(())
@@ -973,7 +967,7 @@ fn require_no_operation(snapshot: &GitRepository) -> Result<(), GitError> {
 fn stale_url() -> GitError {
     GitError::new(
         "staleUrl",
-        "L’URL distante a changé. Actualisez le panneau avant de réessayer.",
+        "The remote URL has changed. Refresh the panel before trying again.",
     )
 }
 

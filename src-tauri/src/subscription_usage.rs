@@ -135,10 +135,7 @@ fn codex_usage(target: &SourceTarget) -> (Result<CodexUsage, String>, Option<App
             codex_cli::read_usage(wsl_command(distribution, CODEX_APP_SERVER_SCRIPT))
         }
         #[cfg(not(windows))]
-        SourceTarget::Wsl(_) => (
-            Err("WSL est disponible uniquement sous Windows.".into()),
-            None,
-        ),
+        SourceTarget::Wsl(_) => (Err("WSL is only available on Windows.".into()), None),
         SourceTarget::Ssh(connection) => {
             // Held until the probe process is gone so a disconnect waits for it.
             let _access = match crate::ssh::begin_access(connection) {
@@ -351,7 +348,7 @@ mod tests {
         crate::ssh::block(&connection);
         let (result, stop) = codex_usage(&SourceTarget::Ssh(connection.clone()));
         crate::ssh::unblock(&connection);
-        assert!(result.unwrap_err().contains("bloquée"));
+        assert!(result.unwrap_err().contains("blocked"));
         assert_eq!(stop, None);
     }
 

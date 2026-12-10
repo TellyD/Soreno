@@ -21,33 +21,33 @@ pub(super) fn wsl_command(
 fn wsl_path(distribution: &str, path: &Path) -> Result<String> {
     let path = path
         .to_str()
-        .ok_or("Le chemin des fichiers de conversation n’est pas Unicode.")?;
+        .ok_or("The conversation files path is not Unicode.")?;
     let output = probe_output(wsl_command(distribution, "wslpath", &["-a", "-u", path]))?;
     let path = String::from_utf8(output)
-        .map_err(|_| "Réponse wslpath non UTF-8.".to_string())?
+        .map_err(|_| "wslpath response is not UTF-8.".to_string())?
         .trim_end_matches(['\r', '\n'])
         .to_owned();
     if !path.starts_with('/') || path.len() > 4096 || path.contains('\0') {
-        return Err("wslpath a retourné un chemin de conversation invalide.".into());
+        return Err("wslpath returned an invalid conversation path.".into());
     }
     Ok(path)
 }
 
 pub(super) fn execution_path(project: &AgentProject, path: &Path) -> Result<String> {
     if project.environment.kind == "ssh" {
-        return Err("Un chemin local ne peut pas être utilisé dans un environnement SSH.".into());
+        return Err("A local path cannot be used in an SSH environment.".into());
     }
     if project.environment.kind == "wsl" {
         #[cfg(windows)]
         return wsl_path(project.environment.distribution.as_deref().unwrap(), path);
         #[cfg(not(windows))]
-        return Err("WSL est disponible uniquement sous Windows.".into());
+        return Err("WSL is only available on Windows.".into());
     }
     let path = path
         .to_str()
-        .ok_or("Le chemin des fichiers de conversation n’est pas Unicode.")?;
+        .ok_or("The conversation files path is not Unicode.")?;
     if !Path::new(path).is_absolute() {
-        return Err("Le chemin des fichiers de conversation doit être absolu.".into());
+        return Err("The conversation files path must be absolute.".into());
     }
     Ok(path.into())
 }
@@ -61,8 +61,7 @@ pub(super) fn remote_run_directory(db: &Connection, project: &AgentProject) -> R
     )?;
     let path = String::from_utf8(output)
         .map_err(|_| {
-            "Réponse SSH non UTF-8 lors de la création du dossier de conversation distant."
-                .to_string()
+            "Non-UTF-8 SSH response while creating the remote conversation folder.".to_string()
         })?
         .trim_end_matches(['\r', '\n'])
         .to_owned();

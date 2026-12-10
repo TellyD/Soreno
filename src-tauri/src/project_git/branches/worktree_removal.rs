@@ -38,10 +38,15 @@ pub(super) fn prepare_worktree_removal<'a>(
         .map_err(|_| {
             GitError::new(
                 "unavailable",
-                "Impossible de vérifier le dépôt du projet source.",
+                "Could not verify the source project's repository.",
             )
         })?
-        .ok_or_else(|| GitError::new("unavailable", "Le projet source n’est plus un dépôt Git."))?;
+        .ok_or_else(|| {
+            GitError::new(
+                "unavailable",
+                "The source project is no longer a Git repository.",
+            )
+        })?;
     let layout = worktree_layout(&lease.project)?;
     let source_common_dir = source_identity.1.clone();
     // Only projects of the source repository can own the target worktree; probing the
@@ -76,7 +81,7 @@ pub(super) fn prepare_worktree_removal<'a>(
     if !snapshot.complete {
         return Err(GitError::new(
             "worktreeAssociationUnknown",
-            "Impossible de vérifier complètement les projets associés à ce dépôt.",
+            "Could not fully verify the projects associated with this repository.",
         ));
     }
     let group = snapshot
@@ -92,7 +97,7 @@ pub(super) fn prepare_worktree_removal<'a>(
         .ok_or_else(|| {
             GitError::new(
                 "stale",
-                "Ce dépôt n’est plus associé au projet. Actualisez la liste.",
+                "This repository is no longer associated with the project. Refresh the list.",
             )
         })?;
     let primary = layout.primary.as_ref().and_then(|listed| {
@@ -107,7 +112,7 @@ pub(super) fn prepare_worktree_removal<'a>(
     if layout.primary.is_some() && primary.is_none() {
         return Err(GitError::new(
             "malformed",
-            "Git n’a pas permis d’identifier le worktree principal.",
+            "Git could not identify the primary worktree.",
         ));
     }
     if primary
@@ -116,18 +121,20 @@ pub(super) fn prepare_worktree_removal<'a>(
     {
         return Err(GitError::new(
             "primaryWorktree",
-            "Le worktree principal ne peut pas être supprimé depuis Soreno.",
+            "The primary worktree cannot be deleted from Soreno.",
         ));
     }
     let target = group
         .worktrees
         .into_iter()
         .find(|worktree| same_worktree_path(&lease.project.environment, &worktree.path, path))
-        .ok_or_else(|| GitError::new("stale", "Ce worktree n’existe plus. Actualisez la liste."))?;
+        .ok_or_else(|| {
+            GitError::new("stale", "This worktree no longer exists. Refresh the list.")
+        })?;
     if target.head != expected_head || target.branch.as_deref() != expected_branch {
         return Err(GitError::new(
             "stale",
-            "Le worktree a changé. Actualisez la liste avant de le supprimer.",
+            "The worktree has changed. Refresh the list before deleting it.",
         ));
     }
     let rooted = AgentProject {
@@ -146,7 +153,7 @@ pub(super) fn prepare_worktree_removal<'a>(
             } else {
                 "worktreeSessionsRunning"
             };
-            GitError::new(code, format!("Le worktree n’a pas été modifié : {message}"))
+            GitError::new(code, format!("The worktree was not modified: {message}"))
         })?;
     Ok(WorktreeRemoval {
         lease,
@@ -184,7 +191,7 @@ pub(super) fn finish_worktree_removal(
     lease.delete_projects(stopped, end).map_err(|message| {
         GitError::new(
             "registrationFailed",
-            format!("Le worktree a été supprimé, mais son retrait de Soreno a échoué : {message}"),
+            format!("The worktree was deleted, but removing it from Soreno failed: {message}"),
         )
         .with_path(path)
     })?;
@@ -207,26 +214,26 @@ pub(super) fn delete_worktree_branch(
         Err(_) => {
             return Some(branch_retained_warning(
                 branch,
-                "son état n’a pas pu être vérifié.",
+                "its state could not be verified.",
             ));
         }
     };
     let Some(entry) = refs.iter().find(|entry| entry.reference == reference) else {
         return Some(format!(
-            "Le worktree a été supprimé, mais la branche « {branch} » n’existe plus ; Soreno n’a supprimé aucune référence."
+            "The worktree was deleted, but the branch \"{branch}\" no longer exists; Soreno did not delete any reference."
         ));
     };
     if entry.symbolic {
         return Some(branch_retained_warning(
             branch,
-            "la référence est devenue symbolique.",
+            "the reference became symbolic.",
         ));
     }
     if entry.branch.oid != expected_oid {
         return Some(branch_retained_warning(
             branch,
             &format!(
-                "la référence a changé (OID attendu {expected_oid}, OID actuel {}).",
+                "the reference changed (expected OID {expected_oid}, current OID {}).",
                 entry.branch.oid
             ),
         ));
@@ -240,14 +247,14 @@ pub(super) fn delete_worktree_branch(
         {
             return Some(branch_retained_warning(
                 branch,
-                "elle est utilisée par un autre worktree.",
+                "it is used by another worktree.",
             ));
         }
         Ok(_) => {}
         Err(_) => {
             return Some(branch_retained_warning(
                 branch,
-                "ses autres checkouts n’ont pas pu être vérifiés.",
+                "its other checkouts could not be verified.",
             ));
         }
     }
@@ -259,13 +266,13 @@ pub(super) fn delete_worktree_branch(
             Ok(false) => {
                 return Some(branch_retained_warning(
                     branch,
-                    &format!("elle n’est pas intégrée dans « {base} »."),
+                    &format!("it is not integrated into \"{base}\"."),
                 ));
             }
             Err(_) => {
                 return Some(branch_retained_warning(
                     branch,
-                    &format!("son intégration dans « {base} » n’a pas pu être vérifiée."),
+                    &format!("its integration into \"{base}\" could not be verified."),
                 ));
             }
         }
@@ -280,13 +287,14 @@ pub(super) fn delete_worktree_branch(
     .map(|_| {
         branch_retained_warning(
             branch,
-            "la suppression conditionnelle a été refusée ; la référence a changé, disparu ou est devenue symbolique.",
+            "the conditional deletion was refused; the reference changed, disappeared or became symbolic.",
         )
     })
 }
 
+// shortcut: retained-branch warnings are shown raw, so in English in a French UI; code them like errors if these races show up.
 fn branch_retained_warning(branch: &str, reason: &str) -> String {
-    format!("Le worktree a été supprimé, mais la branche « {branch} » subsiste : {reason}")
+    format!("The worktree was deleted, but the branch \"{branch}\" remains: {reason}")
 }
 
 pub(crate) fn remove_worktree(
@@ -303,5 +311,5 @@ pub(crate) fn remove_worktree(
         &expected_head,
         expected_branch.as_deref(),
     )?;
-    finish_worktree_removal(removal, &path, &expected_head, None, "Worktree supprimé.")
+    finish_worktree_removal(removal, &path, &expected_head, None, "Worktree deleted.")
 }

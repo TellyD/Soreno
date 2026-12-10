@@ -51,6 +51,7 @@ import {
 import { errorMessage } from "../../domain/errors";
 import { isModalOpen } from "../../domain/keyboard";
 import { useAgentConversation } from "../../hooks/useAgentConversation";
+import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
 import { useFileDropTarget } from "../../hooks/useFileDropTarget";
 import {
   parseFlagDefaultFalse,
@@ -131,6 +132,7 @@ export function AgentConversation({
   remote = false,
 }: AgentConversationProps) {
   const s = useAgentStrings().conversation;
+  const formatError = useBackendErrorFormatter();
   const running = runState === "running";
   const conversation = useAgentConversation(
     sessionId,
@@ -327,7 +329,7 @@ export function AgentConversation({
       conversation.reportError(
         reason instanceof AgentAttachmentTooLargeError
           ? s.attachmentTooLarge(file.name)
-          : `${file.name}: ${errorMessage(reason)}`,
+          : `${file.name}: ${formatError(reason)}`,
       );
     }
   }
@@ -355,7 +357,7 @@ export function AgentConversation({
         };
       await attachByPath(file, id);
     } catch (reason) {
-      conversation.reportError(`${file.name}: ${errorMessage(reason)}`);
+      conversation.reportError(`${file.name}: ${formatError(reason)}`);
     }
     return null;
   }

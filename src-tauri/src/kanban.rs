@@ -44,22 +44,21 @@ const DEFAULT_STATES: [(&str, &str, &str); 6] = [
 ];
 
 // The `[Kanban/<code>]` tag lets the interface show a localized message; the text stays for logs.
-pub(crate) const ISSUE_NOT_FOUND: &str = "[Kanban/issueNotFound] Issue introuvable.";
-const TEAM_NOT_FOUND: &str = "[Kanban/teamNotFound] Équipe introuvable.";
-const STATE_NOT_FOUND: &str = "[Kanban/stateNotFound] État introuvable dans l’équipe de l’issue.";
-const LABEL_NOT_FOUND: &str = "[Kanban/labelNotFound] Label introuvable dans l’équipe de l’issue.";
-const PROJECT_NOT_FOUND: &str = "[Kanban/projectNotFound] Projet introuvable.";
+pub(crate) const ISSUE_NOT_FOUND: &str = "[Kanban/issueNotFound] Issue not found.";
+const TEAM_NOT_FOUND: &str = "[Kanban/teamNotFound] Team not found.";
+const STATE_NOT_FOUND: &str = "[Kanban/stateNotFound] State not found in the issue's team.";
+const LABEL_NOT_FOUND: &str = "[Kanban/labelNotFound] Label not found in the issue's team.";
+const PROJECT_NOT_FOUND: &str = "[Kanban/projectNotFound] Project not found.";
 pub(crate) const TITLE_MESSAGE: &str =
-    "[Kanban/invalidTitle] Titre de l’issue vide ou trop long (255 caractères maximum).";
+    "[Kanban/invalidTitle] Issue title is empty or too long (255 characters max).";
 pub(crate) const PRIORITY_MESSAGE: &str =
-    "[Kanban/invalidPriority] La priorité doit être comprise entre 0 et 4.";
-pub(crate) const EMPTY_COMMENT_MESSAGE: &str = "[Kanban/emptyComment] Le commentaire est vide.";
-pub(crate) const EMPTY_UPDATE_MESSAGE: &str =
-    "[Kanban/emptyUpdate] La modification de l’issue est vide.";
+    "[Kanban/invalidPriority] Priority must be between 0 and 4.";
+pub(crate) const EMPTY_COMMENT_MESSAGE: &str = "[Kanban/emptyComment] The comment is empty.";
+pub(crate) const EMPTY_UPDATE_MESSAGE: &str = "[Kanban/emptyUpdate] The issue update is empty.";
 pub(crate) const LABEL_CONFLICT_MESSAGE: &str =
-    "[Kanban/labelConflict] Un label ne peut pas être à la fois ajouté et retiré.";
+    "[Kanban/labelConflict] A label cannot be both added and removed.";
 const LINEAR_FIELD_MESSAGE: &str =
-    "[Kanban/linearFieldUnsupported] Une issue locale n’a ni assigné ni projet Linear.";
+    "[Kanban/linearFieldUnsupported] A local issue has no Linear assignee or project.";
 
 /// The error without its `[Kanban/<code>]` tag, for readers that do not localize it.
 pub(crate) fn untagged_error(error: &str) -> &str {

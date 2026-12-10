@@ -3,60 +3,54 @@ use super::ProjectFileError;
 pub(super) fn invalid_path() -> ProjectFileError {
     ProjectFileError::new(
         "invalidPath",
-        "Le chemin doit rester relatif au dossier du projet.",
+        "The path must stay relative to the project folder.",
     )
 }
 
 pub(super) fn too_large() -> ProjectFileError {
-    ProjectFileError::new("tooLarge", "Ce fichier dépasse la limite de 1 Mio.")
+    ProjectFileError::new("tooLarge", "This file exceeds the 1 MiB limit.")
 }
 
 pub(super) fn conflict() -> ProjectFileError {
     ProjectFileError::new(
         "conflict",
-        "Ce fichier a été modifié depuis son ouverture. Rechargez-le avant d’enregistrer.",
+        "This file changed since it was opened. Reload it before saving.",
     )
 }
 
 pub(super) fn exists() -> ProjectFileError {
-    ProjectFileError::new("exists", "Un fichier ou un dossier porte déjà ce nom.")
+    ProjectFileError::new("exists", "A file or folder with this name already exists.")
 }
 
 pub(super) fn symlink_error() -> ProjectFileError {
     ProjectFileError::new(
         "symlink",
-        "Les liens symboliques ne sont pas accessibles depuis l’explorateur.",
+        "Symbolic links cannot be accessed from the explorer.",
     )
 }
 
 pub(super) fn not_directory() -> ProjectFileError {
-    ProjectFileError::new("notDirectory", "Le chemin demandé n’est pas un dossier.")
+    ProjectFileError::new("notDirectory", "The requested path is not a folder.")
 }
 
 pub(super) fn not_file() -> ProjectFileError {
-    ProjectFileError::new(
-        "notFile",
-        "Le chemin demandé n’est pas un fichier régulier.",
-    )
+    ProjectFileError::new("notFile", "The requested path is not a regular file.")
 }
 
 pub(super) fn pasted_directory() -> ProjectFileError {
-    ProjectFileError::new(
-        "pastedDirectory",
-        "Seuls des fichiers peuvent être collés, pas des dossiers.",
-    )
+    ProjectFileError::new("pastedDirectory", "Only files can be pasted, not folders.")
 }
 
 pub(super) fn paste_too_large() -> ProjectFileError {
     ProjectFileError::new(
         "pasteTooLarge",
-        "Les fichiers collés dans un projet SSH sont limités à 32 Mio.",
+        "Files pasted into an SSH project are limited to 32 MiB.",
     )
 }
 
 pub(super) fn download_too_large() -> ProjectFileError {
     ProjectFileError::new(
         "downloadTooLarge",
-        "Les fichiers téléchargés depuis un projet SSH sont limités à 8 Mio.",
+        "Files downloaded from an SSH project are limited to 8 MiB.",
     )
 }

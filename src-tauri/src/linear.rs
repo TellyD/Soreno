@@ -25,20 +25,19 @@ const LABEL_BATCH_SIZE: usize = 250;
 static OWNERS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
 
 pub(crate) const MISSING_API_KEY_MESSAGE: &str =
-    "[Kanban/linearMissingKey] Aucune clé d’API Linear n’est configurée.";
-const AUTH_ERROR_MESSAGE: &str = "[Kanban/linearAuth] Linear a refusé la clé d’API.";
+    "[Kanban/linearMissingKey] No Linear API key is configured.";
+const AUTH_ERROR_MESSAGE: &str = "[Kanban/linearAuth] Linear rejected the API key.";
 pub(crate) const FORBIDDEN_MESSAGE: &str =
-    "[Kanban/linearForbidden] La clé d’API Linear n’a pas le droit de faire cette modification.";
+    "[Kanban/linearForbidden] The Linear API key is not allowed to make this change.";
 const RATE_LIMIT_MESSAGE: &str =
-    "[Kanban/linearRateLimit] Limite de requêtes Linear atteinte. Réessayez plus tard.";
+    "[Kanban/linearRateLimit] Linear rate limit reached. Try again later.";
 const UNAVAILABLE_MESSAGE: &str =
-    "[Kanban/linearUnavailable] Linear est injoignable. Réessayez plus tard.";
-const NO_TEAM_MESSAGE: &str =
-    "[Kanban/linearNoTeam] Aucune équipe Linear n’est accessible avec cette clé.";
+    "[Kanban/linearUnavailable] Linear is unreachable. Try again later.";
+const NO_TEAM_MESSAGE: &str = "[Kanban/linearNoTeam] No Linear team is accessible with this key.";
 const PROJECT_NOT_LINKED_MESSAGE: &str =
-    "[Kanban/linearProjectNotLinked] Ce projet n’est lié à aucun projet Linear.";
+    "[Kanban/linearProjectNotLinked] This project is not linked to any Linear project.";
 pub(crate) const NOT_FOUND_MESSAGE: &str =
-    "[Kanban/linearNotFound] Aucun workspace Linear connecté ne contient cet élément.";
+    "[Kanban/linearNotFound] No connected Linear workspace contains this item.";
 /// Prefixes the teams an agent's Linear issue can go to, when it must name one.
 pub(crate) const TEAM_CHOICE: &str = "[Kanban/linearTeamChoice] Linear team: ";
 
@@ -624,7 +623,7 @@ pub async fn delete_comment(comment_id: &str) -> Result<()> {
     )
     .await?
     .comment_delete;
-    confirmed(payload, "Le commentaire n’a pas été supprimé.")
+    confirmed(payload, "The comment was not deleted.")
 }
 
 pub async fn delete_issue(issue_id: &str) -> Result<()> {
@@ -638,7 +637,7 @@ pub async fn delete_issue(issue_id: &str) -> Result<()> {
     )
     .await?
     .issue_delete;
-    confirmed(payload, "L’issue n’a pas été supprimée.")
+    confirmed(payload, "The issue was not deleted.")
 }
 
 /// Reuses a team label of the same name, ignoring case, instead of creating a duplicate.

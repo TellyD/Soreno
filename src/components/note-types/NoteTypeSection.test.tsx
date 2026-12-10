@@ -22,7 +22,9 @@ vi.mock("../../i18n", () => ({
     t: (key: string) =>
       key === "noteTypes.error.emptyName"
         ? i18n.emptyNameErrors[i18n.language as "en" | "fr"]
-        : key,
+        : key === "appearance.icon.briefcase-business"
+          ? "Work"
+          : key,
   }),
 }));
 
@@ -93,15 +95,15 @@ it("filters icons locally and preserves the query through saves, but not reopeni
     );
     openCustomizer();
     expect(icons()).toHaveLength(appearanceIconOptions.length);
-    search("  TRAVAIL  ");
-    expect(icons().map((button) => button.title)).toEqual(["Travail"]);
+    search("  WORK  ");
+    expect(icons().map((button) => button.title)).toEqual(["Work"]);
     search("  BRIEFCASE-BUSINESS  ");
-    expect(icons().map((button) => button.title)).toEqual(["Travail"]);
+    expect(icons().map((button) => button.title)).toEqual(["Work"]);
     search("no-such-icon");
     expect(icons()).toHaveLength(0);
     search("   ");
     expect(icons()).toHaveLength(appearanceIconOptions.length);
-    search("Travail");
+    search("Work");
     input().focus();
     await act(async () => icons()[0].click());
     expect(onUpdateNoteType).toHaveBeenCalledWith(
@@ -110,12 +112,12 @@ it("filters icons locally and preserves the query through saves, but not reopeni
       "briefcase-business",
       "#123456",
     );
-    expect(input().value).toBe("Travail");
+    expect(input().value).toBe("Work");
     expect(document.activeElement).toBe(input());
     expect(icons()[0].getAttribute("aria-pressed")).toBe("true");
     expect(icons()[0].disabled).toBe(true);
     await act(async () => finish({ ...noteType, icon: "briefcase-business" }));
-    expect(input().value).toBe("Travail");
+    expect(input().value).toBe("Work");
     expect(icons()[0].disabled).toBe(false);
     act(() =>
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),

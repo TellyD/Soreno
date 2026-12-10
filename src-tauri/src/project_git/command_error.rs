@@ -13,14 +13,14 @@ pub(super) fn command_failure(
         String::from_utf8_lossy(&stderr.bytes).into_owned()
     };
     let suffix = if stderr.truncated {
-        "\n[sortie d’erreur tronquée à 256 Kio]"
+        "\n[error output truncated at 256 KiB]"
     } else {
         ""
     };
     let code = failure_code(&stdout, &stderr.bytes);
     GitError::command(
         code,
-        format!("Git a échoué ({status}) : {}{suffix}", detail.trim()),
+        format!("Git failed ({status}): {}{suffix}", detail.trim()),
         mutation,
     )
 }

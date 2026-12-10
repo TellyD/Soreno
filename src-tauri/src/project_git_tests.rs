@@ -638,7 +638,7 @@ fn benchmark_git_panel_all_reads() {
             )
             .unwrap()
             .stdout,
-            "OID du benchmark",
+            "Benchmark OID",
         )
         .unwrap();
         execute(
@@ -862,20 +862,25 @@ fn version_and_failures_are_classified_without_parsing_guesswork_at_call_sites()
 
 #[test]
 fn ssh_transport_failures_are_not_classified_as_missing_refs() {
-    assert_eq!(ssh_transport_error_code("Délai SSH dépassé."), "timeout");
     assert_eq!(
-        ssh_transport_error_code("OpenSSH indisponible : introuvable"),
+        ssh_transport_error_code(
+            "SSH timed out. Check the network and the server before retrying."
+        ),
+        "timeout"
+    );
+    assert_eq!(
+        ssh_transport_error_code("OpenSSH unavailable: not found"),
         "missing"
     );
     assert_eq!(
-        ssh_transport_error_code("Réponse SSH trop volumineuse."),
+        ssh_transport_error_code("SSH response too large."),
         "outputTooLarge"
     );
     for message in [
-        "Connexion SSH interrompue.",
-        "En-tête du relais SSH invalide.",
-        "Écriture vers le relais SSH impossible.",
-        "Annulation SSH non confirmée.",
+        "SSH connection interrupted.",
+        "Invalid SSH relay header.",
+        "Could not write to the SSH relay.",
+        "SSH cancellation not confirmed.",
     ] {
         assert_eq!(ssh_transport_error_code(message), "inaccessible");
     }
@@ -985,14 +990,14 @@ fn serde_contract_is_camel_case_and_omits_known_certainty() {
             }),
         ),
         (
-            serde_json::to_value(GitError::new("missing", "Git absent")),
-            serde_json::json!({ "code": "missing", "message": "Git absent" }),
+            serde_json::to_value(GitError::new("missing", "Git missing")),
+            serde_json::json!({ "code": "missing", "message": "Git missing" }),
         ),
         (
-            serde_json::to_value(GitError::command("failed", "Échec", true).with_path("a.txt")),
+            serde_json::to_value(GitError::command("failed", "Failed", true).with_path("a.txt")),
             serde_json::json!({
                 "code": "failed",
-                "message": "Échec",
+                "message": "Failed",
                 "uncertain": true,
                 "path": "a.txt"
             }),
@@ -1068,7 +1073,7 @@ fn branch_hint_only_falls_back_after_a_normal_git_failure_or_empty_output() {
     let detached = branch_hint_from(|_| {
         failed_calls += 1;
         if failed_calls == 1 {
-            Err(GitError::new("failed", "HEAD détachée"))
+            Err(GitError::new("failed", "detached HEAD"))
         } else {
             Ok(b"abc123\n".to_vec())
         }
@@ -1094,8 +1099,8 @@ fn branch_hint_only_falls_back_after_a_normal_git_failure_or_empty_output() {
 #[test]
 fn branch_hint_does_not_retry_uncertain_non_repository_or_malformed_results() {
     for error in [
-        GitError::command("timeout", "terminaison incertaine", true),
-        GitError::new("notRepo", "hors dépôt"),
+        GitError::command("timeout", "uncertain termination", true),
+        GitError::new("notRepo", "outside repository"),
     ] {
         let mut calls = 0;
         let returned = branch_hint_from(|_| {
@@ -1131,7 +1136,7 @@ fn read_budget_is_cumulative_and_nested_scopes_do_not_renew_it() {
     })
     .unwrap_err();
     assert_eq!(error.code, "timeout");
-    assert!(error.message.contains("lecture Git complète"));
+    assert!(error.message.contains("full Git read"));
     assert_eq!(error.uncertain, None);
     assert!(read_deadline().is_none());
 }
@@ -1151,7 +1156,7 @@ fn read_budget_checks_deadline_after_a_successful_read() {
 #[test]
 fn read_budget_is_restored_after_errors_and_panics() {
     let error = with_read_budget(Duration::from_secs(1), || {
-        Err::<(), _>(GitError::new("test", "erreur attendue"))
+        Err::<(), _>(GitError::new("test", "expected error"))
     })
     .unwrap_err();
     assert_eq!(error.code, "test");
@@ -1159,7 +1164,7 @@ fn read_budget_is_restored_after_errors_and_panics() {
 
     let panic = std::panic::catch_unwind(|| {
         let _ = with_read_budget(Duration::from_secs(1), || -> Result<(), GitError> {
-            panic!("panic attendue");
+            panic!("expected panic");
         });
     });
     assert!(panic.is_err());
@@ -1212,7 +1217,7 @@ fn expired_read_budget_prevents_spawn_and_bounds_slow_processes() {
     })
     .unwrap_err();
     assert_eq!(error.code, "timeout");
-    assert!(error.message.contains("lecture Git complète"));
+    assert!(error.message.contains("full Git read"));
     assert_eq!(error.uncertain, None);
     assert!(started.elapsed() < Duration::from_secs(1));
 }
@@ -1412,7 +1417,7 @@ fn ssh_unignored_files_respects_a_disconnected_transport() {
 
     crate::ssh::unblock(connection);
     assert_eq!(error.code, "inaccessible");
-    assert!(error.message.contains("reconnectez explicitement"));
+    assert!(error.message.contains("reconnect the project explicitly"));
 }
 
 #[cfg(unix)]

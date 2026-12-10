@@ -312,7 +312,7 @@ fn ssh_connection(project: &AgentProject) -> Result<&crate::ssh::SshConnection, 
         .environment
         .ssh
         .as_ref()
-        .ok_or_else(|| GitError::new("inaccessible", "Connexion SSH absente."))
+        .ok_or_else(|| GitError::new("inaccessible", "No SSH connection."))
 }
 
 #[cfg(windows)]
@@ -324,7 +324,7 @@ pub(crate) fn run_wsl_readonly(
     if stdin.len() > WSL_READONLY_STDIN_LIMIT {
         return Err(GitError::new(
             "inputTooLarge",
-            "L’entrée WSL dépasse la limite de 8 Mio.",
+            "WSL input exceeds the 8 MiB limit.",
         ));
     }
     let distribution = project
@@ -332,7 +332,7 @@ pub(crate) fn run_wsl_readonly(
         .distribution
         .as_deref()
         .filter(|distribution| !distribution.is_empty())
-        .ok_or_else(|| GitError::new("wsl", "Distribution WSL absente."))?;
+        .ok_or_else(|| GitError::new("wsl", "No WSL distribution."))?;
     run_command(
         wsl_readonly_command(distribution, script),
         READ_TIMEOUT,
@@ -350,7 +350,7 @@ pub(crate) fn run_wsl_readonly(
 ) -> Result<Vec<u8>, GitError> {
     Err(GitError::new(
         "wsl",
-        "L’exécution WSL est uniquement disponible sous Windows.",
+        "WSL execution is only available on Windows.",
     ))
 }
 
@@ -440,17 +440,17 @@ pub(crate) fn require_idle() -> Result<(), GitError> {
         MUTATION_SAFE => Ok(()),
         MUTATION_WSL_UNCONFIRMED => Err(GitError::command(
             "uncertain",
-            "Une commande Git WSL a expiré. Vérifiez sa terminaison hors de Soreno puis redémarrez l’application avant toute mutation.",
+            "A WSL Git command timed out. Check that it ended outside Soreno, then restart the app before any change.",
             true,
         )),
         MUTATION_SSH_UNCONFIRMED => Err(GitError::command(
             "uncertain",
-            "Une commande Git SSH a expiré sans confirmation de sa terminaison distante. Vérifiez-la sur l’hôte puis redémarrez l’application avant toute mutation.",
+            "An SSH Git command timed out without confirmation that it ended on the remote host. Check it on the host, then restart the app before any change.",
             true,
         )),
         _ => Err(GitError::command(
             "uncertain",
-            "La terminaison d’une commande Git expirée n’a pas pu être confirmée. Redémarrez l’application avant toute mutation.",
+            "Could not confirm that a timed-out Git command ended. Restart the app before any change.",
             true,
         )),
     }
@@ -617,7 +617,7 @@ fn run_command(
     if stdin.is_some_and(|data| data.len() > STDIN_LIMIT) {
         return Err(GitError::new(
             "inputTooLarge",
-            "L’entrée Git dépasse la limite de 8 Mio.",
+            "Git input exceeds the 8 MiB limit.",
         ));
     }
     let read_deadline = if mutation {
@@ -651,11 +651,7 @@ fn run_command(
         } else {
             "inaccessible"
         };
-        GitError::command(
-            code,
-            format!("Impossible de lancer Git : {error}"),
-            mutation,
-        )
+        GitError::command(code, format!("Could not start Git: {error}"), mutation)
     })?;
     #[cfg(test)]
     let profile_spawn = profile_spawn_started.elapsed();
@@ -666,7 +662,7 @@ fn run_command(
         block_mutations(wsl, ssh);
         GitError::command(
             "inaccessible",
-            format!("Impossible d’isoler le processus Git : {error}"),
+            format!("Could not isolate the Git process: {error}"),
             mutation,
         )
     })?;
@@ -677,18 +673,19 @@ fn run_command(
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| GitError::command("io", "Sortie standard Git indisponible.", mutation))?;
+        .ok_or_else(|| GitError::command("io", "Git standard output unavailable.", mutation))?;
     let stderr = child
         .stderr
         .take()
-        .ok_or_else(|| GitError::command("io", "Sortie d’erreur Git indisponible.", mutation))?;
-    let writer = if stdin.is_some() {
-        Some(child.stdin.take().ok_or_else(|| {
-            GitError::command("io", "Entrée standard Git indisponible.", mutation)
-        })?)
-    } else {
-        None
-    };
+        .ok_or_else(|| GitError::command("io", "Git standard error unavailable.", mutation))?;
+    let writer =
+        if stdin.is_some() {
+            Some(child.stdin.take().ok_or_else(|| {
+                GitError::command("io", "Git standard input unavailable.", mutation)
+            })?)
+        } else {
+            None
+        };
     let cancelled = Arc::new(AtomicBool::new(false));
     let stdout_cancelled = Arc::clone(&cancelled);
     let stderr_cancelled = Arc::clone(&cancelled);
@@ -743,7 +740,7 @@ fn run_command(
                         } else {
                             "timeout"
                         },
-                        format!("Git a dépassé son délai d’exécution{detail}."),
+                        format!("Git timed out{detail}."),
                         mutation,
                     )
                 });
@@ -760,18 +757,18 @@ fn run_command(
 
     let stdin_result = stdin_task
         .as_mut()
-        .map(|task| receive_io(task, deadline, "Impossible d’écrire vers Git", mutation))
+        .map(|task| receive_io(task, deadline, "Could not write to Git", mutation))
         .transpose();
     let stdout_result = receive_io(
         &mut stdout_task,
         deadline,
-        "Impossible de lire la sortie Git",
+        "Could not read Git output",
         mutation,
     );
     let stderr_result = receive_io(
         &mut stderr_task,
         deadline,
-        "Impossible de lire la sortie Git",
+        "Could not read Git output",
         mutation,
     );
     #[cfg(test)]
@@ -821,7 +818,7 @@ fn run_command(
     if stdout.truncated {
         return Err(GitError::command(
             "outputTooLarge",
-            "La sortie Git dépasse la limite de 8 Mio.",
+            "Git output exceeds the 8 MiB limit.",
             mutation,
         ));
     }
@@ -846,17 +843,17 @@ fn receive_io<T>(
         Ok(Ok(value)) => Ok(value),
         Ok(Err(error)) => Err(GitError::command(
             "io",
-            format!("{context} : {error}"),
+            format!("{context}: {error}"),
             mutation,
         )),
         Err(RecvTimeoutError::Timeout) => Err(GitError::command(
             "timeout",
-            "Git a dépassé son délai pendant la fermeture de ses flux.",
+            "Git timed out while closing its streams.",
             mutation,
         )),
         Err(RecvTimeoutError::Disconnected) => Err(GitError::command(
             "io",
-            format!("{context} : tâche interrompue"),
+            format!("{context}: task interrupted"),
             mutation,
         )),
     }

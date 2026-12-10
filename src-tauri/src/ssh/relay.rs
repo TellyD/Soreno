@@ -394,7 +394,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(super) fn begin_run(connection: &SshConnection) -> Result<RunGuard> {
     let mut access = lock(&access().0);
     if access.blocked.contains(connection) {
-        return Err("Connexion SSH bloquée : reconnectez explicitement le projet.".into());
+        return Err("SSH connection blocked: reconnect the project explicitly.".into());
     }
     *access.active.entry(connection.clone()).or_default() += 1;
     Ok(RunGuard {
@@ -404,13 +404,13 @@ pub(super) fn begin_run(connection: &SshConnection) -> Result<RunGuard> {
 
 fn validate_request(script: &str, input: Option<&[u8]>, limit: usize) -> Result<()> {
     if script.contains('\0') {
-        return Err("Commande SSH contenant un caractère nul.".into());
+        return Err("SSH command contains a null character.".into());
     }
     if script.len() > SCRIPT_LIMIT
         || limit > OUTPUT_LIMIT
         || input.is_some_and(|bytes| bytes.len() > INPUT_LIMIT)
     {
-        return Err("Commande SSH trop volumineuse.".into());
+        return Err("SSH command too large.".into());
     }
     Ok(())
 }
@@ -504,13 +504,13 @@ fn relay(connection: &SshConnection) -> Result<Arc<Relay>> {
     let result = {
         let mut entries = lock(registry());
         if SHUT_DOWN.load(Ordering::Acquire) {
-            return Err("Transport SSH arrêté.".into());
+            return Err("SSH transport stopped.".into());
         }
         if let Some(index) = entries
             .iter()
             .position(|entry| entry.connection == *connection && entry.relay.is_alive())
         {
-            let entry = entries.remove(index).expect("entrée de relais présente");
+            let entry = entries.remove(index).expect("relay entry present");
             let relay = Arc::clone(&entry.relay);
             entries.push_back(entry);
             return Ok(relay);
@@ -543,18 +543,15 @@ impl Relay {
                 return Err(error.to_string());
             }
         };
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or("Entrée du relais SSH indisponible.")?;
+        let stdin = child.stdin.take().ok_or("SSH relay input is not ready.")?;
         let stdout = child
             .stdout
             .take()
-            .ok_or("Sortie du relais SSH indisponible.")?;
+            .ok_or("SSH relay output is not ready.")?;
         let stderr = child
             .stderr
             .take()
-            .ok_or("Erreurs du relais SSH indisponibles.")?;
+            .ok_or("SSH relay errors are not ready.")?;
         let relay = Arc::new(Self {
             generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
             alive: AtomicBool::new(true),
@@ -593,7 +590,7 @@ impl Relay {
         timeout: Duration,
     ) -> Result<SshOutput> {
         if !self.is_alive() {
-            return Err("Connexion SSH interrompue.".into());
+            return Err("SSH connection interrupted.".into());
         }
         let id = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = mpsc::channel();
@@ -608,15 +605,15 @@ impl Relay {
                 let mut stdin = relay
                     .stdin
                     .lock()
-                    .map_err(|_| "Entrée du relais SSH indisponible.".to_string())?;
+                    .map_err(|_| "SSH relay input is not ready.".to_string())?;
                 let stdin = stdin
                     .as_mut()
-                    .ok_or_else(|| "Entrée du relais SSH fermée.".to_string())?;
+                    .ok_or_else(|| "SSH relay input closed.".to_string())?;
                 write!(stdin, "R {id} {} {} {limit}\n", script.len(), input.len())
                     .and_then(|_| stdin.write_all(&script))
                     .and_then(|_| stdin.write_all(&input))
                     .and_then(|_| stdin.flush())
-                    .map_err(|error| format!("Écriture vers le relais SSH impossible : {error}"))
+                    .map_err(|error| format!("Cannot write to the SSH relay: {error}"))
             })();
             let _ = write_sender.send(result);
         });
@@ -657,13 +654,13 @@ impl Relay {
             let mut stdin = self
                 .stdin
                 .lock()
-                .map_err(|_| "Entrée du relais SSH indisponible.".to_string())?;
+                .map_err(|_| "SSH relay input is not ready.".to_string())?;
             let stdin = stdin
                 .as_mut()
-                .ok_or_else(|| "Entrée du relais SSH fermée.".to_string())?;
+                .ok_or_else(|| "SSH relay input closed.".to_string())?;
             writeln!(stdin, "C {id}")
                 .and_then(|_| stdin.flush())
-                .map_err(|error| format!("Annulation SSH impossible : {error}"))
+                .map_err(|error| format!("Cannot cancel the SSH command: {error}"))
         })();
         if let Err(error) = write_result {
             lock(&self.cancellations).remove(&id);
@@ -672,7 +669,7 @@ impl Relay {
         // Without setsid, the relay walks the process tree one `ps` per level: slow on loaded hosts.
         if receiver.recv_timeout(Duration::from_secs(10)).is_err() {
             lock(&self.cancellations).remove(&id);
-            return Err("Annulation SSH non confirmée.".into());
+            return Err("SSH cancellation not confirmed.".into());
         }
         Ok(())
     }
@@ -766,7 +763,7 @@ fn reader(relay: std::sync::Weak<Relay>, stdout: impl Read) {
             }
         };
         if stdout_len > OUTPUT_LIMIT + 512 || stderr_len > STDERR_LIMIT + 512 {
-            relay.fail("Réponse SSH excessivement volumineuse.".into());
+            relay.fail("SSH response far too large.".into());
             return;
         }
         let mut response = SshOutput {
@@ -779,7 +776,7 @@ fn reader(relay: std::sync::Weak<Relay>, stdout: impl Read) {
             .and_then(|_| stdout.read_exact(&mut response.stderr))
             .is_err()
         {
-            relay.fail("Réponse SSH incomplète.".into());
+            relay.fail("Incomplete SSH response.".into());
             return;
         }
         relay.served.store(true, Ordering::Release);
@@ -788,7 +785,7 @@ fn reader(relay: std::sync::Weak<Relay>, stdout: impl Read) {
                 || response.stdout.len() > pending.limit
                 || response.stderr.len() > STDERR_LIMIT
             {
-                Err("Réponse SSH trop volumineuse ou capture interrompue.".into())
+                Err("SSH response too large or capture interrupted.".into())
             } else {
                 Ok(response)
             };
@@ -832,7 +829,7 @@ pub(super) fn close(connection: &SshConnection) {
         relays
     };
     for relay in relays {
-        relay.fail("Connexion SSH fermée.".into());
+        relay.fail("SSH connection closed.".into());
     }
 }
 
@@ -846,7 +843,7 @@ pub(super) fn shutdown() {
             .collect::<Vec<_>>()
     };
     for relay in relays {
-        relay.fail("Arrêt du transport SSH.".into());
+        relay.fail("SSH transport shutting down.".into());
     }
 }
 

@@ -14,7 +14,7 @@ pub struct GridTheme {
 impl GridTheme {
     pub fn parse(config: &AgentGridConfig) -> Result<Self, String> {
         if config.cell_width == 0 || config.cell_height == 0 {
-            return Err("Taille de cellule du terminal invalide.".into());
+            return Err("Invalid terminal cell size.".into());
         }
         let colors = config
             .palette
@@ -22,7 +22,7 @@ impl GridTheme {
             .map(|color| hex_color(color))
             .collect::<Option<Vec<_>>>()
             .filter(|colors| colors.len() == PALETTE_LEN)
-            .ok_or("Palette du terminal invalide : 19 couleurs #rrggbb attendues.")?;
+            .ok_or("Invalid terminal palette: expected 19 #rrggbb colors.")?;
         let mut palette = [Rgb::default(); PALETTE_LEN];
         palette.copy_from_slice(&colors);
         Ok(Self {

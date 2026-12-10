@@ -49,7 +49,7 @@ import {
 import { useI18n } from "../i18n";
 import { notifyError } from "../notifications";
 import { useKanbanBoard } from "./useKanbanBoard";
-import { useKanbanErrorFormatter } from "./useKanbanErrorFormatter";
+import { useBackendErrorFormatter } from "./useBackendErrorFormatter";
 import { useKanbanIssueRequests } from "./useKanbanIssueRequests";
 import { useStoredPreference } from "./useStoredPreference";
 
@@ -247,7 +247,7 @@ export function useKanbanController({
   const issueAgentsRef = useRef(issueAgents);
   issueAgentsRef.current = issueAgents;
 
-  const formatError = useKanbanErrorFormatter();
+  const formatError = useBackendErrorFormatter();
 
   const openExternal = useCallback(
     (url: string) => {

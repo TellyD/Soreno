@@ -3,7 +3,7 @@ import { AlertCircle, Check, ChevronDown, Clock } from "lucide-react";
 import { useState } from "react";
 import { sendAgentSessionMessage } from "../../data/agentSessionsApi";
 import type { AgentSessionMessage } from "../../domain/agentSessions";
-import { errorMessage } from "../../domain/errors";
+import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
 import type { KanbanComment } from "../../domain/kanban";
 import {
   kanbanCommentRequest,
@@ -27,6 +27,7 @@ export function KanbanCommentToAgent({
   targets: readonly KanbanCommentTarget[];
 }) {
   const { t } = useI18n();
+  const formatError = useBackendErrorFormatter();
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<{
     name: string;
@@ -40,7 +41,7 @@ export function KanbanCommentToAgent({
       ? delivery.error
         ? t("kanban.issue.comment.agentQueuedReason", {
             name,
-            reason: delivery.error,
+            reason: formatError(delivery.error),
           })
         : t("kanban.issue.comment.agentQueued", { name })
       : delivery.status === "delivered"
@@ -48,7 +49,7 @@ export function KanbanCommentToAgent({
         : delivery.error
           ? t("kanban.issue.comment.agentFailedReason", {
               name,
-              reason: delivery.error,
+              reason: formatError(delivery.error),
             })
           : t("kanban.issue.comment.agentFailed", { name });
 
@@ -62,7 +63,7 @@ export function KanbanCommentToAgent({
       );
       setSent({ name: target.name, message });
     } catch (error) {
-      notifyError(errorMessage(error));
+      notifyError(formatError(error));
     } finally {
       setSending(false);
     }

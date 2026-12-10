@@ -54,7 +54,7 @@ pub(super) fn is_local_link(metadata: &fs::Metadata) -> bool {
 }
 
 pub(super) fn resolve_local(root: &Path, relative: &str) -> Result<PathBuf, ProjectFileError> {
-    let canonical_root = fs::canonicalize(root).map_err(|error| file_io_error("projet", error))?;
+    let canonical_root = fs::canonicalize(root).map_err(|error| file_io_error("project", error))?;
     if relative.is_empty() {
         return Ok(canonical_root);
     }

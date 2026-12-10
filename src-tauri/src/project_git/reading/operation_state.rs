@@ -70,14 +70,14 @@ fn remote_operation_state(
         b"cherry-pick" => Some("cherry-pick".into()),
         b"revert" => Some("revert".into()),
         b"bisect" => Some("bisect".into()),
-        _ => return Err(GitError::new("malformed", "État Git SSH invalide.")),
+        _ => return Err(GitError::new("malformed", "Invalid SSH Git state.")),
     };
     let merge_message = match fields.next().unwrap_or_default() {
         b"0" => None,
         b"1" if operation.as_deref() == Some("merge") => {
             Some(String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned())
         }
-        _ => return Err(GitError::new("malformed", "Message Git SSH invalide.")),
+        _ => return Err(GitError::new("malformed", "Invalid SSH Git message.")),
     };
     Ok((operation, merge_message))
 }

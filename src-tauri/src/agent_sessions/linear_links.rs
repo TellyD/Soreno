@@ -7,7 +7,7 @@ use crate::{kanban::KanbanProjectRef, linear::ProjectLinks};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
-const UNLINKABLE_PROJECT_MESSAGE: &str = "Ce projet ne peut pas être lié à Linear.";
+const UNLINKABLE_PROJECT_MESSAGE: &str = "This project cannot be linked to Linear.";
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -115,7 +115,7 @@ impl AgentSessions {
                 .map_err(|error| error.to_string())?;
             return Ok(());
         };
-        text(linear_project_id, "Identifiant du projet Linear", 128)?;
+        text(linear_project_id, "Linear project ID", 128)?;
         let project = require_linkable_project(&*lock(&self.store)?, project_id)?;
         if is_worktree_project(&worktree_snapshot(&project)?, project_id) {
             return Err(UNLINKABLE_PROJECT_MESSAGE.into());
@@ -134,9 +134,7 @@ impl AgentSessions {
         if let Some(owner) = owner {
             let name = get::<AgentProject>(&store.db, "agent_projects", &owner)?
                 .map_or(owner, |project| project.name);
-            return Err(format!(
-                "Ce projet Linear est déjà lié au projet « {name} »."
-            ));
+            return Err(format!("[Session/linearProjectTaken] {name}"));
         }
         store
             .db

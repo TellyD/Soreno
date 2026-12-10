@@ -80,7 +80,7 @@ fn local_directory() -> Result<PathBuf> {
     #[cfg(all(unix, not(test)))]
     let root = std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache"));
     Ok(root
-        .ok_or("Dossier de cache introuvable pour le CLI soreno.")?
+        .ok_or("Cache folder not found for the soreno CLI.")?
         .join("soreno")
         .join("bin"))
 }
@@ -115,13 +115,13 @@ static LOCAL: Mutex<Option<PathBuf>> = Mutex::new(None);
 fn local_bin_dir() -> Result<PathBuf> {
     let mut installed = LOCAL
         .lock()
-        .map_err(|_| "Installation du CLI soreno verrouillée.")?;
+        .map_err(|_| "soreno CLI installation locked.")?;
     if let Some(directory) = &*installed {
         return Ok(directory.clone());
     }
     let directory = local_directory()?;
     install(&directory, local_binary())
-        .map_err(|error| format!("Installation du CLI soreno impossible : {error}"))?;
+        .map_err(|error| format!("Cannot install the soreno CLI: {error}"))?;
     *installed = Some(directory.clone());
     Ok(directory)
 }
@@ -136,11 +136,11 @@ fn wsl(distribution: &str, relay: &Path) -> Result<(String, String)> {
         LazyLock::new(Default::default);
     let mut installed = INSTALLED
         .lock()
-        .map_err(|_| "Installation du CLI soreno verrouillée.")?;
+        .map_err(|_| "soreno CLI installation locked.")?;
     if let Some(found) = installed.get(distribution) {
         return Ok(found.clone());
     }
-    let relay = relay.to_str().ok_or("Chemin du CLI soreno non Unicode.")?;
+    let relay = relay.to_str().ok_or("soreno CLI path is not Unicode.")?;
     let detect = format!(
         r#"set -eu
 {HASH_FILE}
@@ -151,14 +151,14 @@ printf '%s\0%s\0%s\0%s' "$(uname -m)" "$HOME/.cache/soreno/bin" "$(wslpath -u "$
     let output = probe_output(probe)?;
     let fields: Vec<&[u8]> = output.split(|byte| *byte == 0).collect();
     let [machine, bin, relay, installed_hash] = fields[..] else {
-        return Err("Réponse WSL inattendue lors de l’installation du CLI soreno.".into());
+        return Err("Unexpected WSL response while installing the soreno CLI.".into());
     };
     let binary: &Binary = match machine {
         b"x86_64" => &LINUX_X86_64,
         b"aarch64" => &LINUX_AARCH64,
         _ => {
             return Err(format!(
-                "Distribution WSL incompatible avec le CLI soreno : {}.",
+                "WSL distribution incompatible with the soreno CLI: {}.",
                 String::from_utf8_lossy(machine)
             ))
         }
@@ -169,11 +169,11 @@ printf '%s\0%s\0%s\0%s' "$(uname -m)" "$HOME/.cache/soreno/bin" "$(wslpath -u "$
             &remote_install_script(binary.hash),
         );
         probe_output_with_input(command, binary.bytes)
-            .map_err(|error| format!("Installation du CLI soreno impossible : {error}"))?;
+            .map_err(|error| format!("Cannot install the soreno CLI: {error}"))?;
     }
     let text = |bytes: &[u8]| {
         String::from_utf8(bytes.to_vec())
-            .map_err(|_| "Chemin WSL non UTF-8 pour le CLI soreno.".to_string())
+            .map_err(|_| "WSL path for the soreno CLI is not UTF-8.".to_string())
     };
     let found = (text(bin)?, text(relay)?);
     installed.insert(distribution.to_owned(), found.clone());
@@ -206,7 +206,7 @@ pub(super) fn environment(
             .environment
             .distribution
             .as_deref()
-            .ok_or("Choisissez une distribution WSL.")?;
+            .ok_or("Choose a WSL distribution.")?;
         let (bin, relay) = wsl(distribution, &directory.join(FILE_NAME))?;
         environment.extend([("SORENO_BIN".into(), bin), ("SORENO_RELAY".into(), relay)]);
         return Ok(environment);
@@ -214,7 +214,7 @@ pub(super) fn environment(
     let directory = directory
         .into_os_string()
         .into_string()
-        .map_err(|_| "Chemin du CLI soreno non Unicode.".to_string())?;
+        .map_err(|_| "soreno CLI path is not Unicode.".to_string())?;
     #[cfg(windows)]
     environment.push((
         "PATH".into(),

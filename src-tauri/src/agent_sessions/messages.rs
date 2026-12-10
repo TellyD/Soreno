@@ -21,12 +21,14 @@ const MESSAGE_FILENAME: &str = "soreno-message.md";
 const DELIVERY_SETTLE: Duration = Duration::from_secs(5);
 /// Codex and other TUIs treat an Enter arriving right after fast input as a pasted newline.
 const SUBMIT_DELAY: Duration = Duration::from_millis(500);
-const STOPPED_BEFORE_DELIVERY: &str = "Session arrêtée avant la livraison.";
-const CLOSED_BEFORE_DELIVERY: &str = "Soreno a été fermé avant la livraison.";
+const STOPPED_BEFORE_DELIVERY: &str =
+    "[Session/stoppedBeforeDelivery] Session stopped before delivery.";
+const CLOSED_BEFORE_DELIVERY: &str =
+    "[Session/closedBeforeDelivery] Soreno was closed before delivery.";
 /// Shown on queued messages while the user's text in the agent's prompt holds them back.
-const DRAFT_PENDING: &str = "saisie en cours dans le terminal de l’agent";
+const DRAFT_PENDING: &str = "[Session/draftPending] text being typed in the agent's terminal";
 /// Marks messages sent to a stopped session, kept for its next start.
-const START_PENDING: &str = "prochain démarrage de la session";
+const START_PENDING: &str = "[Session/startPending] next start of the session";
 const MESSAGE_SEPARATOR: &str = "\n\n---\n\n";
 /// Longest text typed as is into the agent's prompt; longer ones go through a file.
 const DIRECT_LIMIT: usize = 1024;
@@ -59,6 +61,12 @@ pub(super) fn initialize(db: &Connection) -> Result<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS agent_session_messages (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE, body TEXT NOT NULL, status TEXT NOT NULL, error TEXT, created_at TEXT NOT NULL, delivered_at TEXT);
         CREATE INDEX IF NOT EXISTS agent_session_messages_session ON agent_session_messages(session_id, created_at);",
+    )
+    .map_err(|error| error.to_string())?;
+    // Versions with French texts marked messages kept for the next start with this reason.
+    db.execute(
+        "UPDATE agent_session_messages SET error=?1 WHERE status='queued' AND error='prochain démarrage de la session'",
+        [START_PENDING],
     )
     .map_err(|error| error.to_string())?;
     // Delivery workers do not survive the app: nothing would ever deliver these. Messages
@@ -150,7 +158,7 @@ fn with_image_copies(
             match copy {
                 Ok(path) => Some(format!("- {url}: {path}")),
                 Err(error) => {
-                    eprintln!("Image {} du message ignorée : {error}", index + 1);
+                    eprintln!("Message image {} skipped: {error}", index + 1);
                     None
                 }
             }
@@ -247,7 +255,7 @@ fn hold_queued(db: &Connection, session_id: &str, reason: Option<&str>) -> Resul
 
 fn write_terminal(runtime: &Runtime, writer: &mut dyn Write, data: &str) -> Result<()> {
     if lock(&runtime.output)?.exited {
-        return Err("Cette session est terminée.".into());
+        return Err("[Session/ended] This session has ended.".into());
     }
     writer
         .write_all(data.as_bytes())
@@ -259,7 +267,7 @@ fn write_terminal(runtime: &Runtime, writer: &mut dyn Write, data: &str) -> Resu
 /// `false` when the user's text is already in the prompt.
 fn submit_line(runtime: &Runtime, line: &str) -> Result<bool> {
     let mut writer = lock(&runtime.writer)?;
-    let writer = writer.as_mut().ok_or("Terminal fermé.")?;
+    let writer = writer.as_mut().ok_or("Terminal closed.")?;
     if lock(&runtime.output)?.draft {
         return Ok(false);
     }
@@ -315,7 +323,7 @@ impl AgentSessions {
         let message = list(&store.db, session_id, true)?
             .into_iter()
             .find(|message| message.id == message_id)
-            .ok_or("Message introuvable après enregistrement.")?;
+            .ok_or("Message not found after saving.")?;
         let start_worker = running && store.message_workers.insert(session_id.into());
         Ok((message, start_worker))
     }

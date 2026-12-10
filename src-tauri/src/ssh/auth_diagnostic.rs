@@ -32,7 +32,7 @@ fn diagnose(
     let mut run = |mut command: Command| {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return Err("Diagnostic SSH expiré.".into());
+            return Err("SSH diagnosis timed out.".into());
         }
         command
             .env("LC_ALL", "C")

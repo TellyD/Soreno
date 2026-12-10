@@ -47,9 +47,9 @@ pub(super) fn parse_graphql_response<T: DeserializeOwned>(status: u16, body: &st
     }
 
     serde_json::from_str::<GraphqlResponse<T>>(body)
-        .map_err(|error| request_failed(format!("Réponse inattendue de Linear ({error}).")))?
+        .map_err(|error| request_failed(format!("Unexpected response from Linear ({error}).")))?
         .data
-        .ok_or_else(|| request_failed("Réponse vide de Linear."))
+        .ok_or_else(|| request_failed("Empty response from Linear."))
 }
 
 pub(super) fn classify_response_error(status: u16, body: &str) -> Option<String> {

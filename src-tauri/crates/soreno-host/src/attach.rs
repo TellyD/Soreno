@@ -60,7 +60,7 @@ pub fn proxy(dir: &Path) -> io::Result<i32> {
             return replay(&mut out, host.kind, host.run, code);
         }
     }
-    protocol::write_frame(&mut *out, &Frame::Error("Session absente.".into()))?;
+    protocol::write_frame(&mut *out, &Frame::Error("Session not found.".into()))?;
     Ok(1)
 }
 
@@ -82,7 +82,7 @@ fn replay(out: &mut File, kind: Kind, run: String, code: i32) -> io::Result<i32>
             }) => {
                 if !SUPPORTED.contains(&version) {
                     let refused =
-                        format!("Version du protocole {version} non prise en charge par l'hôte.");
+                        format!("Protocol version {version} is not supported by the host.");
                     protocol::write_frame(out, &Frame::Error(refused))?;
                     return Ok(1);
                 }
@@ -150,28 +150,28 @@ fn window_size() -> (u16, u16) {
 fn send(writer: &Mutex<UnixStream>, frame: &Frame) {
     let mut writer = writer.lock().unwrap_or_else(|poison| poison.into_inner());
     if protocol::write_frame(&mut *writer, frame).is_err() {
-        leave(1, Some("Connexion à la session perdue."));
+        leave(1, Some("Lost the connection to the session."));
     }
 }
 
 pub fn tty(dir: &Path) -> Result<i32, String> {
     if unsafe { libc::isatty(0) == 0 || libc::isatty(1) == 0 } {
-        return Err("attach --tty demande un terminal.".into());
+        return Err("attach --tty needs a terminal.".into());
     }
     session::enter(dir).map_err(|error| error.to_string())?;
     let Some((stream, Frame::Hello { version, kind, .. })) = session::connect() else {
         return Err(match session::read_code() {
-            Some(code) => format!("La session est terminée (code {code})."),
-            None => "Session absente.".into(),
+            Some(code) => format!("The session ended (code {code})."),
+            None => "Session not found.".into(),
         });
     };
     if !SUPPORTED.contains(&version) {
         return Err(format!(
-            "Version du protocole {version} de la session non prise en charge."
+            "The session's protocol version {version} is not supported."
         ));
     }
     if kind != Kind::Terminal {
-        return Err("Cette session n'est pas un terminal.".into());
+        return Err("This session is not a terminal.".into());
     }
     // Before any thread: they all inherit the mask, the signal thread takes them.
     let mut signals: libc::sigset_t = unsafe { std::mem::zeroed() };
@@ -250,7 +250,7 @@ pub fn tty(dir: &Path) -> Result<i32, String> {
             Ok(Some(Frame::Exit(code))) => leave(code, None),
             Ok(Some(Frame::Error(message))) => leave(1, Some(&message)),
             Ok(Some(_)) => continue,
-            Ok(None) | Err(_) => leave(1, Some("Connexion à la session perdue.")),
+            Ok(None) | Err(_) => leave(1, Some("Lost the connection to the session.")),
         };
         if out.write_all(&bytes).is_err() {
             leave(1, None);

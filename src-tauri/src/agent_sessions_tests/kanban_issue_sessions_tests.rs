@@ -116,19 +116,19 @@ fn an_issue_or_a_session_can_only_be_linked_once() {
         state
             .link_session_kanban_issue("b", &issues[0])
             .unwrap_err(),
-        "[Kanban/issueHasSession] Cette issue a déjà une session d’agent."
+        "[Kanban/issueHasSession] This issue already has an agent session."
     );
     assert_eq!(
         state
             .link_session_kanban_issue("a", &issues[0])
             .unwrap_err(),
-        "[Kanban/issueHasSession] Cette issue a déjà une session d’agent."
+        "[Kanban/issueHasSession] This issue already has an agent session."
     );
     assert_eq!(
         state
             .link_session_kanban_issue("a", &issues[1])
             .unwrap_err(),
-        "[Kanban/sessionHasIssue] Cette session d’agent est déjà liée à une issue."
+        "[Kanban/sessionHasIssue] This agent session is already linked to an issue."
     );
     assert_eq!(links(&state), [live("SOR-1", "a")]);
 }
@@ -143,11 +143,11 @@ fn unknown_sessions_issues_and_blank_ids_are_rejected() {
         state
             .link_session_kanban_issue("missing", &issues[0])
             .unwrap_err(),
-        "Session introuvable."
+        "Session not found."
     );
     assert_eq!(
         state.link_session_kanban_issue("a", "missing").unwrap_err(),
-        "[Kanban/issueNotFound] Issue introuvable."
+        "[Kanban/issueNotFound] Issue not found."
     );
     assert!(state.link_session_kanban_issue("", &issues[0]).is_err());
     assert!(state.link_session_kanban_issue("a", " ").is_err());
@@ -279,7 +279,7 @@ fn deleting_the_issue_removes_its_agent_link_but_keeps_the_session() {
     assert_eq!(state.workspace().unwrap().sessions.len(), 1);
     assert_eq!(
         state.unlink_session_issue("a").unwrap_err(),
-        "[Kanban/sessionNotLinked] Cette session d’agent n’est liée à aucune issue."
+        "[Kanban/sessionNotLinked] This agent session is not linked to any issue."
     );
 }
 
@@ -302,7 +302,7 @@ fn unlinking_frees_the_session_and_the_issue_and_reopens_a_closed_session() {
     assert!(state.workspace().unwrap().closed_session_ids.is_empty());
     assert_eq!(
         state.unlink_session_issue("a").unwrap_err(),
-        "[Kanban/sessionNotLinked] Cette session d’agent n’est liée à aucune issue."
+        "[Kanban/sessionNotLinked] This agent session is not linked to any issue."
     );
     state.link_session_kanban_issue("a", &issues[1]).unwrap();
     state.link_session_kanban_issue("b", &issues[0]).unwrap();

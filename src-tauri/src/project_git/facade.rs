@@ -42,7 +42,7 @@ pub(super) fn branch_hint_read<T>(
 
 fn branch_hint_output(bytes: Vec<u8>) -> Result<Option<String>, GitError> {
     let output = String::from_utf8(bytes)
-        .map_err(|_| GitError::new("malformed", "Branche Git non UTF-8."))?;
+        .map_err(|_| GitError::new("malformed", "Git branch is not UTF-8."))?;
     let output = output.trim();
     Ok((!output.is_empty()).then(|| output.to_owned()))
 }
@@ -137,7 +137,7 @@ pub(crate) fn range_comparison(
         super::reading::range_comparison(project, base, head, path)?.ok_or_else(|| {
             GitError::new(
                 "stalePath",
-                "Ce chemin ne figure pas dans les changements de cette demande.",
+                "This path is not among the changes of this request.",
             )
         })
     })

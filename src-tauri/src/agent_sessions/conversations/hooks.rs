@@ -167,7 +167,7 @@ pub(super) fn hook_settings(commands: &[String; 5]) -> serde_json::Value {
 
 pub(super) fn write_claude_settings(path: &Path, settings: &serde_json::Value) -> Result<()> {
     std::fs::write(path, settings.to_string())
-        .map_err(|error| format!("Impossible d’écrire les réglages Claude : {error}"))
+        .map_err(|error| format!("Could not write the Claude settings: {error}"))
 }
 
 pub(super) fn codex_hook_args(commands: &[String; 5], windows_local: bool) -> Vec<String> {

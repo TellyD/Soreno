@@ -111,18 +111,18 @@ pub(crate) fn start(app: &AppHandle) {
     let directory = match app.path().app_data_dir() {
         Ok(directory) => directory,
         Err(error) => {
-            eprintln!("CLI soreno : {error}");
+            eprintln!("soreno CLI: {error}");
             return;
         }
     };
     if let Err(error) = token::load(&directory) {
-        eprintln!("Secret du CLI soreno : {error}");
+        eprintln!("soreno CLI secret: {error}");
     }
     match listener::listen(&directory) {
         Ok(address) => {
             let _ = ADDRESS.set(address);
         }
-        Err(error) => eprintln!("Écoute du CLI soreno : {error}"),
+        Err(error) => eprintln!("soreno CLI listener: {error}"),
     }
 }
 

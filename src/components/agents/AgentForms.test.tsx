@@ -957,7 +957,7 @@ it("retries the exact pinned browse after unknown-host confirmation fails", asyn
   vi.mocked(api.browseAgentSsh)
     .mockRejectedValueOnce(
       new Error(
-        "Connexion SSH interrompue.\nNo ED25519 host key is known for server.example and you have requested strict checking.\nHost key verification failed.",
+        "SSH connection interrupted.\nNo ED25519 host key is known for server.example and you have requested strict checking.\nHost key verification failed.",
       ),
     )
     .mockRejectedValueOnce(new Error("Permission denied (publickey)"))
@@ -1070,15 +1070,15 @@ it("cancels unknown-host trust without pinning or retrying", async () => {
 
 it.each([
   [
-    "[SSH/keyRequiresAgent]\nConnexion SSH interrompue.\nubuntu@server: Permission denied (publickey).",
+    "[SSH/keyRequiresAgent]\nSSH connection interrupted.\nubuntu@server: Permission denied (publickey).",
     "La clé privée sélectionnée est protégée par une phrase secrète, mais aucune clé déverrouillée n’est disponible via ssh-agent. Démarrez l’agent si nécessaire, chargez votre clé avec ssh-add, puis réessayez. Soreno ne peut pas demander la phrase secrète.",
   ],
   [
-    "Délai SSH dépassé",
+    "SSH timed out. Check the network and the server before retrying.",
     "La connexion SSH a expiré. Vérifiez l’hôte, le port, le réseau, le VPN ou le pare-feu, puis réessayez.",
   ],
   [
-    "OpenSSH indisponible",
+    "OpenSSH unavailable: No such file or directory (os error 2). Install the OpenSSH client and check PATH.",
     "OpenSSH est indisponible. Installez ou activez la commande ssh sur cet ordinateur, puis réessayez.",
   ],
 ])("shows actionable SSH guidance for %s", async (backendMessage, expected) => {

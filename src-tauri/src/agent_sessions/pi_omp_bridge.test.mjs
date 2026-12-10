@@ -317,7 +317,7 @@ describe.each(["pi", "omp"])("%s conversation bridge", (provider) => {
     const run = bridge(provider);
     run.active.id = nextId;
     run.emit("session_start");
-    expect(run.read()).toMatchObject({ sessionId: null, sessionFile: null, error: expect.stringContaining("ne correspond pas") });
+    expect(run.read()).toMatchObject({ sessionId: null, sessionFile: null, error: expect.stringContaining("does not match") });
     expect(run.context.shutdown).toHaveBeenCalledOnce();
     run.emit("session_switch");
     expect(run.read().sessionId).toBeNull();
@@ -345,7 +345,7 @@ describe.each(["pi", "omp"])("%s conversation bridge", (provider) => {
     const run = bridge(provider);
     run.active.file = undefined;
     run.emit("session_start");
-    expect(run.read()).toMatchObject({ sessionId: null, error: expect.stringContaining("référence persistante") });
+    expect(run.read()).toMatchObject({ sessionId: null, error: expect.stringContaining("persistent reference") });
     run.active.file = join(directory, "first.jsonl");
     run.active.name = "  Nom\u0007\nTexte ignoré  ";
     vi.advanceTimersByTime(250);

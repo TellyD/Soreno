@@ -13,6 +13,7 @@ import { writeClipboardText } from "../../data/clipboard";
 import type { AgentProject } from "../../domain/agentSessions";
 import { shellArgument } from "../../domain/diffLineComment";
 import { errorMessage } from "../../domain/errors";
+import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
 import { isModalOpen } from "../../domain/keyboard";
 import {
   absoluteProjectFilePath,
@@ -40,6 +41,7 @@ export function useProjectPathActions(
   onAgentInput?: (sessionId: string) => void,
 ): ProjectPathActions {
   const s = useGitStrings();
+  const formatError = useBackendErrorFormatter();
   const notice = useScopedNotification("project-path");
   return {
     copy: async (path) => {
@@ -55,7 +57,7 @@ export function useProjectPathActions(
         await writeAgentTerminal(agent.sessionId, `${shellArgument(path)} `);
         onAgentInput?.(agent.sessionId);
       } catch (reason) {
-        notice.error(errorMessage(reason));
+        notice.error(formatError(reason));
       }
     },
   };

@@ -12,7 +12,7 @@ import {
 } from "../../data/agentConversationApi";
 import type { AgentConversationHistoryEntry } from "../../domain/agentConversation";
 import { formatCompactDate, formatShortDateTime } from "../../domain/dateTime";
-import { errorMessage } from "../../domain/errors";
+import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
 import { isImeComposing, listNavigation } from "../../domain/keyboard";
 import { useI18n } from "../../i18n";
 import { ConfirmationDialog } from "../ui/ConfirmationDialog";
@@ -41,6 +41,7 @@ export function AgentConversationResumeDialog({
   s: Strings;
 }) {
   const { locale } = useI18n();
+  const formatError = useBackendErrorFormatter();
   const listId = useId();
   const [history, setHistory] = useState<{
     entries: AgentConversationHistoryEntry[];
@@ -64,7 +65,7 @@ export function AgentConversationResumeDialog({
     let active = true;
     readAgentConversationHistory(sessionId, 0, PAGE_SIZE).then(
       (page) => active && setHistory({ ...page, next: PAGE_SIZE }),
-      (reason: unknown) => active && setError(errorMessage(reason)),
+      (reason: unknown) => active && setError(formatError(reason)),
     );
     return () => {
       active = false;
@@ -107,7 +108,7 @@ export function AgentConversationResumeDialog({
               next: previous.next + PAGE_SIZE,
             };
           }),
-        (reason: unknown) => setError(errorMessage(reason)),
+        (reason: unknown) => setError(formatError(reason)),
       )
       .finally(() => setLoadingMore(false));
   }
@@ -141,7 +142,7 @@ export function AgentConversationResumeDialog({
         );
       },
       (reason: unknown) =>
-        setDeletion({ entry, pending: false, error: errorMessage(reason) }),
+        setDeletion({ entry, pending: false, error: formatError(reason) }),
     );
   }
 

@@ -33,7 +33,7 @@ fn rejects_public_identity_files_before_running_ssh() {
         ..connection()
     })
     .unwrap_err();
-    assert!(error.contains("privée") && error.contains("publique .pub"));
+    assert!(error.contains("private") && error.contains(".pub public key"));
 }
 
 #[test]
@@ -54,12 +54,12 @@ fn parses_keys_after_auth_failure_and_propagates_empty_failure() {
     );
     assert!(read_discovered_keys(&known_hosts.path, Ok(Vec::new()))
         .unwrap_err()
-        .contains("Aucune clé"));
+        .contains("no SSH key"));
     std::fs::write(&known_hosts.path, "ignored malformed record\n").unwrap();
     assert!(
         read_discovered_keys(&known_hosts.path, Err("authentication failed".into()))
             .unwrap_err()
-            .contains("invalide")
+            .contains("Invalid")
     );
 }
 
@@ -256,5 +256,5 @@ fn preserves_supported_effective_host_key_algorithms() {
         "hostname example.com\nport 22\nhostkeyalgorithms ssh-ed25519-cert-v01@openssh.com,sk-ssh-ed25519@openssh.com\n",
     )
     .unwrap_err();
-    assert!(error.contains("Aucun algorithme de clé d’hôte"));
+    assert!(error.contains("no supported host key algorithm"));
 }

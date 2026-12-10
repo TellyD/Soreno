@@ -209,13 +209,13 @@ pub(crate) fn remote(project: &AgentProject) -> Result<ForgeRemote, GitError> {
         project_git::first_remote_url(project, &["upstream", "origin"])?.ok_or_else(|| {
             GitError::new(
                 "noRemote",
-                "Le dépôt n’a ni dépôt distant « upstream » ni « origin ».",
+                "The repository has neither an \"upstream\" nor an \"origin\" remote.",
             )
         })?;
     let unrecognized = || {
         GitError::new(
             "unrecognizedRemote",
-            format!("URL du dépôt distant « {name} » non reconnue."),
+            format!("Unrecognized URL for remote \"{name}\"."),
         )
     };
     let (host, path) = parse_remote_url(&url).ok_or_else(unrecognized)?;
@@ -225,7 +225,7 @@ pub(crate) fn remote(project: &AgentProject) -> Result<ForgeRemote, GitError> {
         _ => {
             return Err(GitError::new(
                 "unsupportedForge",
-                format!("La forge {host} n’est pas prise en charge."),
+                format!("The forge {host} is not supported."),
             ))
         }
     };
@@ -247,7 +247,7 @@ fn displayed_remote(project: &AgentProject, repository: &str) -> Result<ForgeRem
     if remote.repository() != repository {
         return Err(GitError::new(
             "stale",
-            "Le dépôt distant a changé depuis l’affichage : actualisez la liste.",
+            "The remote repository changed since it was displayed: refresh the list.",
         ));
     }
     Ok(remote)
@@ -305,7 +305,7 @@ pub(crate) fn requests(
     let cli = Cli::new(project, &remote);
     let search = search.trim();
     if search.len() > 256 || search.chars().any(char::is_control) {
-        return Err(GitError::new("invalidSearch", "Recherche invalide."));
+        return Err(GitError::new("invalidSearch", "Invalid search."));
     }
     match remote.kind {
         ForgeKind::Github => github::requests(&cli, &remote, filter, search),
@@ -430,7 +430,7 @@ pub(crate) fn checkout(
             if branch.remote && (head.head_oid.is_empty() || branch.oid != head.head_oid) {
                 return Err(GitError::new(
                     "requestHeadMismatch",
-                    "La branche de la demande ne pointe plus sur son dernier commit : impossible de l'extraire.",
+                    "The request branch no longer points to its latest commit: it cannot be checked out.",
                 ));
             }
             Ok(branch)
@@ -543,7 +543,7 @@ impl<'a> Cli<'a> {
         if status == Some(MISSING_EXIT) {
             return Err(GitError::new(
                 "cliMissing",
-                format!("La commande {program} est introuvable dans l’environnement du projet."),
+                format!("The {program} command was not found in the project environment."),
             ));
         }
         if status != Some(0) {
@@ -553,7 +553,7 @@ impl<'a> Cli<'a> {
             GitError::new(
                 "forge",
                 format!(
-                    "Réponse illisible de {program} : {}",
+                    "Unreadable response from {program}: {}",
                     first_line(cli_output(&stdout))
                 ),
             )
@@ -586,7 +586,7 @@ fn run(
             .environment
             .ssh
             .as_ref()
-            .ok_or_else(|| inaccessible("Connexion SSH absente.".into()))?;
+            .ok_or_else(|| inaccessible("Missing SSH connection.".into()))?;
         let _access = crate::ssh::begin_access(connection).map_err(inaccessible)?;
         let output =
             crate::ssh::run_output_with_timeout(connection, &script, None, OUTPUT_LIMIT, timeout)
@@ -602,7 +602,7 @@ fn run(
         |failure| match failure {
             CommandFailure::Io(error) => inaccessible(error),
             CommandFailure::Timeout => {
-                GitError::new("network", format!("{program} n’a pas répondu à temps."))
+                GitError::new("network", format!("{program} did not respond in time."))
             }
         },
     )?;
@@ -622,13 +622,13 @@ fn local_command(
                 .environment
                 .distribution
                 .as_deref()
-                .ok_or_else(|| GitError::new("wsl", "Distribution WSL absente."))?,
+                .ok_or_else(|| GitError::new("wsl", "Missing WSL distribution."))?,
             script,
         ));
         #[cfg(not(windows))]
         return Err(GitError::new(
             "wsl",
-            "L’exécution WSL est uniquement disponible sous Windows.",
+            "WSL execution is only available on Windows.",
         ));
     }
     #[cfg(unix)]
@@ -700,10 +700,7 @@ fn cli_error(kind: ForgeKind, status: Option<i32>, stdout: &str, stderr: &str) -
     let lower = format!("{stderr}\n{stdout}").to_ascii_lowercase();
     let has = |markers: &[&str]| markers.iter().any(|marker| lower.contains(marker));
     if has(&["rate limit", "rate_limited", "http 429", "429 too many"]) {
-        GitError::new(
-            "rateLimited",
-            "Limite de requêtes de la forge atteinte. Réessayez plus tard.",
-        )
+        GitError::new("rateLimited", "Forge rate limit reached. Try again later.")
     } else if (kind == ForgeKind::Github && status == Some(4))
         || has(&[
             "http 401",
@@ -718,7 +715,7 @@ fn cli_error(kind: ForgeKind, status: Option<i32>, stdout: &str, stderr: &str) -
     {
         GitError::new(
             "unauthenticated",
-            "La CLI de la forge n’est pas connectée à ce compte.",
+            "The forge CLI is not logged in to this account.",
         )
     } else if has(&[
         "http 403",
@@ -730,7 +727,7 @@ fn cli_error(kind: ForgeKind, status: Option<i32>, stdout: &str, stderr: &str) -
     ]) {
         GitError::new(
             "forbidden",
-            "Dépôt introuvable ou accès refusé pour le compte connecté.",
+            "Repository not found or access denied for the logged-in account.",
         )
     } else if has(&[
         "could not resolve host",
@@ -744,7 +741,7 @@ fn cli_error(kind: ForgeKind, status: Option<i32>, stdout: &str, stderr: &str) -
         "error connecting to",
         "temporary failure in name resolution",
     ]) {
-        GitError::new("network", "La forge est injoignable.")
+        GitError::new("network", "The forge is unreachable.")
     } else {
         let message = Some(first_line(stderr))
             .filter(|line| !line.is_empty())
@@ -758,8 +755,8 @@ fn cli_error(kind: ForgeKind, status: Option<i32>, stdout: &str, stderr: &str) -
             })
             .filter(|line| !line.is_empty())
             .unwrap_or_else(|| match status {
-                Some(code) => format!("La CLI de la forge a échoué (code {code})."),
-                None => "La CLI de la forge a échoué.".into(),
+                Some(code) => format!("The forge CLI failed (code {code})."),
+                None => "The forge CLI failed.".into(),
             });
         GitError::new("forge", message)
     }
@@ -811,7 +808,7 @@ fn nodes<'v>(value: &'v Value, pointer: &str) -> &'v [Value] {
 }
 
 fn malformed(what: &str) -> GitError {
-    GitError::new("forge", format!("Réponse de la forge incomplète : {what}."))
+    GitError::new("forge", format!("Incomplete forge response: {what}."))
 }
 
 #[path = "forge/github.rs"]

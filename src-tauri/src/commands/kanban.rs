@@ -124,7 +124,7 @@ pub(crate) async fn upload_kanban_image(
     .await?;
     path.into_os_string()
         .into_string()
-        .map_err(|_| "Chemin d’image non UTF-8.".into())
+        .map_err(|_| "Image path is not UTF-8.".into())
 }
 
 #[tauri::command]

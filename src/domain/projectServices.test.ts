@@ -57,14 +57,14 @@ describe("parseProjectServicesManifest", () => {
       parseProjectServicesManifest(
         manifest({ services: [service, { ...service }] }),
       ),
-    ).toThrow(/dupliqué/);
+    ).toThrow(/duplicate/);
     expect(() =>
       parseProjectServicesManifest(
         manifest({
           profiles: [{ id: "main", label: "Main", services: ["missing"] }],
         }),
       ),
-    ).toThrow(/inconnu/);
+    ).toThrow(/unknown/);
     expect(() =>
       parseProjectServicesManifest(
         manifest({ services: [{ ...service, port: 70000 }] }),
@@ -76,12 +76,12 @@ describe("parseProjectServicesManifest", () => {
           services: [{ ...service, port: undefined, env: { URL: "${port}" } }],
         }),
       ),
-    ).toThrow(/n’a pas de port/);
+    ).toThrow(/has no port/);
     expect(() =>
       parseProjectServicesManifest(
         manifest({ services: [{ ...service, url: "localhost/${port}" }] }),
       ),
-    ).toThrow(/schéma/);
+    ).toThrow(/scheme/);
   });
 
   it("requires safe POSIX working directories and bounded arguments", () => {
@@ -99,17 +99,17 @@ describe("parseProjectServicesManifest", () => {
   });
 
   it.each([
-    [{ URL: "${missing.port}" }, /inconnu « missing »/],
-    [{ URL: "${db.port}" }, /« db » qui n’a pas de port/],
-    [{ "1BAD": "x" }, /nom de variable invalide/],
-    [{ SORENO_TOKEN: "x" }, /réservé/],
-    [{ URL: "bad\0value" }, /env\.URL est invalide/],
+    [{ URL: "${missing.port}" }, /unknown service "missing"/],
+    [{ URL: "${db.port}" }, /"db", which has no port/],
+    [{ "1BAD": "x" }, /invalid variable name/],
+    [{ SORENO_TOKEN: "x" }, /reserved/],
+    [{ URL: "bad\0value" }, /env\.URL is invalid/],
     // 20,000 characters but 40,000 UTF-8 bytes, over the backend's 32 KiB.
     [
       Object.fromEntries(
         ["A", "B", "C", "D", "E"].map((n) => [n, "é".repeat(4000)]),
       ),
-      /dépasse 32 Kio/,
+      /exceeds 32 KiB/,
     ],
   ])("rejects invalid service env %j", (env, error) => {
     const service = JSON.parse(manifest()).services[0];

@@ -28,7 +28,7 @@ pub(super) fn read_listing(
     if !root.is_dir() {
         return Err(SkillsError::new(
             "missingDirectory",
-            format!("Le dossier {} est introuvable.", root.display()),
+            format!("Folder {} not found.", root.display()),
         ));
     }
     let mut entries = Vec::new();

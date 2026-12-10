@@ -187,7 +187,7 @@ fn local_directories_are_checked_before_database_writes() {
     assert!(state
         .start("session", 80, 24, None)
         .unwrap_err()
-        .contains("n’existe plus"));
+        .contains("no longer exists"));
     saved.path = other.to_str().unwrap().into();
     assert!(state.save_project(saved).unwrap_err().contains("sessions"));
     assert_eq!(
@@ -260,7 +260,7 @@ fn failed_pre_spawn_restores_linked_conversation_for_a_repaired_folder() {
     assert!(state
         .start(&saved_session.id, 80, 24, None)
         .unwrap_err()
-        .contains("n’existe plus"));
+        .contains("no longer exists"));
     let after = stored_conversation_json(&lock(&state.store).unwrap().db, &saved_session.id);
     assert_eq!(after, before);
     std::fs::create_dir(&directory).unwrap();
@@ -274,7 +274,7 @@ fn failed_pre_spawn_restores_linked_conversation_for_a_repaired_folder() {
     assert!(state
         .start(&saved_session.id, 80, 24, None)
         .unwrap_err()
-        .contains("Impossible de supprimer les pièces jointes"));
+        .contains("Could not delete the attachments"));
     let after = stored_conversation_json(&lock(&state.store).unwrap().db, &saved_session.id);
     assert_eq!(after, before);
     std::fs::remove_file(staging).unwrap();
@@ -440,7 +440,7 @@ fn explicit_wsl_unc_requires_the_selected_distribution() {
     assert!(
         normalize_wsl_unc_environment(&environment, "\\\\wsl$\\Debian\\tmp")
             .unwrap_err()
-            .contains("bonne distribution")
+            .contains("[Env/wslOtherDistribution]")
     );
     assert!(normalize_wsl_unc_environment(
         &AgentEnvironment {
@@ -482,5 +482,5 @@ fn wsl_directory_selection_is_rejected_outside_windows() {
     };
     assert!(validate_project_directory(&environment, "/tmp")
         .unwrap_err()
-        .contains("uniquement sous Windows"));
+        .contains("only available on Windows"));
 }

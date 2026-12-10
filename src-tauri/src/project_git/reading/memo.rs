@@ -107,7 +107,7 @@ impl ReadMemoStore {
         let Some(position) = memos.iter().position(|(known, _)| known == key) else {
             return Arc::default();
         };
-        let entry = memos.remove(position).expect("position trouvée");
+        let entry = memos.remove(position).expect("position found");
         let memo = Arc::clone(&entry.1);
         memos.push_back(entry);
         let fresh = memo

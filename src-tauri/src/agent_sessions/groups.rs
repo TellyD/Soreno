@@ -82,7 +82,7 @@ fn require_group_id(value: &str) -> Result<()> {
     if valid_group_id(value) {
         Ok(())
     } else {
-        Err("Identifiant de groupe invalide.".into())
+        Err("Invalid group ID.".into())
     }
 }
 fn import_group_id(value: &str) -> String {
@@ -99,9 +99,9 @@ fn import_group_id(value: &str) -> String {
 fn group_name(value: &str) -> Result<String> {
     let name = value.trim();
     if name.is_empty() || name.chars().count() > GROUP_NAME_LIMIT {
-        return Err("Nommez le groupe (100 caractères au plus).".into());
+        return Err("Name the group (100 characters at most).".into());
     }
-    text(name, "Nom du groupe", 256)?;
+    text(name, "Group name", 256)?;
     Ok(name.into())
 }
 fn group_project_id(group_id: &str) -> String {
@@ -203,7 +203,7 @@ pub(super) fn group_members(
         .iter()
         .map(|project_id| {
             let project: AgentProject =
-                get(db, "agent_projects", project_id)?.ok_or("Projet introuvable.")?;
+                get(db, "agent_projects", project_id)?.ok_or("Project not found.")?;
             Ok((project.name, project.path))
         })
         .collect()
@@ -274,7 +274,7 @@ fn wsl_output(environment: &AgentEnvironment, command: &[&str]) -> Result<Vec<u8
     let distribution = environment
         .distribution
         .as_deref()
-        .ok_or("Distribution WSL manquante.")?;
+        .ok_or("Missing WSL distribution.")?;
     let mut probe = std::process::Command::new("wsl.exe");
     probe
         .args(["--distribution", distribution, "--exec"])
@@ -283,7 +283,7 @@ fn wsl_output(environment: &AgentEnvironment, command: &[&str]) -> Result<Vec<u8
 }
 #[cfg(not(windows))]
 fn wsl_output(_environment: &AgentEnvironment, _command: &[&str]) -> Result<Vec<u8>> {
-    Err("WSL est disponible uniquement sous Windows.".into())
+    Err("WSL is only available on Windows.".into())
 }
 
 pub(super) fn resolve_group_directory(
@@ -294,15 +294,15 @@ pub(super) fn resolve_group_directory(
     match environment.kind.as_str() {
         "local" => {
             let path = std::env::home_dir()
-                .ok_or("Dossier personnel introuvable.")?
+                .ok_or("Home folder not found.")?
                 .join(".soreno")
                 .join("groups")
                 .join(group_id);
             std::fs::create_dir_all(&path)
-                .map_err(|error| format!("Impossible de créer le dossier du groupe : {error}"))?;
+                .map_err(|error| format!("Cannot create the group folder: {error}"))?;
             path.into_os_string()
                 .into_string()
-                .map_err(|_| "Chemin du dossier de groupe invalide.".into())
+                .map_err(|_| "Invalid group folder path.".into())
         }
         "wsl" => {
             #[cfg(windows)]
@@ -314,7 +314,7 @@ pub(super) fn resolve_group_directory(
                 )?)
             }
             #[cfg(not(windows))]
-            Err("WSL est disponible uniquement sous Windows.".into())
+            Err("WSL is only available on Windows.".into())
         }
         "ssh" => {
             let script = format!(
@@ -323,13 +323,13 @@ pub(super) fn resolve_group_directory(
             );
             let output = crate::ssh::run(environment.ssh_connection()?, &script, None, 4096)?;
             let path = String::from_utf8(output)
-                .map_err(|_| "Chemin du dossier de groupe invalide.".to_string())?
+                .map_err(|_| "Invalid group folder path.".to_string())?
                 .trim()
                 .to_owned();
             crate::ssh::validate_path(&path)?;
             Ok(path)
         }
-        _ => Err("Environnement inconnu.".into()),
+        _ => Err("Unknown environment.".into()),
     }
 }
 /// The directory with its symlinks resolved, as Git reports worktree paths: SSH and WSL
@@ -346,7 +346,7 @@ pub(crate) fn canonical_directory(environment: &AgentEnvironment, path: &str) ->
                 )?)
             }
             #[cfg(not(windows))]
-            Err("WSL est disponible uniquement sous Windows.".into())
+            Err("WSL is only available on Windows.".into())
         }
         "ssh" => {
             let output = crate::ssh::run(
@@ -356,7 +356,7 @@ pub(crate) fn canonical_directory(environment: &AgentEnvironment, path: &str) ->
                 4096,
             )?;
             let path = String::from_utf8(output)
-                .map_err(|_| "Chemin distant invalide.".to_string())?
+                .map_err(|_| "Invalid remote path.".to_string())?
                 .trim_end_matches('\n')
                 .to_owned();
             crate::ssh::validate_path(&path)?;
@@ -368,7 +368,7 @@ pub(crate) fn canonical_directory(environment: &AgentEnvironment, path: &str) ->
 pub(super) fn create_group_directory(environment: &AgentEnvironment, path: &str) -> Result<()> {
     match environment.kind.as_str() {
         "local" => std::fs::create_dir_all(path)
-            .map_err(|error| format!("Impossible de créer le dossier du groupe : {error}")),
+            .map_err(|error| format!("Cannot create the group folder: {error}")),
         "wsl" => wsl_output(environment, &["mkdir", "-p", "--", path]).map(|_| ()),
         "ssh" => crate::ssh::run(
             environment.ssh_connection()?,
@@ -377,7 +377,7 @@ pub(super) fn create_group_directory(environment: &AgentEnvironment, path: &str)
             1024,
         )
         .map(|_| ()),
-        _ => Err("Environnement inconnu.".into()),
+        _ => Err("Unknown environment.".into()),
     }
 }
 /// Links each member under its folder name in the group folder: agents complete `@` from their working folder only.
@@ -621,19 +621,19 @@ impl AgentSessions {
         require_group_id(&input.id)?;
         let name = group_name(&input.name)?;
         if input.project_ids.len() > GROUP_MEMBER_LIMIT {
-            return Err("Un groupe ne peut pas contenir plus de 1024 projets.".into());
+            return Err("A group cannot contain more than 1024 projects.".into());
         }
         let mut unique = HashSet::with_capacity(input.project_ids.len());
         for project_id in &input.project_ids {
             id(project_id)?;
             if !unique.insert(project_id.as_str()) {
-                return Err("Un projet apparaît deux fois dans le groupe.".into());
+                return Err("A project appears twice in the group.".into());
             }
         }
         let mut store = lock(&self.store)?;
         let existing = get_group(&store.db, &input.id)?;
         if existing.is_none() && input.project_ids.is_empty() {
-            return Err("Choisissez au moins un projet.".into());
+            return Err("Choose at least one project.".into());
         }
         let group_projects = group_project_ids(&store.db)?;
         let mut environments = Vec::with_capacity(input.project_ids.len() + 1);
@@ -642,11 +642,11 @@ impl AgentSessions {
             let project = require_project(&store, project_id)?;
             if let Some(branch) = super::tasks::owning_task_branch(&store.db, project_id)? {
                 return Err(format!(
-                    "Ce projet appartient au worktree « {branch} » : il ne peut pas rejoindre un groupe."
+                    "This project belongs to the worktree “{branch}”: it cannot join a group."
                 ));
             }
             if group_projects.contains(project_id) {
-                return Err("Un projet de groupe ne peut pas être membre d'un groupe.".into());
+                return Err("A group project cannot be a member of a group.".into());
             }
             environments.push(project.environment);
             members.push((project.name, project.path));
@@ -673,7 +673,7 @@ impl AgentSessions {
                 .iter()
                 .any(|environment| !same_agent_environment(anchor, environment))
             {
-                return Err("Les projets d'un groupe doivent être sur la même machine.".into());
+                return Err("A group's projects must be on the same machine.".into());
             }
         }
         // Running group agents see the new membership at once: their links must follow it.
@@ -825,7 +825,7 @@ impl AgentSessions {
             name,
             mut appearance,
             ..
-        } = get_group(&store.db, group_id)?.ok_or("Groupe introuvable.")?;
+        } = get_group(&store.db, group_id)?.ok_or("Group not found.")?;
         change.apply(
             &mut appearance.icon,
             &mut appearance.color,
@@ -861,17 +861,17 @@ impl AgentSessions {
         require_group_id(group_id)?;
         let environment = {
             let store = lock(&self.store)?;
-            let group = get_group(&store.db, group_id)?.ok_or("Groupe introuvable.")?;
+            let group = get_group(&store.db, group_id)?.ok_or("Group not found.")?;
             if let Some(project_id) = &group.group_project_id {
                 return require_project(&store, project_id);
             }
             let first = group
                 .project_ids
                 .first()
-                .ok_or("Ajoutez un projet au groupe.")?;
+                .ok_or("Add a project to the group.")?;
             if project_disconnected(&store.db, first)? {
                 return Err(
-                    "Ce projet SSH est déconnecté. Reconnectez-le avant cette opération.".into(),
+                    "[SSH/projectDisconnected] This SSH project is disconnected. Reconnect it first.".into(),
                 );
             }
             require_project(&store, first)?.environment
@@ -880,7 +880,7 @@ impl AgentSessions {
         let path = resolve(&environment, group_id)?;
         let _connection_change = lock(&self.connection_changes)?;
         let mut store = lock(&self.store)?;
-        let group = get_group(&store.db, group_id)?.ok_or("Groupe introuvable.")?;
+        let group = get_group(&store.db, group_id)?.ok_or("Group not found.")?;
         if let Some(project_id) = &group.group_project_id {
             return require_project(&store, project_id);
         }
@@ -893,11 +893,12 @@ impl AgentSessions {
             {
                 first
             }
-            _ => return Err("Le groupe a changé, réessayez.".into()),
+            _ => return Err("The group changed, try again.".into()),
         };
         if project_disconnected(&store.db, first)? {
             return Err(
-                "Ce projet SSH est déconnecté. Reconnectez-le avant cette opération.".into(),
+                "[SSH/projectDisconnected] This SSH project is disconnected. Reconnect it first."
+                    .into(),
             );
         }
         let project = AgentProject {
@@ -937,11 +938,11 @@ impl AgentSessions {
         let _connection_change = lock(&self.connection_changes)?;
         let mut store = lock(&self.store)?;
         if store.git_busy {
-            return Err("Une opération Git est en cours.".into());
+            return Err("[Git/busy] A Git operation is in progress.".into());
         }
-        let group = get_group(&store.db, group_id)?.ok_or("Groupe introuvable.")?;
+        let group = get_group(&store.db, group_id)?.ok_or("Group not found.")?;
         if super::tasks::group_has_tasks(&store.db, group_id)? {
-            return Err("Supprimez d’abord les worktrees de ce groupe.".into());
+            return Err("[Session/groupHasWorktrees] Delete this group's worktrees first.".into());
         }
         let mut project_ids = if delete_projects {
             group.project_ids

@@ -5,13 +5,11 @@ use super::{
 
 pub(super) fn require_worktree_list_version(version: &str) -> Result<(), GitError> {
     let parsed = super::super::parse_version(version)
-        .ok_or_else(|| GitError::new("malformed", "Version Git invalide."))?;
+        .ok_or_else(|| GitError::new("malformed", "Invalid Git version."))?;
     if parsed < (2, 36, 0) {
         return Err(GitError::new(
             "old",
-            format!(
-                "La liste des worktrees exige Git 2.36 ou plus récent (version détectée : {version})."
-            ),
+            format!("Listing worktrees requires Git 2.36 or later (detected version: {version})."),
         ));
     }
     Ok(())
@@ -73,7 +71,7 @@ pub(super) fn parse_worktree_layout(bytes: &[u8]) -> Result<WorktreeLayout, GitE
             continue;
         }
         let text = std::str::from_utf8(field)
-            .map_err(|_| GitError::new("malformed", "Liste de worktrees Git non UTF-8."))?;
+            .map_err(|_| GitError::new("malformed", "Git worktree list is not UTF-8."))?;
         if let Some(path) = text.strip_prefix("worktree ") {
             if pending.is_some() || path.is_empty() {
                 return Err(malformed_worktrees());
@@ -144,8 +142,5 @@ pub(super) fn plausible_worktree_alias(
 }
 
 fn malformed_worktrees() -> GitError {
-    GitError::new(
-        "malformed",
-        "Git a retourné une liste de worktrees invalide.",
-    )
+    GitError::new("malformed", "Git returned an invalid worktree list.")
 }

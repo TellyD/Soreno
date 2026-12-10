@@ -12,9 +12,9 @@ pub(super) fn remote_read_timeout() -> Result<(std::time::Duration, bool), GitEr
 }
 
 pub(super) fn remote_read_error(message: String, read_budget_expires_first: bool) -> GitError {
-    if message.contains("Délai SSH") && read_budget_expires_first {
+    if message.contains("SSH timed out") && read_budget_expires_first {
         super::super::read_timeout_error()
-    } else if message.contains("Délai SSH") {
+    } else if message.contains("SSH timed out") {
         GitError::new("timeout", message)
     } else {
         GitError::new("inaccessible", message)

@@ -43,7 +43,7 @@ impl HostInput {
     fn lock(&self) -> std::io::Result<std::sync::MutexGuard<'_, Input>> {
         self.inner
             .lock()
-            .map_err(|_| std::io::Error::other("entrée verrouillée"))
+            .map_err(|_| std::io::Error::other("input lock poisoned"))
     }
 
     fn send(&self, frame: &Frame) -> std::io::Result<()> {
@@ -107,7 +107,7 @@ impl Write for InputWriter {
 }
 
 pub(super) fn read(output: &mut impl Read) -> Result<Option<Frame>> {
-    protocol::read_frame(output).map_err(|error| format!("Flux de soreno-host invalide : {error}"))
+    protocol::read_frame(output).map_err(|error| format!("Invalid soreno-host stream: {error}"))
 }
 
 /// Joins the session: `offset` picks where its output resumes from the run the host names;
@@ -123,11 +123,11 @@ pub(super) fn handshake(
         None => return Ok(None),
         Some(Frame::Hello { version, kind, run }) => (version, kind, run),
         Some(Frame::Error(message)) => return Err(message),
-        Some(_) => return Err("Réponse inattendue de soreno-host.".into()),
+        Some(_) => return Err("Unexpected response from soreno-host.".into()),
     };
     if !SUPPORTED.contains(&version) {
         return Err(format!(
-            "Cette session SSH tourne sous une version de soreno-host (protocole {version}) que cette version de Soreno ne sait pas reprendre. Arrêtez-la puis relancez-la."
+            "This SSH session runs a soreno-host version (protocol {version}) that this version of Soreno cannot resume. Stop it, then start it again."
         ));
     }
     let (cols, rows) = size.unwrap_or_default();
@@ -138,7 +138,7 @@ pub(super) fn handshake(
             cols,
             rows,
         })
-        .map_err(|error| format!("Rattachement à soreno-host impossible : {error}"))?;
+        .map_err(|error| format!("Could not attach to soreno-host: {error}"))?;
     let attached = match read(output)? {
         None => return Ok(None),
         Some(Frame::Attached {
@@ -154,13 +154,13 @@ pub(super) fn handshake(
             prelude,
         },
         Some(Frame::Error(message)) => return Err(message),
-        Some(_) => return Err("Réponse inattendue de soreno-host.".into()),
+        Some(_) => return Err("Unexpected response from soreno-host.".into()),
     };
     // Version 1 masters know no `soreno` CLI requests.
     if version >= 2 {
         input
             .send(&Frame::Serve)
-            .map_err(|error| format!("Rattachement à soreno-host impossible : {error}"))?;
+            .map_err(|error| format!("Could not attach to soreno-host: {error}"))?;
     }
     Ok(Some(attached))
 }
@@ -277,7 +277,7 @@ mod tests {
             run: RUN.into(),
         }]);
         let error = handshake(&input, &mut newer.as_slice(), None, |_| 0).unwrap_err();
-        assert!(error.contains("relancez"), "{error}");
+        assert!(error.contains("start it again"), "{error}");
         let refused = stream(&[Frame::Error("Session absente.".into())]);
         assert_eq!(
             handshake(&input, &mut refused.as_slice(), None, |_| 0).unwrap_err(),

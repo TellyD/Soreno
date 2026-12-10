@@ -184,11 +184,11 @@ fn remote_clipboard_never_retries_cleanup_after_failure() {
     assert!(clipboard
         .close_with(|_, _| {
             attempts.set(attempts.get() + 1);
-            Err("échec simulé".into())
+            Err("simulated failure".into())
         })
         .is_err());
     assert!(clipboard
-        .close_with(|_, _| panic!("nouvelle connexion SSH"))
+        .close_with(|_, _| panic!("new SSH connection"))
         .is_ok());
     drop(clipboard);
 
@@ -422,10 +422,10 @@ fn reopened_ssh_projects_stay_dormant_until_a_start_or_a_connection() {
     assert!(state
         .project("remote")
         .unwrap_err()
-        .contains("pas encore connecté"));
+        .contains("[SSH/notConnected]"));
     assert!(state.usage_environments().unwrap().is_empty());
     assert!(state
-        .branches_with(|_| panic!("SSH lu"))
+        .branches_with(|_| panic!("SSH read"))
         .unwrap()
         .iter()
         .all(|branch| branch.branch.is_none()));
@@ -439,7 +439,7 @@ fn reopened_ssh_projects_stay_dormant_until_a_start_or_a_connection() {
     assert!(state.project("remote").is_ok());
 
     assert!(state
-        .set_project_connected_with("other", true, |_, _| Err("probe refusée".into()))
+        .set_project_connected_with("other", true, |_, _| Err("probe refused".into()))
         .is_err());
     assert_eq!(state.workspace().unwrap().dormant_project_ids, ["other"]);
     state
@@ -469,7 +469,7 @@ fn worktree_refresh_never_probes_a_dormant_snapshot_removed_mid_refresh() {
     let snapshot = state
         .worktree_groups_with(
             |project| {
-                assert_eq!(project.id, "local", "SSH en sommeil sondé");
+                assert_eq!(project.id, "local", "dormant SSH probed");
                 state.delete_project("removed").unwrap();
                 let moved_local = AgentProject {
                     environment: local.environment.clone(),
@@ -485,7 +485,7 @@ fn worktree_refresh_never_probes_a_dormant_snapshot_removed_mid_refresh() {
                     .unwrap();
                 Ok(None)
             },
-            |_| panic!("aucun groupe attendu"),
+            |_| panic!("no group expected"),
         )
         .unwrap();
     assert!(snapshot.groups.is_empty());
@@ -519,7 +519,7 @@ fn credential_only_edit_keeps_a_reopened_ssh_project_dormant() {
     assert!(state
         .project("remote")
         .unwrap_err()
-        .contains("pas encore connecté"));
+        .contains("[SSH/notConnected]"));
     drop(state);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -600,7 +600,7 @@ fn credential_only_edit_onto_a_disconnected_connection_keeps_it_dormant() {
     assert!(state
         .project("first")
         .unwrap_err()
-        .contains("pas encore connecté"));
+        .contains("[SSH/notConnected]"));
     drop(state);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -642,16 +642,16 @@ fn disconnected_project_guards_remote_access_but_remains_editable() {
     assert!(state
         .project(&remote.id)
         .unwrap_err()
-        .contains("déconnecté"));
+        .contains("[SSH/projectDisconnected]"));
     assert!(state
         .begin_git_operation(&remote.id)
         .err()
         .unwrap()
-        .contains("déconnecté"));
+        .contains("[SSH/projectDisconnected]"));
     assert!(state
         .start("session", 80, 24, None)
         .unwrap_err()
-        .contains("déconnecté"));
+        .contains("[SSH/projectDisconnected]"));
     assert_eq!(state.project(&local.id).unwrap().id, local.id);
     drop(state.begin_git_operation(&local.id).unwrap());
 
@@ -857,7 +857,7 @@ fn disconnect_marks_shared_connection_projects_and_stops_runtimes() {
             .insert(second_session.id, Arc::clone(&second_runtime));
     }
     state
-        .set_project_connected_with(&remote.id, false, |_, _| panic!("validation inattendue"))
+        .set_project_connected_with(&remote.id, false, |_, _| panic!("unexpected validation"))
         .unwrap();
     assert_eq!(
         state
@@ -879,7 +879,7 @@ fn disconnect_marks_shared_connection_projects_and_stops_runtimes() {
             .closed
     );
     state
-        .set_project_connected_with(&remote.id, false, |_, _| panic!("validation inattendue"))
+        .set_project_connected_with(&remote.id, false, |_, _| panic!("unexpected validation"))
         .unwrap();
     state
         .set_project_connected_with(&remote.id, true, |_, _| Ok(None))
@@ -938,7 +938,7 @@ fn project_forwarding_serializes_last_project_deletion() {
                 true
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => false,
-            Err(error) => panic!("canal de suppression fermé : {error}"),
+            Err(error) => panic!("deletion channel closed: {error}"),
         };
 
     release_forward_sender.send(()).unwrap();
@@ -948,7 +948,7 @@ fn project_forwarding_serializes_last_project_deletion() {
     }
     deletion.join().unwrap();
 
-    assert!(!deleted_early, "la suppression a devancé le forwarding");
+    assert!(!deleted_early, "the deletion ran ahead of the forwarding");
     assert!(state.project("forwarded").is_err());
 }
 
@@ -1002,19 +1002,19 @@ fn disconnect_stops_every_remote_session_of_the_connection_group() {
         .set_project_connected_using(
             &remote.id,
             false,
-            |_, _| panic!("validation inattendue"),
+            |_, _| panic!("unexpected validation"),
             |target, session_ids| {
                 assert_eq!(target, &connection);
                 stopped
                     .borrow_mut()
                     .extend(session_ids.iter().map(|id| id.to_string()));
-                Err("serveur injoignable".into())
+                Err("server unreachable".into())
             },
         )
         .unwrap_err();
 
     assert!(
-        error.contains("sessions distantes : serveur injoignable"),
+        error.contains("remote sessions: server unreachable"),
         "{error}"
     );
     assert_eq!(*stopped.borrow(), ["first", "detached"]);
@@ -1030,8 +1030,8 @@ fn disconnect_stops_every_remote_session_of_the_connection_group() {
         .set_project_connected_using(
             &remote.id,
             false,
-            |_, _| panic!("validation inattendue"),
-            |_, _| panic!("relais bloqué"),
+            |_, _| panic!("unexpected validation"),
+            |_, _| panic!("relay blocked"),
         )
         .unwrap();
 }
@@ -1064,7 +1064,7 @@ fn disconnect_stops_the_conversations_holding_the_connection() {
         .set_project_connected_using(
             &remote.id,
             false,
-            |_, _| panic!("validation inattendue"),
+            |_, _| panic!("unexpected validation"),
             |_, _| Ok(()),
         )
         .unwrap();
@@ -1091,7 +1091,7 @@ fn local_stop_failures_are_reported_after_disconnect() {
     let poisoned = Arc::clone(&runtime);
     assert!(thread::spawn(move || {
         let _guard = poisoned.killer.lock().unwrap();
-        panic!("empoisonnement simulé");
+        panic!("simulated poisoning");
     })
     .join()
     .is_err());
@@ -1100,13 +1100,13 @@ fn local_stop_failures_are_reported_after_disconnect() {
         .runtimes
         .insert(remote_session.id, runtime);
     let error = state
-        .set_project_connected_with(&remote.id, false, |_, _| panic!("validation inattendue"))
+        .set_project_connected_with(&remote.id, false, |_, _| panic!("unexpected validation"))
         .unwrap_err();
 
-    assert!(error.contains("Projet déconnecté"), "{error}");
+    assert!(error.contains("Project disconnected"), "{error}");
     assert!(error.contains("session session"), "{error}");
     let retry = state
-        .set_project_connected_with(&remote.id, false, |_, _| panic!("validation inattendue"))
+        .set_project_connected_with(&remote.id, false, |_, _| panic!("unexpected validation"))
         .unwrap_err();
     assert!(retry.contains("session session"), "{retry}");
 }
@@ -1135,7 +1135,7 @@ fn reconnect_stabilizes_ssh_before_validating_directory() {
     assert!(validate_reconnected_project_directory(
         &remote.environment,
         &remote.path,
-        |_| Err("relais indisponible".into()),
+        |_| Err("relay unavailable".into()),
         |_, _| {
             validated.set(true);
             Ok(None)
@@ -1167,10 +1167,10 @@ fn reconnect_validation_and_git_busy_preserve_the_marker() {
     assert!(state
         .set_project_connected_with("remote", true, |_, _| {
             assert!(!crate::ssh::is_blocked(connection));
-            Err("probe refusée".into())
+            Err("probe refused".into())
         })
         .unwrap_err()
-        .contains("probe refusée"));
+        .contains("probe refused"));
     assert_eq!(
         state.workspace().unwrap().disconnected_project_ids,
         ["remote"]
@@ -1224,7 +1224,7 @@ fn blocked_remote_start_allows_other_reads_and_serializes_same_session_stop() {
                     assert_eq!(session_id, "session");
                     prepare_entered.send(()).unwrap();
                     prepare_released.recv().unwrap();
-                    Err("sonde interrompue".into())
+                    Err("probe interrupted".into())
                 },
             );
             start_result_sender.send(result).unwrap();
@@ -1254,7 +1254,7 @@ fn blocked_remote_start_allows_other_reads_and_serializes_same_session_stop() {
         release_prepare.send(()).unwrap();
         assert_eq!(
             start_result_receiver.recv().unwrap().unwrap_err(),
-            "sonde interrompue"
+            "probe interrupted"
         );
         stop_started.recv_timeout(Duration::from_secs(1)).unwrap();
 
@@ -1277,7 +1277,7 @@ fn non_ssh_start_does_not_block_project_save() {
             state_for_start.start_with("session", 80, 24, None, |_, _, _| {
                 prepare_entered.send(()).unwrap();
                 prepare_released.recv().unwrap();
-                Err("sonde interrompue".into())
+                Err("probe interrupted".into())
             })
         });
         prepare_started.recv().unwrap();
@@ -1291,7 +1291,7 @@ fn non_ssh_start_does_not_block_project_save() {
         });
         let saved = save_receiver.recv_timeout(Duration::from_secs(1));
         release_prepare.send(()).unwrap();
-        assert_eq!(start.join().unwrap().unwrap_err(), "sonde interrompue");
+        assert_eq!(start.join().unwrap().unwrap_err(), "probe interrupted");
         assert!(
             matches!(saved, Ok(Ok(()))),
             "the launch blocked the project save"
@@ -1538,7 +1538,7 @@ fn ssh_auth_rotation_preserves_target_sessions_and_conversation_metadata() {
     assert!(state
         .save_project(rotated.clone())
         .unwrap_err()
-        .contains("Arrêtez"));
+        .contains("[Session/stopFirst]"));
     let clipboard = runtime.remote_clipboard.as_ref().unwrap();
     assert_eq!(
         lock(&clipboard.state).unwrap().connection,
@@ -1638,7 +1638,7 @@ fn new_project_reservation_waits_for_disconnect_and_rejects_its_ssh_source() {
     let disconnecting = Arc::clone(&state);
     let disconnect = thread::spawn(move || {
         disconnecting
-            .set_project_connected_with("remote", false, |_, _| panic!("validation inattendue"))
+            .set_project_connected_with("remote", false, |_, _| panic!("unexpected validation"))
     });
     wait_for(|| state.workspace().unwrap().disconnected_project_ids == ["remote"]);
 
@@ -1664,13 +1664,16 @@ fn new_project_reservation_waits_for_disconnect_and_rejects_its_ssh_source() {
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
             (false, reservation_done_receiver.recv().unwrap())
         }
-        Err(error) => panic!("canal de réservation fermé : {error}"),
+        Err(error) => panic!("reservation channel closed: {error}"),
     };
     reservation.join().unwrap();
 
-    assert!(!completed_early, "la réservation a devancé la déconnexion");
+    assert!(
+        !completed_early,
+        "the reservation ran ahead of the disconnection"
+    );
     let error = reservation_result.unwrap_err();
-    assert!(error.contains("déconnecté"), "{error}");
+    assert!(error.contains("[SSH/projectDisconnected]"), "{error}");
     let workspace = state.workspace().unwrap();
     assert_eq!(workspace.disconnected_project_ids, ["remote"]);
     assert!(workspace.projects.iter().all(|project| project.id != "new"));
@@ -1706,7 +1709,7 @@ fn connection_changes_serialize_disconnect_then_reconnect() {
     let disconnecting = Arc::clone(&state);
     let disconnect = thread::spawn(move || {
         disconnecting
-            .set_project_connected_with("remote", false, |_, _| panic!("validation inattendue"))
+            .set_project_connected_with("remote", false, |_, _| panic!("unexpected validation"))
     });
     wait_for(|| state.workspace().unwrap().disconnected_project_ids == ["remote"]);
 

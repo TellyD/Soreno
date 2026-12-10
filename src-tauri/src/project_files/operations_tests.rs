@@ -1427,7 +1427,7 @@ mod rename_fallback {
             };
             let error = fallback_rename(&fake, false, "a.txt").unwrap_err();
             assert_eq!(error.code, "io");
-            assert!(error.message.contains("écraser"), "{}", error.message);
+            assert!(error.message.contains("overwriting"), "{}", error.message);
             assert_eq!(*fake.calls.borrow(), ["link"]);
         }
 
@@ -1537,11 +1537,11 @@ mod alias_probe {
                 *moves
             };
             if self.fail_move == Some(call) {
-                return Err(ProjectFileError::new("io", "refusé"));
+                return Err(ProjectFileError::new("io", "refused"));
             }
             let source = self.find(from).expect("source resolves");
             if self.find(to).is_some_and(|target| target != source) {
-                return Err(ProjectFileError::new("exists", "existe"));
+                return Err(ProjectFileError::new("exists", "exists"));
             }
             self.entries.borrow_mut()[source].0 = to.to_str().unwrap().to_string();
             Ok(())

@@ -6,11 +6,11 @@ use super::{
 use std::time::{Duration, Instant};
 
 pub(super) fn ssh_transport_error_code(message: &str) -> &'static str {
-    if message.contains("Délai SSH") {
+    if message.contains("SSH timed out") {
         "timeout"
-    } else if message.starts_with("OpenSSH indisponible") {
+    } else if message.starts_with("OpenSSH unavailable") {
         "missing"
-    } else if message.contains("trop volumineuse") {
+    } else if message.contains("too large") {
         "outputTooLarge"
     } else {
         "inaccessible"
@@ -38,7 +38,7 @@ pub(super) fn ssh_git_execute(
     if stdin.is_some_and(|data| data.len() > 4 * 1024 * 1024) {
         return Err(GitError::new(
             "inputTooLarge",
-            "L’entrée Git dépasse la limite de 4 Mio.",
+            "Git input exceeds the 4 MiB limit.",
         ));
     }
     let connection = ssh_connection(project)?;
@@ -69,12 +69,12 @@ pub(super) fn ssh_git_execute(
             mutation,
         )),
         Err(message) => {
-            if !mutation && read_budget_expires_first && message.contains("Délai SSH") {
+            if !mutation && read_budget_expires_first && message.contains("SSH timed out") {
                 return Err(read_timeout_error());
             }
             if mutation
-                && !message.starts_with("OpenSSH indisponible")
-                && !message.starts_with("Commande SSH trop volumineuse")
+                && !message.starts_with("OpenSSH unavailable")
+                && !message.starts_with("SSH command too large")
             {
                 block_mutations(false, true);
             }

@@ -30,7 +30,7 @@ export type NoteSortOrder = (typeof noteSortOrders)[number];
 type NoteComparer = (left: Note, right: Note) => number;
 type NoteComparerFactory = (locale: string) => readonly NoteComparer[];
 
-const FALLBACK_TITLE = "Sans titre";
+const FALLBACK_TITLE = "Untitled";
 const MAX_TITLE_LENGTH = 80;
 const titleFormattingMarkers = "*_`";
 const markdownEscapableCharacters = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";

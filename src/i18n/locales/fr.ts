@@ -233,6 +233,109 @@ export const fr = {
     "{identifier} est liée, mais son agent n’a pas pu être prévenu : {detail}",
   "kanban.error.agentRelease":
     "{identifier} est déliée, mais son agent n’a pas pu être prévenu : {detail}",
+  "backendError.Automation.lingerRequired":
+    "Impossible de maintenir les minuteurs après déconnexion : faites lancer `sudo loginctl enable-linger $USER` sur le serveur par un administrateur.",
+  "backendError.Automation.missingOnServer":
+    "Cette automatisation est absente du serveur : enregistrez-la de nouveau.",
+  "backendError.Automation.systemdUnavailable":
+    "systemd utilisateur est indisponible pour ce compte : les automatisations exigent un serveur Linux dont systemd est l’init, avec `systemctl --user` fonctionnel.",
+  "backendError.Automation.timerRejected":
+    "systemd a refusé le minuteur de l’automatisation : consultez `systemctl --user status 'soreno-automation-*'` sur le serveur.",
+  "backendError.Automation.writeFailed":
+    "Impossible d’écrire les fichiers de l’automatisation sur le serveur (`~/.config/soreno/automations`, `~/.config/systemd/user`).",
+  "backendError.Design.notRunning":
+    "Démarrez l’agent pour lui transmettre le design.",
+  "backendError.Env.commandLineTooLong":
+    "La commande de lancement dépasse la limite de Windows (32 767 caractères). Raccourcissez les arguments de la session.",
+  "backendError.Env.folderMissing": "Le dossier sélectionné n’existe plus.",
+  "backendError.Env.folderPermissionDenied":
+    "Soreno n’a pas le droit d’ouvrir le dossier sélectionné. Vérifiez ses permissions.",
+  "backendError.Env.groupCommandLineTooLong":
+    "La commande de l’agent de groupe dépasse la limite de Windows (32 767 caractères). Retirez des dépôts du groupe ou raccourcissez leurs chemins.",
+  "backendError.Env.notAFolder":
+    "Le chemin sélectionné est un fichier, pas un dossier.",
+  "backendError.Env.notificationsDenied":
+    "Notifications refusées : autorisez Soreno dans Réglages Système > Notifications.",
+  "backendError.Env.wslDistributionNotFound":
+    "Distribution WSL introuvable. Actualisez les environnements.",
+  "backendError.Env.wslOtherDistribution":
+    "Ce dossier appartient à une autre distribution WSL. Sélectionnez un dossier dans la bonne distribution.",
+  "backendError.Env.wslPathNotAbsolute":
+    "WSL exige un chemin Linux absolu (ex. /home/vous/projet).",
+  "backendError.SSH.conversationUnresponsive":
+    "La conversation qui tourne sur le serveur SSH ne répond pas. Réessayez ou reconnectez le projet.",
+  "backendError.SSH.forwardConfigured":
+    "La configuration OpenSSH de cette connexion transfère déjà des ports. Supprimez-y LocalForward, RemoteForward et DynamicForward.",
+  "backendError.SSH.forwardNoPort":
+    "Indiquez au moins un port valide à transférer.",
+  "backendError.SSH.forwardPortLimit":
+    "Au plus {detail} ports peuvent être transférés.",
+  "backendError.SSH.invalidHost":
+    "Indiquez un nom de serveur, une adresse IP ou un alias OpenSSH, sans utilisateur ni options.",
+  "backendError.SSH.invalidKeyPath":
+    "La clé SSH doit utiliser un chemin local absolu valide.",
+  "backendError.SSH.invalidUser": "L’utilisateur SSH est invalide.",
+  "backendError.SSH.notConnected":
+    "Ce projet SSH n’est pas encore connecté. Connectez-le ou lancez une session d’abord.",
+  "backendError.SSH.projectDisconnected":
+    "Ce projet SSH est déconnecté. Reconnectez-le d’abord.",
+  "backendError.SSH.proxyHostKey":
+    "Pour un serveur joint via ProxyJump ou ProxyCommand, vérifiez d’abord son identité avec OpenSSH dans un terminal, puis utilisez Parcourir sans épingler de clé ici.",
+  "backendError.SSH.sessionStillRunning":
+    "Cette session tourne encore sur le serveur SSH. Ouvrez-la puis arrêtez-la avant de modifier son lancement.",
+  "backendError.SSH.tooManyDirectories":
+    "Trop de sous-dossiers ici : saisissez un chemin plus précis.",
+  "backendError.Session.attachmentTooLarge":
+    "Les pièces jointes sont limitées à 32 Mio.",
+  "backendError.Session.clipboardImageTooLarge":
+    "Les images collées sont limitées à 4 Mio.",
+  "backendError.Session.closedBeforeDelivery":
+    "Soreno a été fermé avant la livraison.",
+  "backendError.Session.conversationInUse":
+    "La session « {detail} » utilise cette conversation. Supprimez d’abord cette session.",
+  "backendError.Session.conversationMessageTooLarge":
+    "Ce message est trop volumineux : OMP accepte au plus 32 Mio. Raccourcissez-le ou retirez des pièces jointes.",
+  "backendError.Session.conversationStopFailed":
+    "La conversation ne s’est pas arrêtée. Réessayez de l’arrêter.",
+  "backendError.Session.draftPending":
+    "saisie en cours dans le terminal de l’agent",
+  "backendError.Session.ended":
+    "Cette session est terminée. Relancez-la pour continuer.",
+  "backendError.Session.entryLimit":
+    "Limite de {detail} entrées atteinte. Supprimez-en avant d’en ajouter.",
+  "backendError.Session.groupHasWorktrees":
+    "Supprimez d’abord les worktrees de ce groupe.",
+  "backendError.Session.invalidClipboardImage":
+    "Le presse-papiers ne contient pas une image PNG, JPEG, GIF ou WebP valide.",
+  "backendError.Session.linearProjectTaken":
+    "Ce projet Linear est déjà lié au projet « {detail} ».",
+  "backendError.Session.linkedProviderChange":
+    "Cette session est liée à une conversation : son exécutable ne peut pas passer à un autre agent. Créez plutôt une nouvelle session.",
+  "backendError.Session.liveConversationAttachments":
+    "Cette conversation tourne déjà sur le serveur et ne peut pas recevoir de pièces jointes. Arrêtez-la d’abord, ou envoyez les fichiers dans un message.",
+  "backendError.Session.managedGroupArgs":
+    "Les dossiers et la consigne de l’agent de groupe sont gérés par Soreno. Retirez --add-dir et --append-system-prompt des arguments de la session.",
+  "backendError.Session.managedHookConfig":
+    "Les réglages des hooks de conversation sont gérés par Soreno. Retirez-les des arguments de la session.",
+  "backendError.Session.managedSessionArgs":
+    "Les options de session et de reprise sont gérées par Soreno. Retirez-les des arguments de la session.",
+  "backendError.Session.missingArgValue":
+    "Une option des arguments de la session n’a pas de valeur.",
+  "backendError.Session.notStarted": "Démarrez d’abord la session.",
+  "backendError.Session.projectHasSessions":
+    "Supprimez les sessions de ce projet avant de changer son dossier, son serveur, son utilisateur ou son port.",
+  "backendError.Session.projectInGroup":
+    "Retirez d’abord ce projet de son groupe pour changer sa machine.",
+  "backendError.Session.projectLimit":
+    "Créer ce worktree dépasserait la limite de {detail} projets. Supprimez d’abord des projets.",
+  "backendError.Session.resumePromptArgs":
+    "Les prompts positionnels sont refusés à la reprise d’une conversation, pour ne pas rejouer une demande. Retirez-les des arguments de la session.",
+  "backendError.Session.startPending": "prochain démarrage de la session",
+  "backendError.Session.stopFirst": "Arrêtez d’abord la session.",
+  "backendError.Session.stoppedBeforeDelivery":
+    "Session arrêtée avant la livraison.",
+  "backendError.Session.unsupportedArg":
+    "L’option {detail} n’est pas prise en charge pour cette session. Retirez-la des arguments de la session.",
   "kanban.error.agentStart":
     "L’agent de {identifier} n’a pas pu démarrer : {detail}",
   "kanban.error.desktopOnly":
@@ -423,6 +526,160 @@ export const fr = {
   "appearance.color": "Couleur",
   "appearance.icon": "Icône",
   "appearance.iconSearch": "Rechercher des icônes...",
+  "appearance.icon.book-open": "Notes",
+  "appearance.icon.briefcase-business": "Travail",
+  "appearance.icon.user-round": "Personnel",
+  "appearance.icon.sparkles": "Projets",
+  "appearance.icon.calendar": "Calendrier",
+  "appearance.icon.clock": "Temps",
+  "appearance.icon.house": "Maison",
+  "appearance.icon.heart": "Important",
+  "appearance.icon.folder": "Dossier",
+  "appearance.icon.list-checks": "Tâches",
+  "appearance.icon.tags": "Tags",
+  "appearance.icon.plane": "Voyage",
+  "appearance.icon.compass": "Repère",
+  "appearance.icon.map": "Carte",
+  "appearance.icon.camera": "Photo",
+  "appearance.icon.image": "Image",
+  "appearance.icon.music": "Musique",
+  "appearance.icon.coffee": "Pause",
+  "appearance.icon.dumbbell": "Sport",
+  "appearance.icon.bike": "Vélo",
+  "appearance.icon.car": "Voiture",
+  "appearance.icon.shopping-bag": "Achats",
+  "appearance.icon.gift": "Cadeau",
+  "appearance.icon.circle-dollar-sign": "Budget",
+  "appearance.icon.building-2": "Entreprise",
+  "appearance.icon.graduation-cap": "Apprentissage",
+  "appearance.icon.brain": "Idée",
+  "appearance.icon.lightbulb": "Inspiration",
+  "appearance.icon.rocket": "Lancement",
+  "appearance.icon.target": "Objectif",
+  "appearance.icon.trophy": "Réussite",
+  "appearance.icon.star": "Favori",
+  "appearance.icon.flag": "Priorité",
+  "appearance.icon.bookmark": "Marque-page",
+  "appearance.icon.file-text": "Document",
+  "appearance.icon.message-square": "Messages",
+  "appearance.icon.cloud": "Cloud",
+  "appearance.icon.globe-2": "Web",
+  "appearance.icon.code": "Code",
+  "appearance.icon.key-round": "Clé",
+  "appearance.icon.wrench": "Outils",
+  "appearance.icon.palette": "Créatif",
+  "appearance.icon.umbrella": "Divers",
+  "appearance.icon.archive": "Archives",
+  "appearance.icon.inbox": "Boîte de réception",
+  "appearance.icon.mail": "E-mail",
+  "appearance.icon.phone": "Téléphone",
+  "appearance.icon.megaphone": "Annonce",
+  "appearance.icon.handshake": "Partenariat",
+  "appearance.icon.users": "Équipe",
+  "appearance.icon.presentation": "Présentation",
+  "appearance.icon.chart-column": "Statistiques",
+  "appearance.icon.chart-line": "Croissance",
+  "appearance.icon.chart-pie": "Répartition",
+  "appearance.icon.calculator": "Calcul",
+  "appearance.icon.clipboard-list": "Checklist",
+  "appearance.icon.square-kanban": "Kanban",
+  "appearance.icon.layout-grid": "Tableau de bord",
+  "appearance.icon.notebook": "Carnet",
+  "appearance.icon.notebook-pen": "Journal",
+  "appearance.icon.pen-line": "Écriture",
+  "appearance.icon.paperclip": "Pièce jointe",
+  "appearance.icon.pin": "Épinglé",
+  "appearance.icon.link": "Liens",
+  "appearance.icon.bell": "Rappel",
+  "appearance.icon.calendar-check": "Rendez-vous",
+  "appearance.icon.alarm-clock": "Réveil",
+  "appearance.icon.timer": "Minuteur",
+  "appearance.icon.hourglass": "Attente",
+  "appearance.icon.infinity": "Récurrent",
+  "appearance.icon.circle-check": "Terminé",
+  "appearance.icon.flame": "Urgent",
+  "appearance.icon.zap": "Énergie",
+  "appearance.icon.scale": "Juridique",
+  "appearance.icon.landmark": "Administration",
+  "appearance.icon.receipt": "Factures",
+  "appearance.icon.credit-card": "Paiement",
+  "appearance.icon.wallet": "Portefeuille",
+  "appearance.icon.piggy-bank": "Épargne",
+  "appearance.icon.newspaper": "Actualités",
+  "appearance.icon.terminal": "Terminal",
+  "appearance.icon.bot": "Agent IA",
+  "appearance.icon.git-branch": "Branche",
+  "appearance.icon.bug": "Bug",
+  "appearance.icon.database": "Base de données",
+  "appearance.icon.server": "Serveur",
+  "appearance.icon.cpu": "Matériel",
+  "appearance.icon.laptop": "Ordinateur",
+  "appearance.icon.monitor": "Écran",
+  "appearance.icon.smartphone": "Mobile",
+  "appearance.icon.package": "Colis",
+  "appearance.icon.layers": "Couches",
+  "appearance.icon.puzzle": "Extension",
+  "appearance.icon.shield": "Sécurité",
+  "appearance.icon.lock": "Privé",
+  "appearance.icon.eye": "Veille",
+  "appearance.icon.pen-tool": "Design",
+  "appearance.icon.brush": "Peinture",
+  "appearance.icon.feather": "Poésie",
+  "appearance.icon.library": "Bibliothèque",
+  "appearance.icon.glasses": "Lecture",
+  "appearance.icon.languages": "Langues",
+  "appearance.icon.microscope": "Science",
+  "appearance.icon.flask-conical": "Expérience",
+  "appearance.icon.atom": "Physique",
+  "appearance.icon.telescope": "Astronomie",
+  "appearance.icon.heart-pulse": "Santé",
+  "appearance.icon.stethoscope": "Médecin",
+  "appearance.icon.pill": "Médicaments",
+  "appearance.icon.activity": "Activité",
+  "appearance.icon.smile": "Humeur",
+  "appearance.icon.baby": "Enfants",
+  "appearance.icon.paw-print": "Animaux",
+  "appearance.icon.dog": "Chien",
+  "appearance.icon.cat": "Chat",
+  "appearance.icon.bird": "Oiseau",
+  "appearance.icon.fish": "Pêche",
+  "appearance.icon.utensils": "Restaurant",
+  "appearance.icon.chef-hat": "Cuisine",
+  "appearance.icon.pizza": "Repas",
+  "appearance.icon.apple": "Alimentation",
+  "appearance.icon.wine": "Vin",
+  "appearance.icon.shopping-cart": "Courses",
+  "appearance.icon.shirt": "Vêtements",
+  "appearance.icon.scissors": "Couture",
+  "appearance.icon.sofa": "Déco",
+  "appearance.icon.hammer": "Bricolage",
+  "appearance.icon.gamepad-2": "Jeux vidéo",
+  "appearance.icon.dices": "Jeux",
+  "appearance.icon.film": "Cinéma",
+  "appearance.icon.tv": "Séries",
+  "appearance.icon.headphones": "Podcast",
+  "appearance.icon.mic": "Enregistrement",
+  "appearance.icon.guitar": "Guitare",
+  "appearance.icon.crown": "Premium",
+  "appearance.icon.award": "Récompense",
+  "appearance.icon.medal": "Médaille",
+  "appearance.icon.gem": "Précieux",
+  "appearance.icon.anchor": "Ancrage",
+  "appearance.icon.map-pin": "Lieu",
+  "appearance.icon.train-front": "Train",
+  "appearance.icon.bus": "Transport",
+  "appearance.icon.ship": "Bateau",
+  "appearance.icon.tent": "Camping",
+  "appearance.icon.footprints": "Randonnée",
+  "appearance.icon.mountain": "Montagne",
+  "appearance.icon.waves": "Mer",
+  "appearance.icon.tree-pine": "Forêt",
+  "appearance.icon.leaf": "Nature",
+  "appearance.icon.flower-2": "Jardin",
+  "appearance.icon.sprout": "Pousse",
+  "appearance.icon.sun": "Été",
+  "appearance.icon.snowflake": "Hiver",
+  "appearance.icon.moon": "Nuit",
   "palette.amber": "Ambre",
   "palette.blue": "Bleu",
   "palette.fuchsia": "Fuchsia",

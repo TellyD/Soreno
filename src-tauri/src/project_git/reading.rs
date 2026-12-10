@@ -197,7 +197,7 @@ fn branch_switch_state_with_cache(
     let identity = repository
         .identity
         .as_ref()
-        .ok_or_else(|| GitError::new("malformed", "Identité Git absente."))?;
+        .ok_or_else(|| GitError::new("malformed", "Git identity missing."))?;
     let operation = operation_state(&snapshot.project, identity)?.0;
     if entries.is_empty()
         && repository.files.is_empty()
@@ -235,7 +235,7 @@ fn comparison_with_memo(
     let comparison = comparison_from_snapshot(&current, path, side, false)?.ok_or_else(|| {
         GitError::new(
             "stalePath",
-            "Ce côté du fichier ne figure plus dans les changements Git.",
+            "This side of the file is no longer among the Git changes.",
         )
     })?;
     if snapshot(&current.project, false, memo_use)?
@@ -245,7 +245,7 @@ fn comparison_with_memo(
     {
         return Err(GitError::new(
             "stale",
-            "L’état Git a changé pendant la lecture de la comparaison.",
+            "The Git state changed while reading the comparison.",
         ));
     }
     Ok(comparison)
@@ -295,7 +295,7 @@ fn require_ready(snapshot: &Snapshot) -> Result<(), GitError> {
     } else {
         Err(GitError::new(
             "unavailable",
-            "La comparaison exige un dépôt Git avec une copie de travail.",
+            "Comparison requires a Git repository with a working tree.",
         ))
     }
 }
@@ -330,7 +330,7 @@ fn comparison_from_snapshot_with_cache(
     if entry.conflict && side == GitSide::Staged {
         return Err(GitError::new(
             "conflict",
-            "Un conflit se consulte depuis sa copie de travail.",
+            "Open a conflict from its working tree.",
         ));
     }
     let expected_fingerprint = if cached && side == GitSide::Unstaged {
@@ -353,7 +353,7 @@ fn comparison_from_snapshot_with_cache(
         .repository
         .identity
         .as_ref()
-        .ok_or_else(|| GitError::new("malformed", "Identité Git absente."))?;
+        .ok_or_else(|| GitError::new("malformed", "Git identity missing."))?;
     let old_path = entry.old_path.as_ref().map(|value| display_path(value).0);
     let before_path = match side {
         GitSide::Staged => entry.old_path.as_deref().unwrap_or(&entry.path),
@@ -384,7 +384,7 @@ fn comparison_from_snapshot_with_cache(
             before_path,
             identity,
             path,
-            expected_fingerprint.expect("empreinte SSH réutilisable"),
+            expected_fingerprint.expect("reusable SSH fingerprint"),
             content_cache,
         )? {
             Some(contents) => contents,
@@ -532,7 +532,7 @@ fn snapshot_attempt(
     }
     let identity = discovered
         .identity
-        .ok_or_else(|| GitError::new("malformed", "Identité Git absente."))?;
+        .ok_or_else(|| GitError::new("malformed", "Git identity missing."))?;
     let root_project = AgentProject {
         path: identity.root.clone(),
         ..project.clone()

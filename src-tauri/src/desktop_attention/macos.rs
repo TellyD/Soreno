@@ -75,7 +75,7 @@ pub(super) fn install_delegate(on_click: ClickHandler) {
 pub(super) fn show(notification: &AgentNotification) -> Result<(), String> {
     if !is_bundled() {
         return Err(
-            "Notifications système indisponibles hors de l'application Soreno empaquetée (.app)."
+            "System notifications are only available in the packaged Soreno app (.app)."
                 .to_string(),
         );
     }
@@ -105,8 +105,8 @@ pub(super) fn show(notification: &AgentNotification) -> Result<(), String> {
     center.addNotificationRequest_withCompletionHandler(&request, Some(&completion));
     match receiver.recv() {
         Ok(None) => Ok(()),
-        Ok(Some(message)) => Err(format!("Notification macOS impossible : {message}")),
-        Err(_) => Err("Notification macOS impossible : aucune réponse du système.".to_string()),
+        Ok(Some(message)) => Err(format!("macOS notification failed: {message}")),
+        Err(_) => Err("macOS notification failed: no answer from the system.".to_string()),
     }
 }
 
@@ -130,7 +130,7 @@ fn authorize(center: &UNUserNotificationCenter) -> Result<(), String> {
     match receiver.recv() {
         Ok(true) => Ok(()),
         _ => Err(
-            "Notifications refusées : autorisez Soreno dans Réglages Système > Notifications."
+            "[Env/notificationsDenied] Notifications denied: allow Soreno in System Settings > Notifications."
                 .to_string(),
         ),
     }

@@ -59,15 +59,12 @@ pub(super) fn format_execution_error(error: CodexExecutionError) -> String {
     use CodexExecutionError::*;
     match error {
         Setup(error) => error,
-        Spawn(error) => format!("Impossible de lancer Codex : {error}"),
-        StdoutUnavailable => "La sortie standard Codex est indisponible.".into(),
-        ReadStdout(error) => format!("Impossible de lire la sortie Codex : {error}"),
-        Wait(error) => format!("Impossible d’attendre Codex : {error}"),
-        Write(error) => error.replace(
-            "Failed to write Codex input",
-            "Impossible d’écrire le prompt Codex",
-        ),
-        TimedOut => "La génération du message de commit a expiré.".into(),
+        Spawn(error) => format!("Could not start Codex: {error}"),
+        StdoutUnavailable => "Codex standard output unavailable.".into(),
+        ReadStdout(error) => format!("Could not read Codex output: {error}"),
+        Wait(error) => format!("Could not wait for Codex: {error}"),
+        Write(error) => error,
+        TimedOut => "Commit message generation timed out.".into(),
     }
 }
 

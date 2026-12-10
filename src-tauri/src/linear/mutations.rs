@@ -94,7 +94,7 @@ pub(super) fn issue_create_input(
 pub(super) fn created_issue(payload: RawIssueCreate, links: &ProjectLinks) -> Result<KanbanIssue> {
     match payload.issue {
         Some(issue) if payload.success => Ok(map_issue(issue, links)),
-        _ => Err(request_failed("L’issue n’a pas été créée.")),
+        _ => Err(request_failed("The issue was not created.")),
     }
 }
 
@@ -104,9 +104,7 @@ pub(super) fn applied_issue_update(
 ) -> Result<KanbanIssueUpdate> {
     match update.issue {
         Some(issue) if update.success => Ok(map_update(issue, links)),
-        _ => Err(request_failed(
-            "La modification de l’issue n’a pas été appliquée.",
-        )),
+        _ => Err(request_failed("The issue update was not applied.")),
     }
 }
 
@@ -115,9 +113,7 @@ pub(super) fn applied_description_update(
 ) -> Result<KanbanIssueDescriptionUpdate> {
     match payload.issue {
         Some(issue) if payload.success => Ok(issue),
-        _ => Err(request_failed(
-            "La description de l’issue n’a pas été modifiée.",
-        )),
+        _ => Err(request_failed("The issue description was not updated.")),
     }
 }
 
@@ -129,7 +125,7 @@ pub(super) fn comment_create_input(issue_id: &str, body: &str) -> Result<Value> 
 pub(super) fn created_comment(payload: RawCommentPayload) -> Result<KanbanComment> {
     match payload.comment {
         Some(comment) if payload.success => Ok(comment.into()),
-        _ => Err(request_failed("Le commentaire n’a pas été créé.")),
+        _ => Err(request_failed("The comment was not created.")),
     }
 }
 
@@ -144,7 +140,7 @@ pub(super) fn confirmed(payload: RawSuccess, refusal: &str) -> Result<()> {
 pub(super) fn created_label(payload: RawLabelCreate) -> Result<KanbanLabel> {
     match payload.issue_label {
         Some(label) if payload.success => Ok(label),
-        _ => Err(request_failed("Le label n’a pas été créé.")),
+        _ => Err(request_failed("The label was not created.")),
     }
 }
 
@@ -161,6 +157,6 @@ pub(super) fn validate_image(content_type: &str, size: usize) -> Result<()> {
 pub(super) fn upload_target(payload: RawFileUpload) -> Result<RawUploadFile> {
     match payload.upload_file {
         Some(file) if payload.success => Ok(file),
-        _ => Err(request_failed("L’envoi de l’image a été refusé.")),
+        _ => Err(request_failed("The image upload was refused.")),
     }
 }

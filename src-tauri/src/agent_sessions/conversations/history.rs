@@ -53,7 +53,7 @@ pub(in crate::agent_sessions) fn history_files(
             )?,
         ));
         #[cfg(not(windows))]
-        return Err("WSL est disponible uniquement sous Windows.".into());
+        return Err("WSL is only available on Windows.".into());
     }
     local_history_files(Path::new(directory), offset, limit)
 }
@@ -68,11 +68,7 @@ fn local_history_files(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok((Vec::new(), false))
         }
-        Err(error) => {
-            return Err(format!(
-                "Impossible de lister les conversations OMP : {error}"
-            ))
-        }
+        Err(error) => return Err(format!("Could not list OMP conversations: {error}")),
     };
     // An entry's metadata does not follow symbolic links: those are skipped.
     let mut files: Vec<(SystemTime, String)> = entries
@@ -154,7 +150,7 @@ pub(super) fn history_exists(project: &AgentProject, path: &str) -> Result<bool>
     let parse = |output: Vec<u8>| match output.as_slice() {
         b"1" => Ok(true),
         b"0" => Ok(false),
-        _ => Err("Réponse invalide lors de la vérification de l’historique Pi/OMP.".into()),
+        _ => Err("Invalid response while checking the Pi/OMP history.".into()),
     };
     let script = || {
         format!(
@@ -178,14 +174,12 @@ pub(super) fn history_exists(project: &AgentProject, path: &str) -> Result<bool>
             &["-c", &script()],
         ))?);
         #[cfg(not(windows))]
-        return Err("WSL est disponible uniquement sous Windows.".into());
+        return Err("WSL is only available on Windows.".into());
     }
     match std::fs::metadata(path) {
         Ok(metadata) => Ok(metadata.is_file()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(format!(
-            "Impossible de vérifier l’historique Pi/OMP : {error}"
-        )),
+        Err(error) => Err(format!("Could not check the Pi/OMP history: {error}")),
     }
 }
 
@@ -194,7 +188,7 @@ pub(super) fn history_exists(project: &AgentProject, path: &str) -> Result<bool>
 pub(in crate::agent_sessions) fn delete_history(project: &AgentProject, path: &str) -> Result<()> {
     let artifacts = path
         .strip_suffix(".jsonl")
-        .ok_or("Seul un historique OMP .jsonl peut être supprimé.")?;
+        .ok_or("Only an OMP .jsonl history can be deleted.")?;
     if project.environment.kind == "ssh" {
         crate::ssh::validate_path(path)?;
         crate::ssh::run(
@@ -215,10 +209,9 @@ pub(in crate::agent_sessions) fn delete_history(project: &AgentProject, path: &s
         ))
         .map(|_| ());
         #[cfg(not(windows))]
-        return Err("WSL est disponible uniquement sous Windows.".into());
+        return Err("WSL is only available on Windows.".into());
     }
-    let failed =
-        |error: std::io::Error| format!("Impossible de supprimer la conversation OMP : {error}");
+    let failed = |error: std::io::Error| format!("Could not delete the OMP conversation: {error}");
     match std::fs::remove_file(path) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(failed(error)),
         _ => {}
@@ -270,14 +263,14 @@ fn history_prefix(project: &AgentProject, path: &str) -> Result<Vec<u8>> {
             &["-c", "65536", "--", path],
         ));
         #[cfg(not(windows))]
-        return Err("WSL est disponible uniquement sous Windows.".into());
+        return Err("WSL is only available on Windows.".into());
     }
     let mut data = Vec::new();
     std::fs::File::open(path)
-        .map_err(|error| format!("Historique Pi/OMP introuvable : {error}"))?
+        .map_err(|error| format!("Pi/OMP history not found: {error}"))?
         .take(PREFIX_LIMIT)
         .read_to_end(&mut data)
-        .map_err(|error| format!("Historique Pi/OMP illisible : {error}"))?;
+        .map_err(|error| format!("Unreadable Pi/OMP history: {error}"))?;
     Ok(data)
 }
 
@@ -304,37 +297,33 @@ pub(super) fn verify_history(
     let session_file = conversation
         .session_file
         .as_deref()
-        .ok_or("Le fichier d’historique Pi/OMP lié est absent.")?;
+        .ok_or("The linked Pi/OMP history file is missing.")?;
     if !absolute_for_environment(session_file, project) {
-        return Err("Le fichier d’historique Pi/OMP lié n’est pas un chemin absolu valide.".into());
+        return Err("The linked Pi/OMP history file is not a valid absolute path.".into());
     }
     let data = history_prefix(project, session_file)?;
     let mut lines = data.split(|byte| *byte == b'\n');
-    let first = lines
-        .next()
-        .ok_or("En-tête de l’historique Pi/OMP manquant.")?;
-    let mut header: serde_json::Value = serde_json::from_slice(first)
-        .map_err(|_| "En-tête de l’historique Pi/OMP invalide.".to_string())?;
+    let first = lines.next().ok_or("Pi/OMP history header missing.")?;
+    let mut header: serde_json::Value =
+        serde_json::from_slice(first).map_err(|_| "Invalid Pi/OMP history header.".to_string())?;
     if conversation.provider == Provider::Omp.as_str()
         && header.get("type").and_then(|value| value.as_str()) != Some("session")
     {
         if !valid_omp_title(&header) {
-            return Err("Titre initial de l’historique OMP invalide.".into());
+            return Err("Invalid initial title in the OMP history.".into());
         }
         header = serde_json::from_slice(
             lines
                 .next()
-                .ok_or("En-tête de l’historique OMP manquant après son titre.")?,
+                .ok_or("OMP history header missing after its title.")?,
         )
-        .map_err(|_| "En-tête de l’historique OMP invalide.".to_string())?;
+        .map_err(|_| "Invalid OMP history header.".to_string())?;
     }
     if header.get("type").and_then(|value| value.as_str()) != Some("session") {
-        return Err("En-tête de l’historique Pi/OMP manquant ou de type incorrect.".into());
+        return Err("Pi/OMP history header missing or of the wrong type.".into());
     }
     if header.get("id").and_then(|value| value.as_str()) != Some(conversation.session_id.as_str()) {
-        return Err(
-            "L’identité de l’historique Pi/OMP ne correspond pas à la conversation liée.".into(),
-        );
+        return Err("The Pi/OMP history identity does not match the linked conversation.".into());
     }
     Ok(())
 }

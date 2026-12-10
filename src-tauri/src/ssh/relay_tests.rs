@@ -126,7 +126,7 @@ fn preserves_binary_input_and_command_errors_without_restarting() {
         b"reused"
     );
     assert!(relay.is_alive());
-    relay.fail("test terminé".into());
+    relay.fail("test finished".into());
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn stalled_writer_obeys_its_timeout_without_blocking_termination() {
     assert!(relay
         .request(b":", &input, 16, Duration::from_millis(100))
         .unwrap_err()
-        .contains("Délai"));
+        .contains("timed out"));
     assert!(started.elapsed() < Duration::from_secs(2));
     assert!(!relay.is_alive());
 }
@@ -162,7 +162,7 @@ fn cancellation_waits_for_an_engaged_frame_and_detached_descendant() {
             let first = read_header(&mut stdout)?;
             let (id, _, stdout_len, stderr_len, _) = parse_header(&first)?;
             if id != 1 || stdout_len <= 1024 * 1024 || stderr_len != 0 {
-                return Err("Première trame inattendue.".into());
+                return Err("Unexpected first frame.".into());
             }
             let mut pid_line = Vec::new();
             stdout
@@ -179,22 +179,22 @@ fn cancellation_waits_for_an_engaged_frame_and_detached_descendant() {
                 .read_exact(&mut body)
                 .map_err(|error| error.to_string())?;
             if body.iter().any(|byte| *byte != 0) {
-                return Err("Corps de réponse interrompu.".into());
+                return Err("Response body interrupted.".into());
             }
             if read_header(&mut stdout)? != b"X 1" || process_is_live(pid) {
-                return Err("Annulation confirmée avant extinction du descendant.".into());
+                return Err("Cancellation confirmed before the descendant exited.".into());
             }
             let second = read_header(&mut stdout)?;
             let (id, _, stdout_len, stderr_len, _) = parse_header(&second)?;
             if id != 2 || stderr_len != 0 {
-                return Err("Seconde trame inattendue.".into());
+                return Err("Unexpected second frame.".into());
             }
             let mut body = vec![0; stdout_len];
             stdout
                 .read_exact(&mut body)
                 .map_err(|error| error.to_string())?;
             if body != b"intact" {
-                return Err("Seconde réponse corrompue.".into());
+                return Err("Corrupted second response.".into());
             }
             Ok(())
         })();
@@ -261,7 +261,7 @@ fn inventory_failure_never_confirms_cancellation() {
     stdin.flush().unwrap();
     let error = read_header(&mut stdout).unwrap_err();
     let exit = child.wait().unwrap();
-    assert!(error.contains("interrompue"), "{error}");
+    assert!(error.contains("interrupted"), "{error}");
     assert_eq!(exit.code(), Some(74));
     assert!(process_is_live(descendant));
     let _ = Command::new("kill")
@@ -424,7 +424,7 @@ fn runs_two_requests_concurrently() {
     };
     assert_eq!(first.join().unwrap(), b"one");
     assert_eq!(second.join().unwrap(), b"two");
-    relay.fail("test terminé".into());
+    relay.fail("test finished".into());
     let _ = std::fs::remove_file(fifo);
 }
 
@@ -486,7 +486,7 @@ fn concurrent_responses_stay_framed_when_mkdir_accepts_an_existing_directory() {
             byte as char
         );
     }
-    relay.fail("test terminé".into());
+    relay.fail("test finished".into());
     let _ = std::fs::remove_dir_all(shim);
 }
 
@@ -506,7 +506,7 @@ fn oversized_output_is_explicit_and_keeps_the_relay_reusable() {
     assert!(relay
         .request(b"yes x", b"", 20, TEST_TIMEOUT)
         .unwrap_err()
-        .contains("volumineuse"));
+        .contains("too large"));
     assert_eq!(
         relay
             .request(b"printf reused", b"", 16, TEST_TIMEOUT)
@@ -515,7 +515,7 @@ fn oversized_output_is_explicit_and_keeps_the_relay_reusable() {
         b"reused"
     );
     assert!(relay.is_alive());
-    relay.fail("test terminé".into());
+    relay.fail("test finished".into());
 }
 
 #[test]
@@ -548,14 +548,14 @@ fn one_timeout_cancels_its_descendants_without_stopping_another_request() {
     assert!(relay
         .request(short_script.as_bytes(), b"", 16, Duration::from_millis(100))
         .unwrap_err()
-        .contains("Délai"));
+        .contains("timed out"));
     assert!(started.elapsed() < Duration::from_millis(300));
     assert_eq!(long.join().unwrap(), b"long");
     thread::sleep(Duration::from_millis(3300).saturating_sub(started.elapsed()));
     assert!(!marker.exists());
     assert!(started.elapsed() < Duration::from_secs(8));
     assert!(relay.is_alive());
-    relay.fail("test terminé".into());
+    relay.fail("test finished".into());
 }
 
 #[test]
@@ -573,7 +573,7 @@ fn forced_cancellation_removes_the_per_request_tmpdir() {
     assert!(relay
         .request(script.as_bytes(), b"", 16, Duration::from_millis(100))
         .unwrap_err()
-        .contains("Délai"));
+        .contains("timed out"));
     let deadline = Instant::now() + Duration::from_secs(4);
     while !marker.exists() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(10));
@@ -592,7 +592,7 @@ fn forced_cancellation_removes_the_per_request_tmpdir() {
     }
     assert!(!tmp.exists());
     let _ = std::fs::remove_file(marker);
-    relay.fail("test terminé".into());
+    relay.fail("test finished".into());
 }
 
 #[test]
@@ -695,7 +695,7 @@ fn shutdown_prevents_runs_and_relay_creation_until_test_reset() {
     shutdown();
     assert!(run(&connection, ":", None, 16, TEST_TIMEOUT, false)
         .unwrap_err()
-        .contains("arrêté"));
+        .contains("stopped"));
     assert_eq!(super::super::test_commands(), 0);
     assert!(registry()
         .lock()
@@ -762,7 +762,7 @@ fn block_waits_for_an_acquired_run_and_prevents_relay_recreation_after_close() {
 
     assert!(run(&connection, ":", None, 16, TEST_TIMEOUT, false)
         .unwrap_err()
-        .contains("bloquée"));
+        .contains("blocked"));
     assert!(registry()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -874,7 +874,7 @@ fn active_lru_eviction_does_not_stop_the_request_but_shutdown_stops_cached_relay
     assert!(first.is_alive());
     shutdown();
     assert!(!filler.is_alive());
-    first.fail("test terminé".into());
+    first.fail("test finished".into());
     reset_test_relays();
 }
 
@@ -1029,7 +1029,7 @@ fn a_new_relay_reaps_relays_left_by_a_dead_connection() {
                 .stdout,
             b"alive"
         );
-        relay.fail("test terminé".into());
+        relay.fail("test finished".into());
     }
 }
 
