@@ -81,6 +81,7 @@ pub(super) fn session_dir(root: &str, session_id: &str) -> String {
 }
 
 /// Prints the session's `soreno-host status`, or `absent`.
+// shortcut: a dtach run of Soreno 1.6.0 or older still alive reads `absent`, so opening it starts a second agent and Stop leaves the old one running (1.6.7 notes give the manual `pkill`); detect and stop its dtach master again if users report one.
 pub(super) fn probe_body(root: &str, session_id: &str) -> String {
     format!(
         r#"d={}
@@ -349,6 +350,7 @@ pub(super) fn conversation_script(
 /// Exits 75 while a run of it still lives, else with spawn's status.
 // shortcut: a desktop launch probed `Absent` just before the timer fires still recreates the directory
 // between the check and the spawn; add a per-session remote lock if launches at the scheduled minute matter.
+// shortcut: a run that ended without any client keeps its master live for soreno-host's 5 s `FIRST_ATTACH`, so a timer firing then is skipped; have `status` report `exited` once the code is written if back-to-back runs need it.
 pub(super) fn scheduled_script(session_id: &str, label: &str, inner: &str) -> String {
     format!(
         "live=$( ( {} ) )\ncase \"$live\" in *'\"state\":\"live\"'*) exit 75;; esac\n{}",
