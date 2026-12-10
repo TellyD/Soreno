@@ -9,8 +9,9 @@ const firstId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const nextId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const managerKey = Symbol.for("pi-subagents:manager");
 let directory;
-beforeEach(() => { vi.useFakeTimers(); directory = mkdtempSync(join(tmpdir(), "soreno-bridge-")); });
-afterEach(() => { delete globalThis[managerKey]; vi.clearAllTimers(); vi.restoreAllMocks(); vi.useRealTimers(); rmSync(directory, { recursive: true, force: true }); });
+// A Soreno session running the tests exports its own terminal here.
+beforeEach(() => { vi.useFakeTimers(); vi.stubEnv("SORENO_CONVERSATION_OUTPUT", ""); directory = mkdtempSync(join(tmpdir(), "soreno-bridge-")); });
+afterEach(() => { delete globalThis[managerKey]; vi.clearAllTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.useRealTimers(); rmSync(directory, { recursive: true, force: true }); });
 
 function bridge(provider = "pi", overrides = {}) {
   const config = { version: 1, provider, runId: "private-run", metadataPath: join(directory, "metadata.json"), expectedSessionId: firstId, ...overrides };
@@ -288,7 +289,6 @@ describe.each(["pi", "omp"])("%s conversation bridge", (provider) => {
     const match = readFileSync(terminal, "utf8").match(/^\x1b\]777;soreno;private-run;([^\x07]+)\x07$/);
     expect(JSON.parse(Buffer.from(match[1], "base64").toString("utf8"))).toEqual(run.read());
     expect(write).not.toHaveBeenCalled();
-    vi.unstubAllEnvs();
   });
 
   it("does not write private OSC metadata for local runs", () => {
