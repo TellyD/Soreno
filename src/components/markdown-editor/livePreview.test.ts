@@ -26,6 +26,10 @@ import { TableWidget } from "./tablePreview";
 import { CodeCopyWidget } from "./CodeCopyWidget";
 import { CodeLanguageWidget } from "./CodeLanguageWidget";
 import { markdownDestination, safeImageUrl, safeLinkUrl } from "./urls";
+import { openUrl } from "@tauri-apps/plugin-opener";
+vi.mock("@tauri-apps/plugin-opener", () => ({
+  openUrl: vi.fn(() => Promise.resolve()),
+}));
 let restoreGeometry: () => void;
 beforeEach(() => {
   restoreGeometry = stubEditorGeometry();
@@ -566,6 +570,40 @@ it("refreshes image selection coordinates after preceding edits without recreati
     ).toBe(doc.trim());
     expect(view.state.selection.main.from).toBe(8);
     expect(view.dom.querySelector("img")).toBe(image);
+  } finally {
+    view.destroy();
+  }
+});
+it("opens a rendered link on click, but edits it once the cursor reveals its syntax unless Mod is held", () => {
+  const doc = "Intro\n\nSee [docs](<https://example.com/a>) here";
+  const view = new EditorView({ state: state(doc) });
+  const press = (init: MouseEventInit = {}, target?: Element) => {
+    for (const type of ["mousedown", "mouseup", "click"])
+      (target ?? view.dom.querySelector(".cm-md-link")!).dispatchEvent(
+        new MouseEvent(type, { bubbles: true, cancelable: true, ...init }),
+      );
+  };
+  try {
+    vi.mocked(openUrl).mockClear();
+    vi.spyOn(view, "posAtCoords").mockReturnValue(doc.indexOf("docs") + 1);
+    press();
+    expect(openUrl).toHaveBeenCalledWith("https://example.com/a");
+    expect(view.state.selection.main.head).toBe(0);
+    vi.mocked(openUrl).mockClear();
+    press({}, view.contentDOM.firstElementChild!);
+    expect(openUrl).not.toHaveBeenCalled();
+    view.dom
+      .querySelector(".cm-md-link")!
+      .dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
+      );
+    press({ shiftKey: true });
+    expect(openUrl).not.toHaveBeenCalled();
+    view.dispatch({ selection: { anchor: doc.indexOf("docs") } });
+    press();
+    expect(openUrl).not.toHaveBeenCalled();
+    press({ ctrlKey: true });
+    expect(openUrl).toHaveBeenCalledWith("https://example.com/a");
   } finally {
     view.destroy();
   }

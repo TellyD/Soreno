@@ -388,7 +388,7 @@ function previewRanges(
             hide(close.from, to);
           }
         }
-        // The URL is still discoverable in the syntax tree for Mod-click.
+        // The URL is still discoverable in the syntax tree for clicks.
         return false;
       }
       if (name === "URL") mark(from, to, "cm-md-link");
@@ -538,8 +538,52 @@ function refreshSelectionPreview(
   });
 }
 
+function linkAt(view: EditorView, event: MouseEvent) {
+  if (
+    !(event.target instanceof Element) ||
+    !event.target.closest(".cm-md-link")
+  )
+    return null;
+  const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+  if (pos === null) return null;
+  let node: Node | null = syntaxTree(view.state).resolveInner(pos, 1);
+  for (let parent: Node | null = node; parent; parent = parent.parent) {
+    if (
+      [
+        "InlineCode",
+        "FencedCode",
+        "CodeBlock",
+        "HTMLBlock",
+        "Image",
+        "LinkReference",
+      ].includes(parent.name)
+    )
+      return null;
+  }
+  let link: Node | undefined;
+  let target: Node | undefined;
+  while (node) {
+    if (node.name === "Link") {
+      link = node;
+      target = children(node).find((part) => part.name === "URL");
+      break;
+    }
+    if (node.name === "URL") target = link = node;
+    node = node.parent;
+  }
+  if (!link || !target) return null;
+  return {
+    from: link.from,
+    to: link.to,
+    url: safeLinkUrl(
+      markdownDestination(view.state.doc.sliceString(target.from, target.to)),
+    ),
+  };
+}
+
 export function livePreview(labels: PreviewLabels): Extension {
   const atomicRanges = new WeakMap<DecorationSet, DecorationSet>();
+  let pressedLink: number | null = null;
   const decorations = StateField.define({
     create: (state) => buildPreview(state, labels),
     update: (value, tr) => {
@@ -767,42 +811,39 @@ export function livePreview(labels: PreviewLabels): Extension {
       compositionend: (_event, view) => {
         view.dispatch({ effects: composingEffect.of(false) });
       },
-      click: (event, view) => {
-        if (!event.metaKey && !event.ctrlKey) return false;
-        const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
-        if (pos === null) return false;
-        let node: Node | null = syntaxTree(view.state).resolveInner(pos, 1);
-        let target: Node | undefined;
-        for (let parent: Node | null = node; parent; parent = parent.parent) {
-          if (
-            [
-              "InlineCode",
-              "FencedCode",
-              "CodeBlock",
-              "HTMLBlock",
-              "Image",
-              "LinkReference",
-            ].includes(parent.name)
+      // A rendered link opens on click; once the cursor reveals its syntax, only Mod-click opens it.
+      mousedown: (event, view) => {
+        pressedLink = null;
+        if (
+          event.button !== 0 ||
+          event.shiftKey ||
+          event.altKey ||
+          event.metaKey ||
+          event.ctrlKey
+        )
+          return false;
+        const link = linkAt(view, event);
+        if (
+          !link ||
+          view.state.selection.ranges.some(
+            (range) => range.from <= link.to && range.to >= link.from,
           )
-            return false;
-        }
-        while (node) {
-          if (node.name === "Link") {
-            target = children(node).find((part) => part.name === "URL");
-            break;
-          }
-          if (node.name === "URL") target = node;
-          node = node.parent;
-        }
-        if (!target) return false;
-        const url = safeLinkUrl(
-          markdownDestination(
-            view.state.doc.sliceString(target.from, target.to),
-          ),
-        );
+        )
+          return false;
+        pressedLink = link.from;
         event.preventDefault();
-        if (!url) labels.onError(labels.linkError);
-        else void openUrl(url).catch(() => labels.onError(labels.linkError));
+        return true;
+      },
+      click: (event, view) => {
+        const pressed = pressedLink;
+        pressedLink = null;
+        const mod = event.metaKey || event.ctrlKey;
+        const link = linkAt(view, event);
+        if (!link || (!mod && link.from !== pressed)) return false;
+        event.preventDefault();
+        if (!link.url) labels.onError(labels.linkError);
+        else
+          void openUrl(link.url).catch(() => labels.onError(labels.linkError));
         return true;
       },
     }),
