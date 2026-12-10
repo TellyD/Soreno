@@ -173,24 +173,17 @@ export function writeBranchCache(
   branches: Record<string, string | null>,
   previous: Record<string, CachedBranch> = {},
 ) {
-  try {
-    localStorage.setItem(
-      branchCacheKey,
-      JSON.stringify({
-        ...previous,
-        ...Object.fromEntries(
-          projects.flatMap((project) => {
-            const branch = branches[project.id];
-            return branch === undefined
-              ? []
-              : [[project.id, { target: projectTarget(project), branch }]];
-          }),
-        ),
+  writeStoredJson(branchCacheKey, {
+    ...previous,
+    ...Object.fromEntries(
+      projects.flatMap((project) => {
+        const branch = branches[project.id];
+        return branch === undefined
+          ? []
+          : [[project.id, { target: projectTarget(project), branch }]];
       }),
-    );
-  } catch {
-    /* Cache availability must not block project navigation. */
-  }
+    ),
+  });
 }
 export function worktreeAliasIds(
   groups: AgentProjectWorktreeGroup[],

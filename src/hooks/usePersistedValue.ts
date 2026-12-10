@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { writeStoredJson } from "../data/localStoragePreference";
 
 export function usePersistedValue<T>(
   key: string,
@@ -9,10 +10,6 @@ export function usePersistedValue<T>(
   useEffect(() => {
     if (persisted.current === value) return;
     persisted.current = value;
-    try {
-      localStorage.setItem(key, JSON.stringify(serialize(value)));
-    } catch {
-      /* Storage is optional; keep the value in memory. */
-    }
+    writeStoredJson(key, serialize(value));
   }, [value]);
 }
