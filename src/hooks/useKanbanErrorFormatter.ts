@@ -27,10 +27,8 @@ const errorKeys = {
   linearRateLimit: "kanban.error.linearRateLimit",
   linearRequest: "kanban.error.linearRequest",
   linearUnavailable: "kanban.error.linearUnavailable",
-  linearWorkspaceAmbiguous: "kanban.error.linearWorkspaceAmbiguous",
   linearWorkspaceAuth: "kanban.error.linearWorkspaceAuth",
   projectNotFound: "kanban.error.projectNotFound",
-  requestProject: "kanban.error.requestProject",
   sessionHasIssue: "kanban.error.sessionHasIssue",
   sessionNotLinked: "kanban.error.sessionNotLinked",
   stateNotFound: "kanban.error.stateNotFound",
@@ -45,7 +43,7 @@ export function useKanbanErrorFormatter() {
     (error: unknown) => {
       const message = errorMessage(error);
       const code = kanbanErrorCode(message);
-      // Only `linearRequest`, `linearWorkspaceAuth`, `requestProject` and `transferIncomplete` show their detail: the text after the tag.
+      // Only `linearRequest`, `linearWorkspaceAuth` and `transferIncomplete` show their detail: the text after the tag.
       return code && Object.prototype.hasOwnProperty.call(errorKeys, code)
         ? t(errorKeys[code as keyof typeof errorKeys], {
             detail: message.slice(message.indexOf("] ") + 2),
