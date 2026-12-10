@@ -176,6 +176,7 @@ import {
 } from "./useWorkspaceServices";
 import { useToolsPanelMode } from "./useToolsPanelMode";
 import { useCloseTabShortcut } from "./useCloseTabShortcut";
+import { useSessionShortcuts } from "./useSessionShortcuts";
 import { writeStoredJson } from "../../data/localStoragePreference";
 import {
   collapsedProjectsKey,
@@ -1189,31 +1190,11 @@ export function AgentWorkspace({
         },
       });
   }, [projectLinkRequest, hasLoaded]);
-  useEffect(() => {
-    function handleSessionShortcut(event: KeyboardEvent) {
-      if (event.isComposing || event.altKey || isModalOpen()) return;
-      if (event.key === "Tab" && event.ctrlKey && !event.metaKey) {
-        if (!showAdjacentSession.current(event.shiftKey ? -1 : 1)) return;
-      } else if (
-        event.shiftKey &&
-        (event.ctrlKey || event.metaKey) &&
-        event.key.toLowerCase() === "u"
-      ) {
-        showNextAttentionSession.current();
-      } else if (
-        event.shiftKey &&
-        (event.ctrlKey || event.metaKey) &&
-        event.key.toLowerCase() === "n"
-      ) {
-        if (!openLauncher.current()) return;
-      } else return;
-      event.preventDefault();
-      event.stopPropagation();
-    }
-    document.addEventListener("keydown", handleSessionShortcut, true);
-    return () =>
-      document.removeEventListener("keydown", handleSessionShortcut, true);
-  }, []);
+  useSessionShortcuts({
+    showAdjacentSession,
+    showNextAttentionSession,
+    openLauncher,
+  });
   const attentionOf = (id: string): AgentSessionAttention | null =>
     agentSessionActivity(statusOf(id)) === "awaiting"
       ? "awaiting"
