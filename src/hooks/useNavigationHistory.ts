@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { isMacOS } from "../domain/keyboard";
 import {
   emptyNavigationHistory,
   recordLocation,
@@ -7,8 +8,6 @@ import {
   type NavigationHistory,
   type NavigationResult,
 } from "../domain/navigationHistory";
-
-const isMacOS = import.meta.env.TAURI_ENV_PLATFORM === "darwin";
 
 export type NavigationControls = {
   canGoBack: boolean;

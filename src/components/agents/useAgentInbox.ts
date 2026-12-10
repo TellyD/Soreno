@@ -16,6 +16,7 @@ import type {
   AgentSessionStatus,
 } from "../../domain/agentSessions";
 import type { ForgeRequestSummary } from "../../domain/forge";
+import { isMacOS } from "../../domain/keyboard";
 import { dismissNotification, notifyInfo } from "../../notifications";
 import { writeStoredJson } from "../../data/localStoragePreference";
 import { agentInboxKey, readAgentInbox } from "./agentWorkspaceStorage";
@@ -23,7 +24,6 @@ import { agentInboxKey, readAgentInbox } from "./agentWorkspaceStorage";
 const autoSettleIntervalMs = 15 * 60_000;
 const undoMs = 5_000;
 const undoKey = "agent-inbox:undo";
-const isMacOS = import.meta.env.TAURI_ENV_PLATFORM === "darwin";
 
 type AgentInboxOptions = {
   /** Until the workspace loads, the session list is unknown and records must stay. */

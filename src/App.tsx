@@ -80,6 +80,7 @@ import {
 } from "./data/projectLinkApi";
 import { readPreference, writePreference } from "./data/localStoragePreference";
 import type { KanbanIssueSelection } from "./domain/kanban";
+import { isMacOS } from "./domain/keyboard";
 import type { Note } from "./domain/notes";
 import { selectStatusBarSaveStateText } from "./domain/saveStatus";
 import { agentTextSizeOptions, defaultAppSettings } from "./data/settingsApi";
@@ -103,7 +104,6 @@ const loadAgentWorkspace = () =>
     default: module.AgentWorkspace,
   }));
 const AgentWorkspace = lazy(loadAgentWorkspace);
-const isMacOS = import.meta.env.TAURI_ENV_PLATFORM === "darwin";
 const recentCommandsKey = "soreno:recent-commands";
 const activityTabs = [
   "kanban",

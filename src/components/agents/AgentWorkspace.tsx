@@ -78,6 +78,7 @@ import { pruneRecentProjectFiles } from "../../domain/recentProjectFiles";
 import type { ForgeKind } from "../../domain/forge";
 import type { KanbanIssueSelection } from "../../domain/kanban";
 import type { KanbanIssueAgentRequest } from "../../domain/kanbanAgent";
+import { isMacOS } from "../../domain/keyboard";
 import type { GitMergeConflict } from "../../domain/mergeConflictAgent";
 import {
   gitErrorCode,
@@ -108,7 +109,6 @@ import {
 import { useAppSettings } from "../../settings";
 import { AutomationsBoard } from "../automations/AutomationsBoard";
 import type { PaletteCommand } from "../CommandPalette";
-import { isMacOS } from "../shortcutKeys";
 import { KanbanBoard } from "../kanban/KanbanBoard";
 import { KanbanIssuePanel } from "../kanban/KanbanIssuePanel";
 import { Button } from "../ui/Button";

@@ -1,7 +1,6 @@
 import { useEffect, type RefObject } from "react";
 import { listenCloseTab } from "../../data/appMenuApi";
-
-const isMacOS = import.meta.env.TAURI_ENV_PLATFORM === "darwin";
+import { isMacOS } from "../../domain/keyboard";
 
 export function useCloseTabShortcut(closeActiveTab: RefObject<() => boolean>) {
   useEffect(() => {

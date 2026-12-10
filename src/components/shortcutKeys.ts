@@ -1,6 +1,5 @@
+import { isMacOS } from "../domain/keyboard";
 import type { TranslationKey } from "../i18n";
-
-export const isMacOS = import.meta.env.TAURI_ENV_PLATFORM === "darwin";
 
 const macSymbols: Record<string, string> = {
   mod: "⌘",

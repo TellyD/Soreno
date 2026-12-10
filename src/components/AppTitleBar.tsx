@@ -4,6 +4,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow, type Window } from "@tauri-apps/api/window";
 import { ArrowLeft, ArrowRight, Minus, Square, X } from "lucide-react";
 import appIcon from "../../src-tauri/icons/32x32.png";
+import { isMacOS } from "../domain/keyboard";
 import type { NavigationControls } from "../hooks/useNavigationHistory";
 import { useI18n } from "../i18n";
 import { notifyError } from "../notifications";
@@ -11,7 +12,6 @@ import { chordKeys } from "./shortcutKeys";
 import { IconButton } from "./ui/IconButton";
 
 const appName = "Soreno";
-const isMacOS = import.meta.env.TAURI_ENV_PLATFORM === "darwin";
 type WindowCommand = (window: Window) => Promise<void>;
 
 function runWindowCommand(command: WindowCommand, errorMessage: string) {

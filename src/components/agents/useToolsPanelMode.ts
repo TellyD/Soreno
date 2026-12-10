@@ -3,9 +3,7 @@ import type {
   AgentSession,
   AgentSessionDesignBoard,
 } from "../../domain/agentSessions";
-import { isPanelToggleChord } from "../../domain/keyboard";
-
-const isMacOS = import.meta.env.TAURI_ENV_PLATFORM === "darwin";
+import { isMacOS, isPanelToggleChord } from "../../domain/keyboard";
 
 /** What the project tools panel shows for the active agent: its issue, its Design board or Git. */
 export function useToolsPanelMode({

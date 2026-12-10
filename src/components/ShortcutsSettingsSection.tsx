@@ -8,7 +8,8 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useI18n, type TranslationKey } from "../i18n";
-import { chordKeys, isMacOS } from "./shortcutKeys";
+import { isMacOS } from "../domain/keyboard";
+import { chordKeys } from "./shortcutKeys";
 import "./ShortcutsSettingsSection.css";
 
 // "mod" is Cmd on macOS and Ctrl elsewhere; the last key is a physical key (KeyboardEvent.code).

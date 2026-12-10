@@ -16,7 +16,7 @@ import {
   agentServiceCatalog,
   servicesScope,
 } from "../../domain/agentWorkspaceView";
-import { isPanelToggleChord } from "../../domain/keyboard";
+import { isMacOS, isPanelToggleChord } from "../../domain/keyboard";
 import {
   portReferences,
   resolveServices,
@@ -42,8 +42,6 @@ import {
   serviceViewsKey,
   type ServiceView,
 } from "./agentWorkspaceStorage";
-
-const isMacOS = import.meta.env.TAURI_ENV_PLATFORM === "darwin";
 
 type ServiceTrustRequest = {
   kind: "start" | "restart";
