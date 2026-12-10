@@ -595,9 +595,7 @@ it("creates service sessions and updates a matching session without changing its
   const created = service("web");
   const updated = { ...service("api"), label: "API server" };
   await act(async () => {
-    expect(
-      await hook.synchronizeServiceSessions("project", [created, updated]),
-    ).toBe(true);
+    expect(await hook.startServices("project", [created, updated])).toBe(true);
   });
 
   const [newSession, updatedSession] = vi

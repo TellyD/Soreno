@@ -181,7 +181,7 @@ fn launch_command(
 }
 
 // shortcut: members are read at save, so a later group change reaches the timer once the automation is saved again.
-// shortcut: the 256-argument launch limit counts the members' `--add-dir`, so a group of 127+ repositories cannot be scheduled; validate the user's args alone if such groups appear.
+// shortcut: the 256-argument launch limit counts OMP's `--add-dir` per member, so an OMP group of 127+ repositories cannot be scheduled; validate the user's args alone if such groups appear.
 fn scheduled_session(
     db: &Connection,
     project: &AgentProject,
