@@ -17,6 +17,11 @@ it.each([
   ["[Kanban/issueNotFound] Issue not found.", "en", null],
   ["Session stopped. [Session/notStarted]", "en", null],
   ["[Session/notStarted]", "en", "Start the session first."],
+  [
+    "[SSH/forwardPortLimit]\n128",
+    "fr",
+    "Au plus 128 ports peuvent être transférés.",
+  ],
 ] as const)("localizes %s in %s", (message, language, expected) => {
   expect(localizeBackendError(message, language)).toBe(expected);
 });

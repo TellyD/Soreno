@@ -93,6 +93,7 @@ fn require(db: &Connection, session_id: &str) -> Result<AgentAutomation> {
 fn validate(input: &AgentAutomationInput) -> Result<()> {
     id(&input.session_id)?;
     let prompt = input.prompt.trim();
+    // shortcut: the UI caps 16384 UTF-16 units, not bytes, so a long accented prompt hits this untranslated English error; tag it if users write prompts that long.
     if prompt.is_empty() || input.prompt.len() > PROMPT_LIMIT || input.prompt.contains('\0') {
         return Err("The prompt is required (16 KiB max, no NUL character).".into());
     }

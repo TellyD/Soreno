@@ -270,6 +270,8 @@ export const en = {
   "backendError.SSH.invalidKeyPath":
     "The SSH key must be a valid absolute local path.",
   "backendError.SSH.invalidUser": "The SSH user is invalid.",
+  "backendError.SSH.keyRequiresAgent":
+    "The selected private key is passphrase-protected, but no unlocked key is available from ssh-agent. Start the agent if needed, load your key with ssh-add, then retry. Soreno cannot ask for the passphrase.",
   "backendError.SSH.notConnected":
     "This SSH project isn’t connected yet. Connect it or start a session first.",
   "backendError.SSH.projectDisconnected":

@@ -1,7 +1,7 @@
 import type { AppLanguage } from "./language";
 import { translations, type TranslationKey } from "./translations";
 
-const codedError = /^\[([A-Za-z]+)\/([A-Za-z][A-Za-z0-9]*)\](?: ([\s\S]*))?$/;
+const codedError = /^\[([A-Za-z]+)\/([A-Za-z][A-Za-z0-9]*)\](?:\s+([\s\S]*))?$/;
 
 /** Translates a `[Domain/code] detail` backend error, or null when its code has no `backendError.*` key. */
 export function localizeBackendError(

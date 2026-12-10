@@ -32,6 +32,7 @@ const gitCodeMessages = {
   invalidProject: "operationFileProject",
   stale: "operationGitStale",
   requestHeadMismatch: "operationForgeRequestHeadMismatch",
+  mergeForbidden: "operationForgeMergeForbidden",
   codexMissing: "operationCodexMissing",
   codex: "operationCodexFailed",
   nonFastForward: "operationGitNonFastForward",
@@ -44,6 +45,10 @@ const gitCodeMessages = {
   inaccessible: "operationGitInaccessible",
   missingDirectory: "operationGitInaccessible",
   project: "operationFileProject",
+  invalidRef: "operationGitInvalidRef",
+  invalidFolderName: "operationGitInvalidFolderName",
+  destinationExists: "operationGitDestinationExists",
+  invalidPath: "operationGitInvalidPath",
   missing: "sshOpenSshMissing",
   malformed: "operationGitMalformed",
   outputTooLarge: "operationGitTooLarge",
@@ -114,7 +119,7 @@ export function formatOperationError(
           : isSshRemoteStopFailure(message)
             ? s.sshRemoteStopFailed
             : message.includes("[SSH/keyRequiresAgent]")
-              ? s.sshKeyRequiresAgent
+              ? s.backendError("[SSH/keyRequiresAgent]")
               : message.includes("[Session/hasAutomation]")
                 ? s.operationSessionHasAutomation
                 : message.includes("[Session/endedAway]")

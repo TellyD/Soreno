@@ -37,7 +37,7 @@ it("explains a confirmed locked SSH key without leaking diagnostics", () => {
         "[SSH/keyRequiresAgent]\nuser@private-host: Permission denied (publickey).",
       fileCode: "ssh",
     }),
-  ).toBe(agentStringsForLocale("en-US").sshKeyRequiresAgent);
+  ).toBe(agentStringsForLocale("en-US").backendError("[SSH/keyRequiresAgent]"));
 });
 
 it("localizes authentication failures in French", () => {

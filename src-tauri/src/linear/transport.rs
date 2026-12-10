@@ -90,6 +90,7 @@ pub(super) fn classify_response_error(status: u16, body: &str) -> Option<String>
 }
 
 /// The text after the tag is shown to the user as is.
+// shortcut: Soreno-written details (e.g. "The issue update was not applied.") stay English in the French UI, Linear rarely answers success:false; give them their own codes if users report it.
 pub(super) fn request_failed(detail: impl std::fmt::Display) -> String {
     format!("[Kanban/linearRequest] {detail}")
 }

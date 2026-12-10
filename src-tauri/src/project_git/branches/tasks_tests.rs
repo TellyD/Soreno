@@ -174,6 +174,14 @@ fn rolls_back_only_what_the_run_created_when_a_later_repository_fails() {
 }
 
 #[test]
+fn keeps_the_git_code_of_an_invalid_branch() {
+    let fixture = Fixture::new();
+    let error = fixture.create("one", "feature test").unwrap_err();
+    assert!(error.starts_with("[Git/invalidRef] "), "{error}");
+    assert!(!fixture.folder("one").exists());
+}
+
+#[test]
 fn refuses_a_project_registered_in_a_repository_subfolder_before_creating_anything() {
     let fixture = Fixture::new();
     let nested = fixture.repository("web").join("app");

@@ -199,7 +199,7 @@ pub(super) fn merge(
     let refused = |error: GitError| {
         if error.code == "unauthenticated" {
             GitError::new(
-                "forge",
+                "mergeForbidden",
                 "GitLab refused the merge: this account is not allowed to merge this merge request.",
             )
         } else {

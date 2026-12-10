@@ -21,25 +21,30 @@ struct CreatedWorktree {
     created_branch: Option<String>,
 }
 
+/// Keeps the code across this `String` boundary so the interface can translate it.
+fn coded(error: GitError) -> String {
+    format!("[Git/{}] {}", error.code, error.message)
+}
+
 /// Creates the task folder, then one worktree per picked repository, one after another; on any
 /// failure, undoes only what this call created.
 pub(crate) fn create_task(
     sessions: &AgentSessions,
     input: AgentTaskInput,
 ) -> Result<AgentTask, String> {
-    setup::validate_folder_name(&input.folder_name).map_err(|error| error.message)?;
-    validate_ref_name(&input.branch).map_err(|error| error.message)?;
+    setup::validate_folder_name(&input.folder_name).map_err(coded)?;
+    validate_ref_name(&input.branch).map_err(coded)?;
     let creation = sessions.begin_task_creation(&input)?;
-    require_idle().map_err(|error| error.message)?;
+    require_idle().map_err(coded)?;
     let environment = &creation.environment;
     validate_project_directory(environment, &input.parent_path)?;
     // Git lists worktrees by real path; SSH and WSL paths compare as text.
     let parent_path = canonical_directory(environment, &input.parent_path)?;
-    let folder_path = setup::logical_destination(environment, &parent_path, &input.folder_name)
-        .map_err(|error| error.message)?;
+    let folder_path =
+        setup::logical_destination(environment, &parent_path, &input.folder_name).map_err(coded)?;
     let native_folder =
         setup::native_destination(environment, &input.parent_path, &input.folder_name)
-            .map_err(|error| error.message)?;
+            .map_err(coded)?;
     let folder = AgentProject {
         id: creation.project_id.clone(),
         name: input.branch.clone(),
@@ -64,8 +69,7 @@ pub(crate) fn create_task(
         let worktree = AgentProject {
             id: project_id.clone(),
             name: format!("{} · {}", source.name, input.branch),
-            path: setup::logical_destination(environment, &folder_path, name)
-                .map_err(|error| error.message)?,
+            path: setup::logical_destination(environment, &folder_path, name).map_err(coded)?,
             environment: source.environment.clone(),
             icon_data_url: source.icon_data_url.clone(),
             icon: source.icon.clone(),
@@ -83,8 +87,7 @@ pub(crate) fn create_task(
         let native = native_folder.as_ref().map(|folder| folder.join(name));
         members.push((source, rooted, head, worktree, native));
     }
-    let created_folder =
-        create_task_folder(&folder, native_folder.as_deref()).map_err(|error| error.message)?;
+    let created_folder = create_task_folder(&folder, native_folder.as_deref()).map_err(coded)?;
     let fail = |created: &[CreatedWorktree], message: String| {
         let problems = roll_back(created, &input.branch);
         if created_folder {
@@ -349,7 +352,7 @@ pub(crate) fn delete_task(
     expected_heads: Option<&HashMap<String, Option<String>>>,
 ) -> Result<AgentTaskDeletion, String> {
     let mut deletion = sessions.begin_task_deletion(task_id)?;
-    require_idle().map_err(|error| error.message)?;
+    require_idle().map_err(coded)?;
     let members = deletion.member_sources()?;
     // Read before stopping too: a dirty worktree leaves the sessions running.
     removable_worktrees(&deletion.worktrees, &members)?;

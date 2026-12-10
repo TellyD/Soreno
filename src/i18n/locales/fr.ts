@@ -275,6 +275,8 @@ export const fr = {
   "backendError.SSH.invalidKeyPath":
     "La clé SSH doit utiliser un chemin local absolu valide.",
   "backendError.SSH.invalidUser": "L’utilisateur SSH est invalide.",
+  "backendError.SSH.keyRequiresAgent":
+    "La clé privée sélectionnée est protégée par une phrase secrète, mais aucune clé déverrouillée n’est disponible via ssh-agent. Démarrez l’agent si nécessaire, chargez votre clé avec ssh-add, puis réessayez. Soreno ne peut pas demander la phrase secrète.",
   "backendError.SSH.notConnected":
     "Ce projet SSH n’est pas encore connecté. Connectez-le ou lancez une session d’abord.",
   "backendError.SSH.projectDisconnected":

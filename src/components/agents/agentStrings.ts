@@ -409,8 +409,6 @@ const en = {
   sshNoHostKey:
     "OpenSSH did not return a server host key. Check the host and try again.",
   sshVerified: "Server identity confirmed",
-  sshKeyRequiresAgent:
-    "The selected private key is passphrase-protected, but no unlocked key is available from ssh-agent. Start the agent if needed, load your key with ssh-add, then retry. Soreno cannot ask for the passphrase.",
   sshAuthError:
     "SSH authentication was refused. Check the user and private key, or unlock an encrypted key in ssh-agent, then retry.",
   sshChangedHostError:
@@ -533,6 +531,8 @@ const en = {
     "The repository changed. Refresh it, review the current state, then confirm again.",
   operationForgeRequestHeadMismatch:
     "The request’s ref has expired and its branch no longer points to the request’s last commit: it cannot be checked out.",
+  operationForgeMergeForbidden:
+    "GitLab refused the merge: this account isn’t allowed to merge this merge request.",
   operationGitNonFastForward:
     "The remote branch has advanced. Fetch and integrate its changes before pushing again.",
   operationGitDiverged:
@@ -549,6 +549,12 @@ const en = {
     "Git didn’t respond in time. Check access to the repository, then try again.",
   operationGitInaccessible:
     "The repository folder can’t be reached. Check that it still exists and is accessible.",
+  operationGitInvalidRef: "This Git branch or reference name is invalid.",
+  operationGitInvalidFolderName:
+    "The destination folder name is invalid. Choose another name.",
+  operationGitDestinationExists:
+    "The destination folder already exists. Choose another name.",
+  operationGitInvalidPath: "This path is invalid.",
   operationGitMalformed: "Git returned an unexpected response.",
   // Backend details are written in English only.
   operationGitMalformedDetail: (detail: string) => detail,
@@ -1065,8 +1071,6 @@ const fr: typeof en = {
   sshNoHostKey:
     "OpenSSH n’a renvoyé aucune clé d’hôte du serveur. Vérifiez l’hôte puis réessayez.",
   sshVerified: "Identité du serveur confirmée",
-  sshKeyRequiresAgent:
-    "La clé privée sélectionnée est protégée par une phrase secrète, mais aucune clé déverrouillée n’est disponible via ssh-agent. Démarrez l’agent si nécessaire, chargez votre clé avec ssh-add, puis réessayez. Soreno ne peut pas demander la phrase secrète.",
   sshAuthError:
     "L’authentification SSH a été refusée. Vérifiez l’utilisateur et la clé privée, ou déverrouillez une clé chiffrée dans ssh-agent, puis réessayez.",
   sshChangedHostError:
@@ -1191,6 +1195,8 @@ const fr: typeof en = {
     "Le dépôt a changé. Actualisez-le, vérifiez son état actuel, puis confirmez à nouveau.",
   operationForgeRequestHeadMismatch:
     "La référence de la demande a expiré et sa branche ne pointe plus sur le dernier commit de la demande : impossible de l’extraire.",
+  operationForgeMergeForbidden:
+    "GitLab a refusé la fusion : ce compte n’est pas autorisé à fusionner cette merge request.",
   operationGitNonFastForward:
     "La branche distante a avancé. Récupérez et intégrez ses changements avant de pousser à nouveau.",
   operationGitDiverged:
@@ -1207,6 +1213,12 @@ const fr: typeof en = {
     "Git n’a pas répondu à temps. Vérifiez l’accès au dépôt, puis réessayez.",
   operationGitInaccessible:
     "Le dossier du dépôt est inaccessible. Vérifiez qu’il existe toujours et qu’il est accessible.",
+  operationGitInvalidRef: "Ce nom de branche ou de référence Git est invalide.",
+  operationGitInvalidFolderName:
+    "Le nom du dossier de destination est invalide. Choisissez-en un autre.",
+  operationGitDestinationExists:
+    "Le dossier de destination existe déjà. Choisissez un autre nom.",
+  operationGitInvalidPath: "Ce chemin est invalide.",
   operationGitMalformed: "Git a renvoyé une réponse inattendue.",
   operationGitMalformedDetail: (_detail: string) => "",
   backendError: (message: string) => localizeBackendError(message, "fr"),
