@@ -27,9 +27,9 @@ import * as api from "../../data/projectGitApi";
 import type { AgentProject } from "../../domain/agentSessions";
 import { formatCompactDate } from "../../domain/dateTime";
 import type { DiffLineSelection } from "../../domain/diffLineComment";
+import { errorCode } from "../../domain/errors";
 import {
   currentBranchRequestFirst,
-  forgeErrorCode,
   forgeStateError,
   mergeForgeRequests,
   type ForgeChanges,
@@ -394,7 +394,7 @@ export function GitForgeView({
     const state = forgeStateError(reason);
     if (state) return s.forgeStateErrors(kind)[state].description;
     if (
-      forgeErrorCode(reason) === "forge" &&
+      errorCode(reason) === "forge" &&
       reason &&
       typeof reason === "object" &&
       "message" in reason &&
@@ -779,7 +779,7 @@ export function GitForgeView({
         );
       } catch (reason) {
         // Git failures keep the panel's mutation handling; forge ones need their own text.
-        if (forgeErrorCode(reason) !== "forge" && !forgeStateError(reason))
+        if (errorCode(reason) !== "forge" && !forgeStateError(reason))
           throw reason;
         forgeFailure = reason;
         return null;

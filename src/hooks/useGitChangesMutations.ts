@@ -10,6 +10,7 @@ import {
   type GitSide,
   type GitSnapshot,
 } from "../domain/projectGit";
+import { errorCode } from "../domain/errors";
 import type { useProjectGit } from "./useProjectGit";
 
 type GitState = ReturnType<typeof useProjectGit>;
@@ -93,12 +94,6 @@ type UseGitChangesMutationsOptions = {
   projectId?: string;
   scope?: string;
 };
-
-function errorCode(reason: unknown): string | null {
-  return reason && typeof reason === "object" && "code" in reason
-    ? String(reason.code)
-    : null;
-}
 
 export function useGitChangesMutations({
   active,
