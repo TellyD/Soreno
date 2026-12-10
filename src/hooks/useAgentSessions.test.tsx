@@ -339,16 +339,9 @@ it("keeps a same-branch Git panel read over an older in-flight branch poll", asy
   );
   await act(async () => root.unmount());
 
-  let resolveOldPoll!: (
-    entries: Awaited<ReturnType<typeof api.listAgentBranches>>,
-  ) => void;
+  const oldPoll = deferred<Awaited<ReturnType<typeof api.listAgentBranches>>>();
   vi.mocked(api.listAgentBranches)
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveOldPoll = resolve;
-        }),
-    )
+    .mockImplementationOnce(() => oldPoll.promise)
     .mockImplementation(() => new Promise(() => {}));
   root = createRoot(host);
   await renderHook();
@@ -360,7 +353,7 @@ it("keeps a same-branch Git panel read over an older in-flight branch poll", asy
 
   act(() => hook.observeBranch("project", "main", Date.now() + 1000));
   await act(async () => {
-    resolveOldPoll([{ projectId: "project", branch: "feature" }]);
+    oldPoll.resolve([{ projectId: "project", branch: "feature" }]);
     await Promise.resolve();
   });
 
@@ -455,14 +448,10 @@ it("coalesces agent turn endings during a topology read into one immediate follo
     ...status(id, "running"),
     working: true,
   }));
-  let resolveTopology!: (
-    snapshot: Awaited<ReturnType<typeof api.listAgentWorktrees>>,
-  ) => void;
+  const topology =
+    deferred<Awaited<ReturnType<typeof api.listAgentWorktrees>>>();
   vi.mocked(api.listAgentWorktrees).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        resolveTopology = resolve;
-      }),
+    () => topology.promise,
   );
   await renderHook();
   expect(api.listAgentWorktrees).toHaveBeenCalledTimes(1);
@@ -477,7 +466,7 @@ it("coalesces agent turn endings during a topology read into one immediate follo
   expect(api.listAgentBranches).toHaveBeenCalledTimes(1);
 
   await act(async () => {
-    resolveTopology({ groups: [], complete: true, missingProjectIds: [] });
+    topology.resolve({ groups: [], complete: true, missingProjectIds: [] });
     await vi.advanceTimersByTimeAsync(0);
   });
   expect(api.listAgentWorktrees).toHaveBeenCalledTimes(2);
@@ -496,16 +485,10 @@ it("re-reads branches once after a turn ends during an older branch read", async
     environment: { kind: "local", distribution: null },
   });
   data.statuses = [{ ...status("agent", "running"), working: true }];
-  let resolveBranches!: (
-    entries: Awaited<ReturnType<typeof api.listAgentBranches>>,
-  ) => void;
+  const branches =
+    deferred<Awaited<ReturnType<typeof api.listAgentBranches>>>();
   vi.mocked(api.listAgentBranches)
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveBranches = resolve;
-        }),
-    )
+    .mockImplementationOnce(() => branches.promise)
     .mockResolvedValue([{ projectId: "project", branch: "feature" }]);
   await renderHook();
 
@@ -515,7 +498,7 @@ it("re-reads branches once after a turn ends during an older branch read", async
   expect(api.listAgentBranches).toHaveBeenCalledTimes(1);
 
   await act(async () => {
-    resolveBranches([{ projectId: "project", branch: "main" }]);
+    branches.resolve([{ projectId: "project", branch: "main" }]);
     await vi.advanceTimersByTimeAsync(0);
   });
   expect(api.listAgentBranches).toHaveBeenCalledTimes(2);
@@ -529,16 +512,9 @@ it("does not let an older branch poll overwrite a confirmed branch", async () =>
     path: "/tmp/project",
     environment: { kind: "local", distribution: null },
   });
-  let resolveOldPoll!: (
-    entries: Awaited<ReturnType<typeof api.listAgentBranches>>,
-  ) => void;
+  const oldPoll = deferred<Awaited<ReturnType<typeof api.listAgentBranches>>>();
   vi.mocked(api.listAgentBranches)
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveOldPoll = resolve;
-        }),
-    )
+    .mockImplementationOnce(() => oldPoll.promise)
     .mockImplementation(() => new Promise(() => {}));
   await renderHook();
   await act(async () =>
@@ -547,7 +523,7 @@ it("does not let an older branch poll overwrite a confirmed branch", async () =>
 
   await act(async () => {
     hook.refreshBranches("project", "feature");
-    resolveOldPoll([{ projectId: "project", branch: "main" }]);
+    oldPoll.resolve([{ projectId: "project", branch: "main" }]);
     await Promise.resolve();
   });
 

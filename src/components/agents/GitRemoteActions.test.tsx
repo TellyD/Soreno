@@ -2,6 +2,7 @@
 import { act, type ReactElement, type ReactNode, type Ref } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { deferred } from "../../testing/deferred";
 import * as api from "../../data/projectGitApi";
 import { createGitReadCache, type GitReadCache } from "../../data/gitReadCache";
 import type { GitRepository } from "../../domain/projectGit";
@@ -399,19 +400,14 @@ it("does not read or fetch remotes while hidden and ignores a delayed result fro
   );
   await act(async () => hiddenFetch.click());
   expect(api.fetchGitRemote).not.toHaveBeenCalled();
-  let resolveOld!: (value: { name: string; url: string }[]) => void;
+  const oldRead = deferred<{ name: string; url: string }[]>();
   vi.mocked(api.readGitRemotes)
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveOld = resolve;
-        }),
-    )
+    .mockImplementationOnce(() => oldRead.promise)
     .mockResolvedValueOnce([{ name: "new", url: "ssh://new" }]);
   await render({ active: true });
   await render({ active: true, projectId: "p2" });
   await vi.waitFor(() => expect(api.readGitRemotes).toHaveBeenCalledWith("p2"));
-  await act(async () => resolveOld([{ name: "old", url: "ssh://old" }]));
+  await act(async () => oldRead.resolve([{ name: "old", url: "ssh://old" }]));
   await act(async () => button("Fetch", container).click());
   expect(api.fetchGitRemote).toHaveBeenCalledWith(
     "p2",
@@ -443,13 +439,8 @@ it("revalidates remotes when shown again after the TTL without reading while hid
 });
 
 it("keeps fetch active while pull and push await the first remote read", async () => {
-  let resolveRead!: (value: { name: string; url: string }[]) => void;
-  vi.mocked(api.readGitRemotes).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        resolveRead = resolve;
-      }),
-  );
+  const read = deferred<{ name: string; url: string }[]>();
+  vi.mocked(api.readGitRemotes).mockImplementationOnce(() => read.promise);
   await render();
 
   expect(button("Fetch", container).disabled).toBe(false);
@@ -461,7 +452,7 @@ it("keeps fetch active while pull and push await the first remote read", async (
   expect(api.fetchGitRemote).not.toHaveBeenCalled();
 
   await act(async () =>
-    resolveRead([{ name: "origin", url: "ssh://known/repo" }]),
+    read.resolve([{ name: "origin", url: "ssh://known/repo" }]),
   );
   await vi.waitFor(() =>
     expect(api.fetchGitRemote).toHaveBeenCalledWith(
