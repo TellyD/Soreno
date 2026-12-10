@@ -33,6 +33,8 @@ pub enum Command {
         description: Option<String>,
         linear: bool,
         project: Option<String>,
+        /// A Linear team key, for `linear`.
+        team: Option<String>,
     },
     IssueUpdate {
         id: Option<String>,
