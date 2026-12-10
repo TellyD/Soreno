@@ -153,14 +153,13 @@ export type KanbanIssueSelection = {
   source: KanbanSource;
 };
 
-/** Outcome of an issue an agent session asked Soreno to create, or to edit when `updated`; exactly one of `issue`/`error` is set. */
+/** An issue an agent session created, or edited when `updated`. */
 export type KanbanIssueRequestEvent = {
   sessionId: string;
   sessionName: string;
   title: string;
   updated: boolean;
-  issue: KanbanIssueSelection | null;
-  error: string | null;
+  issue: KanbanIssueSelection;
 };
 
 export type KanbanIssueDetail = {

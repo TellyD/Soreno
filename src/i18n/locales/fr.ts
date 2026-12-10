@@ -276,20 +276,8 @@ export const fr = {
     "Linear a refusé la clé d’API du workspace {detail}.",
   "kanban.error.openLink": "Impossible d’ouvrir le lien.",
   "kanban.error.projectNotFound": "Ce projet n’existe plus.",
-  "kanban.error.requestClaimFailed":
-    "La demande de l’agent n’a pas pu être prise en charge.",
-  "kanban.error.requestImagePlaceholder":
-    "La modification de l’agent cite une image provisoire inconnue de cette session ; rien n’a été modifié.",
-  "kanban.error.requestInvalidJson":
-    "La demande de l’agent n’est pas un JSON valide.",
-  "kanban.error.requestNotRegular":
-    "La demande de l’agent n’est pas un fichier ordinaire.",
   "kanban.error.requestProject":
     "L’agent doit nommer le projet du groupe concerné par cette issue ({detail}).",
-  "kanban.error.requestTooLarge":
-    "La demande de l’agent est trop volumineuse (64 Kio maximum).",
-  "kanban.error.requestSummary":
-    "L’agent a modifié la description sans dire ce qu’il a changé ; rien n’a été modifié.",
   "kanban.error.sessionHasIssue":
     "Cette session d’agent est déjà liée à une issue.",
   "kanban.error.sessionNotLinked":
@@ -302,12 +290,8 @@ export const fr = {
     "Créée dans Linear, mais l’issue locale n’a pas pu être supprimée : {detail}",
   "kanban.issueRequest.created":
     "« {session} » a créé l’issue {identifier} : {title}",
-  "kanban.issueRequest.failed":
-    "« {session} » n’a pas pu créer l’issue « {title} » : {error}",
   "kanban.issueRequest.open": "Ouvrir",
   "kanban.issueRequest.updated": "« {session} » a modifié l’issue {identifier}",
-  "kanban.issueRequest.updateFailed":
-    "« {session} » n’a pas pu modifier son issue : {error}",
   "kanban.issue.activity": "Activité",
   "kanban.issue.assignee": "Responsable",
   "kanban.issue.branchCopied": "Nom de branche copié : {branch}",

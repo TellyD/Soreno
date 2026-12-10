@@ -372,13 +372,6 @@ it("reloads the board when an agent session created an issue", async () => {
     title: "Agent issue",
     updated: false,
   };
-  await act(async () =>
-    issueRequestListeners.forEach((listener) =>
-      listener({ ...request, issue: null, error: "Titre vide." }),
-    ),
-  );
-  expect(api.loadKanbanBoard).toHaveBeenCalledTimes(1);
-
   vi.mocked(api.loadKanbanBoard).mockResolvedValue({
     ...structuredClone(board),
     issues: [
@@ -396,7 +389,6 @@ it("reloads the board when an agent session created an issue", async () => {
       listener({
         ...request,
         issue: { id: "i2", identifier: "ACM-2", source: "local" },
-        error: null,
       }),
     ),
   );
@@ -416,7 +408,6 @@ it("reloads the shown issue once its agent session edited it", async () => {
         title: "Renamed",
         updated: true,
         issue: { id: "i1", identifier: "ACM-1", source: "local" },
-        error: null,
       }),
     ),
   );
@@ -810,7 +801,6 @@ it("reports a renamed issue only while a session is linked to it", async () => {
         title: "Ship",
         updated: true,
         issue: { id: "i1", identifier: "ACM-1", source: "local" },
-        error: null,
       }),
     ),
   );
@@ -1587,7 +1577,6 @@ it("drops a restored description once stored elsewhere, so a later outside chang
         title: "Ship",
         updated: true,
         issue: { id: "i1", identifier: "ACM-1", source: "local" },
-        error: null,
       }),
     ),
   );

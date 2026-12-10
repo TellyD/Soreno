@@ -152,16 +152,6 @@ pub(super) fn has_live_link(db: &Connection, session_id: &str) -> Result<bool> {
     .map_err(|error| error.to_string())
 }
 
-pub(super) fn linked_linear_issue(db: &Connection, session_id: &str) -> Result<Option<String>> {
-    db.query_row(
-        "SELECT linear_issue_id FROM agent_linear_issue_sessions WHERE session_id=?1",
-        [session_id],
-        |row| row.get(0),
-    )
-    .optional()
-    .map_err(|error| error.to_string())
-}
-
 /// Comments of the issue, oldest first, whose (id, body) is not in `known`: new or edited since.
 pub(super) fn late_comments(
     db: &Connection,

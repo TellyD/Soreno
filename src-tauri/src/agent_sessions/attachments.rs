@@ -267,31 +267,6 @@ impl RemoteClipboard {
         lock(&self.state)?.connection = connection;
         Ok(())
     }
-    /// Runs `action` in the session's directory once its launch has recreated it.
-    fn run_in_directory(&self, action: &str, stdin: Option<&[u8]>) -> Result<()> {
-        let mut state = lock(&self.state)?;
-        let directory = Self::directory(&mut state)?;
-        // A launch recreates its directory before `soreno-host` creates its socket.
-        let launched = if state.persistent.is_some() {
-            "test -S ../socket; "
-        } else {
-            ""
-        };
-        crate::ssh::run(
-            &state.connection,
-            &format!(
-                "set -eu; umask 077; cd -- {}; {launched}{action}",
-                crate::ssh::quote(&directory)
-            ),
-            stdin,
-            1024,
-        )
-        .map(|_| ())
-    }
-    /// Removes `name` from the session's directory; `rm` deletes a link, never its target.
-    pub(super) fn remove_private(&self, name: &str) -> Result<()> {
-        self.run_in_directory(&format!("rm -f -- {}", crate::ssh::quote(name)), None)
-    }
     pub(super) fn directory(state: &mut RemoteClipboardState) -> Result<String> {
         if state.closed {
             return Err("Cette session est terminée.".into());

@@ -69,7 +69,6 @@ it("announces a created issue with an action opening it in Soreno", () => {
     emit({
       ...request,
       issue: { id: "issue-12", identifier: "ENG-12", source: "linear" },
-      error: null,
     }),
   );
 
@@ -84,24 +83,6 @@ it("announces a created issue with an action opening it in Soreno", () => {
     identifier: "ENG-12",
     source: "linear",
   });
-});
-
-it("reports a failed request as an error, translating coded Kanban errors", () => {
-  act(() =>
-    emit({
-      ...request,
-      issue: null,
-      error: "[Kanban/requestInvalidJson] JSON invalide (EOF).",
-    }),
-  );
-
-  expect(getNotifications()).toMatchObject([
-    {
-      message:
-        "« Pi · Soreno » n’a pas pu créer l’issue « Corriger le tri » : La demande de l’agent n’est pas un JSON valide.",
-      tone: "error",
-    },
-  ]);
 });
 
 it("stops listening when unmounted before the subscription resolves", async () => {
@@ -129,6 +110,11 @@ it("ignores events reaching a subscription unmounted before it resolves", async 
   await mountAnnouncer();
   await act(async () => root.unmount());
 
-  act(() => staleEmit({ ...request, issue: null, error: "Titre vide." }));
+  act(() =>
+    staleEmit({
+      ...request,
+      issue: { id: "issue-12", identifier: "ENG-12", source: "linear" },
+    }),
+  );
   expect(getNotifications()).toEqual([]);
 });

@@ -543,7 +543,7 @@ pub(super) fn prepare_attach(
     })
 }
 
-/// `private_directory` receives Kanban requests and message files; the agent is told about it.
+/// `private_directory` receives message files; the agent is told about it.
 /// Claude may also read and edit `group_directories`, the repositories of an overview.
 pub(super) fn prepare_launch(
     db: &Connection,

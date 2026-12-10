@@ -85,9 +85,7 @@ pub use groups::{
     AgentProjectGroup, AgentProjectGroupAppearance, AgentProjectGroupDeletion,
     AgentProjectGroupImport, AgentProjectGroupInput,
 };
-pub use issue_requests::{
-    CreatedIssue, IssueRequestScan, IssueRequestWatcher, LinearIssueCreator, LinearIssueRequest,
-};
+pub use issue_requests::{CreatedIssue, LinearIssueCreator, LinearIssueRequest};
 pub use kanban_issue_sessions::AgentSessionKanbanIssue;
 pub(crate) use kanban_issue_sessions::{transfer_incomplete, SessionEnd, TransferredComment};
 pub use linear_links::AgentProjectLinearLink;

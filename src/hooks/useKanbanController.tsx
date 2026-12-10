@@ -635,7 +635,6 @@ export function useKanbanController({
   );
 
   useKanbanIssueRequests(({ issue, updated }) => {
-    if (!issue) return;
     if (updated) {
       issueContentSaved(issue);
       if (issue.source === "local" && issueAgentsRef.current.live.has(issue.id))

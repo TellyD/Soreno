@@ -6,12 +6,8 @@ use crate::agent_sessions::{
     AgentProjectGroupInput, AgentProjectWorktreeSnapshot, AgentServiceBranch,
     AgentServiceDirectory, AgentSession, AgentSessionMessage, AgentSessionStatus, AgentSessions,
     AgentTask, AgentTaskDeletion, AgentTaskInput, AgentTaskMemberStatus, AgentWorkspace,
-    ConversationHistoryPage, CreatedIssue, DesignFrameSelection, IssueRequestScan,
-    IssueRequestWatcher, LinearIssueCreator, LinearIssueRequest, MessageDelivery,
-    AGENT_ATTACHMENT_LIMIT,
+    ConversationHistoryPage, DesignFrameSelection, MessageDelivery, AGENT_ATTACHMENT_LIMIT,
 };
-use crate::kanban::KanbanSource;
-use crate::linear;
 use crate::project_git::GitError;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{path::PathBuf, thread, time::Duration};
@@ -25,7 +21,6 @@ const MESSAGES_EVENT: &str = "agent-session-messages";
 const MESSAGE_POLL: Duration = Duration::from_secs(1);
 pub(crate) const ISSUE_REQUESTS_EVENT: &str = "kanban-issue-request";
 pub(crate) const DESIGN_FRAMES_EVENT: &str = "design-frames-changed";
-const ISSUE_REQUEST_POLL: Duration = Duration::from_secs(2);
 const GRID_LOG_FILE: &str = "terminal-grid.log";
 
 pub(super) async fn blocking<T: Send + 'static>(
@@ -441,8 +436,8 @@ pub(crate) async fn agent_start(
     initial_prompt: Option<String>,
     design_frames: Option<DesignFrameSelection>,
 ) -> Result<(), String> {
-    let watcher_app = app.clone();
-    let (watcher, start_worker) = blocking(app, move |state| {
+    let worker_app = app.clone();
+    let start_worker = blocking(app, move |state| {
         let attachments = match &design_frames {
             Some(selection) => state.design_prompt_attachments(selection)?,
             None => Vec::new(),
@@ -453,89 +448,16 @@ pub(crate) async fn agent_start(
             }
             prompt => state.start(&session_id, cols, rows, prompt),
         }?;
-        Ok((
-            state.issue_request_watcher(&session_id)?,
-            state
-                .release_start_messages(&session_id)?
-                .then_some(session_id),
-        ))
+        Ok(state
+            .release_start_messages(&session_id)?
+            .then_some(session_id))
     })
     .await?;
     if let Some(session_id) = start_worker {
-        let _ = watcher_app.emit(MESSAGES_EVENT, &session_id);
-        let worker_app = watcher_app.clone();
+        let _ = worker_app.emit(MESSAGES_EVENT, &session_id);
         thread::spawn(move || deliver_messages(worker_app, session_id));
     }
-    if let Some(watcher) = watcher {
-        thread::spawn(move || watch_issue_requests(watcher_app, watcher));
-    }
     Ok(())
-}
-/// Creates or edits the Kanban issues, or stores the design frames, this run's agent requests
-/// until the run ends.
-fn watch_issue_requests(app: AppHandle, mut watcher: IssueRequestWatcher) {
-    let state = app.state::<AgentSessions>();
-    loop {
-        thread::sleep(ISSUE_REQUEST_POLL);
-        // Pending requests follow one another without the poll delay; an error waits for the next poll.
-        loop {
-            let request = match state.scan_issue_request(&mut watcher) {
-                Ok(IssueRequestScan::Request(request)) => request,
-                Ok(IssueRequestScan::Idle) => break,
-                Ok(IssueRequestScan::Stopped) => return,
-                Err(error) => {
-                    // shortcut: a poisoned lock fails every scan, so this logs each poll until the app quits; end the watcher on poison if such logs show up.
-                    eprintln!("Demandes d’issues Kanban : {error}");
-                    break;
-                }
-            };
-            if request.is_design() {
-                match state.handle_design_frame(&mut watcher, request) {
-                    Ok(Some(outcome)) => {
-                        notify_reply(
-                            &app,
-                            &outcome.session_id,
-                            outcome.queued,
-                            outcome.start_worker,
-                        );
-                        if let Some(board_id) = outcome.board_id {
-                            let _ = app.emit(
-                                DESIGN_FRAMES_EVENT,
-                                serde_json::json!({ "boardId": board_id }),
-                            );
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        eprintln!("Cadre Design : {error}");
-                        break;
-                    }
-                }
-                continue;
-            }
-            // shortcut: a local request also waits on this keychain read, which may prompt on macOS; resolve it only for Linear requests if that delay is reported.
-            let linear_request = |request| linear_issue_request(&app, request);
-            let linear = linear::has_api_key()
-                .map(|has_key| has_key.then_some(&linear_request as LinearIssueCreator));
-            let outcome = match state.handle_issue_request(&mut watcher, request, linear) {
-                Ok(Some(outcome)) => outcome,
-                // Another watcher of the same directory handles it.
-                Ok(None) => continue,
-                Err(error) => {
-                    eprintln!("Demande d’issue Kanban : {error}");
-                    break;
-                }
-            };
-            // shortcut: a failed request does not pause the drain, so a burst of Linear requests during a brief outage all fail; break on `outcome.event.error` if agents hit it.
-            notify_reply(
-                &app,
-                &outcome.event.session_id,
-                outcome.queued,
-                outcome.start_worker,
-            );
-            let _ = app.emit(ISSUE_REQUESTS_EVENT, &outcome.event);
-        }
-    }
 }
 pub(super) fn notify_reply(app: &AppHandle, session_id: &str, queued: bool, start_worker: bool) {
     if queued {
@@ -545,50 +467,6 @@ pub(super) fn notify_reply(app: &AppHandle, session_id: &str, queued: bool, star
         let worker_app = app.clone();
         let worker_session = session_id.to_owned();
         thread::spawn(move || deliver_messages(worker_app, worker_session));
-    }
-}
-/// Blocks the watcher thread: requests of one session are handled in order anyway.
-fn linear_issue_request(
-    app: &AppHandle,
-    request: LinearIssueRequest,
-) -> Result<CreatedIssue, String> {
-    match request {
-        LinearIssueRequest::Create {
-            linked_issue_id,
-            linear_project_id,
-            title,
-            description,
-        } => tauri::async_runtime::block_on(linear::create_requested_issue(
-            linked_issue_id.as_deref(),
-            linear_project_id.as_deref(),
-            &title,
-            description.as_deref(),
-        ))
-        .map(|issue| CreatedIssue {
-            id: issue.id,
-            identifier: issue.identifier,
-            source: KanbanSource::Linear,
-        }),
-        LinearIssueRequest::Update {
-            issue,
-            title,
-            description,
-        } => tauri::async_runtime::block_on(async {
-            let description = match description {
-                Some(description) => {
-                    Some(super::linear::with_linear_images(app, &issue.id, &description).await?)
-                }
-                None => None,
-            };
-            linear::update_requested_issue(
-                &issue.id,
-                title.as_deref(),
-                description.as_deref(),
-                None,
-            )
-            .await
-        })
-        .map(|()| issue),
     }
 }
 #[tauri::command]
