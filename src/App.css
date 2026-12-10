@@ -64,7 +64,6 @@
   );
   --surface-selected: #dce8ff;
   --menu-hover-bg: var(--surface-hover);
-  --surface-selected-muted: #eef3ff;
   /* Row highlight without accent color: selection, list hovers. */
   --surface-highlight: #f3f3f1;
   --border-subtle: #ecebe8;
@@ -76,7 +75,6 @@
   --text: #363832;
   --text-soft: #4d5048;
   --text-muted: #777f8e;
-  --text-preview: #59636f;
   --text-meta: #8a8d85;
   --text-faint: #8a8d85;
   --text-disabled: #a6aaa2;
@@ -85,7 +83,6 @@
   --primary-text: #ffffff;
   --primary-soft: #eef3ff;
   --success: #22c55e;
-  --success-text: #ffffff;
   --focus-ring: #2f5ec4;
   --selection-bg: rgba(99, 132, 232, 0.28);
   --resizer-hover: #9bb4ff;
@@ -99,7 +96,6 @@
   --danger-menu-hover-bg: #fff4f2;
   --danger-menu-hover-text: var(--danger-text);
   --danger-action: #c24135;
-  --danger-action-hover: #a9342b;
   --danger-action-text: #ffffff;
   --warning-text: #7a4a12;
   --warning-border: #efd3a6;
@@ -150,7 +146,6 @@
   --cm-syntax-function: #32699a;
   --cm-syntax-type: #376d72;
   --cm-quote-text: #5f655c;
-  --cm-muted: #92958d;
   --terminal-bg: #ffffff;
   --terminal-text: #363832;
 }
@@ -172,7 +167,6 @@
   );
   --surface-selected: #2f4566;
   --menu-hover-bg: #3a414f;
-  --surface-selected-muted: #3a314a;
   --surface-highlight: #343944;
   --border-subtle: #313640;
   --border-muted: #3e4451;
@@ -183,7 +177,6 @@
   --text: #abb2bf;
   --text-soft: #c8ccd4;
   --text-muted: #8d96a8;
-  --text-preview: #c8ccd4;
   --text-meta: #757d8e;
   --text-faint: #757d8e;
   --text-disabled: #5c6370;
@@ -192,7 +185,6 @@
   --primary-text: #1b2028;
   --primary-soft: #2f4566;
   --success: #57c878;
-  --success-text: #1b2028;
   --focus-ring: #61afef;
   --selection-bg: rgba(97, 175, 239, 0.42);
   --resizer-hover: #61afef;
@@ -206,7 +198,6 @@
   --danger-menu-hover-bg: #5a303b;
   --danger-menu-hover-text: #ffa5ad;
   --danger-action: #e06c75;
-  --danger-action-hover: #f17a83;
   --danger-action-text: #1b2028;
   --warning-text: #e5b77a;
   --warning-border: #6f5431;
@@ -248,7 +239,6 @@
   --cm-syntax-function: #82b9e6;
   --cm-syntax-type: #8ec6c9;
   --cm-quote-text: #abb2bf;
-  --cm-muted: #5c6370;
 }
 
 :root[data-terminal-theme="dark"] {
