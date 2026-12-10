@@ -5,7 +5,7 @@ mod frame_layout;
 pub(super) mod launch_policy;
 
 use super::{
-    conversations, conversations::Provider, get, id, lock, require_project, require_session,
+    conversations, conversations::Provider, get, id, lock, put, require_project, require_session,
     runtime_status, text, validate_project, AgentEnvironment, AgentProject, AgentSession,
     AgentSessionMessage, AgentSessions, PromptAttachment, Result,
 };
@@ -498,13 +498,12 @@ impl AgentSessions {
                 };
                 validate_project(&project)?;
                 // Rewritten each time: the home directory may have moved since.
-                lock(&self.store)?
-                    .db
-                    .execute(
-                        "INSERT INTO agent_projects(id,data) VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
-                        params![project.id, serde_json::to_string(&project).map_err(|e| e.to_string())?],
-                    )
-                    .map_err(|error| error.to_string())?;
+                put(
+                    &lock(&self.store)?.db,
+                    "agent_projects",
+                    &project.id,
+                    &project,
+                )?;
                 project.id
             }
         };

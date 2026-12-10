@@ -1335,7 +1335,7 @@ impl AgentSessions {
             &mut project.icon_data_url,
         );
         validate_project(&project)?;
-        store.db.execute("INSERT INTO agent_projects(id,data) VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data", params![project.id, serde_json::to_string(&project).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
+        put(&store.db, "agent_projects", &project.id, &project)?;
         Ok(project)
     }
     pub fn save_project(&self, project: AgentProject) -> Result<()> {
@@ -1402,7 +1402,7 @@ impl AgentSessions {
             validate_project_directory(&project.environment, &project.path)?;
         }
         let tx = store.db.transaction().map_err(|e| e.to_string())?;
-        tx.execute("INSERT INTO agent_projects(id,data) VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data", params![project.id, serde_json::to_string(&project).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
+        put(&tx, "agent_projects", &project.id, &project)?;
         if reconnect_locally {
             tx.execute(
                 "DELETE FROM agent_disconnected_projects WHERE project_id=?1",
@@ -2822,6 +2822,16 @@ fn list<T: serde::de::DeserializeOwned>(db: &Connection, table: &str) -> Result<
         serde_json::from_str(&row.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
     })
     .collect()
+}
+/// Inserts or replaces the JSON row `id` of `table`.
+fn put<T: Serialize>(db: &Connection, table: &str, id: &str, value: &T) -> Result<()> {
+    // Table names are internal constants, never IPC data.
+    db.execute(
+        &format!("INSERT INTO {table}(id,data) VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data"),
+        params![id, serde_json::to_string(value).map_err(|e| e.to_string())?],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 fn get<T: serde::de::DeserializeOwned>(
     db: &Connection,
