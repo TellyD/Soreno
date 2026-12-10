@@ -13,10 +13,9 @@ use super::{
     cli_install,
     conversations::{delete_history, history_files, HistoryFile},
     host_client::{self, HostInput, InputWriter},
-    host_install, idle, lock, message_preview,
-    remote_host::{self, RemoteHost},
-    remote_legacy, AgentConversation, AgentEnvironment, AgentProject, AgentSessionStatus,
-    PromptAttachment, RemoteClipboard, Result, MISSING_EXECUTABLE_EXIT_CODE,
+    host_install, idle, lock, message_preview, remote_host, AgentConversation, AgentEnvironment,
+    AgentProject, AgentSessionStatus, PromptAttachment, RemoteClipboard, Result,
+    MISSING_EXECUTABLE_EXIT_CODE,
 };
 use crate::process_owner::ProcessOwner;
 use chunks::{reassemble, Chunks};
@@ -410,25 +409,16 @@ fn start_detachable(
             initial_prompt,
         )
     };
-    let (command, transport) = if state == RemoteHost::Legacy {
-        (
-            remote_legacy::conversation_command(connection, session_id)?,
-            Transport::Legacy,
-        )
-    } else {
-        let script = remote_host::conversation_script(
-            host,
-            state,
-            session_id,
-            files.prompt_directory()?.as_deref(),
-            &inner,
-        )?;
-        // A new run ignores the snapshot, which names another run.
-        (
-            crate::ssh::command(connection, &script)?,
-            Transport::Host { live, snapshot },
-        )
-    };
+    let script = remote_host::conversation_script(
+        host,
+        state,
+        session_id,
+        files.prompt_directory()?.as_deref(),
+        &inner,
+    );
+    // A new run ignores the snapshot, which names another run.
+    let command = crate::ssh::command(connection, &script)?;
+    let transport = Transport::Host { live, snapshot };
     let process = ConversationProcess::launch(command, run(run_token), access, transport)?;
     files.hand_over_prompt_directory();
     let _ = process.remote_files.set(files);
@@ -591,10 +581,6 @@ enum Transport {
         live: bool,
         snapshot: Option<Snapshot>,
     },
-    /// The terminal of a dtach run started by Soreno 1.6 or older, joined by a new client.
-    // shortcut: dialogs pending before the update are lost on that reattach; removed with
-    // `remote_legacy` in 1.9.
-    Legacy,
 }
 
 /// One running `omp --mode rpc-ui`.
@@ -611,7 +597,7 @@ pub(super) struct ConversationProcess {
     wsl: Mutex<Run>,
     /// The SSH connection of a remote run, to kill it on the server.
     remote: Option<crate::ssh::SshConnection>,
-    /// Run under soreno-host (or legacy dtach): stopping it here only ends this client.
+    /// Run under soreno-host: stopping it here only ends this client.
     persistent: bool,
     /// Attached to a run that was already going.
     reattached: bool,
@@ -649,7 +635,7 @@ impl ConversationProcess {
         let (gate, reattached) = match &transport {
             Transport::Pipes(_) => (Gate::Open, false),
             Transport::Host { live: false, .. } => (Gate::Ready, false),
-            Transport::Host { live: true, .. } | Transport::Legacy => (Gate::Replay, true),
+            Transport::Host { live: true, .. } => (Gate::Replay, true),
         };
         command
             .stdin(Stdio::piped())
@@ -702,7 +688,6 @@ impl ConversationProcess {
             (Transport::Host { live, snapshot }, Some(input)) => {
                 reading.read_host(stdout, &input, !live, snapshot)
             }
-            (Transport::Legacy, _) => reading.read_legacy(stdout),
             _ => reading.read_pipes(stdout),
         });
         let logging = Arc::clone(&process);
@@ -1002,17 +987,6 @@ impl ConversationProcess {
         if !self.receive(chunks, text, backlog, end) && !backlog && text.contains('\u{1b}') {
             self.receive(chunks, &crate::skills::strip_ansi(text), false, end);
         }
-    }
-
-    fn read_legacy(self: &Arc<Self>, terminal: impl Read) {
-        // shortcut: a dialog an older Soreno answered (`soreno-host-answered-` marker) comes back from the replay until `session_settled`; honor the marker if legacy runs outlive 1.8.
-        let mut chunks = None;
-        remote_legacy::read_conversation(
-            terminal,
-            |line, backlog| self.receive(&mut chunks, line, backlog, None),
-            || self.caught_up(),
-            |text| self.log(text),
-        );
     }
 
     /// The backlog is read: the opening records may go. A dialog finishing after the opening

@@ -228,7 +228,7 @@ fn remote_clipboard_close_removes_prompt_files_but_not_the_persistent_directory(
     assert_eq!(removed.into_inner(), ["/tmp/soreno-agent-AbCd123456"]);
 }
 #[test]
-fn a_launched_dtach_run_owns_its_prompt_directory() {
+fn a_launched_host_run_owns_its_prompt_directory() {
     let clipboard = RemoteClipboard::new(
         ssh_project("remote").environment.ssh.unwrap(),
         Some((remote_host::CONVERSATIONS, "s".into())),
@@ -282,28 +282,9 @@ fn ssh_command_attaches_or_creates_with_the_deployed_host() {
     assert!(create.contains(" spawn "), "{create}");
     assert!(create.contains("/.cache/soreno/sessions/"), "{create}");
     assert!(create.contains("cd --"), "{create}");
+    let replace = script(RemoteHost::Exited { run: 1, code: 1 }, Some(host)).unwrap();
+    assert!(replace.contains(" spawn "), "{replace}");
     assert!(script(RemoteHost::Absent, None).is_err());
-    assert!(script(RemoteHost::Legacy, Some(host)).is_err());
-
-    // A dtach run from before soreno-host is only ever attached, through a remote terminal.
-    let legacy = |terminal: &AgentSession| {
-        local_command_with_environment(&project, terminal, &[], None, false)
-            .unwrap()
-            .get_argv()
-            .last()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned()
-    };
-    let mut default_terminal = terminal.clone();
-    default_terminal.executable.clear();
-    let default_attach = legacy(&default_terminal);
-    assert!(!default_attach.contains("stty rows"), "{default_attach}");
-    assert!(default_attach.contains("-r ctrl_l"), "{default_attach}");
-    let attach = legacy(&terminal);
-    assert!(attach.contains("\"$dtach\" -a "), "{attach}");
-    assert!(!attach.contains("\"$dtach\" -c"), "{attach}");
-    assert!(attach.contains("-r winch"), "{attach}");
 }
 #[test]
 fn disconnected_group_migration_runs_once_and_reconnects_the_group() {
@@ -1297,6 +1278,47 @@ fn non_ssh_start_does_not_block_project_save() {
             "the launch blocked the project save"
         );
     });
+}
+#[test]
+fn a_remote_run_that_ended_unseen_is_reported_before_a_relaunch() {
+    let state = memory_state();
+    let remote = ssh_project("ended-away");
+    insert_project(&state, &remote);
+    let mut saved = session();
+    saved.project_id = remote.id.clone();
+    state.save_session(saved).unwrap();
+    let start = |host| {
+        state.start_with("session", 80, 24, None, move |_, _, _| {
+            Ok((Some(host), None))
+        })
+    };
+    let ended = RemoteHost::Exited { run: 7, code: 137 };
+
+    assert!(start(ended).unwrap_err().contains("[Session/endedAway]"));
+    let status = state
+        .statuses()
+        .unwrap()
+        .into_iter()
+        .find(|status| status.session_id == "session")
+        .unwrap();
+    assert_eq!(
+        (status.state.as_str(), status.exit_code, status.detached),
+        ("exited", Some(137), true)
+    );
+    // Seen, it is replaced: this launch fails further on, without a deployed soreno-host.
+    assert!(!start(ended).unwrap_err().contains("[Session/endedAway]"));
+    // Another run that ended is new to the user.
+    assert!(start(RemoteHost::Exited { run: 8, code: 1 })
+        .unwrap_err()
+        .contains("[Session/endedAway]"));
+    // An attached terminal showed its run's end: Restart relaunches.
+    lock(&state.store).unwrap().runtimes.insert(
+        "session".into(),
+        exited_ssh_runtime(remote.environment.ssh.clone().unwrap(), "ended-attached"),
+    );
+    assert!(!start(RemoteHost::Exited { run: 9, code: 0 })
+        .unwrap_err()
+        .contains("[Session/endedAway]"));
 }
 
 #[test]

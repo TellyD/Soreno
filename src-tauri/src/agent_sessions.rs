@@ -35,7 +35,6 @@ mod omp_update;
 mod output;
 mod program_status;
 mod remote_host;
-mod remote_legacy;
 mod run_processes;
 #[cfg(windows)]
 use run_processes::kill_windows_process;
@@ -131,7 +130,7 @@ pub use conversations::AgentConversation;
 #[cfg(all(unix, test))]
 use portable_pty::CommandBuilder;
 use portable_pty::{native_pty_system, ChildKiller, MasterPty, PtySize};
-use remote_host::RemoteHost;
+use remote_host::{RemoteHost, RemoteRun};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 #[cfg(all(windows, test))]
@@ -338,6 +337,9 @@ pub struct AgentSessionStatus {
     /// Attached to an SSH run that was already going: an ongoing turn began before this attach.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reattached: bool,
+    /// The state is the server run's, which no runtime here attaches.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub detached: bool,
     /// Claude Code or Codex too old to report its activity through OSC 7501.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outdated_cli: bool,
@@ -582,10 +584,13 @@ struct Store {
     messages_failed_at_start: HashSet<String>,
     // Connections not reached since launch: any SSH access starts a stopped Ona environment.
     dormant_ssh: HashSet<SshConnection>,
+    // Terminal runs on the server that no runtime here attaches, by session.
+    remote_runs: HashMap<String, RemoteRun>,
 }
 pub struct AgentSessions {
     store: Mutex<Store>,
     connection_changes: Mutex<()>,
+    remote_refresh: Mutex<()>,
     kanban_images_directory: PathBuf,
 }
 pub(crate) struct GitOperationLease<'a> {
@@ -901,8 +906,10 @@ impl AgentSessions {
                 message_deliveries: HashMap::new(),
                 messages_failed_at_start: HashSet::new(),
                 dormant_ssh,
+                remote_runs: HashMap::new(),
             }),
             connection_changes: Mutex::new(()),
+            remote_refresh: Mutex::new(()),
             kanban_images_directory,
         })
     }
@@ -1079,6 +1086,70 @@ impl AgentSessions {
             Some((connection, owned)) => remote_host::orphans(&connection, &owned),
             None => Ok(Vec::new()),
         }
+    }
+    /// Reads the terminal runs no runtime here attaches, one `soreno-host list` per connected,
+    /// awake SSH server.
+    pub(crate) fn refresh_remote_runs(&self) -> Result<()> {
+        // Held throughout so an older refresh never overwrites a newer snapshot.
+        let _refresh = lock(&self.remote_refresh)?;
+        // shortcut: a project deleted between this snapshot and the list gets its server contacted once more (relay reopened); revalidate the connection before each list if that shows up.
+        let servers = {
+            let store = lock(&self.store)?;
+            let projects: Vec<AgentProject> = list(&store.db, "agent_projects")?;
+            let sessions: Vec<AgentSession> = list(&store.db, "agent_sessions")?;
+            let mut servers: HashMap<SshConnection, Vec<String>> = HashMap::new();
+            for project in &projects {
+                // A dormant server is not contacted just to look.
+                let Some(connection) = connected_ssh(&store, project)?
+                    .filter(|_| !environment_dormant(&store, &project.environment))
+                else {
+                    continue;
+                };
+                let ids = sessions
+                    .iter()
+                    .filter(|session| {
+                        session.project_id == project.id
+                            && session.kind != conversation::KIND
+                            // shortcut: an exited runtime hides its server run, whose state stays unknown until reattached or restarted; report it if users keep sessions detached that way.
+                            && !store.runtimes.contains_key(&session.id)
+                    })
+                    .map(|session| session.id.clone());
+                servers.entry(connection).or_default().extend(ids);
+            }
+            servers.retain(|_, ids| !ids.is_empty());
+            servers
+        };
+        let (mut runs, unreachable) = thread::scope(|scope| {
+            let listings: Vec<_> = servers
+                .iter()
+                .map(|(connection, ids)| (ids, scope.spawn(move || remote_host::runs(connection))))
+                .collect();
+            let mut runs = HashMap::new();
+            let mut unreachable = Vec::new();
+            for (ids, listing) in listings {
+                let Ok(Ok(listed)) = listing.join() else {
+                    // An unreachable server keeps its last known runs: dropping a working one would read as a finished turn.
+                    // shortcut: a server that never answers again keeps that state until disconnected or restart; expire it if long outages show up.
+                    unreachable.extend(ids);
+                    continue;
+                };
+                for id in ids {
+                    if let Some(run) = listed.get(&remote_host::key(id)) {
+                        runs.insert(id.clone(), run.clone());
+                    }
+                }
+            }
+            (runs, unreachable)
+        });
+        let mut store = lock(&self.store)?;
+        for id in unreachable {
+            if let Some(run) = store.remote_runs.remove(id) {
+                runs.insert(id.clone(), run);
+            }
+        }
+        // shortcut: a gate entry `start_using` records while this refresh lists is overwritten by the older snapshot, so its notice disappears and the start is refused once more until the next refresh; compare run ids if that shows up.
+        store.remote_runs = runs;
+        Ok(())
     }
     /// Stops `keys`, each of which must still be an orphan run of the project's server.
     pub(crate) fn stop_orphan_runs(&self, project_id: &str, keys: &[String]) -> Result<()> {
@@ -1775,6 +1846,29 @@ impl AgentSessions {
             prepared_project.environment.ssh.as_ref(),
             session_id,
         )?;
+        if let Some(ended @ RemoteHost::Exited { code, .. }) = remote_host {
+            let mut store = lock(&self.store)?;
+            // A run that ended unseen is reported first: relaunching starts a new agent.
+            // An attached runtime already showed its run's end.
+            // shortcut: a run that ended after its attached client lost the connection is relaunched without the notice; track the attached run id if that shows up.
+            let seen = store.runtimes.contains_key(session_id)
+                || store
+                    .remote_runs
+                    .get(session_id)
+                    .is_some_and(|run| run.host == ended);
+            if !seen && prepared_session.kind != "service" {
+                store.remote_runs.insert(
+                    session_id.into(),
+                    RemoteRun {
+                        host: ended,
+                        activity: None,
+                    },
+                );
+                return Err(format!(
+                    "[Session/endedAway] La session s’est arrêtée pendant votre absence (code {code})."
+                ));
+            }
+        }
         // Files and uploads happen before the store lock so they never block other sessions.
         let mut staged_attachment_directory = StagedAttachmentDirectory(local_attachment_directory);
         if let Some(directory) = &staged_attachment_directory.0 {
@@ -1968,7 +2062,7 @@ impl AgentSessions {
         let run_token =
             new_id(&store.db).or_else(|error| launch_session.rollback(&store.db, error))?;
         let host_command = match (remote_host, &project.environment.ssh) {
-            (Some(host @ (RemoteHost::Absent | RemoteHost::Live)), Some(connection)) => Some(
+            (Some(host), Some(connection)) => Some(
                 host_terminal_command(
                     &project,
                     &launch_session,
@@ -2004,7 +2098,7 @@ impl AgentSessions {
                         errors: stderr,
                         input: Arc::clone(&input),
                         size: (size.cols, size.rows),
-                        spawned: remote_host == Some(RemoteHost::Absent),
+                        spawned: !remote_host.is_some_and(RemoteHost::running),
                     },
                     Box::new(host_client::InputWriter(Arc::clone(&input))),
                     Box::new(input),
@@ -2026,7 +2120,6 @@ impl AgentSessions {
                         &project,
                         &launch_session,
                         &environment,
-                        launch_session.remote_directory(),
                         restored_output.is_some(),
                     )
                     .or_else(|error| launch_session.rollback(&store.db, error))?;
@@ -2046,7 +2139,6 @@ impl AgentSessions {
                         &project,
                         &launch_session,
                         &launch_session.environment,
-                        launch_session.remote_directory(),
                         restored_output.is_some(),
                     )
                     .or_else(|error| launch_session.rollback(&store.db, error))?
@@ -2140,8 +2232,6 @@ impl AgentSessions {
         }
         let reading = Arc::clone(&runtime);
         let mut pipeline = OutputPipeline {
-            history: (remote_host == Some(RemoteHost::Legacy))
-                .then(remote_legacy::HistoryFraming::new),
             metadata: metadata_parser,
             program_status: Default::default(),
             shell: prepared_session.executable.is_empty(),

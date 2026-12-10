@@ -1320,6 +1320,21 @@ it("offers to start a restored idle terminal session without launching it on its
   expect(api.startAgentSession).toHaveBeenCalledExactlyOnceWith("s2");
 });
 
+it("reports a run that ended on the server while away and relaunches it only on request", async () => {
+  data.statuses = data.statuses.map((item) =>
+    item.sessionId === "s2"
+      ? { ...item, state: "exited", exitCode: 137, detached: true }
+      : item,
+  );
+  await render();
+  expect(document.body.textContent).not.toContain("(code 137)");
+  await click("Codex tests");
+  expect(document.body.textContent).toContain("(code 137)");
+  expect(api.startAgentSession).not.toHaveBeenCalled();
+  await click("Relancer");
+  expect(api.startAgentSession).toHaveBeenCalledExactlyOnceWith("s2");
+});
+
 it("does not mount unvisited idle terminals; clicking one starts only that agent", async () => {
   data.sessions = Array.from({ length: 8 }, (_, index) => ({
     ...session,

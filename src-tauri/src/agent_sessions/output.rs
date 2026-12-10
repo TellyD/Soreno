@@ -1,6 +1,6 @@
 use super::{
-    conversations, grid::GridWaker, host_client, program_status, remote_legacy::HistoryFraming,
-    AgentSessionStatus, Runtime, BUFFER_LIMIT, KEYFRAME_LIMIT,
+    conversations, grid::GridWaker, host_client, program_status, AgentSessionStatus, Runtime,
+    BUFFER_LIMIT, KEYFRAME_LIMIT,
 };
 use program_status::ProgramState;
 use std::{
@@ -172,6 +172,7 @@ impl Output {
             last_message: None,
             missing_executable: false,
             reattached: self.reattached,
+            detached: false,
             outdated_cli: false,
             awaiting_message: None,
             awaiting_kind: None,
@@ -193,11 +194,9 @@ pub(super) enum Segment {
     History(Vec<u8>),
 }
 
-/// Turns program output into terminal output: replayed history apart, then private metadata
-/// frames; program status reports pass through to the terminal.
+/// Turns program output into terminal output: private metadata frames apart; program status
+/// reports pass through to the terminal.
 pub(super) struct OutputPipeline {
-    /// Frames the replay of a legacy dtach run.
-    pub(super) history: Option<HistoryFraming>,
     pub(super) metadata: Option<conversations::RemoteMetadataParser>,
     pub(super) program_status: program_status::ProgramStatusScan,
     /// An interactive shell, which outlives the programs it runs.
@@ -205,19 +204,9 @@ pub(super) struct OutputPipeline {
 }
 impl OutputPipeline {
     pub(super) fn push(&mut self, bytes: &[u8], runtime: &Arc<Runtime>) {
-        let segments = match self.history.as_mut() {
-            Some(history) => history.push(bytes),
-            None => vec![Segment::Live(bytes.to_vec())],
-        };
-        self.deliver(segments, runtime);
+        self.deliver(vec![Segment::Live(bytes.to_vec())], runtime);
     }
     pub(super) fn finish(&mut self, runtime: &Arc<Runtime>) {
-        let segments = self
-            .history
-            .as_mut()
-            .map(HistoryFraming::finish)
-            .unwrap_or_default();
-        self.deliver(segments, runtime);
         let rest = self
             .metadata
             .as_mut()

@@ -468,6 +468,10 @@ const en = {
   sessionIdle: "This session is not running.",
   startSession: "Start",
   resumeSession: "Resume the conversation",
+  sessionEndedAway: (code: number) =>
+    `This session ended while you were away (code ${code}).`,
+  sessionEndedAwayBody: "Relaunching it starts a new agent.",
+  relaunchSession: "Relaunch",
   retry: "Retry",
   loading: "Loading projects…",
   terminal: "Agent terminal",
@@ -576,6 +580,8 @@ const en = {
   operationGenericError: "The operation failed. Please try again.",
   operationSessionHasAutomation:
     "A session still has an automation, even a paused one. Delete it from the Automations view, then try again.",
+  operationSessionEndedAway:
+    "This session ended while you were away. Relaunch it to start a new agent.",
   terminalWriteError: "Unable to send input to the terminal.",
   terminalResizeError: "Unable to resize the terminal.",
   clipboardError: "The clipboard is unavailable.",
@@ -1117,6 +1123,10 @@ const fr: typeof en = {
   sessionIdle: "Cette session n’est pas démarrée.",
   startSession: "Démarrer",
   resumeSession: "Reprendre la conversation",
+  sessionEndedAway: (code: number) =>
+    `Cette session s’est arrêtée pendant votre absence (code ${code}).`,
+  sessionEndedAwayBody: "La relancer démarre un nouvel agent.",
+  relaunchSession: "Relancer",
   retry: "Réessayer",
   loading: "Chargement des projets…",
   terminal: "Terminal agent",
@@ -1226,6 +1236,8 @@ const fr: typeof en = {
   operationGenericError: "L’opération a échoué. Réessayez.",
   operationSessionHasAutomation:
     "Une session a encore une automatisation, même en pause. Supprimez-la depuis la vue Automatisations, puis réessayez.",
+  operationSessionEndedAway:
+    "Cette session s’est arrêtée pendant votre absence. Relancez-la pour démarrer un nouvel agent.",
   terminalWriteError: "Impossible d’envoyer la saisie au terminal.",
   terminalResizeError: "Impossible de redimensionner le terminal.",
   clipboardError: "Le presse-papiers est indisponible.",

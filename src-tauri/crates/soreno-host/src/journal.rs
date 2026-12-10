@@ -38,6 +38,10 @@ impl Terminal {
         self.end
     }
 
+    pub fn activity(&self) -> &'static str {
+        self.root.activity()
+    }
+
     /// Same retention as Soreno's `Output::extend`.
     pub fn append(&mut self, bytes: &[u8]) {
         let offset = self.end;

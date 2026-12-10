@@ -967,6 +967,30 @@ export function AgentWorkspace({
           title={s.projectDisconnectedTitle}
         />
       );
+    const status = statusOf(session.id);
+    if (
+      status?.detached &&
+      status.state === "exited" &&
+      status.exitCode !== null &&
+      startingSessionId !== session.id
+    )
+      return (
+        <EmptyState
+          actions={
+            <Button
+              variant="primary"
+              disabled={disabled}
+              onClick={() => void launch(session)}
+            >
+              {s.relaunchSession}
+            </Button>
+          }
+          description={s.sessionEndedAwayBody}
+          fill
+          icon={<TerminalSquare />}
+          title={s.sessionEndedAway(status.exitCode)}
+        />
+      );
     // OMP conversations render their own start prompt.
     if (
       session.kind !== "conversation" &&
@@ -2235,7 +2259,13 @@ export function AgentWorkspace({
     if (
       launchInactive &&
       !sessionLaunchBlocked(workspace, session.projectId) &&
-      statusOf(session.id)?.state !== "running"
+      statusOf(session.id)?.state !== "running" &&
+      // A run that ended while away waits for Relaunch so its exit code shows.
+      // shortcut: a click within a status poll (1 s) of the refresh that lists the ended run still relaunches it; recheck the fresh status in `launch` if that shows up.
+      !(
+        statusOf(session.id)?.detached &&
+        statusOf(session.id)?.state === "exited"
+      )
     )
       void launch(session);
     return true;

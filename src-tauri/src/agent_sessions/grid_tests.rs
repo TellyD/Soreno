@@ -246,7 +246,6 @@ fn the_pipeline_answers_live_queries_first_and_ends_waits_at_a_shell_prompt() {
     let runtime = runtime(20, 5, replies.clone());
     subscribe(&runtime, None);
     let mut pipeline = OutputPipeline {
-        history: None,
         metadata: None,
         program_status: Default::default(),
         shell: true,

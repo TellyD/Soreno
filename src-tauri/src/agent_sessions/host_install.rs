@@ -65,6 +65,18 @@ fn target_suffix(hash: &str) -> String {
     format!("/.cache/soreno/host/{hash}/soreno-host")
 }
 
+/// The path each embedded `soreno-host` installs to, as shell words.
+pub(super) fn embedded_paths() -> String {
+    [
+        &*LINUX_X86_64,
+        &*LINUX_AARCH64,
+        &*MACOS_X86_64,
+        &*MACOS_ARM64,
+    ]
+    .map(|binary| format!("\"$HOME{}\"", target_suffix(binary.hash)))
+    .join(" ")
+}
+
 /// The `soreno` CLI's directory on the server of `host`, a path `ensure` returned.
 pub(super) fn cli_directory(host: &str) -> String {
     let base = host.rsplitn(4, '/').nth(3).unwrap_or_default();

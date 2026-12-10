@@ -116,21 +116,23 @@ export function formatOperationError(
             ? s.sshKeyRequiresAgent
             : message.includes("[Session/hasAutomation]")
               ? s.operationSessionHasAutomation
-              : /host key verification failed|host identification has changed|no .* host key is known/i.test(
-                    message,
-                  )
-                ? s.operationSshHostKeyError
-                : /no such host|could not resolve (?:host|hostname)|temporary failure in name resolution|name or service not known/i.test(
+              : message.includes("[Session/endedAway]")
+                ? s.operationSessionEndedAway
+                : /host key verification failed|host identification has changed|no .* host key is known/i.test(
                       message,
                     )
-                  ? s.operationDnsError
-                  : /HTTP Basic: Access denied|Authentication failed/i.test(
+                  ? s.operationSshHostKeyError
+                  : /no such host|could not resolve (?:host|hostname)|temporary failure in name resolution|name or service not known/i.test(
                         message,
                       )
-                    ? s.operationAuthError
-                    : transportKey
-                      ? s[transportKey]
-                      : null;
+                    ? s.operationDnsError
+                    : /HTTP Basic: Access denied|Authentication failed/i.test(
+                          message,
+                        )
+                      ? s.operationAuthError
+                      : transportKey
+                        ? s[transportKey]
+                        : null;
   const summary = context
     ? cause
       ? `${context} ${cause}`

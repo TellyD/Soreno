@@ -26,8 +26,8 @@ pub struct RootRecord {
     /// The OSC so far, while it may still be a root record.
     sequence: Vec<u8>,
     record: Option<(u64, Vec<u8>)>,
-    /// The record is `working` or `blocked`.
-    busy: bool,
+    /// `working` or `blocked` when the record says so.
+    busy: Option<&'static str>,
 }
 
 impl RootRecord {
@@ -36,6 +36,10 @@ impl RootRecord {
         self.record
             .as_ref()
             .map(|(offset, bytes)| (*offset, bytes.as_slice()))
+    }
+
+    pub fn activity(&self) -> &'static str {
+        self.busy.unwrap_or("idle")
     }
 
     pub fn feed(&mut self, bytes: &[u8], offset: u64) {
@@ -67,6 +71,7 @@ impl RootRecord {
                 // RIS removes every record.
                 (Scan::Escape | Scan::OscEscape, b'c') => {
                     self.record = None;
+                    self.busy = None;
                     Scan::Ground
                 }
                 (_, ESC) => {
@@ -94,9 +99,9 @@ impl RootRecord {
             return;
         }
         if sequence.starts_with(PROMPT) {
-            if self.busy {
+            if self.busy.is_some() {
                 self.record = None;
-                self.busy = false;
+                self.busy = None;
             }
             return;
         }
@@ -105,7 +110,7 @@ impl RootRecord {
         }
         let terminator = if sequence.ends_with(b"\x07") { 1 } else { 2 };
         let pairs = &sequence[PREFIX.len()..sequence.len() - terminator];
-        let (mut child, mut busy) = (false, false);
+        let (mut child, mut busy) = (false, None);
         for pair in pairs.split(|&byte| byte == b':') {
             let Some(split) = pair.iter().position(|&byte| byte == b'=') else {
                 continue;
@@ -113,7 +118,11 @@ impl RootRecord {
             match pair[..split].trim_ascii() {
                 b"id" => child = true,
                 b"state" => {
-                    busy = matches!(pair[split + 1..].trim_ascii(), b"working" | b"blocked")
+                    busy = match pair[split + 1..].trim_ascii() {
+                        b"working" => Some("working"),
+                        b"blocked" => Some("blocked"),
+                        _ => None,
+                    }
                 }
                 _ => {}
             }
@@ -131,12 +140,51 @@ impl RootRecord {
 mod tests {
     use super::*;
 
-    fn last(stream: &[u8], piece: usize) -> Option<(u64, Vec<u8>)> {
+    fn fed(stream: &[u8], piece: usize) -> RootRecord {
         let mut root = RootRecord::default();
         for (index, chunk) in stream.chunks(piece).enumerate() {
             root.feed(chunk, (index * piece) as u64);
         }
-        root.get().map(|(offset, bytes)| (offset, bytes.to_vec()))
+        root
+    }
+
+    fn last(stream: &[u8], piece: usize) -> Option<(u64, Vec<u8>)> {
+        fed(stream, piece)
+            .get()
+            .map(|(offset, bytes)| (offset, bytes.to_vec()))
+    }
+
+    #[test]
+    fn activity_follows_the_root_state_until_a_prompt_or_ris() {
+        for (stream, expected) in [
+            (&b""[..], "idle"),
+            (b"\x1b]7501;state=working\x07", "working"),
+            (b"\x1b]7501;state=blocked:kind=question\x1b\\", "blocked"),
+            (
+                b"\x1b]7501;state=working\x07\x1b]7501;state=idle\x07",
+                "idle",
+            ),
+            (
+                b"\x1b]7501;state=working\x07\x1b]7501;state=done:id=task\x07",
+                "working",
+            ),
+            (b"\x1b]7501;state=blocked\x07\x1b]133;A\x07", "idle"),
+            (b"\x1b]7501;state=working\x07\x1b]133;B\x07", "working"),
+            (b"\x1b]7501;state=working\x07\x1bc", "idle"),
+            (
+                b"\x1b]7501;state=working\x07\x1bc\x1b]7501;state=blocked\x07",
+                "blocked",
+            ),
+        ] {
+            for piece in [1, 4, stream.len().max(1)] {
+                assert_eq!(
+                    fed(stream, piece).activity(),
+                    expected,
+                    "{} piece {piece}",
+                    String::from_utf8_lossy(stream)
+                );
+            }
+        }
     }
 
     #[test]

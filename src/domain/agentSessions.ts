@@ -214,6 +214,8 @@ export type AgentSessionStatus = {
   missingExecutable?: boolean;
   /** Attached to an SSH run that was already going: an ongoing turn began before. */
   reattached?: boolean;
+  /** The state is that of a run on the SSH server this app has not attached: idle while it lives. */
+  detached?: boolean;
   /** Claude Code or Codex too old to report its activity (OSC 7501). */
   outdatedCli?: boolean;
   /** Live agent activity, when reported by the CLI bridge. */
@@ -279,7 +281,10 @@ export type AgentSessionActivity =
 export function agentSessionActivity(
   status: AgentSessionStatus | undefined,
 ): AgentSessionActivity {
-  if (status?.state !== "running") return "stopped";
+  const live =
+    status?.state === "running" ||
+    (status?.detached === true && status.state === "idle");
+  if (!status || !live) return "stopped";
   if (status.awaiting === true) return "awaiting";
   if (status.working === true) return "working";
   return status.working === false ? "waiting" : "running";
