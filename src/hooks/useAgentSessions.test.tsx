@@ -53,6 +53,12 @@ const status = (
   sessionId: string,
   state: AgentSessionStatus["state"],
 ): AgentSessionStatus => ({ sessionId, state, exitCode: null });
+const localProject = (): AgentWorkspace["projects"][number] => ({
+  id: "project",
+  name: "Project",
+  path: "/tmp/project",
+  environment: { kind: "local", distribution: null },
+});
 
 let root: Root;
 let host: HTMLDivElement;
@@ -133,12 +139,7 @@ afterEach(async () => {
 
 it("pauses branch and worktree polling while keeping status polling active, then resumes it", async () => {
   vi.useFakeTimers();
-  data.projects.push({
-    id: "project",
-    name: "Project",
-    path: "/tmp/project",
-    environment: { kind: "local", distribution: null },
-  });
+  data.projects.push(localProject());
   await renderHook(false);
 
   expect(api.listAgentBranches).not.toHaveBeenCalled();
@@ -154,12 +155,7 @@ it("pauses branch and worktree polling while keeping status polling active, then
 });
 
 it("publishes a confirmed branch before the full topology refresh finishes", async () => {
-  data.projects.push({
-    id: "project",
-    name: "Project",
-    path: "/tmp/project",
-    environment: { kind: "local", distribution: null },
-  });
+  data.projects.push(localProject());
   vi.mocked(api.listAgentBranches).mockResolvedValue([
     { projectId: "project", branch: "main" },
   ]);
@@ -180,12 +176,7 @@ it("publishes a confirmed branch before the full topology refresh finishes", asy
 });
 
 it("adopts a branch read by a Git panel without re-polling when it is already shown", async () => {
-  data.projects.push({
-    id: "project",
-    name: "Project",
-    path: "/tmp/project",
-    environment: { kind: "local", distribution: null },
-  });
+  data.projects.push(localProject());
   vi.mocked(api.listAgentBranches).mockResolvedValue([
     { projectId: "project", branch: "main" },
   ]);
@@ -209,12 +200,7 @@ it("adopts a branch read by a Git panel without re-polling when it is already sh
 });
 
 it("ignores a Git panel read that started before the shown branch was polled", async () => {
-  data.projects.push({
-    id: "project",
-    name: "Project",
-    path: "/tmp/project",
-    environment: { kind: "local", distribution: null },
-  });
+  data.projects.push(localProject());
   const panelReadStartedAt = Date.now() - 1000;
   vi.mocked(api.listAgentBranches).mockResolvedValue([
     { projectId: "project", branch: "feature" },
@@ -324,12 +310,7 @@ it("keeps the last known worktree grouping of SSH projects relaunched dormant", 
 });
 
 it("keeps a same-branch Git panel read over an older in-flight branch poll", async () => {
-  data.projects.push({
-    id: "project",
-    name: "Project",
-    path: "/tmp/project",
-    environment: { kind: "local", distribution: null },
-  });
+  data.projects.push(localProject());
   vi.mocked(api.listAgentBranches).mockResolvedValueOnce([
     { projectId: "project", branch: "main" },
   ]);
@@ -366,12 +347,7 @@ it("keeps a same-branch Git panel read over an older in-flight branch poll", asy
 });
 
 it("keeps the newest of two Git panel reads observed before a render", async () => {
-  data.projects.push({
-    id: "project",
-    name: "Project",
-    path: "/tmp/project",
-    environment: { kind: "local", distribution: null },
-  });
+  data.projects.push(localProject());
   vi.mocked(api.listAgentBranches)
     .mockResolvedValueOnce([{ projectId: "project", branch: "main" }])
     .mockImplementation(() => new Promise(() => {}));
@@ -438,12 +414,7 @@ it("rejects a Git panel read for one alias that predates another alias's branch"
 
 it("coalesces agent turn endings during a topology read into one immediate follow-up poll", async () => {
   vi.useFakeTimers();
-  data.projects.push({
-    id: "project",
-    name: "Project",
-    path: "/tmp/project",
-    environment: { kind: "local", distribution: null },
-  });
+  data.projects.push(localProject());
   data.statuses = ["a", "b", "c"].map((id) => ({
     ...status(id, "running"),
     working: true,
@@ -478,12 +449,7 @@ it("coalesces agent turn endings during a topology read into one immediate follo
 
 it("re-reads branches once after a turn ends during an older branch read", async () => {
   vi.useFakeTimers();
-  data.projects.push({
-    id: "project",
-    name: "Project",
-    path: "/tmp/project",
-    environment: { kind: "local", distribution: null },
-  });
+  data.projects.push(localProject());
   data.statuses = [{ ...status("agent", "running"), working: true }];
   const branches =
     deferred<Awaited<ReturnType<typeof api.listAgentBranches>>>();
@@ -506,12 +472,7 @@ it("re-reads branches once after a turn ends during an older branch read", async
 });
 
 it("does not let an older branch poll overwrite a confirmed branch", async () => {
-  data.projects.push({
-    id: "project",
-    name: "Project",
-    path: "/tmp/project",
-    environment: { kind: "local", distribution: null },
-  });
+  data.projects.push(localProject());
   const oldPoll = deferred<Awaited<ReturnType<typeof api.listAgentBranches>>>();
   vi.mocked(api.listAgentBranches)
     .mockImplementationOnce(() => oldPoll.promise)
