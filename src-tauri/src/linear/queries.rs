@@ -70,7 +70,7 @@ query LinearIssueTeamStates($id: String!) {
 "#;
 pub(super) const PROJECT_TEAMS_QUERY: &str = r#"
 query LinearProjectTeams($id: String!) {
-  project(id: $id) { teams(first: 1) { nodes { id } } }
+  project(id: $id) { teams(first: 50) { nodes { id key name } } }
 }
 "#;
 // shortcut: only a project's first 10 teams are listed, without paging; page them if projects shared by more teams appear.

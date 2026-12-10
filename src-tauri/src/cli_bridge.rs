@@ -178,6 +178,7 @@ fn run(sessions: &AgentSessions, request: Request) -> Outcome {
             description,
             linear,
             project,
+            team,
         } => issues::create(
             sessions,
             &caller,
@@ -186,6 +187,7 @@ fn run(sessions: &AgentSessions, request: Request) -> Outcome {
                 description,
                 linear,
                 project,
+                team,
             },
             files_dir,
         ),

@@ -8,7 +8,7 @@ soreno: read and edit Soreno's Kanban and Design frames from an agent session.
 Usage:
   soreno issue show [<ID>]
   soreno issue list [--status S] [--project P]
-  soreno issue create --title T [--description-file F] [--linear] [--project P]
+  soreno issue create --title T [--description-file F] [--linear [--team K]] [--project P]
   soreno issue update [<ID>] [--title T] [--description-file F] [--status S] --expect-revision R
   soreno issue comment [<ID>] --body-file F
   soreno design board list
@@ -25,6 +25,7 @@ Options:
   --title T               the issue title
   --description-file F    the issue description, Markdown
   --linear                issue create: create it in Linear instead of the local Kanban
+  --team K                issue create --linear: the Linear team key (ENG for ENG-12), or Workspace/KEY when several workspaces use it; required when several Linear workspaces are connected and the project is not linked to a Linear project
   --expect-revision R     issue update: the revision `issue show` printed; refused if the issue changed since
   --body-file F           issue comment: the comment, Markdown
   --board B               design frame list/show: a board id from `design board list`; default: this session's board
@@ -70,6 +71,7 @@ const VALUES: &[&str] = &[
     "--body-file",
     "--file",
     "--board",
+    "--team",
 ];
 
 fn usage(message: impl Into<String>) -> ArgError {
@@ -126,7 +128,7 @@ pub fn parse(args: &[String], stdin: &mut dyn Read) -> Result<Parsed, ArgError> 
         ["issue", "list"] => (issue_list, &["--status", "--project"]),
         ["issue", "create"] => (
             issue_create,
-            &["--title", "--description-file", "--project"],
+            &["--title", "--description-file", "--project", "--team"],
         ),
         ["issue", "update", ..] => (
             issue_update,
@@ -221,11 +223,16 @@ fn issue_list(options: &mut Options) -> Result<Command, ArgError> {
 }
 
 fn issue_create(options: &mut Options) -> Result<Command, ArgError> {
+    let team = options.value("--team");
+    if team.is_some() && !options.linear {
+        return Err(usage("--team needs --linear"));
+    }
     Ok(Command::IssueCreate {
         title: options.required("--title")?,
         description: options.text("--description-file")?,
         linear: options.linear,
         project: options.value("--project"),
+        team,
     })
 }
 
@@ -324,7 +331,7 @@ mod tests {
         );
         assert_eq!(
             run(
-                "issue create --linear --title=Fix --description-file -",
+                "issue create --linear --team ENG --title=Fix --description-file -",
                 "text"
             ),
             call(
@@ -333,6 +340,7 @@ mod tests {
                     description: Some("text".into()),
                     linear: true,
                     project: None,
+                    team: Some("ENG".into()),
                 },
                 false,
             )
@@ -363,6 +371,7 @@ mod tests {
             "issue show A B",
             "issue list --title x",
             "issue show --linear",
+            "issue create --title x --team ENG",
             "issue list --status",
             "issue list --status a --status b",
             "issue frobnicate",

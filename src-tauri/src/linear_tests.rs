@@ -455,6 +455,51 @@ fn requested_team_is_selected_else_the_first_by_workspace_then_name() {
     assert_eq!(select_team(&[], None), None);
 }
 
+#[test]
+fn agent_issues_go_to_the_named_team_else_the_only_workspace_s_first_team() {
+    let teams =
+        [("eng", "Engineering", "Acme"), ("mob", "Mobile", "Beta")].map(|(id, name, workspace)| {
+            LinearTeam {
+                team: team(id, name),
+                workspace: workspace.into(),
+                workspace_id: workspace.into(),
+            }
+        });
+    let chosen = |key: Option<&str>, workspaces| {
+        agent_team(&teams, key, workspaces).map(|team| team.team.id.clone())
+    };
+    assert_eq!(chosen(Some(" mob "), 2), Ok("mob".into()));
+    assert_eq!(chosen(None, 1), Ok("eng".into()));
+    let choice = format!("{TEAM_CHOICE}ENG (Engineering, Acme), MOB (Mobile, Beta)");
+    assert_eq!(chosen(None, 2), Err(choice.clone()));
+    assert_eq!(chosen(Some("OPS"), 2), Err(choice));
+    assert_eq!(
+        agent_team(&[], Some("ENG"), 1).unwrap_err(),
+        NO_TEAM_MESSAGE
+    );
+
+    let teams = [
+        ("eng-a", "Engineering", "Acme"),
+        ("eng-b", "Platform", "Beta"),
+    ]
+    .map(|(id, name, workspace)| LinearTeam {
+        team: KanbanTeam {
+            key: "ENG".into(),
+            ..team(id, name)
+        },
+        workspace: workspace.into(),
+        workspace_id: workspace.into(),
+    });
+    let chosen = |key| agent_team(&teams, Some(key), 2).map(|team| team.team.id.clone());
+    assert_eq!(
+        chosen("ENG"),
+        Err(format!(
+            "{TEAM_CHOICE}Acme/ENG (Engineering), Beta/ENG (Platform)"
+        ))
+    );
+    assert_eq!(chosen(" beta/eng "), Ok("eng-b".into()));
+}
+
 fn workspace(id: &str) -> StoredWorkspace {
     StoredWorkspace {
         id: id.into(),
