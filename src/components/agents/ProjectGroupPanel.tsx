@@ -108,6 +108,7 @@ type DiffState = {
 type MutationTarget = GitSnapshot & { name: string };
 type PathMutationTarget = MutationTarget & { paths: string[] };
 type ResolveTarget = PathMutationTarget & { allowMarkers: boolean };
+export type ProjectGroupView = "changes" | "branches" | "requests";
 
 type ProjectGroupPanelProps = {
   groupName: string;
@@ -136,6 +137,9 @@ type ProjectGroupPanelProps = {
   forgeLoginRevision?: number;
   /** A group worktree: its Branches view shows each member's state and offers to finish it. */
   task?: { id: string; onFinish: () => void };
+  /** Tab to reopen on mount; the panel remounts whenever another project was selected meanwhile. */
+  initialView?: ProjectGroupView;
+  onViewChange?: (view: ProjectGroupView) => void;
 };
 
 const groupReadCache = createGitReadCache({ maxScopes: 64 });
@@ -178,16 +182,16 @@ export function ProjectGroupPanel({
   onForgeLogin,
   forgeLoginRevision,
   task,
+  initialView = "changes",
+  onViewChange,
 }: ProjectGroupPanelProps) {
   const s = useAgentStrings();
   const g = useGitStrings();
   const fileListId = useId();
-  const [view, setView] = useState<"changes" | "branches" | "requests">(
-    "changes",
-  );
+  const [view, setView] = useState<ProjectGroupView>(initialView);
   // Branches and requests mount on first use, then keep their state.
   const [openedViews, setOpenedViews] = useState<ReadonlySet<string>>(
-    () => new Set(),
+    () => new Set([initialView]),
   );
   // shortcut: computed once, so swapping members of an all-offline group keeps the old label until a read answers; recompute on membership change if that shows up.
   const [forgeKind, setForgeKind] = useState<ForgeKind | null>(() => {
@@ -866,9 +870,12 @@ export function ProjectGroupPanel({
             },
           );
         else if (result.value.warning)
-          notifyWarning(`${target.name}: ${g.operationCompletedWithWarning}`, {
-            key: `group-git:${operation}:${target.projectId}:warning`,
-          });
+          notifyWarning(
+            `${target.name}: ${
+              result.value.warning.trim() || g.operationCompletedWithWarning
+            }`,
+            { key: `group-git:${operation}:${target.projectId}:warning` },
+          );
       });
       return interrupted ? null : results;
     } finally {
@@ -1143,6 +1150,7 @@ export function ProjectGroupPanel({
               }
               onSelect={(next) => {
                 setView(next);
+                onViewChange?.(next);
                 setOpenedViews((opened) => new Set(opened).add(next));
               }}
             />

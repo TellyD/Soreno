@@ -131,7 +131,7 @@ import { AgentTerminal } from "./AgentTerminal";
 import { MissingAgentNotice } from "./MissingAgentNotice";
 import { GitPanel } from "./GitPanel";
 import { GitWorktreeDialog } from "./GitWorktreeDialog";
-import { ProjectGroupPanel } from "./ProjectGroupPanel";
+import { ProjectGroupPanel, type ProjectGroupView } from "./ProjectGroupPanel";
 import { ProjectServicesDock } from "./ProjectServicesDock";
 import { ProjectServicesPanel } from "./ProjectServicesPanel";
 import { ServiceQrDialog } from "./ServiceQrDialog";
@@ -409,6 +409,7 @@ export function AgentWorkspace({
   const addSessionRef = useRef<HTMLButtonElement>(null);
   const sshControlRef = useRef<HTMLButtonElement>(null);
   const sessionTabRefs = useRef(new Map<string, HTMLButtonElement>());
+  const overviewViews = useRef(new Map<string, ProjectGroupView>());
   const [form, setForm] = useState<Form | null>(null);
   const [cloneRecovery, setCloneRecovery] = useState<GitCloneRecovery | null>(
     null,
@@ -4242,6 +4243,10 @@ export function AgentWorkspace({
                   }}
                   forgeLoginRevision={forgeLoginRevision}
                   onForgeLogin={startSelectedForgeLogin}
+                  initialView={overviewViews.current.get(selectedOverview.key)}
+                  onViewChange={(view) =>
+                    overviewViews.current.set(selectedOverview.key, view)
+                  }
                   task={
                     selectedTask && {
                       id: selectedTask.id,

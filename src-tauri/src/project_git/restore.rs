@@ -96,13 +96,10 @@ pub(crate) fn restore(
             ));
         }
         Ok(GitMutationResult {
-                message: "Fichiers restaurés avec une sauvegarde Git.".into(),
-                oid: Some(backup_oid),
-                warning: Some(
-                    "La sauvegarde de restauration peut aussi inclure des changements préparés dans l’index."
-                        .into(),
-                ),
-            })
+            message: "Fichiers restaurés avec une sauvegarde Git.".into(),
+            oid: Some(backup_oid),
+            warning: None,
+        })
     })
 }
 
