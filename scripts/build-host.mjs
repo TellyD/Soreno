@@ -106,10 +106,13 @@ for (const [target, dir] of targets) {
       CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: "x86_64-w64-mingw32-gcc",
       CARGO_PROFILE_RELEASE_STRIP: "symbols",
       // Separated by 0x1f, unlike RUSTFLAGS, so a path with spaces stays one argument. Without
-      // debug notes, the Mach-O UUID no longer depends on the object files' paths.
+      // debug notes, the Mach-O UUID no longer depends on the object files' paths; MinGW's ld
+      // otherwise stamps the link time into the PE header.
       CARGO_ENCODED_RUSTFLAGS: (darwin
         ? [...rustflags, "-C", "link-arg=-Wl,-S"]
-        : rustflags
+        : windows
+          ? [...rustflags, "-C", "link-arg=-Wl,--no-insert-timestamp"]
+          : rustflags
       ).join("\x1f"),
     },
   );
