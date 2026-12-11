@@ -32,21 +32,23 @@ import { getNotifications } from "../../notifications";
 import { deferred } from "../../testing/deferred";
 import { agentInboxKey, pinnedTabsKey } from "./agentWorkspaceStorage";
 
-/** Each section's name, with its count for a shelf, and its listed sessions. */
+/** Each session section's name, with its count for a shelf, and its listed sessions. */
 function prioritySections() {
-  return [...container.querySelectorAll(".agent-rail section")].map(
-    (section) => {
-      const count = section.querySelector(
-        ".agent-priority-shelf-count",
-      )?.textContent;
-      return [
-        [section.getAttribute("aria-label"), count].filter(Boolean).join(" · "),
-        [...section.querySelectorAll(".agent-priority-name")].map(
-          (item) => item.textContent,
-        ),
-      ];
-    },
-  );
+  return [
+    ...container.querySelectorAll(
+      ".agent-rail section:not(.agent-priority-projects)",
+    ),
+  ].map((section) => {
+    const count = section.querySelector(
+      ".agent-priority-shelf-count",
+    )?.textContent;
+    return [
+      [section.getAttribute("aria-label"), count].filter(Boolean).join(" · "),
+      [...section.querySelectorAll(".agent-priority-name")].map(
+        (item) => item.textContent,
+      ),
+    ];
+  });
 }
 async function toggleShelf(label: string) {
   const toggle = container.querySelector<HTMLButtonElement>(
@@ -177,6 +179,46 @@ it("groups sessions by status, brings a session on top of Active when its turn s
     "Actives",
     ["Codex tests", "Pi notes", "Stopped"],
   ]);
+});
+
+it("opens a project from the Projects shelf and limits the inbox to another one until shown all", async () => {
+  data.projects.push({
+    ...project,
+    id: "p2",
+    name: "Sans agent",
+    path: "/projects/empty",
+  });
+  data.sessions.push({
+    ...session,
+    id: "s3",
+    projectId: "p2",
+    name: "Ailleurs",
+  });
+  data.statuses.push({ sessionId: "s3", state: "idle", exitCode: null });
+  await render();
+  await showInbox();
+  const active = () =>
+    prioritySections().find(([name]) => name === "Actives")?.[1] ?? [];
+  const shelfRow = (name: string) =>
+    button(
+      name,
+      container.querySelector<HTMLElement>(".agent-priority-projects")!,
+    );
+
+  await toggleShelf("Projets");
+  await act(async () => shelfRow("Sans agent").click());
+  expect(shelfRow("Sans agent").getAttribute("aria-current")).toBe("page");
+
+  await click("Plus d’actions · Soreno");
+  await click("Limiter la boîte à Soreno");
+  expect(active()).not.toContain("Ailleurs");
+  expect(active()).toEqual(expect.arrayContaining(["Pi notes", "Codex tests"]));
+
+  await act(async () => root.render(null));
+  await render();
+  expect(active()).not.toContain("Ailleurs");
+  await click("Tout afficher");
+  expect(active()).toContain("Ailleurs");
 });
 
 it("settles a dragged range, undoes it with mod+z and keeps a settled session after a restart", async () => {

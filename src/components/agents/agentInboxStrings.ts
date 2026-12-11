@@ -64,6 +64,12 @@ export const agentInboxStringsEn = {
     done: "Done",
   },
   dismissWoke: "Dismiss Woke",
+  projectsShelf: "Projects",
+  limitInbox: (name: string) => `Limit the inbox to ${name}`,
+  worktreeNotOpened: "not opened yet",
+  repositoryCount: (count: number) =>
+    count === 1 ? "1 repository" : `${count} repositories`,
+  moreActions: "More actions",
 };
 
 export const agentInboxStringsFr: typeof agentInboxStringsEn = {
@@ -132,4 +138,10 @@ export const agentInboxStringsFr: typeof agentInboxStringsEn = {
     done: "Terminé",
   },
   dismissWoke: "Effacer « Réveillée »",
+  projectsShelf: "Projets",
+  limitInbox: (name: string) => `Limiter la boîte à ${name}`,
+  worktreeNotOpened: "pas encore ouvert",
+  repositoryCount: (count: number) =>
+    count === 1 ? "1 dépôt" : `${count} dépôts`,
+  moreActions: "Plus d’actions",
 };

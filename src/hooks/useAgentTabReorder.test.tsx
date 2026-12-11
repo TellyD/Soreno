@@ -249,6 +249,25 @@ it("reorders vertically from the same stable geometry", async () => {
   expect(onReorder).toHaveBeenLastCalledWith("c", 0);
 });
 
+it("accepts drops only over the list when a larger element scrolls it", async () => {
+  const onReorder = vi.fn();
+  await render({ axis: "vertical", onReorder });
+  // A shelf scroll that also holds other headings above the list.
+  host.getBoundingClientRect = () => rect(0, 300, -100, 300);
+  result.scrollRef.current = host;
+
+  await send(tab("c"), "pointerdown", { x: 20, y: 250 });
+  await send(document, "pointermove", { x: 20, y: -50 });
+  expect(result).toMatchObject({ dropBeforeId: null, dropAtEnd: false });
+  await send(document, "pointerup", { x: 20, y: -50 });
+  expect(onReorder).not.toHaveBeenCalled();
+
+  await send(tab("c"), "pointerdown", { id: 2, x: 20, y: 250 });
+  await send(document, "pointermove", { id: 2, x: 20, y: 10 });
+  await send(document, "pointerup", { id: 2, x: 20, y: 10 });
+  expect(onReorder).toHaveBeenLastCalledWith("c", 0);
+});
+
 it("keeps ordinary clicks below the horizontal threshold and suppresses a completed drag click", async () => {
   const selected = vi.fn();
   tab("a").onclick = selected;

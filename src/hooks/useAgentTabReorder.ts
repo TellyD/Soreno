@@ -15,6 +15,8 @@ type ReorderAxis = "horizontal" | "vertical";
 
 export type AgentTabReorder = {
   containerRef: RefObject<HTMLElement | null>;
+  /** The element that scrolls during a drag; `containerRef` when unset. */
+  scrollRef: RefObject<HTMLElement | null>;
   itemRefs: RefObject<Map<string, HTMLElement>>;
   startDrag: (id: string, event: ReactPointerEvent<HTMLElement>) => void;
   draggingId: string | null;
@@ -72,6 +74,7 @@ export function useAgentTabReorder({
   dropIndexBounds,
 }: UseAgentTabReorderOptions): AgentTabReorder {
   const containerRef = useRef<HTMLElement | null>(null);
+  const scrollRef = useRef<HTMLElement | null>(null);
   const itemRefs = useRef(new Map<string, HTMLElement>());
   const dragRef = useRef<DragState | null>(null);
   const optionsRef = useRef({
@@ -181,18 +184,25 @@ export function useAgentTabReorder({
   }
 
   function isInsideContainer(clientX: number, clientY: number) {
-    const rect = containerRef.current?.getBoundingClientRect();
-    return (
-      !!rect &&
-      clientX >= rect.left &&
-      clientX <= rect.right &&
-      clientY >= rect.top &&
-      clientY <= rect.bottom
-    );
+    // Drops land only on the visible part of the list.
+    return [containerRef.current, scrollElement()].every((element) => {
+      const rect = element?.getBoundingClientRect();
+      return (
+        !!rect &&
+        clientX >= rect.left &&
+        clientX <= rect.right &&
+        clientY >= rect.top &&
+        clientY <= rect.bottom
+      );
+    });
+  }
+
+  function scrollElement() {
+    return scrollRef.current ?? containerRef.current;
   }
 
   function autoScrollDirection(drag: DragState) {
-    const container = containerRef.current;
+    const container = scrollElement();
     if (!container || !isInsideContainer(drag.lastX, drag.lastY)) return 0;
     const rect = container.getBoundingClientRect();
     const position = drag.axis === "horizontal" ? drag.lastX : drag.lastY;
@@ -209,7 +219,7 @@ export function useAgentTabReorder({
   function autoScrollFrame(timestamp: number) {
     rafRef.current = null;
     const drag = dragRef.current;
-    const container = containerRef.current;
+    const container = scrollElement();
     const direction = drag?.isDragging ? autoScrollDirection(drag) : 0;
     if (!drag || !container || direction === 0) {
       rafTimestampRef.current = null;
@@ -351,7 +361,7 @@ export function useAgentTabReorder({
 
     function handleScroll(event: Event) {
       const drag = dragRef.current;
-      if (!drag?.isDragging || event.target !== containerRef.current) return;
+      if (!drag?.isDragging || event.target !== scrollElement()) return;
       if (!gestureIsCurrent(drag)) {
         finishDrag(true, true);
         return;
@@ -438,6 +448,7 @@ export function useAgentTabReorder({
 
   return {
     containerRef,
+    scrollRef,
     itemRefs,
     startDrag,
     draggingId: indicator?.draggingId ?? null,

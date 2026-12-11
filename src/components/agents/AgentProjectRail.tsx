@@ -6,6 +6,8 @@ import {
   Check,
   CircleCheck,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Folder,
   FolderPlus,
   GitBranch,
@@ -13,6 +15,7 @@ import {
   GitMerge,
   Inbox,
   LayoutGrid,
+  ListFilter,
   LoaderCircle,
   Palette,
   Pencil,
@@ -65,7 +68,10 @@ import {
   SETTLED_INITIAL_COUNT,
   SETTLED_PAGE_COUNT,
 } from "../../domain/agentInbox";
-import { agentPrioritySections } from "../../domain/agentWorkspaceView";
+import {
+  agentPrioritySections,
+  inboxScopeProjectIds,
+} from "../../domain/agentWorkspaceView";
 import { projectNameWithoutBranch } from "../../domain/projectGit";
 import { NavItem } from "../SidebarNav";
 import { IconButton } from "../ui/IconButton";
@@ -86,6 +92,7 @@ import {
   NewSessionMenu,
   ProjectViewControls,
   RowContextMenu,
+  RowMoreMenu,
 } from "./AgentWorkspaceMenus";
 import type { Confirmation } from "./agentConfirmation";
 import { useAgentStrings } from "./agentStrings";
@@ -94,12 +101,22 @@ import { useGitStrings } from "./gitStrings";
 import {
   readHiddenRailDetails,
   readExpandedPriorityShelves,
+  readInboxScope,
   writeExpandedPriorityShelves,
   writeHiddenRailDetails,
+  writeInboxScope,
 } from "./agentWorkspaceStorage";
 import type { AgentInboxControls } from "./useAgentInbox";
 
 type PrioritySection = "pinned" | "active" | "snoozed" | "settled";
+type PriorityShelf = "snoozed" | "settled" | "projects";
+
+type WorktreeEntry = {
+  worktree: AgentProjectWorktree;
+  index: number;
+  /** Absent for a worktree Soreno has not opened yet. */
+  project?: AgentProject;
+};
 
 /** Settle, reopen or wake over a contiguous range of one section's rows, dragged from a row's button. */
 type RangeGesture = {
@@ -328,11 +345,41 @@ export function AgentProjectRail({
       !inbox.records[id]?.settledAt &&
         agentWokeAt(inbox.records[id], inbox.now) !== null,
     );
-  const priority = agentPrioritySections(visibleSessions, {
-    records: inbox.records,
-    pinnedIds: pinnedSessionIds,
-    now: inbox.now,
-  });
+  const [inboxScope, setInboxScopeState] = useState(readInboxScope);
+  const setInboxScope = (value: string | null) => {
+    setInboxScopeState(value);
+    writeInboxScope(value);
+  };
+  // A vanished project or group leaves the inbox unlimited.
+  const scopeProjectIds =
+    inboxScope &&
+    inboxScopeProjectIds(inboxScope, {
+      projects: workspace.projects,
+      groups: projectGroups,
+      worktreeGroups,
+      tasks: workspace.tasks ?? [],
+    });
+  const scopeGroup = projectGroups.find(
+    (group) => inboxScope === `group:${group.id}`,
+  );
+  const scopeItem =
+    scopeProjectIds &&
+    (scopeGroup ??
+      workspace.projects.find(
+        (project) => inboxScope === `project:${project.id}`,
+      ));
+  const priority = agentPrioritySections(
+    scopeProjectIds
+      ? visibleSessions.filter((session) =>
+          scopeProjectIds.has(session.projectId),
+        )
+      : visibleSessions,
+    {
+      records: inbox.records,
+      pinnedIds: pinnedSessionIds,
+      now: inbox.now,
+    },
+  );
   const [settledShown, setSettledShown] = useState(SETTLED_INITIAL_COUNT);
   const [expandedShelves, setExpandedShelves] = useState(
     readExpandedPriorityShelves,
@@ -454,6 +501,20 @@ export function AgentProjectRail({
     orderedProjects.length > 0 &&
     orderedProjects.every((project) => collapsed.has(project.id)) &&
     projectGroups.every((group) => group.collapsed);
+  const toggleCollapseAll = () =>
+    setCollapsed(
+      new Set(
+        allProjectsCollapsed
+          ? []
+          : [
+              ...projectGroups.map((group) => groupCollapseKey(group.id)),
+              ...orderedProjects.map((project) => project.id),
+            ],
+      ),
+    );
+  const collapseAllLabel = allProjectsCollapsed
+    ? s.expandAllProjects
+    : s.collapseAllProjects;
   const activeSessionProjectId = workspace.sessions.find(
     (session) => session.id === activeSessionId,
   )?.projectId;
@@ -731,15 +792,18 @@ export function AgentProjectRail({
       </ul>
     ) : null;
   };
-  const collapsedActivity = (projectIds: readonly string[]) => {
+  /** `counted`: false keeps only the status dot, for a worktree row. */
+  const collapsedActivity = (projectIds: readonly string[], counted = true) => {
     const sessions = visibleSessions.filter((session) =>
       projectIds.includes(session.projectId),
     );
-    const count = sessions.filter(
-      (session) =>
-        startingSessionId === session.id ||
-        statusOf(session.id)?.state === "running",
-    ).length;
+    const count = counted
+      ? sessions.filter(
+          (session) =>
+            startingSessionId === session.id ||
+            statusOf(session.id)?.state === "running",
+        ).length
+      : 0;
     // T3's folder dot has no woken state: a woken unread session still shows "done".
     const dot = agentFolderDot(
       sessions.map((session) =>
@@ -794,6 +858,266 @@ export function AgentProjectRail({
       ),
     };
   };
+  const toggleProjectCollapse = (
+    projectIds: readonly string[],
+    expanded: boolean,
+  ) =>
+    setCollapsed((values) => {
+      const next = new Set(values);
+      projectIds.forEach((id) => (expanded ? next.add(id) : next.delete(id)));
+      return next;
+    });
+  const quickWorktreeButton = (project: AgentProject) =>
+    branches[project.id] === null ? null : (
+      <IconButton
+        size="small"
+        aria-label={`${gitStrings.createWorktree} · ${project.name}`}
+        title={gitStrings.createWorktree}
+        aria-busy={quickWorktreeLoadingProjectId === project.id || undefined}
+        disabled={
+          disabled ||
+          branches[project.id] == null ||
+          sessionLaunchBlocked(workspace, project.id)
+        }
+        onClick={(event) => {
+          returnFocusRef.current = event.currentTarget;
+          void requestQuickWorktree(project);
+        }}
+      >
+        {quickWorktreeLoadingProjectId === project.id ? (
+          <LoaderCircle className="app-loading-spinner" aria-hidden="true" />
+        ) : (
+          <FolderPlus aria-hidden="true" />
+        )}
+      </IconButton>
+    );
+  const worktreeLabel = (
+    worktree: AgentProjectWorktree,
+    branch: string | null | undefined,
+    detail?: string,
+  ) => {
+    // Backend hints detached HEAD as "HEAD @ <sha>", fresher than the polled topology head.
+    const liveHead = branch?.startsWith("HEAD @ ") ? branch.slice(7) : null;
+    const name = liveHead !== null ? null : (branch ?? worktree.branch);
+    const details = [
+      name ? null : liveHead || worktree.head.slice(0, 7),
+      name ? null : agentProjectNameFromPath(worktree.path),
+      detail,
+    ].filter(Boolean);
+    return (
+      <>
+        <span className="agent-worktree-name">{name ?? s.detachedHead}</span>
+        {details.length > 0 ? (
+          <span className="agent-worktree-detail">{details.join(" · ")}</span>
+        ) : null}
+      </>
+    );
+  };
+  /** Every checkout of the repository but the project's own main one. */
+  const worktreeEntries = (
+    group: AgentProjectWorktreeGroup,
+    project: AgentProject,
+  ): WorktreeEntry[] =>
+    group.worktrees.flatMap((worktree, index) =>
+      worktree.projectIds.length === 0
+        ? [{ worktree, index }]
+        : worktree.projectIds.flatMap((projectId) => {
+            if (index === 0 && projectId === project.id) return [];
+            const worktreeProject = orderedProjects.find(
+              (item) => item.id === projectId,
+            );
+            return worktreeProject
+              ? [{ worktree, index, project: worktreeProject }]
+              : [];
+          }),
+    );
+  /** `shelf`: the inbox's one-line row; the inbox lists its sessions itself. */
+  const worktreeRow = (
+    group: AgentProjectWorktreeGroup,
+    { worktree, index, project: worktreeProject }: WorktreeEntry,
+    shelf: boolean,
+  ) => {
+    const newSession = worktreeProject ? (
+      <NewSessionMenu
+        projectName={worktreeProject.name}
+        size="small"
+        disabled={
+          disabled || sessionLaunchBlocked(workspace, worktreeProject.id)
+        }
+        returnFocusRef={returnFocusRef}
+        triggerRef={sessionTrigger(worktreeProject.id)}
+        onPreset={(preset) => void createSession(worktreeProject, preset)}
+      />
+    ) : null;
+    return (
+      <div
+        className="agent-worktree"
+        key={worktreeProject?.id ?? worktree.path}
+      >
+        <RowContextMenu
+          disabled={disabled}
+          returnFocusRef={returnFocusRef}
+          actions={() =>
+            worktreeProject ? (
+              index === 0 ? (
+                projectActions(
+                  worktreeProject,
+                  projectGroups.find((manualGroup) =>
+                    manualGroup.projectIds.includes(worktreeProject.id),
+                  ),
+                  railProjects.some(
+                    (railProject) => railProject.id === worktreeProject.id,
+                  ),
+                )
+              ) : (
+                worktreeActions(group, worktree, true)
+              )
+            ) : index === 0 ? (
+              <ContextMenu.Item
+                nativeButton
+                render={<MenuItem leading={<Folder />} />}
+                onClick={() =>
+                  void openExternalWorktree(
+                    group.repositoryProjectId,
+                    worktree,
+                    true,
+                  )
+                }
+              >
+                {s.openWorktree}
+              </ContextMenu.Item>
+            ) : (
+              worktreeActions(group, worktree)
+            )
+          }
+        >
+          <div
+            className={`agent-worktree-row${shelf ? " agent-shelf-row" : ""}`}
+          >
+            <NavItem
+              className="agent-worktree-select"
+              title={worktree.path}
+              icon={
+                <span
+                  className={`agent-worktree-node${worktreeProject && activeSessionProjectId === worktreeProject.id ? " is-active" : ""}`}
+                />
+              }
+              isSelected={
+                !!worktreeProject &&
+                railSelectedProjectId === worktreeProject.id
+              }
+              label={
+                worktreeProject
+                  ? worktreeLabel(worktree, branches[worktreeProject.id])
+                  : worktreeLabel(
+                      worktree,
+                      undefined,
+                      shelf ? s.worktreeNotOpened : s.externalWorktree,
+                    )
+              }
+              onSelect={() =>
+                void (worktreeProject
+                  ? selectProject(worktreeProject)
+                  : openExternalWorktree(group.repositoryProjectId, worktree))
+              }
+            />
+            {shelf && worktreeProject
+              ? collapsedActivity([worktreeProject.id], false)?.badge
+              : null}
+            {shelf && newSession ? (
+              <span className="agent-shelf-actions">{newSession}</span>
+            ) : (
+              newSession
+            )}
+          </div>
+        </RowContextMenu>
+        {worktreeProject && !shelf ? activityList(worktreeProject) : null}
+      </div>
+    );
+  };
+  const taskRow = (task: AgentTask, shelf: boolean) => {
+    const taskProject = workspace.projects.find(
+      (project) => project.id === task.projectId,
+    );
+    if (!taskProject) return null;
+    const repositories = taskRepositoryNames(task);
+    const newSession = (
+      <NewSessionMenu
+        projectName={task.branch}
+        size="small"
+        disabled={disabled || sessionLaunchBlocked(workspace, task.projectId)}
+        returnFocusRef={returnFocusRef}
+        triggerRef={sessionTrigger(task.projectId)}
+        onPreset={(preset) => void createSession(taskProject, preset)}
+      />
+    );
+    return (
+      <div className="agent-worktree" key={task.id}>
+        <RowContextMenu
+          disabled={disabled}
+          returnFocusRef={returnFocusRef}
+          actions={() => taskActions(task)}
+        >
+          <div
+            className={`agent-worktree-row${shelf ? " agent-shelf-row" : ""}`}
+          >
+            <NavItem
+              className="agent-worktree-select"
+              title={`${task.branch} · ${repositories}`}
+              icon={
+                shelf ? (
+                  <GitBranch size={14} aria-hidden="true" />
+                ) : (
+                  <span
+                    className={`agent-worktree-node${activeSessionProjectId === task.projectId ? " is-active" : ""}`}
+                  />
+                )
+              }
+              isSelected={railSelectedProjectId === task.projectId}
+              label={
+                <>
+                  <span className="agent-worktree-name">{task.branch}</span>
+                  <span className="agent-worktree-detail">
+                    {shelf
+                      ? s.repositoryCount(task.members.length)
+                      : repositories}
+                  </span>
+                </>
+              }
+              onSelect={() => void selectProject(taskProject)}
+            />
+            {shelf ? collapsedActivity([task.projectId], false)?.badge : null}
+            {shelf ? (
+              <span className="agent-shelf-actions">{newSession}</span>
+            ) : (
+              newSession
+            )}
+          </div>
+        </RowContextMenu>
+        {shelf ? null : activityList(taskProject)}
+      </div>
+    );
+  };
+  // Worktree projects hide under their repository row, which is the only one stored in the group.
+  // shortcut: with incomplete worktree topology, a worktree still saved in another group also counts there; mirror AgentProjectList's repository filter if it shows up.
+  const groupMemberIds = (group: AgentProjectGroup) =>
+    group.projectIds.flatMap(
+      (id) =>
+        worktreeGroups.find((worktree) => worktree.projectIds.includes(id))
+          ?.projectIds ?? [id],
+    );
+  const scopeAction = (scope: string, name: string) => (
+    <>
+      <ContextMenu.Item
+        nativeButton
+        render={<MenuItem leading={<ListFilter />} />}
+        onClick={() => setInboxScope(inboxScope === scope ? null : scope)}
+      >
+        {inboxScope === scope ? s.showAllProjects : s.limitInbox(name)}
+      </ContextMenu.Item>
+      <ContextMenu.Separator className="agent-menu-separator" />
+    </>
+  );
   const renderProject = ({
     project,
     manualGroup,
@@ -847,140 +1171,13 @@ export function AgentProjectRail({
         </span>
       ),
     ].filter(Boolean);
-    const worktreeLabel = (
-      worktree: AgentProjectWorktree,
-      branch: string | null | undefined,
-      detail?: string,
-    ) => {
-      // Backend hints detached HEAD as "HEAD @ <sha>", fresher than the polled topology head.
-      const liveHead = branch?.startsWith("HEAD @ ") ? branch.slice(7) : null;
-      const name = liveHead !== null ? null : (branch ?? worktree.branch);
-      const details = [
-        name ? null : liveHead || worktree.head.slice(0, 7),
-        name ? null : agentProjectNameFromPath(worktree.path),
-        detail,
-      ].filter(Boolean);
-      return (
-        <>
-          <span className="agent-worktree-name">{name ?? s.detachedHead}</span>
-          {details.length > 0 ? (
-            <span className="agent-worktree-detail">{details.join(" · ")}</span>
-          ) : null}
-        </>
-      );
-    };
     // The main checkout's sessions sit under the project row; only other checkouts become nodes.
     const ownsMainCheckout =
       !group || !!group.worktrees[0]?.projectIds.includes(project.id);
     const worktreeNodes =
       group && expanded
-        ? group.worktrees.flatMap((worktree, worktreeIndex) =>
-            worktree.projectIds.length > 0 ? (
-              worktree.projectIds.flatMap((projectId) => {
-                if (worktreeIndex === 0 && projectId === project.id) return [];
-                const worktreeProject = orderedProjects.find(
-                  (item) => item.id === projectId,
-                );
-                if (!worktreeProject) return [];
-                return (
-                  <div className="agent-worktree" key={projectId}>
-                    <RowContextMenu
-                      disabled={disabled}
-                      returnFocusRef={returnFocusRef}
-                      actions={() =>
-                        worktreeIndex === 0
-                          ? projectActions(
-                              worktreeProject,
-                              projectGroups.find((manualGroup) =>
-                                manualGroup.projectIds.includes(projectId),
-                              ),
-                              railProjects.some(
-                                (railProject) =>
-                                  railProject.id === worktreeProject.id,
-                              ),
-                            )
-                          : worktreeActions(group, worktree, true)
-                      }
-                    >
-                      <div className="agent-worktree-row">
-                        <NavItem
-                          className="agent-worktree-select"
-                          title={worktree.path}
-                          icon={
-                            <span
-                              className={`agent-worktree-node${activeSessionProjectId === projectId ? " is-active" : ""}`}
-                            />
-                          }
-                          isSelected={railSelectedProjectId === projectId}
-                          label={worktreeLabel(worktree, branches[projectId])}
-                          onSelect={() => selectProject(worktreeProject)}
-                        />
-                        <NewSessionMenu
-                          projectName={worktreeProject.name}
-                          size="small"
-                          disabled={
-                            disabled ||
-                            sessionLaunchBlocked(workspace, projectId)
-                          }
-                          returnFocusRef={returnFocusRef}
-                          triggerRef={sessionTrigger(projectId)}
-                          onPreset={(preset) =>
-                            void createSession(worktreeProject, preset)
-                          }
-                        />
-                      </div>
-                    </RowContextMenu>
-                    {activityList(worktreeProject)}
-                  </div>
-                );
-              })
-            ) : (
-              <div className="agent-worktree" key={worktree.path}>
-                <RowContextMenu
-                  disabled={disabled}
-                  returnFocusRef={returnFocusRef}
-                  actions={() =>
-                    worktreeIndex === 0 ? (
-                      <ContextMenu.Item
-                        nativeButton
-                        render={<MenuItem leading={<Folder />} />}
-                        onClick={() =>
-                          void openExternalWorktree(
-                            group.repositoryProjectId,
-                            worktree,
-                            true,
-                          )
-                        }
-                      >
-                        {s.openWorktree}
-                      </ContextMenu.Item>
-                    ) : (
-                      worktreeActions(group, worktree)
-                    )
-                  }
-                >
-                  <div className="agent-worktree-row">
-                    <NavItem
-                      className="agent-worktree-select"
-                      title={worktree.path}
-                      icon={<span className="agent-worktree-node" />}
-                      isSelected={false}
-                      label={worktreeLabel(
-                        worktree,
-                        undefined,
-                        s.externalWorktree,
-                      )}
-                      onSelect={() =>
-                        void openExternalWorktree(
-                          group.repositoryProjectId,
-                          worktree,
-                        )
-                      }
-                    />
-                  </div>
-                </RowContextMenu>
-              </div>
-            ),
+        ? worktreeEntries(group, project).map((entry) =>
+            worktreeRow(group, entry, false),
           )
         : [];
     const mainActivity =
@@ -1036,45 +1233,12 @@ export function AgentProjectRail({
               }
               onSelect={() =>
                 void (async () => {
-                  if (!(await selectProject(project))) return;
-                  setCollapsed((values) => {
-                    const next = new Set(values);
-                    groupProjectIds.forEach((id) =>
-                      expanded ? next.add(id) : next.delete(id),
-                    );
-                    return next;
-                  });
+                  if (await selectProject(project))
+                    toggleProjectCollapse(groupProjectIds, expanded);
                 })()
               }
             />
-            {branch === null ? null : (
-              <IconButton
-                size="small"
-                aria-label={`${gitStrings.createWorktree} · ${project.name}`}
-                title={gitStrings.createWorktree}
-                aria-busy={
-                  quickWorktreeLoadingProjectId === project.id || undefined
-                }
-                disabled={
-                  disabled ||
-                  branches[project.id] == null ||
-                  sessionLaunchBlocked(workspace, project.id)
-                }
-                onClick={(event) => {
-                  returnFocusRef.current = event.currentTarget;
-                  void requestQuickWorktree(project);
-                }}
-              >
-                {quickWorktreeLoadingProjectId === project.id ? (
-                  <LoaderCircle
-                    className="app-loading-spinner"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <FolderPlus aria-hidden="true" />
-                )}
-              </IconButton>
-            )}
+            {quickWorktreeButton(project)}
             <NewSessionMenu
               projectName={project.name}
               size="small"
@@ -1088,15 +1252,7 @@ export function AgentProjectRail({
               size="small"
               aria-label={`${expanded ? s.collapse : s.expand} · ${project.name}`}
               aria-expanded={expanded}
-              onClick={() =>
-                setCollapsed((values) => {
-                  const next = new Set(values);
-                  groupProjectIds.forEach((id) =>
-                    expanded ? next.add(id) : next.delete(id),
-                  );
-                  return next;
-                })
-              }
+              onClick={() => toggleProjectCollapse(groupProjectIds, expanded)}
             >
               <ChevronRight aria-hidden="true" />
             </IconButton>
@@ -1143,13 +1299,7 @@ export function AgentProjectRail({
       : null;
     const environment =
       anchor?.environment.kind === "ssh" ? s.ssh : environmentTitle;
-    // Worktree projects hide under their repository row, which is the only one stored in the group.
-    // shortcut: with incomplete worktree topology, a worktree still saved in another group also counts there; mirror AgentProjectList's repository filter if it shows up.
-    const memberIds = group.projectIds.flatMap(
-      (id) =>
-        worktreeGroups.find((worktree) => worktree.projectIds.includes(id))
-          ?.projectIds ?? [id],
-    );
+    const memberIds = groupMemberIds(group);
     const tasks = (workspace.tasks ?? []).filter(
       (task) => task.groupId === group.id,
     );
@@ -1280,66 +1430,207 @@ export function AgentProjectRail({
             {overview ? (
               <div className="agent-worktree-main">{overview}</div>
             ) : null}
-            {tasks.map((task) => {
-              const taskProject = workspace.projects.find(
-                (project) => project.id === task.projectId,
-              );
-              if (!taskProject) return null;
-              const repositories = taskRepositoryNames(task);
-              return (
-                <div className="agent-worktree" key={task.id}>
-                  <RowContextMenu
-                    disabled={disabled}
-                    returnFocusRef={returnFocusRef}
-                    actions={() => taskActions(task)}
-                  >
-                    <div className="agent-worktree-row">
-                      <NavItem
-                        className="agent-worktree-select"
-                        title={`${task.branch} · ${repositories}`}
-                        icon={
-                          <span
-                            className={`agent-worktree-node${activeSessionProjectId === task.projectId ? " is-active" : ""}`}
-                          />
-                        }
-                        isSelected={railSelectedProjectId === task.projectId}
-                        label={
-                          <>
-                            <span className="agent-worktree-name">
-                              {task.branch}
-                            </span>
-                            <span className="agent-worktree-detail">
-                              {repositories}
-                            </span>
-                          </>
-                        }
-                        onSelect={() => void selectProject(taskProject)}
-                      />
-                      <NewSessionMenu
-                        projectName={task.branch}
-                        size="small"
-                        disabled={
-                          disabled ||
-                          sessionLaunchBlocked(workspace, task.projectId)
-                        }
-                        returnFocusRef={returnFocusRef}
-                        triggerRef={sessionTrigger(task.projectId)}
-                        onPreset={(preset) =>
-                          void createSession(taskProject, preset)
-                        }
-                      />
-                    </div>
-                  </RowContextMenu>
-                  {activityList(taskProject)}
-                </div>
-              );
-            })}
+            {tasks.map((task) => taskRow(task, false))}
           </div>
         ) : (
           overview
         )}
       </>
     );
+  };
+  const renderShelfProject = ({
+    project,
+    manualGroup,
+    worktreeGroup: group,
+    reorderActions,
+  }: AgentProjectRenderProps) => {
+    const groupProjectIds = group?.projectIds ?? [project.id];
+    const expanded = !groupProjectIds.some((id) => collapsed.has(id));
+    // A group worktree's copy in this repository is reached through the group's row.
+    const taskWorktreeIds = new Set(
+      (workspace.tasks ?? []).flatMap((task) =>
+        task.members.map((member) => member.worktreeProjectId),
+      ),
+    );
+    const entries = (group ? worktreeEntries(group, project) : []).filter(
+      (entry) => !entry.project || !taskWorktreeIds.has(entry.project.id),
+    );
+    const ownsMainCheckout =
+      !group || !!group.worktrees[0]?.projectIds.includes(project.id);
+    const actions = () => (
+      <>
+        {scopeAction(`project:${project.id}`, project.name)}
+        {projectActions(project, manualGroup, true, reorderActions)}
+      </>
+    );
+    return (
+      <>
+        <RowContextMenu
+          disabled={disabled}
+          returnFocusRef={returnFocusRef}
+          actions={actions}
+        >
+          <div className="agent-project-row agent-shelf-row">
+            {entries.length > 0 ? (
+              <IconButton
+                className="agent-project-toggle"
+                size="small"
+                aria-label={`${expanded ? s.collapse : s.expand} · ${project.name}`}
+                aria-expanded={expanded}
+                onClick={() => toggleProjectCollapse(groupProjectIds, expanded)}
+              >
+                <ChevronRight aria-hidden="true" />
+              </IconButton>
+            ) : (
+              <span className="agent-shelf-indent" />
+            )}
+            <NavItem
+              className="agent-project-select"
+              title={project.path}
+              icon={<AgentProjectIcon project={project} size={14} />}
+              isSelected={
+                ownsMainCheckout && railSelectedProjectId === project.id
+              }
+              label={
+                <span className="agent-project-heading">
+                  <span className="agent-project-name">{project.name}</span>
+                  {collapsedActivity(groupProjectIds)?.badge}
+                </span>
+              }
+              onSelect={() => void selectProject(project)}
+            />
+            <span className="agent-shelf-actions">
+              {quickWorktreeButton(project)}
+              <NewSessionMenu
+                projectName={project.name}
+                size="small"
+                disabled={
+                  disabled || sessionLaunchBlocked(workspace, project.id)
+                }
+                returnFocusRef={returnFocusRef}
+                triggerRef={sessionTrigger(project.id)}
+                onPreset={(preset) => void createSession(project, preset)}
+              />
+              <RowMoreMenu
+                label={`${s.moreActions} · ${project.name}`}
+                disabled={disabled}
+                returnFocusRef={returnFocusRef}
+                actions={actions}
+              />
+            </span>
+          </div>
+        </RowContextMenu>
+        {group && expanded && entries.length > 0 ? (
+          <div className="agent-shelf-worktrees">
+            {entries.map((entry) => worktreeRow(group, entry, true))}
+          </div>
+        ) : null}
+      </>
+    );
+  };
+  const renderShelfGroup = ({
+    group,
+    actions,
+  }: AgentProjectGroupRenderProps) => {
+    const groupProject = workspace.projects.find(
+      (project) => project.id === group.groupProjectId,
+    );
+    const hasOverview = !!groupProject || group.projectIds.length > 0;
+    const tasks = (workspace.tasks ?? []).filter(
+      (task) => task.groupId === group.id,
+    );
+    // Members and tasks have their own rows while the group is open.
+    const activity = collapsedActivity([
+      ...(groupProject ? [groupProject.id] : []),
+      ...(group.collapsed
+        ? [...tasks.map((task) => task.projectId), ...groupMemberIds(group)]
+        : []),
+    ]);
+    const menu = () => (
+      <>
+        {scopeAction(`group:${group.id}`, group.name)}
+        {actions}
+      </>
+    );
+    return (
+      <>
+        <RowContextMenu
+          disabled={disabled || loading}
+          returnFocusRef={returnFocusRef}
+          actions={menu}
+        >
+          <div className="agent-project-row agent-shelf-row">
+            <IconButton
+              className="agent-project-group-toggle"
+              data-group-id={group.id}
+              size="small"
+              aria-label={`${group.collapsed ? s.expandGroup : s.collapseGroup} · ${group.name}`}
+              aria-expanded={!group.collapsed}
+              onClick={() => toggleGroup(group)}
+            >
+              <ChevronRight aria-hidden="true" />
+            </IconButton>
+            <NavItem
+              className="agent-project-select"
+              title={hasOverview ? s.openGroupOverview : s.addProject}
+              icon={<AgentProjectIcon project={group} size={14} group />}
+              isSelected={
+                !!groupProject && railSelectedProjectId === groupProject.id
+              }
+              label={
+                <span className="agent-project-heading">
+                  <span className="agent-project-name">{group.name}</span>
+                  {activity?.badge}
+                </span>
+              }
+              onSelect={() =>
+                hasOverview
+                  ? void openGroupOverview(group)
+                  : openForm({ kind: "group", group })
+              }
+            />
+            <span className="agent-shelf-actions">
+              <IconButton
+                size="small"
+                aria-label={`${s.newTask} · ${group.name}`}
+                title={s.newTask}
+                disabled={disabled || group.projectIds.length === 0}
+                onClick={(event) => {
+                  returnFocusRef.current = event.currentTarget;
+                  createTask(group);
+                }}
+              >
+                <GitBranchPlus aria-hidden="true" />
+              </IconButton>
+              <NewSessionMenu
+                projectName={`${s.groupOverview} · ${group.name}`}
+                size="small"
+                disabled={disabled || groupSessionDisabled(group)}
+                returnFocusRef={returnFocusRef}
+                triggerRef={sessionTrigger(group.id)}
+                onPreset={(preset) => void createGroupSession(group, preset)}
+              />
+              <RowMoreMenu
+                label={`${s.moreActions} · ${group.name}`}
+                disabled={disabled || loading}
+                returnFocusRef={returnFocusRef}
+                actions={menu}
+              />
+            </span>
+          </div>
+        </RowContextMenu>
+      </>
+    );
+  };
+  const renderShelfGroupEnd = (group: AgentProjectGroup) => {
+    const tasks = (workspace.tasks ?? []).filter(
+      (task) => task.groupId === group.id,
+    );
+    return tasks.length > 0 ? (
+      <div className="agent-shelf-worktrees">
+        {tasks.map((task) => taskRow(task, true))}
+      </div>
+    ) : null;
   };
   const prioritySession =
     (section: PrioritySection, ids: readonly string[]) =>
@@ -1712,7 +2003,7 @@ export function AgentProjectRail({
         </li>
       );
     };
-  const toggleShelf = (id: PrioritySection) => {
+  const toggleShelf = (id: PriorityShelf) => {
     const next = new Set(expandedShelves);
     if (!next.delete(id)) next.add(id);
     setExpandedShelves(next);
@@ -1834,28 +2125,128 @@ export function AgentProjectRail({
   // While dragging, the empty Pinned and Active sections must stay as drop targets.
   const idle =
     dragged === null && priority.pinned.length + priority.active.length === 0;
+  const projectList = (compact: boolean) => (
+    <AgentProjectList
+      compact={compact}
+      scrollContainer={
+        compact
+          ? (list) =>
+              list.closest<HTMLElement>(".agent-priority-shelves") ?? list
+          : undefined
+      }
+      projects={projects}
+      groups={groups}
+      worktreeGroups={worktreeGroups}
+      hasLoaded={hasLoaded}
+      loading={loading}
+      refreshing={refreshing}
+      reorderDisabled={reorderDisabled || onlyWithAgents}
+      sectionOrder={sectionOrder}
+      renderProject={compact ? renderShelfProject : renderProject}
+      renderGroup={compact ? renderShelfGroup : renderGroup}
+      renderGroupEnd={compact ? renderShelfGroupEnd : undefined}
+      onOpenGroupOverview={(group) => void openGroupOverview(group)}
+      onCreateTask={createTask}
+      onReorder={onReorderProjects}
+      onSectionOrderChange={onSectionOrderChange}
+      onEditGroup={(group) =>
+        openForm({ kind: "group", group, fromMenu: true })
+      }
+      onCustomizeGroup={(group) => openAppearance("group", group.id)}
+      onDeleteGroup={onDeleteGroup}
+      onMoveProjectToGroup={onDropProjectInGroup}
+    />
+  );
+  const projectsShelfOpen = expandedShelves.has("projects");
   const priorityList = (
     <div
       className="agent-priority-list"
       data-dragging={dragged !== null || undefined}
     >
-      {idle ? (
-        <div className="agent-priority-empty">
-          <Inbox size={20} aria-hidden="true" />
-          <p>{sessionCount === 0 ? s.priorityEmpty : s.priorityIdle}</p>
-        </div>
-      ) : (
-        <>
-          {sectionList("pinned", priority.pinned)}
-          {sectionList("active", priority.active)}
-        </>
-      )}
-      {sessionCount > 0 ? (
-        <div className="agent-priority-shelves">
-          {sectionList("snoozed", priority.snoozed)}
-          {sectionList("settled", priority.settled)}
-        </div>
-      ) : null}
+      <div className="agent-priority-main">
+        {idle ? (
+          <div className="agent-priority-empty">
+            <Inbox size={20} aria-hidden="true" />
+            <p>{sessionCount === 0 ? s.priorityEmpty : s.priorityIdle}</p>
+          </div>
+        ) : (
+          <>
+            {sectionList("pinned", priority.pinned)}
+            {sectionList("active", priority.active)}
+          </>
+        )}
+      </div>
+      <div className="agent-priority-shelves">
+        {sessionCount > 0 ? (
+          <>
+            {sectionList("snoozed", priority.snoozed)}
+            {sectionList("settled", priority.settled)}
+          </>
+        ) : null}
+        <section
+          className="agent-priority-projects"
+          aria-label={s.projectsShelf}
+        >
+          <h3 className="agent-priority-shelf-heading">
+            <button
+              type="button"
+              className="agent-priority-shelf-toggle"
+              aria-expanded={projectsShelfOpen}
+              onClick={() => toggleShelf("projects")}
+            >
+              <ChevronRight size={12} aria-hidden="true" />
+              <span>{s.projectsShelf}</span>
+              {scopeItem ? null : (
+                <span className="agent-priority-shelf-count">
+                  {railProjects.length}
+                </span>
+              )}
+            </button>
+            {scopeItem ? (
+              <>
+                <span className="agent-priority-scope">
+                  <AgentProjectIcon
+                    project={scopeItem}
+                    size={13}
+                    group={!!scopeGroup}
+                  />
+                  <span>{scopeItem.name}</span>
+                </span>
+                <IconButton
+                  size="small"
+                  aria-label={s.showAllProjects}
+                  title={s.showAllProjects}
+                  onClick={() => setInboxScope(null)}
+                >
+                  <X aria-hidden="true" />
+                </IconButton>
+                {projectsShelfOpen ? (
+                  <span
+                    className="agent-priority-separator"
+                    aria-hidden="true"
+                  />
+                ) : null}
+              </>
+            ) : null}
+            {projectsShelfOpen ? (
+              <IconButton
+                size="small"
+                aria-label={collapseAllLabel}
+                title={collapseAllLabel}
+                disabled={disabled || loading}
+                onClick={toggleCollapseAll}
+              >
+                {allProjectsCollapsed ? (
+                  <ChevronsUpDown aria-hidden="true" />
+                ) : (
+                  <ChevronsDownUp aria-hidden="true" />
+                )}
+              </IconButton>
+            ) : null}
+          </h3>
+          {projectsShelfOpen ? projectList(true) : null}
+        </section>
+      </div>
     </div>
   );
   const marked = visibleSessions.filter(
@@ -1927,20 +2318,7 @@ export function AgentProjectRail({
                 setHiddenDetails(value);
                 writeHiddenRailDetails(value);
               }}
-              onToggleCollapseAll={() =>
-                setCollapsed(
-                  new Set(
-                    allProjectsCollapsed
-                      ? []
-                      : [
-                          ...projectGroups.map((group) =>
-                            groupCollapseKey(group.id),
-                          ),
-                          ...orderedProjects.map((project) => project.id),
-                        ],
-                  ),
-                )
-              }
+              onToggleCollapseAll={toggleCollapseAll}
             />
           )}
           <NewProjectMenu
@@ -1955,33 +2333,8 @@ export function AgentProjectRail({
           />
         </div>
       </header>
-      {showPriorityList ? (
-        priorityList
-      ) : (
-        <AgentProjectList
-          projects={projects}
-          groups={groups}
-          worktreeGroups={worktreeGroups}
-          hasLoaded={hasLoaded}
-          loading={loading}
-          refreshing={refreshing}
-          reorderDisabled={reorderDisabled || onlyWithAgents}
-          sectionOrder={sectionOrder}
-          renderProject={renderProject}
-          renderGroup={renderGroup}
-          onOpenGroupOverview={(group) => void openGroupOverview(group)}
-          onCreateTask={createTask}
-          onReorder={onReorderProjects}
-          onSectionOrderChange={onSectionOrderChange}
-          onEditGroup={(group) =>
-            openForm({ kind: "group", group, fromMenu: true })
-          }
-          onCustomizeGroup={(group) => openAppearance("group", group.id)}
-          onDeleteGroup={onDeleteGroup}
-          onMoveProjectToGroup={onDropProjectInGroup}
-        />
-      )}
-      {onlyWithAgents && !loading && !priorityView ? (
+      {showPriorityList ? priorityList : projectList(false)}
+      {onlyWithAgents && !loading ? (
         <footer className="agent-rail-filter-notice" role="status">
           <span>{s.hiddenProjects(hiddenProjectCount)}</span>
           <button

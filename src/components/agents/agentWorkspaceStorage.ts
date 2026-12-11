@@ -25,6 +25,7 @@ const priorityViewKey = "soreno.agents.priority-view.v1";
 const avatarColorsMigratedKey = "soreno.agents.avatar-colors-migrated.v2";
 const hiddenRailDetailsKey = "soreno.agents.hidden-rail-details.v1";
 const expandedPriorityShelvesKey = "soreno.agents.priority-shelves.v1";
+const inboxScopeKey = "soreno.agents.inbox-scope.v1";
 export const agentInboxKey = "soreno.agents.inbox.v1";
 export const serviceViewsKey = "soreno.agents.service-views.v1";
 export const servicesPanelHeightKey = "soreno.agents.services-panel-height.v1";
@@ -217,6 +218,20 @@ export const readExpandedPriorityShelves = () =>
 
 export const writeExpandedPriorityShelves = (value: ReadonlySet<string>) =>
   writeStoredJson(expandedPriorityShelvesKey, [...value]);
+
+export function readInboxScope(): string | null {
+  try {
+    const value: unknown = JSON.parse(
+      localStorage.getItem(inboxScopeKey) ?? "null",
+    );
+    return validStoredId(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export const writeInboxScope = (value: string | null) =>
+  writeStoredJson(inboxScopeKey, value);
 
 export const readKanbanSelected = () => readStoredFlag(kanbanSelectedKey);
 

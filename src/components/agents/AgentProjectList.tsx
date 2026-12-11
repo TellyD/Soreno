@@ -47,9 +47,15 @@ type AgentProjectListProps = {
   loading: boolean;
   refreshing: boolean;
   reorderDisabled: boolean;
+  /** The inbox's Projects shelf: one line per row, inside the shelf's scroll. */
+  compact?: boolean;
+  /** The element that scrolls during a reorder drag (the list itself by default); drops are accepted only over the list. */
+  scrollContainer?: (list: HTMLElement) => HTMLElement;
   sectionOrder: string[];
   renderProject: (props: AgentProjectRenderProps) => ReactNode;
   renderGroup: (props: AgentProjectGroupRenderProps) => ReactNode;
+  /** After an open group's member projects. */
+  renderGroupEnd?: (group: AgentProjectGroup) => ReactNode;
   onOpenGroupOverview: (group: AgentProjectGroup) => void;
   onCreateTask: (group: AgentProjectGroup) => void;
   onReorder: (projectIds: string[]) => void;
@@ -156,8 +162,11 @@ export function AgentProjectList({
   refreshing,
   reorderDisabled,
   sectionOrder,
+  compact = false,
+  scrollContainer,
   renderProject,
   renderGroup,
+  renderGroupEnd,
   onOpenGroupOverview,
   onCreateTask,
   onReorder,
@@ -394,10 +403,14 @@ export function AgentProjectList({
   return (
     <nav
       ref={(element) => {
+        const scroll =
+          element && scrollContainer ? scrollContainer(element) : null;
         projectReorder.containerRef.current = element;
+        projectReorder.scrollRef.current = scroll;
         projectSectionReorder.containerRef.current = element;
+        projectSectionReorder.scrollRef.current = scroll;
       }}
-      className={`agent-project-list${loading ? " is-loading" : ""}${projectReorder.isReordering || projectSectionReorder.isReordering ? " is-reordering" : ""}`}
+      className={`agent-project-list${compact ? " is-compact" : ""}${loading ? " is-loading" : ""}${projectReorder.isReordering || projectSectionReorder.isReordering ? " is-reordering" : ""}`}
       data-reorderable={
         (!reorderDisabled && projectDragIds.length > 1) || undefined
       }
@@ -524,6 +537,9 @@ export function AgentProjectList({
                   </div>
                 );
               })}
+              {section.group && !section.group.collapsed
+                ? renderGroupEnd?.(section.group)
+                : null}
             </div>
           ))
         : null}

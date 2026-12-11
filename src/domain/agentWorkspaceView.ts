@@ -220,6 +220,46 @@ export function agentPrioritySections(
   };
 }
 
+/**
+ * Projects an inbox limited to a rail entry covers: `project:<id>` with its worktrees, or
+ * `group:<id>` with its overview, members, their worktrees and its tasks. Null once the entry is gone.
+ */
+export function inboxScopeProjectIds(
+  scope: string,
+  {
+    projects,
+    groups,
+    worktreeGroups,
+    tasks,
+  }: {
+    projects: readonly AgentProject[];
+    groups: readonly AgentProjectGroupRecord[];
+    worktreeGroups: readonly AgentProjectWorktreeGroup[];
+    tasks: readonly AgentTask[];
+  },
+): Set<string> | null {
+  const withWorktrees = (id: string) =>
+    worktreeGroups.find((group) => group.projectIds.includes(id))
+      ?.projectIds ?? [id];
+  const separator = scope.indexOf(":");
+  const kind = scope.slice(0, separator);
+  const id = scope.slice(separator + 1);
+  if (kind === "project")
+    return projects.some((project) => project.id === id)
+      ? new Set(withWorktrees(id))
+      : null;
+  const group =
+    kind === "group" ? groups.find((item) => item.id === id) : undefined;
+  if (!group) return null;
+  return new Set([
+    ...(group.groupProjectId ? [group.groupProjectId] : []),
+    ...group.projectIds.flatMap(withWorktrees),
+    ...tasks
+      .filter((task) => task.groupId === id)
+      .map((task) => task.projectId),
+  ]);
+}
+
 /** Service sessions missing from the manifest stay listed but cannot be launched again. */
 export function agentServiceCatalog(
   manifestServices: readonly ProjectService[],

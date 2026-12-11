@@ -20,6 +20,7 @@ import {
   sshConnectionState,
   uniqueAgentSessionName,
   servicesScope,
+  inboxScopeProjectIds,
   visibleAgentSessions,
 } from "./agentWorkspaceView";
 
@@ -317,6 +318,62 @@ it("scopes services to the selected project's group, a worktree joining after it
   expect(scope("overview")).toEqual(["group:g", ["api", "docs"]]);
   expect(scope("alone")).toEqual(["alone", ["alone"]]);
   expect(servicesScope(undefined, groups, worktrees, projects)).toBeNull();
+});
+
+it("limits the inbox to a repository with its worktrees, or to a whole group, and drops a vanished entry", () => {
+  const projects = ["api", "api-wt", "docs", "alone"].map((id) => project(id));
+  const groups = [
+    {
+      id: "g",
+      name: "G",
+      projectIds: ["api", "docs"],
+      groupProjectId: "overview",
+    },
+  ];
+  const worktreeGroups = [group("api", ["api", "api-wt"])];
+  const tasks = [
+    {
+      id: "t",
+      groupId: "g",
+      projectId: "task-t",
+      branch: "b",
+      portOffset: 1,
+      excludedServices: [],
+      members: [],
+      createdAt: "",
+    },
+    {
+      id: "u",
+      groupId: "other",
+      projectId: "task-u",
+      branch: "c",
+      portOffset: 2,
+      excludedServices: [],
+      members: [],
+      createdAt: "",
+    },
+  ];
+  const scope = (value: string) => {
+    const ids = inboxScopeProjectIds(value, {
+      projects,
+      groups,
+      worktreeGroups,
+      tasks,
+    });
+    return ids && [...ids].sort();
+  };
+
+  expect(scope("project:api")).toEqual(["api", "api-wt"]);
+  expect(scope("project:alone")).toEqual(["alone"]);
+  expect(scope("group:g")).toEqual([
+    "api",
+    "api-wt",
+    "docs",
+    "overview",
+    "task-t",
+  ]);
+  expect(scope("project:gone")).toBeNull();
+  expect(scope("group:gone")).toBeNull();
 });
 
 it.each([

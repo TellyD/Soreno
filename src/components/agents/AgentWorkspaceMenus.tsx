@@ -4,6 +4,7 @@ import { Popover } from "@base-ui/react/popover";
 import {
   Check,
   ChevronsDownUp,
+  Ellipsis,
   ChevronsUpDown,
   Folder,
   FolderDown,
@@ -101,6 +102,65 @@ export function RowContextMenu({
   );
 }
 
+/** The row's context menu, also behind a "⋯" button. */
+export function RowMoreMenu({
+  label,
+  actions,
+  disabled,
+  returnFocusRef,
+}: {
+  label: string;
+  actions: () => ReactNode;
+  disabled: boolean;
+  returnFocusRef: RefObject<HTMLElement | null>;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  // The button only shows while its row is hovered or focused: dialogs and the closed menu return to the row.
+  const rowTarget = () =>
+    trigger.current
+      ?.closest(".agent-shelf-row")
+      ?.querySelector<HTMLElement>(".nav-item") ?? trigger.current;
+  return (
+    <Menu.Root
+      disabled={disabled}
+      modal={false}
+      onOpenChange={(open) => {
+        if (open) returnFocusRef.current = rowTarget();
+      }}
+    >
+      <Menu.Trigger
+        ref={trigger}
+        render={
+          <IconButton size="small" aria-label={label} title={label}>
+            <Ellipsis aria-hidden="true" />
+          </IconButton>
+        }
+      />
+      <Menu.Portal>
+        <Menu.Positioner
+          className="agent-menu-positioner"
+          sideOffset={4}
+          align="end"
+          collisionPadding={8}
+        >
+          <Menu.Popup
+            render={<MenuSurface className="agent-actions-menu" />}
+            finalFocus={() =>
+              document.querySelector(
+                '[aria-modal="true"], [data-agent-project-appearance]',
+              )
+                ? false
+                : rowTarget()
+            }
+          >
+            <RowContextMenuActions render={actions} />
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
 // `grouping` limits an option to the rail view where it has an effect.
 const railDetails = [
   { id: "host", icon: <Server />, label: "railHost" },
@@ -194,22 +254,16 @@ export function ProjectViewControls({
                   );
                 })}
               </Menu.Group>
-              {statusGrouping ? null : (
-                <>
-                  <Menu.Separator className="agent-menu-separator" />
-                  <Menu.CheckboxItem
-                    nativeButton
-                    disabled={filterDisabled}
-                    checked={onlyWithAgents}
-                    onCheckedChange={onOnlyWithAgentsChange}
-                    render={
-                      <MenuItem trailing={<Check aria-hidden="true" />} />
-                    }
-                  >
-                    {s.onlyProjectsWithAgents}
-                  </Menu.CheckboxItem>
-                </>
-              )}
+              <Menu.Separator className="agent-menu-separator" />
+              <Menu.CheckboxItem
+                nativeButton
+                disabled={filterDisabled}
+                checked={onlyWithAgents}
+                onCheckedChange={onOnlyWithAgentsChange}
+                render={<MenuItem trailing={<Check aria-hidden="true" />} />}
+              >
+                {s.onlyProjectsWithAgents}
+              </Menu.CheckboxItem>
             </Menu.Popup>
           </Menu.Positioner>
         </Menu.Portal>
