@@ -2100,6 +2100,9 @@ it("closes another project's session from the rail without leaving the current p
   expect(button("Other").getAttribute("aria-current")).toBeNull();
   await vi.waitFor(() => expect(card("s3")).toBeNull());
   expect(button("Pi notes", tabs).getAttribute("aria-current")).toBe("page");
+  // The confirmed deletion hands focus to the current tab in a frame already queued.
+  await nextAnimationFrame();
+  expect(document.activeElement).toBe(button("Pi notes", tabs));
 
   const row = card("s1")!;
   await act(async () => row.focus());
@@ -2113,10 +2116,7 @@ it("closes another project's session from the rail without leaving the current p
     ),
   );
   expect(api.deleteAgentSession).toHaveBeenLastCalledWith("s2");
-  await act(
-    () =>
-      new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
-  );
+  await nextAnimationFrame();
   expect(document.activeElement).toBe(row);
 });
 
