@@ -570,9 +570,9 @@
 }
 /* Projects are not sessions: a rule sets them apart from Snoozed and Settled. */
 .agent-priority-shelves > * + .agent-priority-projects {
-  margin-top: 6px;
+  margin: 6px -8px 0;
   border-top: 1px solid var(--border-muted);
-  padding-top: 6px;
+  padding: 6px 8px 0;
 }
 .agent-priority-shelf-heading {
   display: flex;
