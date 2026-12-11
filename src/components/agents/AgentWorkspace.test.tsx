@@ -7,6 +7,7 @@ import {
   gitPanelContainer,
   root,
   data,
+  linkedWorktreeGroups,
   worktreeCacheKey,
   cacheWorktrees,
   session,
@@ -87,26 +88,7 @@ it("shows projects while initial worktree grouping finishes", async () => {
     path: "/worktrees/test",
   };
   data.projects.push(linked);
-  const groups: AgentProjectWorktreeGroup[] = [
-    {
-      repositoryProjectId: "p1",
-      projectIds: ["p1", "p2"],
-      worktrees: [
-        {
-          path: project.path,
-          head: "a".repeat(40),
-          branch: "main",
-          projectIds: ["p1"],
-        },
-        {
-          path: linked.path,
-          head: "b".repeat(40),
-          branch: "Test",
-          projectIds: ["p2"],
-        },
-      ],
-    },
-  ];
+  const groups = linkedWorktreeGroups(linked.path, "Test");
   let finish!: (
     snapshot: Awaited<ReturnType<typeof api.listAgentWorktrees>>,
   ) => void;
@@ -587,26 +569,7 @@ it("shows a matching cached grouping while refreshing topology", async () => {
     path: "/worktrees/test",
   };
   data.projects.push(linked);
-  const groups = [
-    {
-      repositoryProjectId: "p1",
-      projectIds: ["p1", "p2"],
-      worktrees: [
-        {
-          path: project.path,
-          head: "a".repeat(40),
-          branch: "main",
-          projectIds: ["p1"],
-        },
-        {
-          path: linked.path,
-          head: "b".repeat(40),
-          branch: "Test",
-          projectIds: ["p2"],
-        },
-      ],
-    },
-  ];
+  const groups = linkedWorktreeGroups(linked.path, "Test");
   vi.mocked(api.listAgentWorktrees).mockResolvedValue({
     groups,
     complete: true,
@@ -638,26 +601,7 @@ it("keeps cached groups when only the SSH connection state changed", async () =>
     path: "/worktrees/test",
   };
   data.projects.push(linked);
-  const groups = [
-    {
-      repositoryProjectId: "p1",
-      projectIds: ["p1", "p2"],
-      worktrees: [
-        {
-          path: project.path,
-          head: "a".repeat(40),
-          branch: "main",
-          projectIds: ["p1"],
-        },
-        {
-          path: linked.path,
-          head: "b".repeat(40),
-          branch: "Test",
-          projectIds: ["p2"],
-        },
-      ],
-    },
-  ];
+  const groups = linkedWorktreeGroups(linked.path, "Test");
   cacheWorktrees({ ...data, disconnectedProjectIds: [] }, groups);
   data.disconnectedProjectIds = ["p2"];
   let fail!: (error: Error) => void;
@@ -691,26 +635,7 @@ it("reveals a cold incomplete grouping instead of spinning forever", async () =>
     path: "/worktrees/test",
   };
   data.projects.push(linked);
-  const groups = [
-    {
-      repositoryProjectId: "p1",
-      projectIds: ["p1", "p2"],
-      worktrees: [
-        {
-          path: project.path,
-          head: "a".repeat(40),
-          branch: "main",
-          projectIds: ["p1"],
-        },
-        {
-          path: linked.path,
-          head: "b".repeat(40),
-          branch: "Test",
-          projectIds: ["p2"],
-        },
-      ],
-    },
-  ];
+  const groups = linkedWorktreeGroups(linked.path, "Test");
   vi.mocked(api.listAgentWorktrees).mockResolvedValueOnce({
     groups,
     complete: false,
@@ -736,26 +661,7 @@ it("retains matching cached groups after an incomplete refresh", async () => {
     path: "/worktrees/test",
   };
   data.projects.push(linked);
-  const groups = [
-    {
-      repositoryProjectId: "p1",
-      projectIds: ["p1", "p2"],
-      worktrees: [
-        {
-          path: project.path,
-          head: "a".repeat(40),
-          branch: "main",
-          projectIds: ["p1"],
-        },
-        {
-          path: linked.path,
-          head: "b".repeat(40),
-          branch: "Test",
-          projectIds: ["p2"],
-        },
-      ],
-    },
-  ];
+  const groups = linkedWorktreeGroups(linked.path, "Test");
   cacheWorktrees(data, groups);
   vi.mocked(api.listAgentWorktrees).mockResolvedValueOnce({
     groups: [],
@@ -784,26 +690,7 @@ it("replaces matching cached groups with a complete empty refresh", async () => 
     path: "/worktrees/test",
   };
   data.projects.push(linked);
-  const groups = [
-    {
-      repositoryProjectId: "p1",
-      projectIds: ["p1", "p2"],
-      worktrees: [
-        {
-          path: project.path,
-          head: "a".repeat(40),
-          branch: "main",
-          projectIds: ["p1"],
-        },
-        {
-          path: linked.path,
-          head: "b".repeat(40),
-          branch: "Test",
-          projectIds: ["p2"],
-        },
-      ],
-    },
-  ];
+  const groups = linkedWorktreeGroups(linked.path, "Test");
   cacheWorktrees(data, groups);
   vi.mocked(api.listAgentWorktrees).mockResolvedValueOnce({
     groups: [],
@@ -834,26 +721,7 @@ it("keeps a repository collapsed when a former child project was collapsed", asy
   };
   data.projects = [wslProject, linked];
   vi.mocked(api.listAgentWorktrees).mockResolvedValue({
-    groups: [
-      {
-        repositoryProjectId: "p1",
-        projectIds: ["p1", "p2"],
-        worktrees: [
-          {
-            path: project.path,
-            head: "a".repeat(40),
-            branch: "main",
-            projectIds: ["p1"],
-          },
-          {
-            path: linked.path,
-            head: "b".repeat(40),
-            branch: "Test",
-            projectIds: ["p2"],
-          },
-        ],
-      },
-    ],
+    groups: linkedWorktreeGroups(linked.path, "Test"),
     complete: true,
     missingProjectIds: [],
   });
@@ -1005,26 +873,7 @@ it("removes a worktree immediately without reloading the rail during navigation"
     path: "/worktrees/test",
   };
   data.projects.push(linked);
-  const oldGroups: AgentProjectWorktreeGroup[] = [
-    {
-      repositoryProjectId: "p1",
-      projectIds: ["p1", "p2"],
-      worktrees: [
-        {
-          path: project.path,
-          head: "a".repeat(40),
-          branch: "main",
-          projectIds: ["p1"],
-        },
-        {
-          path: linked.path,
-          head: "b".repeat(40),
-          branch: "Test",
-          projectIds: ["p2"],
-        },
-      ],
-    },
-  ];
+  const oldGroups = linkedWorktreeGroups(linked.path, "Test");
   cacheWorktrees(data, oldGroups);
   type WorktreeSnapshot = Awaited<ReturnType<typeof api.listAgentWorktrees>>;
   const finishNew = deferred<WorktreeSnapshot>();
@@ -1188,26 +1037,7 @@ it("closes and forgets a removed worktree while surfacing a branch warning", asy
     path: "/worktrees/warning",
   };
   data.projects.push(linked);
-  let groups: AgentProjectWorktreeGroup[] = [
-    {
-      repositoryProjectId: "p1",
-      projectIds: ["p1", "p2"],
-      worktrees: [
-        {
-          path: project.path,
-          head: "a".repeat(40),
-          branch: "main",
-          projectIds: ["p1"],
-        },
-        {
-          path: linked.path,
-          head: "b".repeat(40),
-          branch: "warning",
-          projectIds: ["p2"],
-        },
-      ],
-    },
-  ];
+  let groups = linkedWorktreeGroups(linked.path, "warning");
   vi.mocked(api.listAgentWorktrees).mockImplementation(async () => ({
     groups: structuredClone(groups),
     complete: true,
@@ -1521,26 +1351,7 @@ it("uses the backend worktree association across WSL distribution casing for a G
   };
   data.projects = [repository, linked];
   vi.mocked(api.listAgentWorktrees).mockResolvedValue({
-    groups: [
-      {
-        repositoryProjectId: "p1",
-        projectIds: ["p1", "p2"],
-        worktrees: [
-          {
-            path: "/projects/soreno",
-            head: "a".repeat(40),
-            branch: "main",
-            projectIds: ["p1"],
-          },
-          {
-            path: "/actual/feature",
-            head: "b".repeat(40),
-            branch: "feature",
-            projectIds: ["p2"],
-          },
-        ],
-      },
-    ],
+    groups: linkedWorktreeGroups("/actual/feature", "feature"),
     complete: true,
     missingProjectIds: [],
   });
@@ -1574,26 +1385,7 @@ it("expands the repository parent when selecting a child worktree session", asyn
   });
   data.statuses.push({ sessionId: "s3", state: "running", exitCode: null });
   vi.mocked(api.listAgentWorktrees).mockResolvedValue({
-    groups: [
-      {
-        repositoryProjectId: "p1",
-        projectIds: ["p1", "p2"],
-        worktrees: [
-          {
-            path: project.path,
-            head: "a".repeat(40),
-            branch: "main",
-            projectIds: ["p1"],
-          },
-          {
-            path: linked.path,
-            head: "b".repeat(40),
-            branch: "feature",
-            projectIds: ["p2"],
-          },
-        ],
-      },
-    ],
+    groups: linkedWorktreeGroups(linked.path, "feature"),
     complete: true,
     missingProjectIds: [],
   });

@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import {
   container,
   data,
+  linkedWorktreeGroups,
   dialog,
   enableTaskGroup,
   field,
@@ -429,26 +430,7 @@ const worktreeProject = {
 };
 async function renderIssueWorktree(confirmedBranch: string) {
   data.projects.push(worktreeProject);
-  const groups: AgentProjectWorktreeGroup[] = [
-    {
-      repositoryProjectId: "p1",
-      projectIds: ["p1", "p2"],
-      worktrees: [
-        {
-          path: project.path,
-          head: "a".repeat(40),
-          branch: "main",
-          projectIds: ["p1"],
-        },
-        {
-          path: worktreeProject.path,
-          head: "b".repeat(40),
-          branch: issue.branchName,
-          projectIds: ["p2"],
-        },
-      ],
-    },
-  ];
+  const groups = linkedWorktreeGroups(worktreeProject.path, issue.branchName);
   vi.mocked(api.listAgentWorktrees).mockResolvedValue({
     groups,
     complete: true,

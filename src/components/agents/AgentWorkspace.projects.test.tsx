@@ -9,6 +9,7 @@ import {
   gitPanelContainer,
   root,
   data,
+  linkedWorktreeGroups,
   guard,
   session,
   setStatus,
@@ -41,7 +42,6 @@ import {
   enableTaskGroup,
   addTask,
   setGitPanelContainer,
-  type AgentProjectWorktreeGroup,
   type WorkspaceData,
   notificationMessages,
   retryFromNotification,
@@ -904,26 +904,7 @@ it("keeps project actions on the project row and only Git actions on worktree ro
     { id: "g2", name: "Archive", projectIds: ["p3"], groupProjectId: null },
   ];
   vi.mocked(api.listAgentWorktrees).mockResolvedValue({
-    groups: [
-      {
-        repositoryProjectId: "p1",
-        projectIds: ["p1", "p2"],
-        worktrees: [
-          {
-            path: project.path,
-            head: "a".repeat(40),
-            branch: "main",
-            projectIds: ["p1"],
-          },
-          {
-            path: linked.path,
-            head: "b".repeat(40),
-            branch: "feature",
-            projectIds: ["p2"],
-          },
-        ],
-      },
-    ],
+    groups: linkedWorktreeGroups(linked.path, "feature"),
     complete: true,
     missingProjectIds: [],
   });
@@ -1059,26 +1040,7 @@ it("keeps a manual group when the visible worktree representative changes", asyn
   await act(async () => root.render(null));
   data.projects = [project, linked];
   vi.mocked(api.listAgentWorktrees).mockResolvedValue({
-    groups: [
-      {
-        repositoryProjectId: "p1",
-        projectIds: ["p1", "p2"],
-        worktrees: [
-          {
-            path: project.path,
-            head: "a".repeat(40),
-            branch: "main",
-            projectIds: ["p1"],
-          },
-          {
-            path: linked.path,
-            head: "b".repeat(40),
-            branch: "feature",
-            projectIds: ["p2"],
-          },
-        ],
-      },
-    ],
+    groups: linkedWorktreeGroups(linked.path, "feature"),
     complete: true,
     missingProjectIds: [],
   });
@@ -1130,26 +1092,7 @@ it("keeps a manual group when its deleted repository representative is replaced"
   data.groups = [
     { id: "g1", name: "Repository", projectIds: ["p1"], groupProjectId: null },
   ];
-  const initialGroups: AgentProjectWorktreeGroup[] = [
-    {
-      repositoryProjectId: "p1",
-      projectIds: ["p1", "p2"],
-      worktrees: [
-        {
-          path: project.path,
-          head: "a".repeat(40),
-          branch: "main",
-          projectIds: ["p1"],
-        },
-        {
-          path: linked.path,
-          head: "b".repeat(40),
-          branch: "feature",
-          projectIds: ["p2"],
-        },
-      ],
-    },
-  ];
+  const initialGroups = linkedWorktreeGroups(linked.path, "feature");
   let finish!: (
     snapshot: Awaited<ReturnType<typeof api.listAgentWorktrees>>,
   ) => void;
@@ -1427,26 +1370,7 @@ it("keeps a manual group after a deleted representative reload is retried before
   data.groups = [
     { id: "g1", name: "Repository", projectIds: ["p1"], groupProjectId: null },
   ];
-  const initialGroups: AgentProjectWorktreeGroup[] = [
-    {
-      repositoryProjectId: "p1",
-      projectIds: ["p1", "p2"],
-      worktrees: [
-        {
-          path: project.path,
-          head: "a".repeat(40),
-          branch: "main",
-          projectIds: ["p1"],
-        },
-        {
-          path: linked.path,
-          head: "b".repeat(40),
-          branch: "feature",
-          projectIds: ["p2"],
-        },
-      ],
-    },
-  ];
+  const initialGroups = linkedWorktreeGroups(linked.path, "feature");
   let finish!: (
     snapshot: Awaited<ReturnType<typeof api.listAgentWorktrees>>,
   ) => void;
@@ -1915,26 +1839,7 @@ async function renderWithWorktree() {
   };
   data.projects.push(linked);
   vi.mocked(api.listAgentWorktrees).mockResolvedValue({
-    groups: [
-      {
-        repositoryProjectId: "p1",
-        projectIds: ["p1", "p2"],
-        worktrees: [
-          {
-            path: project.path,
-            head: "a".repeat(40),
-            branch: "main",
-            projectIds: ["p1"],
-          },
-          {
-            path: linked.path,
-            head: "b".repeat(40),
-            branch: "feature",
-            projectIds: ["p2"],
-          },
-        ],
-      },
-    ],
+    groups: linkedWorktreeGroups(linked.path, "feature"),
     complete: true,
     missingProjectIds: [],
   });
