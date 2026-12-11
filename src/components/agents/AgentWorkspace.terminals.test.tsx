@@ -151,10 +151,11 @@ it("returns to each project's last session without activating it from project na
       (item) => item.textContent === "Other agent",
     ),
   ).toBe(false);
-  const otherActivity = container.querySelector(
-    '[aria-label="Activité des sessions · Other"]',
-  )!;
-  expect(otherActivity.textContent).toContain("Other agent");
+  expect(
+    [...container.querySelectorAll(".agent-priority-name")].map(
+      (item) => item.textContent,
+    ),
+  ).toContain("Other agent");
   expect(api.startAgentSession).not.toHaveBeenCalled();
   expect(
     container.querySelector('[data-terminal="s1"]')?.hasAttribute("hidden"),

@@ -3,9 +3,7 @@ import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import {
   Check,
-  ChevronsDownUp,
   Ellipsis,
-  ChevronsUpDown,
   Folder,
   FolderDown,
   Folders,
@@ -60,7 +58,7 @@ export function RowContextMenu({
   const row = useRef<HTMLDivElement>(null);
   const target = () =>
     row.current?.querySelector<HTMLElement>(
-      ".nav-item, .agent-session-tab, .agent-activity-session, .agent-priority-session, .agent-project-group-toggle",
+      ".nav-item, .agent-session-tab, .agent-priority-session, .agent-project-group-toggle",
     ) ?? null;
   return (
     <ContextMenu.Root
@@ -161,128 +159,89 @@ export function RowMoreMenu({
   );
 }
 
-// `grouping` limits an option to the rail view where it has an effect.
 const railDetails = [
   { id: "host", icon: <Server />, label: "railHost" },
   { id: "branch", icon: <GitBranch />, label: "railBranch" },
-  { id: "project", icon: <Folder />, label: "railProject", grouping: "status" },
-  {
-    id: "projectIcon",
-    icon: <Shapes />,
-    label: "railProjectIcon",
-    grouping: "status",
-  },
+  { id: "project", icon: <Folder />, label: "railProject" },
+  { id: "projectIcon", icon: <Shapes />, label: "railProjectIcon" },
   { id: "groupSummary", icon: <Folders />, label: "railGroupSummary" },
   { id: "terminals", icon: <SquareTerminal />, label: "railTerminals" },
 ] as const;
 
 export function ProjectViewControls({
   filterDisabled,
-  collapseDisabled,
-  allCollapsed,
-  statusGrouping,
   onlyWithAgents,
   onOnlyWithAgentsChange,
   hiddenDetails,
   onHiddenDetailsChange,
-  onToggleCollapseAll,
 }: {
   filterDisabled: boolean;
-  collapseDisabled: boolean;
-  allCollapsed: boolean;
-  statusGrouping: boolean;
   onlyWithAgents: boolean;
   onOnlyWithAgentsChange: (value: boolean) => void;
   hiddenDetails: ReadonlySet<string>;
   onHiddenDetailsChange: (value: Set<string>) => void;
-  onToggleCollapseAll: () => void;
 }) {
   const s = useAgentStrings();
-  const collapseLabel = allCollapsed
-    ? s.expandAllProjects
-    : s.collapseAllProjects;
-  const grouping = statusGrouping ? "status" : "project";
   return (
-    <>
-      <Menu.Root modal={false}>
-        <Menu.Trigger
-          render={
-            <IconButton aria-label={s.viewOptions} title={s.viewOptions}>
-              <SlidersHorizontal aria-hidden="true" />
-            </IconButton>
-          }
-        />
-        <Menu.Portal>
-          <Menu.Positioner
-            className="agent-menu-positioner"
-            sideOffset={4}
-            align="start"
-            collisionPadding={8}
-          >
-            <Menu.Popup
-              render={<MenuSurface className="agent-launcher-menu" />}
-            >
-              <Menu.Group>
-                <Menu.GroupLabel className="agent-menu-group-label">
-                  {s.showInRail}
-                </Menu.GroupLabel>
-                {railDetails.map((detail) => {
-                  if ("grouping" in detail && detail.grouping !== grouping)
-                    return null;
-                  const { id, icon, label } = detail;
-                  const shown = !hiddenDetails.has(id);
-                  return (
-                    <Menu.CheckboxItem
-                      key={id}
-                      nativeButton
-                      checked={shown}
-                      onCheckedChange={(checked) => {
-                        const next = new Set(hiddenDetails);
-                        if (checked) next.delete(id);
-                        else next.add(id);
-                        onHiddenDetailsChange(next);
-                      }}
-                      render={
-                        <MenuItem
-                          leading={icon}
-                          trailing={<Check aria-hidden="true" />}
-                        />
-                      }
-                    >
-                      {s[label]}
-                    </Menu.CheckboxItem>
-                  );
-                })}
-              </Menu.Group>
-              <Menu.Separator className="agent-menu-separator" />
-              <Menu.CheckboxItem
-                nativeButton
-                disabled={filterDisabled}
-                checked={onlyWithAgents}
-                onCheckedChange={onOnlyWithAgentsChange}
-                render={<MenuItem trailing={<Check aria-hidden="true" />} />}
-              >
-                {s.onlyProjectsWithAgents}
-              </Menu.CheckboxItem>
-            </Menu.Popup>
-          </Menu.Positioner>
-        </Menu.Portal>
-      </Menu.Root>
-      {statusGrouping ? null : (
-        <IconButton
-          aria-label={collapseLabel}
-          title={collapseLabel}
-          disabled={collapseDisabled}
-          onClick={onToggleCollapseAll}
+    <Menu.Root modal={false}>
+      <Menu.Trigger
+        render={
+          <IconButton aria-label={s.viewOptions} title={s.viewOptions}>
+            <SlidersHorizontal aria-hidden="true" />
+          </IconButton>
+        }
+      />
+      <Menu.Portal>
+        <Menu.Positioner
+          className="agent-menu-positioner"
+          sideOffset={4}
+          align="start"
+          collisionPadding={8}
         >
-          {allCollapsed ? (
-            <ChevronsUpDown aria-hidden="true" />
-          ) : (
-            <ChevronsDownUp aria-hidden="true" />
-          )}
-        </IconButton>
-      )}
-    </>
+          <Menu.Popup render={<MenuSurface className="agent-launcher-menu" />}>
+            <Menu.Group>
+              <Menu.GroupLabel className="agent-menu-group-label">
+                {s.showInRail}
+              </Menu.GroupLabel>
+              {railDetails.map(({ id, icon, label }) => {
+                const shown = !hiddenDetails.has(id);
+                return (
+                  <Menu.CheckboxItem
+                    key={id}
+                    nativeButton
+                    checked={shown}
+                    onCheckedChange={(checked) => {
+                      const next = new Set(hiddenDetails);
+                      if (checked) next.delete(id);
+                      else next.add(id);
+                      onHiddenDetailsChange(next);
+                    }}
+                    render={
+                      <MenuItem
+                        leading={icon}
+                        trailing={<Check aria-hidden="true" />}
+                      />
+                    }
+                  >
+                    {s[label]}
+                  </Menu.CheckboxItem>
+                );
+              })}
+            </Menu.Group>
+            <Menu.Separator className="agent-menu-separator" />
+            <Menu.CheckboxItem
+              nativeButton
+              disabled={filterDisabled}
+              checked={onlyWithAgents}
+              onCheckedChange={onOnlyWithAgentsChange}
+              render={<MenuItem trailing={<Check aria-hidden="true" />} />}
+            >
+              {s.onlyProjectsWithAgents}
+            </Menu.CheckboxItem>
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
   );
 }
 

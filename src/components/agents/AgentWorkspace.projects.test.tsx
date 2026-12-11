@@ -141,7 +141,7 @@ it("opens the new session launcher with Ctrl+Shift+N from the terminal", async (
   expect(document.querySelector(launcher)).toBeNull();
 });
 
-it("reorders projects in both directions without selecting or collapsing them", async () => {
+it("reorders projects in both directions without changing the selection", async () => {
   data.projects.push(
     { ...project, id: "p2", name: "Other" },
     { ...project, id: "p3", name: "Third" },
@@ -149,9 +149,6 @@ it("reorders projects in both directions without selecting or collapsing them", 
   await render();
   projectGeometry();
   const selected = button("Soreno");
-  expect(
-    button("Replier le projet · Soreno").getAttribute("aria-expanded"),
-  ).toBe("true");
 
   await act(async () => pointer(selected, "pointerdown", 20, 50));
   await act(async () => pointer(document, "pointermove", 20, 280));
@@ -164,9 +161,6 @@ it("reorders projects in both directions without selecting or collapsing them", 
 
   expect(projectNames()).toEqual(["Other", "Third", "Soreno"]);
   expect(selected.getAttribute("aria-current")).toBe("page");
-  expect(
-    button("Replier le projet · Soreno").getAttribute("aria-expanded"),
-  ).toBe("true");
   expect(JSON.parse(localStorage.getItem(projectOrderKey)!)).toEqual([
     "p2",
     "p3",
@@ -396,19 +390,18 @@ it("puts an unpinned tab back at its place when the unpin is undone", async () =
   });
 });
 
-it("offers the session menu on sidebar rows of another project", async () => {
+it("offers the session menu on inbox cards of another project", async () => {
   data.projects.push({ ...project, id: "p2", name: "Other" });
   data.sessions.push(
     { ...session, id: "s3", projectId: "p2", name: "Other one" },
     { ...session, id: "s4", projectId: "p2", name: "Other two" },
   );
   await render();
-  const row = [...document.querySelectorAll(".agent-activity-session")].find(
-    (item) =>
-      item.querySelector(".agent-activity-name")?.textContent === "Other two",
+  const card = container.querySelector(
+    '[data-session-id="s4"] .agent-priority-session',
   )!;
   await act(async () =>
-    row.dispatchEvent(
+    card.dispatchEvent(
       new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
     ),
   );
@@ -667,8 +660,10 @@ it("creates, edits, collapses, restores, and deletes project groups", async () =
   );
   expect(projectNames()).toEqual(["Soreno", "Backoffice", "Website"]);
 
-  await act(async () => pointer(button("Suite DashPro"), "pointerdown", 20));
-  await click("Suite DashPro");
+  // A fresh press ends the drag's click suppression.
+  const collapseGroup = button("Replier le groupe · Suite DashPro");
+  await act(async () => pointer(collapseGroup, "pointerdown", 20));
+  await act(async () => collapseGroup.click());
   expect(projectNames()).toEqual([]);
   expect(api.prepareAgentGroupProject).not.toHaveBeenCalled();
   expect(JSON.parse(localStorage.getItem(collapsedProjectsKey)!)).toContain(
@@ -1577,11 +1572,7 @@ it("renames an existing group that has no members left", async () => {
   await render();
 
   expect(document.body.textContent).not.toContain("Vue d’ensemble");
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(".agent-group-empty-action")!
-      .click(),
-  );
+  await click("Suite");
   await input("Nom du groupe", "Archive");
   await click("Enregistrer", dialog());
 
@@ -1625,11 +1616,7 @@ it("restores an empty group order before and after adding its first project", as
   await render();
   expect(sectionNames()).toEqual(["Soreno", "Archive", "Other"]);
 
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(".agent-group-empty-action")!
-      .click(),
-  );
+  await click("Archive");
   await check("Soreno");
   await click("Enregistrer", dialog());
 
@@ -1687,15 +1674,11 @@ it("blocks the empty group action while workspace actions are locked", async () 
     { id: "g1", name: "Archive", projectIds: [], groupProjectId: null },
   ];
   await render();
-  const addProject = container.querySelector<HTMLButtonElement>(
-    ".agent-group-empty-action",
-  )!;
 
   await act(async () => {
     await guard.prepare();
   });
-  expect(addProject.disabled).toBe(true);
-  await act(async () => addProject.click());
+  await click("Archive");
   expect(dialog()).toBeNull();
 });
 
@@ -1723,7 +1706,7 @@ it("opens a group overview on its prepared group project", async () => {
   document.body.append(gitPanelContainer);
   await render(false, null, gitPanelContainer);
 
-  await click("Ouvrir la vue d’ensemble · Suite");
+  await click("Suite");
 
   expect(api.prepareAgentGroupProject).toHaveBeenCalledWith("g1");
   await vi.waitFor(() =>
@@ -1773,7 +1756,11 @@ it("orders overview projects like the project rail", async () => {
   document.body.append(gitPanelContainer);
   await render(false, null, gitPanelContainer);
 
-  await click("Ouvrir la vue d’ensemble · Suite");
+  await click("Plus d’actions · Suite");
+  await click(
+    "Ouvrir la vue d’ensemble",
+    document.querySelector('[role="menu"]')!,
+  );
 
   await vi.waitFor(() =>
     expect(
@@ -1918,74 +1905,100 @@ it("customizes a group's icon from its menu and keeps it after a rename", async 
   ).toBe("true");
 });
 
-it("collapses and expands all projects and groups", async () => {
-  data.projects.push(
-    { ...project, id: "p2", name: "Other" },
-    {
-      ...project,
-      id: "group-g1",
-      name: "Suite",
-      path: "/home/dev/.soreno/groups/g1",
-    },
+/** Soreno gets a linked worktree « Feature » (p2), listed under its row. */
+async function renderWithWorktree() {
+  const linked = {
+    ...project,
+    id: "p2",
+    name: "Feature",
+    path: "/worktrees/feature",
+  };
+  data.projects.push(linked);
+  vi.mocked(api.listAgentWorktrees).mockResolvedValue({
+    groups: [
+      {
+        repositoryProjectId: "p1",
+        projectIds: ["p1", "p2"],
+        worktrees: [
+          {
+            path: project.path,
+            head: "a".repeat(40),
+            branch: "main",
+            projectIds: ["p1"],
+          },
+          {
+            path: linked.path,
+            head: "b".repeat(40),
+            branch: "feature",
+            projectIds: ["p2"],
+          },
+        ],
+      },
+    ],
+    complete: true,
+    missingProjectIds: [],
+  });
+  await render();
+  await vi.waitFor(() =>
+    expect(container.querySelector(".agent-worktree")).not.toBeNull(),
   );
+}
+
+it("collapses and expands all projects and groups", async () => {
+  data.projects.push({
+    ...project,
+    id: "p3",
+    name: "Other",
+    path: "/projects/other",
+  });
   data.groups = [
-    { id: "g1", name: "Suite", projectIds: [], groupProjectId: "group-g1" },
+    { id: "g1", name: "Suite", projectIds: ["p3"], groupProjectId: null },
   ];
   data.sessions.push({
     ...session,
     id: "s3",
-    projectId: "group-g1",
-    name: "Group agent",
+    projectId: "p3",
+    name: "Other agent",
   });
   data.statuses.push({ sessionId: "s3", state: "running", exitCode: null });
-  await render();
-  const overviewSessions = () =>
-    container.querySelector('[aria-label="Activité des sessions · Suite"]');
-  expect(overviewSessions()?.textContent).toContain("Group agent");
+  await renderWithWorktree();
   const groupActivity = () =>
     button("Suite").querySelector(".agent-project-activity");
+  expect(projectNames()).toContain("Other");
+  // An open group leaves its members' activity to their own rows.
   expect(groupActivity()).toBeNull();
 
   await click("Tout replier");
   expect(
     button("Déplier le projet · Soreno").getAttribute("aria-expanded"),
   ).toBe("false");
-  expect(
-    button("Déplier le projet · Other").getAttribute("aria-expanded"),
-  ).toBe("false");
-  expect(overviewSessions()).toBeNull();
-  expect(groupActivity()?.getAttribute("aria-label")).toBe("1 agent actif");
+  expect(container.querySelector(".agent-worktree")).toBeNull();
   expect(
     button("Déplier le groupe · Suite").getAttribute("aria-expanded"),
   ).toBe("false");
+  expect(projectNames()).not.toContain("Other");
+  expect(groupActivity()?.getAttribute("aria-label")).toBe("1 agent actif");
   expect(JSON.parse(localStorage.getItem(collapsedProjectsKey)!)).toEqual(
-    expect.arrayContaining(["p1", "p2", "group-g1", "group:g1"]),
+    expect.arrayContaining(["p1", "p2", "p3", "group:g1"]),
   );
 
   await click("Tout déplier");
   expect(
     button("Replier le projet · Soreno").getAttribute("aria-expanded"),
   ).toBe("true");
-  expect(
-    button("Replier le projet · Other").getAttribute("aria-expanded"),
-  ).toBe("true");
+  expect(container.querySelector(".agent-worktree")).not.toBeNull();
+  expect(projectNames()).toContain("Other");
   expect(JSON.parse(localStorage.getItem(collapsedProjectsKey)!)).toEqual([]);
-  expect(overviewSessions()?.textContent).toContain("Group agent");
-
-  await click("Tout replier");
-  await click("Déplier le groupe · Suite");
-  expect(overviewSessions()?.textContent).toContain("Group agent");
-  await click("Replier le groupe · Suite");
-  expect(groupActivity()?.textContent).toBe("1");
 });
 
 it("persists collapsed projects across mounts", async () => {
-  await render();
+  await renderWithWorktree();
   await click("Replier le projet · Soreno");
   expect(JSON.parse(localStorage.getItem(collapsedProjectsKey)!)).toEqual([
     "p1",
+    "p2",
   ]);
-  expect(container.querySelector(".agent-activity-list")).toBeNull();
+  expect(container.querySelector(".agent-worktree")).toBeNull();
   await act(async () => root.render(null));
   await render();
   expect(
@@ -1995,11 +2008,10 @@ it("persists collapsed projects across mounts", async () => {
   expect(JSON.parse(localStorage.getItem(collapsedProjectsKey)!)).toEqual([]);
 });
 
-it("summarizes active agents when a project is collapsed", async () => {
+it("summarizes active agents on the project row", async () => {
   vi.useFakeTimers();
   setStatus("s2", "running");
   await render();
-  await click("Replier le projet · Soreno");
   const projectRow = button("Soreno");
   const activity = () =>
     projectRow.querySelector<HTMLElement>(".agent-project-activity");
@@ -2030,7 +2042,7 @@ it("summarizes active agents when a project is collapsed", async () => {
   expect(activity()?.textContent).toBe("");
 });
 
-it("opens the clicked session tab while the project title toggles the section", async () => {
+it("opens the clicked inbox card's tab in its project", async () => {
   data.projects.push({ ...project, id: "p2", name: "Other" });
   data.sessions.push(
     {
@@ -2047,29 +2059,18 @@ it("opens the clicked session tab while the project title toggles the section", 
     },
   );
   await render();
-  const otherProject = button("Other").closest(".agent-project")!;
-  const activity = otherProject.querySelectorAll<HTMLButtonElement>(
-    ".agent-activity-session",
-  )[1];
 
-  await act(async () => activity.click());
+  await act(async () =>
+    container
+      .querySelector<HTMLButtonElement>(
+        '[data-session-id="s4"] .agent-priority-session',
+      )!
+      .click(),
+  );
   const tabs = container.querySelector('[aria-label="Sessions du projet"]')!;
   expect(button("Other").getAttribute("aria-current")).toBe("page");
   expect(button("Other tests", tabs).getAttribute("aria-current")).toBe("page");
   expect(api.startAgentSession).not.toHaveBeenCalled();
-  expect(
-    button("Replier le projet · Other").getAttribute("aria-expanded"),
-  ).toBe("true");
-  expect(otherProject.querySelector(".agent-activity-list")).not.toBeNull();
-
-  await click("Other");
-  expect(
-    button("Déplier le projet · Other").getAttribute("aria-expanded"),
-  ).toBe("false");
-  expect(otherProject.querySelector(".agent-activity-list")).toBeNull();
-  expect(JSON.parse(localStorage.getItem(collapsedProjectsKey)!)).toEqual([
-    "p2",
-  ]);
 });
 
 it("closes another project's session from the rail without leaving the current project", async () => {
@@ -2081,30 +2082,26 @@ it("closes another project's session from the rail without leaving the current p
     name: "Other agent",
   });
   await render();
-  const otherProject = button("Other").closest(".agent-project")!;
+  const card = (id: string) =>
+    container.querySelector<HTMLButtonElement>(
+      `[data-session-id="${id}"] .agent-priority-session`,
+    );
   const tabs = container.querySelector('[aria-label="Sessions du projet"]')!;
   await click("Pi notes", tabs);
   expect(button("Pi notes", tabs).getAttribute("aria-current")).toBe("page");
-  const close = button("Fermer l’onglet · Other agent", otherProject);
-  await act(async () => close.focus());
-  await act(async () => close.click());
-  expect(api.deleteAgentSession).toHaveBeenCalledExactlyOnceWith("s3");
-  expect(button("Other").getAttribute("aria-current")).toBeNull();
-  expect(otherProject.textContent).not.toContain("Other agent");
-  expect(button("Pi notes", tabs).getAttribute("aria-current")).toBe("page");
   await act(async () =>
-    vi.waitFor(
-      () => expect(document.activeElement).toBe(button("Pi notes", tabs)),
-      { timeout: 500 },
+    card("s3")!.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
     ),
   );
+  await click("Supprimer la session", document.querySelector('[role="menu"]')!);
+  await click("Supprimer la session", dialog());
+  expect(api.deleteAgentSession).toHaveBeenCalledExactlyOnceWith("s3");
+  expect(button("Other").getAttribute("aria-current")).toBeNull();
+  await vi.waitFor(() => expect(card("s3")).toBeNull());
+  expect(button("Pi notes", tabs).getAttribute("aria-current")).toBe("page");
 
-  const currentProject = button("Soreno").closest(".agent-project")!;
-  const row = [
-    ...currentProject.querySelectorAll<HTMLButtonElement>(
-      ".agent-activity-session",
-    ),
-  ].find((item) => item.textContent?.includes("Pi notes"))!;
+  const row = card("s1")!;
   await act(async () => row.focus());
   await act(async () =>
     button("Codex tests", tabs).dispatchEvent(
@@ -2258,11 +2255,6 @@ it("restores per-project order, reconciles automatic titles and closes in displa
   );
   await render();
   expect(tabNames()).toEqual(["Third", "Codex tests", "Pi notes"]);
-  expect(
-    [...container.querySelectorAll(".agent-activity-name")].map(
-      (item) => item.textContent,
-    ),
-  ).toEqual(tabNames());
   expect(JSON.parse(localStorage.getItem(tabOrderKey)!)).toEqual({
     p1: ["s3", "s2", "s1"],
   });
@@ -2755,7 +2747,7 @@ describe("finishing a task", () => {
   });
 });
 
-it("counts working task agents in the group summary", async () => {
+it("counts task agents in a collapsed group's activity", async () => {
   enableTaskGroup();
   addTask();
   data.tasks!.push({
@@ -2780,9 +2772,13 @@ it("counts working task agents in the group summary", async () => {
   }
   await render();
 
+  // Collapsed, the group counts its members' agents (Soreno's s1 too) and its tasks'.
+  await click("Replier le groupe · Suite");
   expect(
-    button("Suite").querySelector(".agent-project-details")?.textContent,
-  ).toContain("3 agents actifs");
+    button("Suite")
+      .querySelector(".agent-project-activity")
+      ?.getAttribute("aria-label"),
+  ).toContain("4 agents actifs");
 });
 
 it.each([

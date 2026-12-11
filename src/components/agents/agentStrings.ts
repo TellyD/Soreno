@@ -242,15 +242,10 @@ const en = {
   projectLocked:
     "This project has sessions. Its folder and environment cannot be changed until they are deleted.",
   nameRequired: "Enter a name.",
-  externalWorktree: "External worktree · Open",
   detachedHead: "Detached HEAD",
-  worktreeCount: (count: number) =>
-    count === 1 ? "+1 worktree" : `+${count} worktrees`,
   openWorktree: "Open worktree",
   worktreeReadError: "Unable to read Git worktrees.",
-  branchUnavailable: "Git branch unavailable",
   branchReadError: "Unable to read Git branches.",
-  branchLoading: "Reading Git branch…",
   workspaceLoadError: "Unable to load agent projects.",
   statusReadError: "Unable to read session statuses.",
   conversationLinkError: "Unable to link this session to its conversation.",
@@ -278,7 +273,6 @@ const en = {
   newSession: "New session",
   searchProjects: "Search projects…",
   noMatchingProject: "No matching project",
-  activity: "Session activity",
   ...agentInboxStringsEn,
   sessionTabs: "Project sessions",
   services: "Services",
@@ -900,15 +894,10 @@ const fr: typeof en = {
   projectLocked:
     "Ce projet contient des sessions. Son dossier et son environnement restent fixes tant qu’elles existent.",
   nameRequired: "Saisissez un nom.",
-  externalWorktree: "Worktree externe · Ouvrir",
   detachedHead: "HEAD détachée",
-  worktreeCount: (count: number) =>
-    count === 1 ? "+1 worktree" : `+${count} worktrees`,
   openWorktree: "Ouvrir le worktree",
   worktreeReadError: "Lecture des worktrees Git impossible.",
-  branchUnavailable: "Branche Git indisponible",
   branchReadError: "Lecture des branches Git impossible.",
-  branchLoading: "Lecture de la branche Git…",
   workspaceLoadError: "Chargement des projets agents impossible.",
   statusReadError: "Lecture de l’état des sessions impossible.",
   conversationLinkError:
@@ -938,7 +927,6 @@ const fr: typeof en = {
   newSession: "Nouvelle session",
   searchProjects: "Rechercher un projet…",
   noMatchingProject: "Aucun projet correspondant",
-  activity: "Activité des sessions",
   ...agentInboxStringsFr,
   sessionTabs: "Sessions du projet",
   services: "Services",

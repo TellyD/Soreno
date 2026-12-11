@@ -20,7 +20,6 @@ export const projectGroupsKey = "soreno.agents.project-groups.v1";
 export const collapsedProjectsKey = "soreno.agents.collapsed-projects.v1";
 export const hideProjectsWithoutAgentsKey =
   "soreno.agents.hide-projects-without-agents.v1";
-const priorityViewKey = "soreno.agents.priority-view.v1";
 // v2: the pass that also splits colors repeated between rail neighbors.
 const avatarColorsMigratedKey = "soreno.agents.avatar-colors-migrated.v2";
 const hiddenRailDetailsKey = "soreno.agents.hidden-rail-details.v1";
@@ -135,11 +134,6 @@ export const readHideProjectsWithoutAgents = () =>
 export const writeHideProjectsWithoutAgents = (value: boolean) =>
   writeStoredJson(hideProjectsWithoutAgentsKey, value);
 
-export const readPriorityView = () => readStoredFlag(priorityViewKey);
-
-export const writePriorityView = (value: boolean) =>
-  writeStoredJson(priorityViewKey, value);
-
 export const readAvatarColorsMigrated = () =>
   readStoredFlag(avatarColorsMigratedKey);
 
@@ -213,8 +207,16 @@ export const readHiddenRailDetails = () =>
 export const writeHiddenRailDetails = (value: ReadonlySet<string>) =>
   writeStoredJson(hiddenRailDetailsKey, [...value]);
 
-export const readExpandedPriorityShelves = () =>
-  new Set(readStoredIds(expandedPriorityShelvesKey));
+// Projects start open: the shelf replaced the Projects view.
+export function readExpandedPriorityShelves() {
+  try {
+    if (localStorage.getItem(expandedPriorityShelvesKey) === null)
+      return new Set(["projects"]);
+  } catch {
+    return new Set(["projects"]);
+  }
+  return new Set(readStoredIds(expandedPriorityShelvesKey));
+}
 
 export const writeExpandedPriorityShelves = (value: ReadonlySet<string>) =>
   writeStoredJson(expandedPriorityShelvesKey, [...value]);

@@ -976,34 +976,37 @@ async function newAgent(name: string, projectName = "Soreno") {
 
 function projectGeometry() {
   const nav = container.querySelector<HTMLElement>(".agent-project-list")!;
-  Object.defineProperty(nav, "clientHeight", {
+  // The Projects shelf scrolls, not the list inside it.
+  const viewport = nav.closest<HTMLElement>(".agent-priority-shelves") ?? nav;
+  Object.defineProperty(viewport, "clientHeight", {
     configurable: true,
     value: 300,
   });
-  Object.defineProperty(nav, "scrollHeight", {
+  Object.defineProperty(viewport, "scrollHeight", {
     configurable: true,
     value: Math.max(
       300,
       container.querySelectorAll(projectRowSelector).length * 100,
     ),
   });
-  vi.spyOn(nav, "getBoundingClientRect").mockImplementation(
-    () =>
-      ({
-        left: 0,
-        right: 240,
-        top: 0,
-        bottom: 300,
-        width: 240,
-        height: 300,
-      }) as DOMRect,
-  );
+  for (const element of new Set([nav, viewport]))
+    vi.spyOn(element, "getBoundingClientRect").mockImplementation(
+      () =>
+        ({
+          left: 0,
+          right: 240,
+          top: 0,
+          bottom: 300,
+          width: 240,
+          height: 300,
+        }) as DOMRect,
+    );
   const projectSections = [
     ...container.querySelectorAll<HTMLElement>(".agent-project-section"),
   ];
   for (const item of projectSections) {
     vi.spyOn(item, "getBoundingClientRect").mockImplementation(() => {
-      const top = projectSections.indexOf(item) * 100 - nav.scrollTop;
+      const top = projectSections.indexOf(item) * 100 - viewport.scrollTop;
       return {
         left: 0,
         right: 240,
@@ -1019,7 +1022,7 @@ function projectGeometry() {
   )) {
     vi.spyOn(item, "getBoundingClientRect").mockImplementation(() => {
       const section = item.closest<HTMLElement>(".agent-project-section")!;
-      const top = projectSections.indexOf(section) * 100 - nav.scrollTop;
+      const top = projectSections.indexOf(section) * 100 - viewport.scrollTop;
       return {
         left: 0,
         right: 240,
@@ -1037,7 +1040,7 @@ function projectGeometry() {
       const top =
         [...container.querySelectorAll(projectRowSelector)].indexOf(item) *
           100 -
-        nav.scrollTop;
+        viewport.scrollTop;
       return {
         left: 0,
         right: 240,

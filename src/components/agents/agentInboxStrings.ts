@@ -1,5 +1,4 @@
 export const agentInboxStringsEn = {
-  toHandle: "To handle",
   priorityView: "Inbox",
   prioritySections: {
     pinned: "Pinned",
@@ -73,7 +72,6 @@ export const agentInboxStringsEn = {
 };
 
 export const agentInboxStringsFr: typeof agentInboxStringsEn = {
-  toHandle: "À traiter",
   priorityView: "Boîte de réception",
   prioritySections: {
     pinned: "Épinglées",

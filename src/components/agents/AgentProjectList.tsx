@@ -47,8 +47,6 @@ type AgentProjectListProps = {
   loading: boolean;
   refreshing: boolean;
   reorderDisabled: boolean;
-  /** The inbox's Projects shelf: one line per row, inside the shelf's scroll. */
-  compact?: boolean;
   /** The element that scrolls during a reorder drag (the list itself by default); drops are accepted only over the list. */
   scrollContainer?: (list: HTMLElement) => HTMLElement;
   sectionOrder: string[];
@@ -146,7 +144,7 @@ function dropPosition(
   return undefined;
 }
 
-// Open session lists make a block tall: its midpoint would sit far below the header the user aims at.
+// Open worktree lists make a block tall: its midpoint would sit far below the header the user aims at.
 function dropMeasure(element: HTMLElement) {
   return element.querySelector<HTMLElement>(".agent-project-row") ?? element;
 }
@@ -162,7 +160,6 @@ export function AgentProjectList({
   refreshing,
   reorderDisabled,
   sectionOrder,
-  compact = false,
   scrollContainer,
   renderProject,
   renderGroup,
@@ -410,7 +407,7 @@ export function AgentProjectList({
         projectSectionReorder.containerRef.current = element;
         projectSectionReorder.scrollRef.current = scroll;
       }}
-      className={`agent-project-list${compact ? " is-compact" : ""}${loading ? " is-loading" : ""}${projectReorder.isReordering || projectSectionReorder.isReordering ? " is-reordering" : ""}`}
+      className={`agent-project-list${loading ? " is-loading" : ""}${projectReorder.isReordering || projectSectionReorder.isReordering ? " is-reordering" : ""}`}
       data-reorderable={
         (!reorderDisabled && projectDragIds.length > 1) || undefined
       }
@@ -487,7 +484,7 @@ export function AgentProjectList({
                         );
                       else projectReorder.itemRefs.current.delete(project.id);
                     }}
-                    className={`agent-project${worktreeGroup ? " has-worktrees" : ""}${projectReorder.draggingId === project.id ? " is-dragging" : ""}`}
+                    className={`agent-project${projectReorder.draggingId === project.id ? " is-dragging" : ""}`}
                     data-project-id={project.id}
                     data-drop={dropPosition(
                       projectReorder.dropBeforeId === project.id,

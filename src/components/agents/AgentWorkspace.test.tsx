@@ -275,7 +275,7 @@ async function chooseOption(name: string) {
   });
 }
 
-it("shows the main checkout's live branch on the repository row", async () => {
+it("shows the main checkout's live branch on its session cards", async () => {
   const detached = {
     ...project,
     id: "p2",
@@ -322,7 +322,9 @@ it("shows the main checkout's live branch on the repository row", async () => {
 
   await vi.waitFor(() =>
     expect(
-      button("Soreno").querySelector(".agent-project-details")?.textContent,
+      [...container.querySelectorAll(".agent-priority-branch")].map(
+        (branch) => branch.textContent,
+      ),
     ).toContain("feature"),
   );
   expect(button("Soreno").getAttribute("aria-current")).toBe("page");
@@ -333,12 +335,10 @@ it("shows the main checkout's live branch on the repository row", async () => {
     ),
   ).toEqual([
     "HEAD détachéeccccccc · detached",
-    "HEAD détachéebbbbbbb · fix · Worktree externe · Ouvrir",
+    "HEAD détachéebbbbbbb · fix · pas encore ouvert",
   ]);
   await click("Replier le projet · Soreno");
-  expect(
-    button("Soreno").querySelector(".agent-project-details")?.textContent,
-  ).toContain("+2 worktrees");
+  expect(container.querySelector(".agent-worktree-select")).toBeNull();
 });
 
 it("keeps existing worktrees visible while refreshing after adding a project", async () => {
@@ -723,7 +723,7 @@ it("reveals a cold incomplete grouping instead of spinning forever", async () =>
   );
   expect(projectNames()).toEqual(["Soreno"]);
   expect(
-    container.querySelector('.agent-project-list [role="status"]'),
+    container.querySelector('.agent-project-list > [role="status"]'),
   ).toBeNull();
   expect(localStorage.getItem(worktreeCacheKey)).toBeNull();
 });
@@ -769,7 +769,7 @@ it("retains matching cached groups after an incomplete refresh", async () => {
   );
   expect(projectNames()).toEqual(["Soreno"]);
   expect(
-    container.querySelector('.agent-project-list [role="status"]'),
+    container.querySelector('.agent-project-list > [role="status"]'),
   ).toBeNull();
   expect(JSON.parse(localStorage.getItem(worktreeCacheKey)!).groups).toEqual(
     groups,
@@ -868,13 +868,7 @@ it("keeps a repository collapsed when a former child project was collapsed", asy
       button("Déplier le projet · Soreno").getAttribute("aria-expanded"),
     ).toBe("false"),
   );
-  expect(container.querySelector(".agent-worktree-list")).toBeNull();
-  expect(
-    button("Soreno").querySelector(".agent-project-details")?.textContent,
-  ).toContain("WSL");
-  expect(
-    button("Soreno").querySelector(".agent-project-details")?.textContent,
-  ).toContain("main");
+  expect(() => button("Test")).toThrow("Missing button: Test");
   await vi.waitFor(() =>
     expect(
       new Set(
@@ -887,6 +881,7 @@ it("keeps a repository collapsed when a former child project was collapsed", asy
 
   await click("Déplier le projet · Soreno");
   expect(container.querySelectorAll(".agent-worktree")).toHaveLength(1);
+  expect(button("Test").title).toBe(linked.path);
   expect(
     JSON.parse(localStorage.getItem("soreno.agents.collapsed-projects.v1")!),
   ).toEqual([]);
@@ -900,13 +895,6 @@ it("opens an external worktree once while backend group data stays stale", async
     path: "/worktrees/test",
   };
   data.projects.push(linked);
-  data.sessions.push({
-    ...session,
-    id: "s3",
-    projectId: "p2",
-    name: "Test agent",
-  });
-  data.statuses.push({ sessionId: "s3", state: "idle", exitCode: null });
   vi.mocked(api.listAgentWorktrees).mockResolvedValue({
     groups: [
       {
@@ -943,9 +931,6 @@ it("opens an external worktree once while backend group data stays stale", async
     expect(container.querySelectorAll(".agent-worktree")).toHaveLength(2),
   );
   expect(projectNames()).toEqual(["Soreno"]);
-  expect(button("Test").closest(".agent-worktree")?.textContent).toContain(
-    "Test agent",
-  );
 
   await click("Review");
   await vi.waitFor(() => expect(api.saveAgentProject).toHaveBeenCalledTimes(1));
@@ -997,7 +982,7 @@ it("keeps an opened external worktree under its repository before the next topol
     .mockImplementation(() => new Promise(() => {}));
   await render();
   await vi.waitFor(() =>
-    expect(container.textContent).toContain("Worktree externe · Ouvrir"),
+    expect(container.textContent).toContain("pas encore ouvert"),
   );
 
   await click("nuit/2026-09-28");
@@ -1009,7 +994,7 @@ it("keeps an opened external worktree under its repository before the next topol
   );
 
   expect(projectNames()).toEqual(["Soreno"]);
-  expect(container.textContent).not.toContain("Worktree externe · Ouvrir");
+  expect(container.textContent).not.toContain("pas encore ouvert");
 });
 
 it("removes a worktree immediately without reloading the rail during navigation", async () => {
@@ -1132,7 +1117,7 @@ it("deletes an external worktree without registering it first", async () => {
   await click("Supprimer le worktree", dialog());
 
   await vi.waitFor(() =>
-    expect(container.textContent).not.toContain("Worktree externe · Ouvrir"),
+    expect(container.textContent).not.toContain("pas encore ouvert"),
   );
   expect(gitApi.removeGitWorktree).toHaveBeenCalledWith(
     "p1",

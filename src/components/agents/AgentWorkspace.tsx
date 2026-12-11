@@ -188,7 +188,6 @@ import {
   readHideProjectsWithoutAgents,
   readKanbanSelected,
   readPinnedTabs,
-  readPriorityView,
   readProjectOrder,
   readProjectSectionOrder,
   readSelection,
@@ -200,7 +199,6 @@ import {
   writeAvatarColorsMigrated,
   writeHideProjectsWithoutAgents,
   writeKanbanSelected,
-  writePriorityView,
 } from "./agentWorkspaceStorage";
 import { DesignSessionPanel } from "../design/DesignSessionPanel";
 import { DesignWorkspace } from "../design/DesignWorkspace";
@@ -393,11 +391,6 @@ export function AgentWorkspace({
   const updateHideProjectsWithoutAgents = (value: boolean) => {
     setHideProjectsWithoutAgents(value);
     writeHideProjectsWithoutAgents(value);
-  };
-  const [priorityView, setPriorityView] = useState(readPriorityView);
-  const updatePriorityView = (value: boolean) => {
-    setPriorityView(value);
-    writePriorityView(value);
   };
   const returnFocusRef = useRef<HTMLElement>(null);
   const addProjectRef = useRef<HTMLButtonElement>(null);
@@ -1305,11 +1298,9 @@ export function AgentWorkspace({
     const record = inbox.records[id];
     return !!record?.settledAt || agentSnoozed(record, inbox.now);
   };
-  // The inbox view lists settled and snoozed sessions in the rail, pinned ones included: their tabs go, unless selected.
+  // The rail lists settled and snoozed sessions, pinned ones included: their tabs go, unless selected.
   const shownAsTab = (session: AgentSession) =>
-    !priorityView ||
-    session.id === selectedSession?.id ||
-    !parkedInInbox(session.id);
+    session.id === selectedSession?.id || !parkedInInbox(session.id);
   const projectTabs = (projectId: string) =>
     visibleSessions.filter(
       (session) => session.projectId === projectId && shownAsTab(session),
@@ -1356,8 +1347,7 @@ export function AgentWorkspace({
       !selectedSession ||
       previous.id !== selectedSession.id ||
       selectedParkedKey === null ||
-      previous.key === selectedParkedKey ||
-      !priorityView
+      previous.key === selectedParkedKey
     )
       return;
     const index = selectedProjectSessions.indexOf(selectedSession);
@@ -3185,8 +3175,9 @@ export function AgentWorkspace({
       action.kind === "session" ||
       (action.kind === "close" &&
         (selection.sessionId === action.session.id ||
-          document.activeElement?.closest<HTMLElement>(".agent-activity-item")
-            ?.dataset.sessionId === action.session.id ||
+          document.activeElement?.closest<HTMLElement>(
+            ".agent-priority-sessions > li",
+          )?.dataset.sessionId === action.session.id ||
           sessionTabRefs.current
             .get(action.session.id)
             ?.closest(".agent-session-tab-item")
@@ -3471,11 +3462,8 @@ export function AgentWorkspace({
       activeSessionId={boardSelected ? undefined : selectedSession?.id}
       selectedProjectId={railSelectedProjectId}
       branches={branches}
-      branchError={branchError}
       collapsed={collapsed}
       onlyWithAgents={hideProjectsWithoutAgents}
-      priorityView={priorityView}
-      onPriorityViewChange={updatePriorityView}
       quickWorktreeLoadingProjectId={quickWorktree.loadingProjectId}
       startingSessionId={startingSessionId}
       statusOf={statusOf}
@@ -3495,9 +3483,6 @@ export function AgentWorkspace({
       onOnlyWithAgentsChange={updateHideProjectsWithoutAgents}
       onSelectProject={selectProject}
       onSelectSession={(session) => void selectSession(session)}
-      onCloseSession={(session) =>
-        void performAction({ kind: "close", session })
-      }
       pinnedSessionIds={pinnedSessionIds}
       onPinSession={pinSession}
       inbox={inbox}

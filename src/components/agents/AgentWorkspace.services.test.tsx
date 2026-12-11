@@ -157,7 +157,7 @@ it("keeps the empty state for a project without an open agent until Services is 
     true,
   );
   expect(
-    [...container.querySelectorAll(".agent-activity-name")].map(
+    [...container.querySelectorAll(".agent-priority-name")].map(
       (item) => item.textContent,
     ),
   ).toEqual(["Pi notes", "Codex tests"]);

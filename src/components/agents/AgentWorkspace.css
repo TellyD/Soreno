@@ -187,17 +187,20 @@
   font: inherit;
   text-box: trim-both cap alphabetic;
 }
-.agent-project-list {
+.agent-priority-loading {
+  display: flex;
   flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 5px 8px 10px;
+  align-items: center;
+  justify-content: center;
+}
+/* The Projects shelf: the project tree, one line per row, actions on hover. */
+.agent-project-list {
+  padding: 0 0 4px;
 }
 .agent-project-list.is-loading {
   display: flex;
-  align-items: center;
   justify-content: center;
-  overflow: hidden;
+  padding: 8px 0;
 }
 .agent-rail-filter-notice {
   display: flex;
@@ -234,16 +237,6 @@
 .agent-project-section {
   position: relative;
   isolation: isolate;
-  margin-bottom: 8px;
-}
-.agent-project-section:not(:last-child) {
-  --agent-section-gap: 8px;
-  border-bottom: 1px solid var(--border-muted);
-  padding-bottom: var(--agent-section-gap);
-}
-.agent-project-section
-  > :is(.agent-project, .agent-project-group):not(:last-child) {
-  margin-bottom: 8px;
 }
 .agent-project-section.is-dragging {
   opacity: 0.72;
@@ -264,26 +257,28 @@
 .agent-project-section[data-project-drop]::after {
   z-index: 3;
 }
+/* Rows touch: the drop line sits on their seam. */
 .agent-project-section:is(
     [data-drop="before"],
     [data-project-drop="before"]
   )::after,
 :is(.agent-project, .agent-project-group)[data-drop="before"]::after {
-  top: -5px;
+  top: -1px;
 }
 .agent-project-section:is(
     [data-drop="after"],
     [data-project-drop="after"]
   )::after,
 :is(.agent-project, .agent-project-group)[data-drop="after"]::after {
-  bottom: -5px;
+  bottom: -1px;
 }
 .agent-project,
 .agent-project-group {
   position: relative;
-  margin-bottom: 0;
-  border-radius: 5px;
-  padding: 6px 0;
+}
+/* One 8px step per level; a project's chevron slot keeps its own 24px. */
+.agent-project-group ~ .agent-project {
+  padding-left: 8px;
 }
 .agent-project-list[data-reorderable]
   :is(.agent-project-group-toggle, .agent-project-select) {
@@ -311,26 +306,50 @@
   bottom: 0;
   left: 0;
 }
-/* The group row highlights its whole section, member projects included. */
-.agent-project-list:not(.is-reordering)
-  .agent-project-section:has(
-    > .agent-project-group .agent-project-select:hover
-  )::before {
-  position: absolute;
-  inset: 0 0 var(--agent-section-gap, 0);
-  z-index: -1;
+.agent-project-row,
+.agent-worktree-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
   border-radius: 5px;
-  background: var(--agent-hover-bg);
-  content: "";
-  pointer-events: none;
+  padding-right: 2px;
 }
-.agent-project-list:not(.is-reordering)
-  :is(
-    .agent-project:hover,
-    .agent-project-group:has(.agent-project-select:hover)
-  ) {
-  --agent-block-bg: var(--agent-hover-bg);
-  background-color: var(--agent-hover-bg);
+.agent-shelf-row:hover {
+  background: var(--agent-hover-bg);
+}
+.agent-shelf-row:has(> .nav-item.selected) {
+  background: var(--surface-selected);
+}
+.agent-shelf-indent {
+  flex: 0 0 24px;
+}
+.agent-shelf-actions {
+  display: none;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+}
+/* Like a tab's close button: the row's text color, and a hover tint that suits any row background. */
+.agent-shelf-actions .app-icon-button {
+  --app-icon-button-hover-bg: color-mix(in srgb, currentColor 10%, transparent);
+  color: inherit;
+}
+.agent-shelf-row:is(:hover, :focus-within, :has([data-popup-open]))
+  .agent-shelf-actions {
+  display: flex;
+}
+.agent-project-select {
+  flex: 1;
+  min-width: 0;
+  min-height: 26px;
+  padding-inline: 4px;
+  font-size: 12px;
+  font-weight: 450;
+  line-height: 18px;
+}
+.agent-project-select:is(:hover, .selected) {
+  background: transparent;
 }
 .agent-project-select.selected {
   color: var(--text-soft);
@@ -338,44 +357,10 @@
 .agent-project-select.selected .nav-icon {
   color: var(--text-muted);
 }
-.agent-project-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 2px;
-  min-width: 0;
-  padding-right: 4px;
-}
-/* Top-aligned without min height, so a row without its details line keeps the same name and icon offsets. */
-.agent-project-select {
-  flex: 1;
-  align-items: start;
-  min-width: 0;
-  min-height: 0;
-  padding-inline: 6px;
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 20px;
-}
-.agent-project-select:is(:hover, .selected) {
-  background: transparent;
-}
 .agent-project-select:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
-.agent-project-row > .app-icon-button {
-  position: relative;
-  z-index: 1;
-}
-.agent-project-select > .nav-icon {
-  align-self: start;
-  margin-top: 2px;
-}
-.agent-project-group > .agent-group-empty-action {
-  width: calc(100% - 24px);
-  margin: 4px 0 0 24px;
-}
-.agent-group-empty-action,
 .agent-priority-more {
   width: 100%;
   border-radius: 5px;
@@ -385,10 +370,10 @@
   font-weight: 450;
   text-align: left;
 }
-:is(.agent-group-empty-action, .agent-priority-more):hover {
+.agent-priority-more:hover {
   background: var(--surface-active);
 }
-:is(.agent-group-empty-action, .agent-priority-more):focus-visible {
+.agent-priority-more:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
@@ -455,142 +440,49 @@
   color: currentColor;
   stroke-width: 2.75;
 }
-.agent-project-details {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  overflow: hidden;
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 450;
-  line-height: 16px;
-  min-height: 16px;
-}
-.agent-project-details > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.agent-project-details > span:first-child,
-.agent-project-details > svg,
-.agent-project-details > .agent-project-separator,
-.agent-project-details > .agent-project-worktree-count {
-  flex-shrink: 0;
-}
-.agent-project-separator,
-.agent-project-worktree-count {
-  color: var(--text-faint);
-}
-.agent-worktree-list {
-  position: relative;
+.agent-shelf-worktrees {
   display: grid;
-  gap: 10px;
-  margin: 4px 0 0;
-  --worktree-guide-color: color-mix(
-    in srgb,
-    var(--border) 65%,
-    var(--text-muted)
-  );
-}
-/* shortcut: a group emptied of projects while it keeps tasks shows « Add project » above the list, so the task guide starts below the group row; move that action into the list if such groups get common. */
-.agent-project.has-worktrees .agent-worktree-list::before,
-.agent-task-list::before {
-  position: absolute;
-  top: -23px;
-  left: 15px;
-  width: 1px;
-  height: 35px;
-  background: var(--worktree-guide-color);
-  content: "";
-  pointer-events: none;
-}
-.agent-project.has-worktrees:not(:has(.agent-project-details))
-  .agent-worktree-list::before,
-.agent-project-group:not(:has(.agent-project-row .agent-project-details))
-  .agent-task-list::before {
-  top: -11px;
-  height: 23px;
-}
-.agent-worktree,
-.agent-worktree-main {
-  position: relative;
-}
-/* Main-checkout sessions run along the guide between the project row and the first node. */
-.agent-worktree::before,
-.agent-worktree-main::before {
-  position: absolute;
-  top: 12px;
-  bottom: -22px;
-  left: 15px;
-  width: 1px;
-  background: var(--worktree-guide-color);
-  content: "";
-  pointer-events: none;
-}
-.agent-worktree:last-child::before {
-  bottom: 0;
-}
-.agent-worktree:last-child:not(:has(.agent-activity-list))::before {
-  display: none;
-}
-.agent-worktree-row {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-  padding-right: 4px;
+  margin: 0 0 2px 32px;
 }
 .agent-worktree-select {
-  align-items: start;
+  align-items: center;
   width: 100%;
   min-width: 0;
+  min-height: 26px;
   border-radius: 4px;
-  padding: 7px 6px;
+  padding: 0 4px;
   color: var(--text-soft);
   font-size: 12px;
   line-height: 16px;
   text-align: left;
 }
-.agent-worktree-select.selected {
-  background: transparent;
-}
-.agent-worktree-select:hover {
+.agent-worktree-select:is(:hover, .selected) {
   background: transparent;
 }
 .agent-worktree-select:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
-.agent-worktree-select > .nav-icon {
+.agent-worktree-select > .nav-icon,
+.agent-worktree-select.selected > .nav-icon {
   height: 16px;
-  color: var(--worktree-guide-color);
+  color: color-mix(in srgb, var(--border) 65%, var(--text-muted));
 }
 .agent-worktree-node {
-  position: relative;
-  z-index: 1;
   box-sizing: border-box;
   width: 9px;
   height: 9px;
   border: 1px solid currentColor;
   border-radius: 50%;
-  background: var(--agent-block-bg, var(--surface));
-}
-.agent-project-list:not(.is-reordering)
-  .agent-project.has-worktrees:hover
-  .agent-worktree-node:not(.is-active),
-.agent-project-list:not(.is-reordering)
-  .agent-project-section:has(> .agent-project-group .agent-project-select:hover)
-  .agent-worktree-node:not(.is-active) {
-  background: var(--agent-block-bg, var(--agent-hover-bg));
 }
 .agent-worktree-node.is-active {
   border-color: var(--primary);
   background: var(--primary);
 }
-.agent-worktree-select.selected > .nav-icon {
-  color: var(--worktree-guide-color);
-}
 .agent-worktree-select > span:nth-child(2) {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   min-width: 0;
   overflow: hidden;
 }
@@ -602,91 +494,24 @@
   white-space: nowrap;
 }
 .agent-worktree-name {
-  color: var(--text-heading);
-  font-weight: 600;
+  color: var(--text-soft);
+  font-weight: 450;
 }
 .agent-worktree-detail {
-  color: var(--text-muted);
-  font-size: 10px;
+  color: var(--text-faint);
+  font-size: 11px;
 }
-.agent-activity-list {
-  display: grid;
-  gap: 4px;
-  margin: 5px 0 0;
-  padding: 0 6px;
-  list-style: none;
-}
-:is(.agent-project, .agent-project-group) > .agent-activity-list,
-:is(.agent-worktree, .agent-worktree-main) .agent-activity-list {
-  margin-left: 19px;
-}
-/* Same 8px under the project or overview row; the worktree list already adds 4px. */
-:is(.agent-project, .agent-project-group) > .agent-activity-list {
-  margin-top: 8px;
-}
-.agent-worktree-main > .agent-activity-list {
-  margin-top: 4px;
-}
-.agent-activity-item {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-.agent-activity-item > .agent-session-pane {
-  flex: 1;
-}
-.agent-activity-close {
-  --app-icon-button-size: 18px;
-  flex-shrink: 0;
-  visibility: hidden;
-  opacity: 0;
-  pointer-events: none;
-}
-.agent-activity-item:hover .agent-activity-close,
-.agent-activity-item:has(:focus-visible) .agent-activity-close {
-  visibility: visible;
-  opacity: 1;
-  pointer-events: auto;
-}
-.agent-activity-session {
-  display: grid;
-  grid-template-columns: 19px 12px minmax(0, 1fr);
-  align-items: center;
-  gap: 5px;
-  width: 100%;
-  min-width: 0;
-  border: 0;
-  padding: 0;
-  color: var(--text-muted);
-  background: transparent;
-  font: inherit;
-  font-size: 12px;
-  line-height: 18px;
-  text-align: left;
-  cursor: pointer;
-}
-.agent-activity-session:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
-}
-.agent-activity-session > :first-child {
-  justify-self: center;
-}
-.agent-activity-name,
 .agent-priority-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.agent-activity-name,
 .agent-priority-slim > .agent-priority-name {
   color: var(--text-muted);
 }
-:root:not([data-theme="dark"]) .agent-activity-name,
 :root:not([data-theme="dark"]) .agent-priority-slim > .agent-priority-name {
   color: color-mix(in srgb, var(--text-muted) 94%, var(--surface));
 }
-.agent-activity-session[aria-current="page"] .agent-activity-name,
 .agent-priority-row:has(> .agent-priority-session[aria-current="page"])
   .agent-priority-name {
   color: var(--text-soft);
@@ -719,7 +544,6 @@
   border-color: var(--danger-text);
   background: var(--danger-text);
 }
-.agent-activity-list .app-loading-spinner,
 .agent-session-indicator .app-loading-spinner {
   color: var(--primary-hover);
   stroke-width: 2.75;
@@ -950,31 +774,6 @@
   .agent-priority-age {
   display: none;
 }
-.agent-priority-toggle {
-  position: relative;
-}
-/* The ring matches the button background so the dot detaches from the icon stroke. */
-.agent-priority-mark {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--primary);
-  outline: 1.5px solid var(--surface);
-  pointer-events: none;
-}
-.agent-priority-toggle:not(.selected):hover:not(:disabled)
-  .agent-priority-mark {
-  outline-color: var(--app-icon-button-hover-bg, var(--surface-active));
-}
-.agent-priority-toggle.selected .agent-priority-mark {
-  outline-color: var(--app-icon-button-selected-bg, var(--primary-soft));
-}
-.agent-priority-mark[data-attention="awaiting"] {
-  background: var(--danger-action);
-}
 .agent-priority-name {
   min-width: 0;
   color: var(--text-soft);
@@ -1125,123 +924,6 @@
 }
 .agent-priority-title > :is(.agent-provider-icon, svg, img) {
   flex-shrink: 0;
-}
-/* The inbox's Projects shelf: the project tree, one line per row, actions on hover. */
-.agent-project-list.is-compact {
-  flex: none;
-  overflow: visible;
-  padding: 0 0 4px;
-}
-.agent-project-list.is-compact .agent-project-section,
-.agent-project-list.is-compact .agent-project-section:not(:last-child) {
-  --agent-section-gap: 0px;
-  margin-bottom: 0;
-  border-bottom: 0;
-  padding-bottom: 0;
-}
-.agent-project-list.is-compact :is(.agent-project, .agent-project-group) {
-  padding: 0;
-}
-.agent-project-list.is-compact
-  .agent-project-section
-  > :is(.agent-project, .agent-project-group):not(:last-child) {
-  margin-bottom: 0;
-}
-/* Rows touch here: the drop line sits on their seam, not in the tree's 8px gap. */
-.agent-project-list.is-compact
-  :is(.agent-project-section, .agent-project, .agent-project-group):is(
-    [data-drop="before"],
-    [data-project-drop="before"]
-  )::after {
-  top: -1px;
-}
-.agent-project-list.is-compact
-  :is(.agent-project-section, .agent-project, .agent-project-group):is(
-    [data-drop="after"],
-    [data-project-drop="after"]
-  )::after {
-  bottom: -1px;
-}
-/* One 8px step per level; a project's chevron slot keeps its own 24px. */
-.agent-project-list.is-compact .agent-project-group ~ .agent-project {
-  padding-left: 8px;
-}
-.agent-shelf-row {
-  align-items: center;
-  border-radius: 5px;
-  padding-right: 2px;
-}
-/* Hover lives on the row, like the selection, so both cover the same box: not the tree's whole block or group section. */
-.agent-project-list.is-compact:not(.is-reordering)
-  :is(
-    .agent-project:hover,
-    .agent-project-group:has(.agent-project-select:hover)
-  ) {
-  background-color: transparent;
-}
-.agent-project-list.is-compact .agent-project-section::before {
-  display: none;
-}
-.agent-shelf-row:hover {
-  background: var(--agent-hover-bg);
-}
-.agent-shelf-row:has(> .nav-item.selected) {
-  background: var(--surface-selected);
-}
-.agent-project-list.is-compact .agent-project-select {
-  align-items: center;
-  min-height: 26px;
-  padding-inline: 4px;
-  font-size: 12px;
-  font-weight: 450;
-  line-height: 18px;
-}
-.agent-project-list.is-compact .agent-project-select > .nav-icon {
-  align-self: center;
-  margin-top: 0;
-}
-.agent-shelf-indent {
-  flex: 0 0 24px;
-}
-.agent-shelf-actions {
-  display: none;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 2px;
-}
-/* Like a tab's close button: the row's text color, and a hover tint that suits any row background. */
-.agent-shelf-actions .app-icon-button {
-  --app-icon-button-hover-bg: color-mix(in srgb, currentColor 10%, transparent);
-  color: inherit;
-}
-.agent-shelf-row:is(:hover, :focus-within, :has([data-popup-open]))
-  .agent-shelf-actions {
-  display: flex;
-}
-.agent-shelf-worktrees {
-  display: grid;
-  margin: 0 0 2px 32px;
-}
-.agent-shelf-worktrees .agent-worktree::before {
-  display: none;
-}
-.agent-shelf-worktrees .agent-worktree-select {
-  align-items: center;
-  min-height: 26px;
-  padding: 0 4px;
-}
-.agent-shelf-worktrees .agent-worktree-select > span:nth-child(2) {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-}
-.agent-shelf-worktrees .agent-worktree-name {
-  font-weight: 450;
-  color: var(--text-soft);
-}
-.agent-shelf-worktrees .agent-worktree-detail {
-  font-size: 11px;
-  color: var(--text-faint);
 }
 .agent-priority-empty {
   display: flex;
@@ -1464,12 +1146,7 @@ body.is-resizing-services iframe {
     [data-saving-favorite],
     [data-moving-project]
   )
-  :is(
-    .agent-session-tab,
-    .app-icon-button,
-    .agent-activity-session,
-    .agent-priority-session
-  ):disabled {
+  :is(.agent-session-tab, .app-icon-button, .agent-priority-session):disabled {
   opacity: 1;
 }
 :is(.agent-workspace, .agent-rail):is(

@@ -74,12 +74,12 @@ async function chooseViewOption(label: string) {
   const item = await viewOption(label);
   await act(async () => item.click());
 }
-async function showInbox() {
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(".agent-priority-toggle")!
-      .click(),
-  );
+/** The first inbox card's context line, and the Git branch it shows. */
+function cardContext() {
+  return container.querySelector(".agent-priority-context")?.textContent;
+}
+function cardBranch() {
+  return container.querySelector(".agent-priority-branch")?.textContent;
 }
 
 it("filters projects without agents from the view menu and keeps the filter visible", async () => {
@@ -91,8 +91,6 @@ it("filters projects without agents from the view menu and keeps the filter visi
   });
   await render();
   const onlyWithAgents = "Uniquement les projets avec agents";
-  const details = () =>
-    container.querySelector(".agent-project-details")?.textContent;
 
   expect(projectNames()).toEqual(["Soreno", "Sans agent"]);
   expect((await viewOption(onlyWithAgents)).getAttribute("aria-checked")).toBe(
@@ -103,14 +101,14 @@ it("filters projects without agents from the view menu and keeps the filter visi
   expect(
     container.querySelector(".agent-rail-filter-notice span")?.textContent,
   ).toBe("1 projet masqué");
-  expect(details()).toContain("Local");
+  expect(cardContext()).toContain("Local");
   await chooseViewOption("Hôte");
-  expect(details() ?? "").not.toContain("Local");
+  expect(cardContext() ?? "").not.toContain("Local");
 
   await act(async () => root.render(null));
   await render();
   expect(projectNames()).toEqual(["Soreno"]);
-  expect(details() ?? "").not.toContain("Local");
+  expect(cardContext() ?? "").not.toContain("Local");
   expect((await viewOption(onlyWithAgents)).getAttribute("aria-checked")).toBe(
     "true",
   );
@@ -131,12 +129,6 @@ it("groups sessions by status, brings a session on top of Active when its turn s
   await render();
   const poll = () => act(async () => vi.advanceTimersByTimeAsync(1000));
 
-  await showInbox();
-  expect(
-    container
-      .querySelector(".agent-priority-toggle")
-      ?.getAttribute("aria-pressed"),
-  ).toBe("true");
   expect(prioritySections()).toEqual([
     ["Actives", ["Pi notes", "Codex tests", "Stopped"]],
     ["Terminées · 0", []],
@@ -167,11 +159,6 @@ it("groups sessions by status, brings a session on top of Active when its turn s
     ["Actives", ["Codex tests", "Pi notes", "Stopped"]],
     ["Terminées · 0", []],
   ]);
-  expect(
-    container
-      .querySelector(".agent-priority-toggle")
-      ?.getAttribute("aria-label"),
-  ).toBe("Boîte de réception · À traiter · 1");
 
   await act(async () => root.render(null));
   await render();
@@ -196,7 +183,6 @@ it("opens a project from the Projects shelf and limits the inbox to another one 
   });
   data.statuses.push({ sessionId: "s3", state: "idle", exitCode: null });
   await render();
-  await showInbox();
   const active = () =>
     prioritySections().find(([name]) => name === "Actives")?.[1] ?? [];
   const shelfRow = (name: string) =>
@@ -205,7 +191,6 @@ it("opens a project from the Projects shelf and limits the inbox to another one 
       container.querySelector<HTMLElement>(".agent-priority-projects")!,
     );
 
-  await toggleShelf("Projets");
   await act(async () => shelfRow("Sans agent").click());
   expect(shelfRow("Sans agent").getAttribute("aria-current")).toBe("page");
 
@@ -227,7 +212,6 @@ it("settles a dragged range, undoes it with mod+z and keeps a settled session af
   data.statuses.push({ sessionId: "s3", state: "exited", exitCode: 0 });
   await render();
   const poll = () => act(async () => vi.advanceTimersByTimeAsync(1000));
-  await showInbox();
   await act(async () =>
     container
       .querySelector<HTMLButtonElement>(".agent-priority-session")!
@@ -363,7 +347,6 @@ it("marks a session woken from its snooze until it is opened or dismissed", asyn
     }),
   );
   await render();
-  await showInbox();
   const woken = () =>
     [...container.querySelectorAll('[data-pill="woke"]')].map((pill) =>
       pill.closest("[data-session-id]")?.getAttribute("data-session-id"),
@@ -455,7 +438,6 @@ it("snoozes a pinned session from its row button, hiding its tab until it wakes"
       .click(),
   );
   expect(selectedTab()).toBe("Codex tests");
-  await showInbox();
   await click("Mettre en pause · Codex tests");
   const preset = [
     ...document.querySelectorAll<HTMLElement>(
@@ -549,7 +531,6 @@ it("shows priority cards newest first with their project on top and the group ov
   });
   data.statuses.push({ sessionId: "s3", state: "running", exitCode: null });
   await render();
-  await showInbox();
 
   expect(prioritySections()[0]).toEqual([
     "Actives",
@@ -604,19 +585,19 @@ it("shows live work in tabs and the sidebar, including hidden sessions, without 
   vi.useFakeTimers();
   await render();
   const row = button("Pi notes");
-  const activity = container.querySelector(".agent-activity-list li")!;
+  // Its inbox card may re-render between polls.
+  const card = () => container.querySelector('[data-session-id="s1"]')!;
   expect(row.querySelector(".agent-status-dot.is-running")).not.toBeNull();
-  expect(activity.querySelector(".app-loading-spinner")).toBeNull();
+  expect(card().querySelector(".app-loading-spinner")).toBeNull();
 
   await render(true);
   data.statuses[0].working = true;
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  for (const target of [row, activity]) {
-    expect(
-      target.querySelector(
-        '.app-loading-spinner[aria-label="Agent en cours…"]',
-      ),
-    ).not.toBeNull();
+  expect(
+    row.querySelector('.app-loading-spinner[aria-label="Agent en cours…"]'),
+  ).not.toBeNull();
+  for (const target of [row, card()]) {
+    expect(target.querySelector(".app-loading-spinner")).not.toBeNull();
     expect(target.querySelector(".agent-status-dot")).toBeNull();
   }
   expect(row.getAttribute("aria-busy")).toBe("true");
@@ -626,7 +607,7 @@ it("shows live work in tabs and the sidebar, including hidden sessions, without 
 
   data.statuses[0].working = false;
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  for (const target of [row, activity]) {
+  for (const target of [row, card()]) {
     expect(target.querySelector(".app-loading-spinner")).toBeNull();
     expect(target.querySelector(".agent-status-dot.is-unread")).not.toBeNull();
   }
@@ -663,13 +644,13 @@ it("keeps an agent that finished out of view unread until its terminal is shown"
   data.statuses[1].working = false;
   await act(async () => vi.advanceTimersByTimeAsync(1000));
 
-  const codexActivity = container.querySelectorAll(
-    ".agent-activity-list li",
-  )[1];
   expect(
     button("Pi notes").querySelector(".agent-status-dot.is-running"),
   ).not.toBeNull();
-  for (const target of [button("Codex tests"), codexActivity])
+  for (const target of [
+    button("Codex tests"),
+    container.querySelector('[data-session-id="s2"]')!,
+  ])
     expect(target.querySelector(".agent-status-dot.is-unread")).not.toBeNull();
 
   // A new run supersedes the unread mark until it finishes again.
@@ -884,16 +865,12 @@ it("keeps session updates active while hidden and resumes Git polling when shown
   });
   expect(button("Nom actualisé")).toBe(row);
   expect(api.listAgentBranches).toHaveBeenCalledTimes(branchReads);
-  expect(
-    button("Soreno").querySelector(".agent-project-details")?.textContent,
-  ).toContain("main");
+  expect(cardBranch()).toBe("main");
   expect(api.startAgentSession).not.toHaveBeenCalled();
   expect(runtime.unmounts).not.toHaveBeenCalled();
   await render(false);
   expect(api.listAgentBranches).toHaveBeenCalledTimes(branchReads + 1);
-  expect(
-    button("Soreno").querySelector(".agent-project-details")?.textContent,
-  ).toContain("feature/agents");
+  expect(cardBranch()).toBe("feature/agents");
   await action("Nom actualisé", "Redémarrer");
   await click("Redémarrer", dialog());
   expect(button("Nom actualisé")).toBe(row);
@@ -1166,24 +1143,17 @@ it("keeps status polling independent and preserves the last branch after an IPC 
   const finish = deferred<Awaited<ReturnType<typeof api.listAgentBranches>>>();
   vi.mocked(api.listAgentBranches).mockImplementationOnce(() => finish.promise);
   await render();
-  expect(
-    button("Soreno").querySelector(
-      '[role="status"][aria-label="Lecture de la branche Git…"]',
-    ),
-  ).not.toBeNull();
-  expect(container.textContent).not.toContain("Branche Git indisponible");
+  expect(cardBranch()).toBeUndefined();
   await act(async () => vi.advanceTimersByTimeAsync(5000));
   expect(api.listAgentBranches).toHaveBeenCalledTimes(1);
   expect(api.listAgentStatuses).toHaveBeenCalledTimes(5);
   await act(async () => finish.resolve([{ projectId: "p1", branch: "main" }]));
-  expect(button("Soreno").querySelector(".app-loading-spinner")).toBeNull();
+  expect(cardBranch()).toBe("main");
   vi.mocked(api.listAgentBranches).mockRejectedValueOnce(
     new Error("Git unavailable"),
   );
   await act(async () => vi.advanceTimersByTimeAsync(5000));
-  expect(
-    button("Soreno").querySelector(".agent-project-details")?.textContent,
-  ).toContain("main");
+  expect(cardBranch()).toBe("main");
   expect(getNotifications()).toContainEqual(
     expect.objectContaining({
       message: "Lecture des branches Git impossible.",
@@ -1195,7 +1165,7 @@ it("keeps status polling independent and preserves the last branch after an IPC 
   expect(getNotifications()).toEqual([]);
 });
 
-it("keeps a known Git branch visible without spinning during background refresh", async () => {
+it("keeps a known Git branch visible during background refresh", async () => {
   vi.useFakeTimers();
   await render();
   let finish!: (
@@ -1208,14 +1178,11 @@ it("keeps a known Git branch visible without spinning during background refresh"
       }),
   );
   await act(async () => vi.advanceTimersByTimeAsync(5000));
-  expect(
-    button("Soreno").querySelector(".agent-project-details")?.textContent,
-  ).toContain("main");
-  expect(button("Soreno").querySelector(".app-loading-spinner")).toBeNull();
+  expect(cardBranch()).toBe("main");
   await act(async () =>
     finish([{ projectId: "p1", branch: "feature/loading" }]),
   );
-  expect(button("Soreno").title).toContain("feature/loading");
+  expect(cardBranch()).toBe("feature/loading");
 });
 
 it("reports a missing backend command instead of silently hiding the Git failure", async () => {
@@ -1228,14 +1195,10 @@ it("reports a missing backend command instead of silently hiding the Git failure
     "Lecture des branches Git impossible.",
   ]);
   expect(container.textContent).not.toContain("agent_branches");
-  expect(
-    button("Soreno").querySelector(".agent-project-details")?.textContent,
-  ).toBe("Local");
+  expect(cardContext()).toBe("Local");
   await act(async () => vi.advanceTimersByTimeAsync(5000));
   expect(getNotifications()).toEqual([]);
-  expect(
-    button("Soreno").querySelector(".agent-project-details")?.textContent,
-  ).toContain("main");
+  expect(cardContext()).toContain("main");
   expect(api.startAgentSession).not.toHaveBeenCalled();
 });
 

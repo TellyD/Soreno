@@ -996,10 +996,10 @@ it.each([false, true])(
     document.body.append(gitPanelContainer);
     await render(false, null, gitPanelContainer);
     expect(
-      container.querySelector(
-        '.agent-project-list [role="status"].app-loading-spinner',
-      ),
-    ).not.toBeNull();
+      container
+        .querySelector('aside[aria-label="Projets"] [role="status"]')
+        ?.getAttribute("aria-label"),
+    ).toContain("Chargement des projets");
     expect(container.textContent).not.toContain("Chargement des projets…");
     expect(container.textContent).not.toContain("Ajoutez un dossier de projet");
     expect(container.textContent).not.toContain("Sélectionnez une session");
@@ -1056,7 +1056,7 @@ it("keeps the initial workspace error through forms and successful status pollin
   await retryFromNotification();
   expect(
     container
-      .querySelector('.agent-project-list [role="status"]')
+      .querySelector('aside[aria-label="Projets"] [role="status"]')
       ?.getAttribute("aria-label"),
   ).toContain("Chargement des projets");
   expect(container.textContent).not.toContain("Chargement des projets…");
@@ -1168,7 +1168,9 @@ it("keeps launch feedback stable until the post-start refresh finishes", async (
   expect(api.startAgentSession).toHaveBeenCalledExactlyOnceWith("s2");
   expect(button("Codex tests").getAttribute("aria-busy")).toBe("true");
   expect(
-    container.querySelector(".agent-activity-list")?.textContent,
+    [...container.querySelectorAll(".agent-priority-session")].find((card) =>
+      card.textContent?.includes("Codex tests"),
+    )?.textContent,
   ).toContain("Démarrage…");
   await click("Codex tests");
   expect(api.startAgentSession).toHaveBeenCalledTimes(1);
