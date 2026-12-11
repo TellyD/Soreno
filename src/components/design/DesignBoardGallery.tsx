@@ -160,6 +160,17 @@ export function DesignBoardGallery({
     writePreference(sortFieldKey, next.field === "updated" ? null : next.field);
     writePreference(sortReversedKey, next.reversed ? "true" : null);
   };
+  const createButton = (
+    <Button
+      ref={createRef}
+      size="small"
+      variant="primary"
+      startIcon={<Plus />}
+      onClick={onCreate}
+    >
+      {t("design.newBoard")}
+    </Button>
+  );
   return (
     <div className="design-gallery">
       <header className="board-header">
@@ -204,17 +215,9 @@ export function DesignBoardGallery({
               >
                 <Trash2 size={14} />
               </IconButton>
+              {createButton}
             </>
           ) : null}
-          <Button
-            ref={createRef}
-            size="small"
-            variant="primary"
-            startIcon={<Plus />}
-            onClick={onCreate}
-          >
-            {t("design.newBoard")}
-          </Button>
         </div>
       </header>
       {boards.length === 0 ? (
@@ -223,6 +226,7 @@ export function DesignBoardGallery({
           icon={<Palette />}
           title={t("design.emptyTitle")}
           description={t("design.emptyBody")}
+          actions={createButton}
         />
       ) : (
         <ul ref={setGrid} className="design-gallery-grid">
