@@ -18,6 +18,7 @@ pub use design::{
     DesignBoard, DesignBoardSession, DesignConversationEntry, DesignFrame, DesignFrameSelection,
     DesignLaunch,
 };
+pub(crate) use design::{BOARD_CHANGED, FRAME_NOT_FOUND};
 mod environment;
 pub(crate) mod grid;
 mod grid_log;

@@ -4,7 +4,7 @@ mod issues;
 mod listener;
 mod token;
 
-use crate::agent_sessions::{AgentSessions, CreatedIssue};
+use crate::agent_sessions::{AgentSessions, CreatedIssue, BOARD_CHANGED, FRAME_NOT_FOUND};
 use crate::commands::agents::DESIGN_FRAMES_EVENT;
 use crate::{kanban, linear};
 use serde_json::{json, Value};
@@ -51,7 +51,7 @@ impl Failure {
 impl From<String> for Failure {
     fn from(error: String) -> Self {
         let status = match error.as_str() {
-            linear::FORBIDDEN_MESSAGE => Status::Denied,
+            linear::FORBIDDEN_MESSAGE | BOARD_CHANGED => Status::Denied,
             kanban::ISSUE_NOT_FOUND | linear::NOT_FOUND_MESSAGE => Status::NotFound,
             _ => Status::Error,
         };
@@ -226,7 +226,30 @@ fn run(sessions: &AgentSessions, request: Request) -> Outcome {
             &read_board(sessions, &caller, board.as_deref())?,
             &id,
         ),
-        Command::FramePut { id, html } => frame_put(sessions, &caller, board(&caller)?, &id, &html),
+        Command::FramePut { id, html } => {
+            let board_id = board(&caller)?;
+            sessions.cli_put_frame(&caller.session_id, board_id, &id, &html)?;
+            frame_changed(board_id, &id, "saved to")
+        }
+        Command::FrameDelete {
+            id,
+            board: expected,
+        } => {
+            let board_id = board(&caller)?;
+            if expected.as_deref().is_some_and(|id| id != board_id) {
+                return Err(Failure::new(
+                    Status::Denied,
+                    "This session can only delete frames on its own board.",
+                ));
+            }
+            sessions
+                .delete_design_frame(board_id, &id, Some(&caller.session_id))
+                .map_err(|error| match error.as_str() {
+                    FRAME_NOT_FOUND => frame_not_found(&id),
+                    _ => error.into(),
+                })?;
+            frame_changed(board_id, &id, "deleted from")
+        }
     }
 }
 
@@ -238,6 +261,7 @@ fn refusal(caller: &Caller, command: &Command) -> Option<&'static str> {
             | Command::FrameList { .. }
             | Command::FrameShow { .. }
             | Command::FramePut { .. }
+            | Command::FrameDelete { .. }
     );
     (caller.designer && !frames)
         .then_some("A design session can only read and write its board's frames.")
@@ -247,7 +271,7 @@ fn board(caller: &Caller) -> Result<&str, Failure> {
     caller.board_id.as_deref().ok_or_else(|| {
         Failure::new(
             Status::Denied,
-            "This session is linked to no design board: read any board with `soreno design board list` and `--board <id>`; only the user can link one, from the Design view, to let you save frames.",
+            "This session is linked to no design board: read any board with `soreno design board list` and `--board <id>`; only the user can link one, from the Design view, to let you change frames.",
         )
     })
 }
@@ -332,7 +356,7 @@ fn frame_list(
 ) -> Outcome {
     let frames = sessions.cli_frames(board_id)?;
     let text = if frames.is_empty() {
-        "The board has no frame yet. Add one with `soreno design frame put <id> --file frame.html`."
+        "The board has no frame yet. Add one with `soreno design frame put --file frame.html -- <id>`."
             .to_owned()
     } else {
         let lines = frames
@@ -355,7 +379,7 @@ fn frame_list(
             String::new()
         };
         format!(
-            "{}\n\nRead one with `soreno design frame show <id>{board}`.{mockups}",
+            "{}\n\nRead one with `soreno design frame show{board} -- <id>`.{mockups}",
             lines.join("\n")
         )
     };
@@ -374,31 +398,26 @@ fn frame_list(
     Ok(Success::new(text, json))
 }
 
+fn frame_not_found(frame_id: &str) -> Failure {
+    Failure::new(
+        Status::NotFound,
+        format!("No frame \"{frame_id}\" on this board: `soreno design frame list` names them."),
+    )
+}
+
 fn frame_show(sessions: &AgentSessions, board_id: &str, frame_id: &str) -> Outcome {
-    let frame = sessions.cli_frame(board_id, frame_id)?.ok_or_else(|| {
-        Failure::new(
-            Status::NotFound,
-            format!(
-                "No frame \"{frame_id}\" on this board: `soreno design frame list` names them."
-            ),
-        )
-    })?;
+    let frame = sessions
+        .cli_frame(board_id, frame_id)?
+        .ok_or_else(|| frame_not_found(frame_id))?;
     Ok(Success::new(
         frame.html.clone(),
         serde_json::to_value(frame).unwrap_or_default(),
     ))
 }
 
-fn frame_put(
-    sessions: &AgentSessions,
-    caller: &Caller,
-    board_id: &str,
-    frame_id: &str,
-    html: &str,
-) -> Outcome {
-    sessions.cli_put_frame(&caller.session_id, board_id, frame_id, html)?;
+fn frame_changed(board_id: &str, frame_id: &str, action: &str) -> Outcome {
     let mut success = Success::new(
-        format!("Frame \"{frame_id}\" saved to the design board."),
+        format!("Frame \"{frame_id}\" {action} the design board."),
         json!({ "id": frame_id, "boardId": board_id }),
     );
     success

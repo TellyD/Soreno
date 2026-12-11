@@ -63,6 +63,10 @@ pub enum Command {
         id: String,
         html: String,
     },
+    FrameDelete {
+        id: String,
+        board: Option<String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

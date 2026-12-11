@@ -122,7 +122,7 @@ pub(crate) async fn design_delete_frame(
     frame_id: String,
 ) -> Result<DesignFrame, String> {
     blocking(app, move |state| {
-        state.delete_design_frame(&board_id, &frame_id)
+        state.delete_design_frame(&board_id, &frame_id, None)
     })
     .await
 }

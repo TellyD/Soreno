@@ -16,6 +16,7 @@ Usage:
   soreno design frame list [--board B]
   soreno design frame show <ID> [--board B]
   soreno design frame put <ID> --file F
+  soreno design frame delete <ID> [--board B]
   soreno --help
 
 Options:
@@ -29,14 +30,16 @@ Options:
   --expect-revision R     issue update: the revision `issue show` printed; refused if the issue changed since
   --body-file F           issue comment: the comment, Markdown
   --board B               design frame list/show: a board id from `design board list`; default: this session's board
+                          design frame delete: require that this session is linked to B
   --file F                design frame put: the frame's HTML
+  --                      treat all following arguments literally, e.g. soreno design frame delete -- -draft
 
 Long texts are only read from files: F is a path, or `-` for stdin.
 <ID> defaults to the issue linked to this session.
 `issue update` needs --title, --description-file or --status; --description-file replaces the whole description.
 Example: soreno issue update SOR-7 --status \"In Review\" --expect-revision R
 Images of an issue are downloaded next to it: keep their paths in a description you write back.
-`design frame put` only writes to this session's board; read `design guide` before writing a frame.
+`design frame put` and `design frame delete` only change this session's board; read `design guide` first.
 
 Exit codes:
   0 ok, 1 error, 2 usage, 3 denied, 4 not found, 5 revision conflict (run `issue show` again),
@@ -80,9 +83,17 @@ fn usage(message: impl Into<String>) -> ArgError {
 
 /// `args` without the program name; `stdin` is read only for a `-` file.
 pub fn parse(args: &[String], stdin: &mut dyn Read) -> Result<Parsed, ArgError> {
-    if args.is_empty() || args.iter().any(|arg| arg == "--help" || arg == "-h") || args[0] == "help"
-    {
+    if args.is_empty() || args[0] == "help" {
         return Ok(Parsed::Help);
+    }
+    // Help takes precedence even over a missing option value or an invalid command.
+    let mut expects_value = false;
+    for arg in args {
+        match arg.as_str() {
+            "--help" | "-h" => return Ok(Parsed::Help),
+            "--" if !expects_value => break,
+            word => expects_value = !expects_value && VALUES.contains(&word),
+        }
     }
     if args[0] == "__relay" {
         return match &args[1..] {
@@ -96,6 +107,10 @@ pub fn parse(args: &[String], stdin: &mut dyn Read) -> Result<Parsed, ArgError> 
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
+            "--" => {
+                words.extend(rest.map(String::as_str));
+                break;
+            }
             "--json" => json = true,
             "--linear" => linear = true,
             "-" => return Err(usage("`-` is only a file value")),
@@ -145,6 +160,7 @@ pub fn parse(args: &[String], stdin: &mut dyn Read) -> Result<Parsed, ArgError> 
         ["design", "frame", "list"] => (frame_list, &["--board"]),
         ["design", "frame", "show", _] => (frame_show, &["--board"]),
         ["design", "frame", "put", _] => (frame_put, &["--file"]),
+        ["design", "frame", "delete", _] => (frame_delete, &["--board"]),
         _ => return Err(usage(format!("unknown command: {}", words.join(" ")))),
     };
     if let Some((name, _)) = values.iter().find(|(name, _)| !allowed.contains(name)) {
@@ -277,6 +293,13 @@ fn frame_show(options: &mut Options) -> Result<Command, ArgError> {
     })
 }
 
+fn frame_delete(options: &mut Options) -> Result<Command, ArgError> {
+    Ok(Command::FrameDelete {
+        id: options.words[3].to_owned(),
+        board: options.value("--board"),
+    })
+}
+
 fn frame_put(options: &mut Options) -> Result<Command, ArgError> {
     let html = options
         .text("--file")?
@@ -362,12 +385,44 @@ mod tests {
     }
 
     #[test]
+    fn frame_delete_treats_ids_after_double_dash_literally() {
+        for id in ["-draft", "-h", "--help", "--json", "--"] {
+            assert_eq!(
+                run(&format!("design frame delete --board b1 -- {id}"), ""),
+                call(
+                    Command::FrameDelete {
+                        id: id.into(),
+                        board: Some("b1".into()),
+                    },
+                    false,
+                )
+            );
+        }
+        assert_eq!(
+            run("design frame delete --board -- --json home", ""),
+            call(
+                Command::FrameDelete {
+                    id: "home".into(),
+                    board: Some("--".into()),
+                },
+                true,
+            )
+        );
+    }
+
+    #[test]
     fn missing_or_misplaced_options_are_usage_errors() {
         for args in [
             "issue create",
             "issue comment SOR-1",
             "design frame put f1",
             "design frame show",
+            "design frame delete",
+            "design frame delete -draft",
+            "design frame delete --",
+            "design frame delete -- -draft --json",
+            "design frame delete f1 f2",
+            "design frame delete f1 --file -",
             "issue show A B",
             "issue list --title x",
             "issue show --linear",
@@ -428,6 +483,13 @@ mod tests {
     fn help_and_relay() {
         assert_eq!(parse(&[], &mut &b""[..]), Ok(Parsed::Help));
         assert_eq!(run("issue update --help", ""), Ok(Parsed::Help));
+        assert_eq!(
+            run("design frame delete -h -- -draft", ""),
+            Ok(Parsed::Help)
+        );
+        assert_eq!(run("issue create --title --help", ""), Ok(Parsed::Help));
+        assert_eq!(run("issue create --title -- --help", ""), Ok(Parsed::Help));
+        assert_eq!(run("__relay --help", ""), Ok(Parsed::Help));
         assert_eq!(
             run("__relay \\\\.\\pipe\\soreno", ""),
             Ok(Parsed::Relay("\\\\.\\pipe\\soreno".into()))

@@ -33,7 +33,7 @@ const frame = (id: string, html = `<p>${id}</p>`): DesignFrame => ({
   z: 1,
   updatedAt: "",
 });
-const frames = [frame("home"), frame("login")];
+const frames = [frame("home"), frame("--help")];
 
 it("offers each design CLI's models, keeping a saved one the CLI no longer lists", () => {
   const codex = [{ id: "gpt-5.5", displayName: "GPT-5.5" }];
@@ -64,12 +64,12 @@ it("leaves the frame list to the CLI and targets the whole board on one line", (
 it("points a frame target at the CLI instead of sending its HTML", () => {
   const body = designPrompt("Plus sombre", frames, {
     kind: "frame",
-    frameId: "login",
+    frameId: "--help",
   });
 
-  expect(body).toContain("Target: frame login");
-  expect(body).toContain("soreno design frame show login");
-  expect(body).not.toContain("<p>login</p>");
+  expect(body).toContain("Target: frame --help");
+  expect(body).toContain("soreno design frame show -- --help");
+  expect(body).not.toContain("<p>--help</p>");
 });
 
 it("sends an element's selector and outerHTML, its frame through the CLI", () => {
@@ -81,7 +81,7 @@ it("sends an element's selector and outerHTML, its frame through the CLI", () =>
   });
 
   expect(body).toContain("`main > button` in frame home");
-  expect(body).toContain("soreno design frame show home");
+  expect(body).toContain("soreno design frame show -- home");
   expect(body).toContain("<button>Go</button>");
   expect(body).not.toContain("<p>home</p>");
 });
@@ -159,7 +159,7 @@ it("points the launch prompt at the attached instructions and the CLI", () => {
 
   expect(prompt).toContain("Accueil");
   expect(prompt).toContain("instructions.md");
-  expect(prompt).toContain("soreno design frame show");
+  expect(prompt).toContain("soreno design frame show -- <id>");
 });
 
 it("keeps double quotes out of the launch prompt, which PowerShell launchers reject", () => {

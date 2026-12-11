@@ -34,10 +34,8 @@ const INSTRUCTIONS_LIMIT: usize = 16 * 1024;
 /// launch line, which repeats Codex's hook runners, cannot hold it under Windows' limit.
 const INSTRUCTION_FILENAME: &str = "design-instructions.md";
 const BOARD_NOT_FOUND: &str = "Board not found.";
-const FRAME_NOT_FOUND: &str = "Frame not found.";
-/// Goes to the agent: in English.
-pub(super) const BOARD_CHANGED: &str =
-    "the design board linked to this session changed; the frame was not saved.";
+pub(crate) const FRAME_NOT_FOUND: &str = "Frame not found.";
+pub(crate) const BOARD_CHANGED: &str = "The design board linked to this session changed.";
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -102,7 +100,7 @@ pub(super) fn instruction(directory: Option<&str>) -> String {
         None => ("a temporary draft file".to_owned(), ""),
     };
     format!(
-        "Soreno design board. You design UI as standalone HTML documents (inline CSS; optional lightweight inline JavaScript for interactive prototypes when helpful or asked, keeping the initial state rendered in HTML/CSS; no external resources: no remote fonts, images, scripts, network requests, storage or alert/confirm dialogs; use inline SVG or CSS for visuals; no meta http-equiv). Soreno renders the frames itself: do not render, screenshot or preview them, and do not run scripts or servers. Frames go through the soreno CLI: `soreno design frame list` lists them, `soreno design frame show <id>` prints the current HTML of one, `soreno design frame put <id> --file <draft>` saves a draft as that frame (id: letters, digits, . - _; an existing id replaces that frame, a new id creates one). To change a frame, put its current HTML into {draft} (for example `soreno design frame show <id> > <draft>`), edit only what is asked with targeted edits and keep everything else identical, then put the draft. To create a frame, write the whole document into {draft}, then put it. Every frame is a whole document ending with </html>. Put the frame title in <title>; optionally <meta name=soreno-frame content=width=1440,height=900> for the frame size (120 to 4096). A new frame goes to the right of the others; to place a frame right after another one in its row, add after=<id of that frame> to that meta content (content=width=1440,height=900,after=home): Soreno shifts the next frames of the row. When a change no longer fits the frame, set that meta to a new size. Soreno resizes or moves an existing frame only when these values change.{confined}"
+        "Soreno design board. You design UI as standalone HTML documents (inline CSS; optional lightweight inline JavaScript for interactive prototypes when helpful or asked, keeping the initial state rendered in HTML/CSS; no external resources: no remote fonts, images, scripts, network requests, storage or alert/confirm dialogs; use inline SVG or CSS for visuals; no meta http-equiv). Soreno renders the frames itself: do not render, screenshot or preview them, and do not run scripts or servers. Frames go through the soreno CLI: `soreno design frame list` lists them, `soreno design frame show -- <id>` prints the current HTML of one, `soreno design frame put --file <draft> -- <id>` saves a draft as that frame (id: letters, digits, . - _; an existing id replaces that frame, a new id creates one). `soreno design frame delete -- <id>` removes a frame from the linked board without undo. To change a frame, put its current HTML into {draft} (for example `soreno design frame show -- <id> > <draft>`), edit only what is asked with targeted edits and keep everything else identical, then put the draft. To create a frame, write the whole document into {draft}, then put it. Every frame is a whole document ending with </html>. Put the frame title in <title>; optionally <meta name=soreno-frame content=width=1440,height=900> for the frame size (120 to 4096). A new frame goes to the right of the others; to place a frame right after another one in its row, add after=<id of that frame> to that meta content (content=width=1440,height=900,after=home): Soreno shifts the next frames of the row. When a change no longer fits the frame, set that meta to a new size. Soreno resizes or moves an existing frame only when these values change.{confined}"
     )
 }
 
@@ -286,6 +284,13 @@ fn touch_board(db: &Connection, board_id: &str) -> Result<()> {
     Ok(())
 }
 
+fn require_session_board(db: &Connection, session_id: &str, board_id: &str) -> Result<()> {
+    if session_board(db, session_id)?.as_deref() != Some(board_id) {
+        return Err(BOARD_CHANGED.into());
+    }
+    Ok(())
+}
+
 /// Replaces the frame's content, keeping its position and, unless the agent changed the
 /// `soreno-frame` meta, its size and place; or places a new frame right of the others, or
 /// after its `after` frame, in `board_id` only while the session still draws there. Errors go
@@ -297,9 +302,7 @@ pub(super) fn ingest_frame(
     frame_id: &str,
     frame: FrameFile,
 ) -> Result<()> {
-    if session_board(db, session_id)?.as_deref() != Some(board_id) {
-        return Err(BOARD_CHANGED.into());
-    }
+    require_session_board(db, session_id, board_id)?;
     let previous: Option<String> = db
         .query_row(
             "SELECT html FROM design_frames WHERE board_id=?1 AND id=?2",
@@ -785,10 +788,18 @@ impl AgentSessions {
     }
 
     /// Returns the frame as it was deleted, for undo.
-    pub fn delete_design_frame(&self, board_id: &str, frame_id: &str) -> Result<DesignFrame> {
+    pub fn delete_design_frame(
+        &self,
+        board_id: &str,
+        frame_id: &str,
+        session_id: Option<&str>,
+    ) -> Result<DesignFrame> {
         id(board_id)?;
         require_frame_id(frame_id)?;
-        let deleted = self.kanban(|db, _| {
+        self.kanban(|db, _| {
+            if let Some(session_id) = session_id {
+                require_session_board(db, session_id, board_id)?;
+            }
             let deleted = frame(db, board_id, frame_id)?;
             db.execute(
                 "DELETE FROM design_frames WHERE board_id=?1 AND id=?2",
@@ -797,8 +808,7 @@ impl AgentSessions {
             .map_err(|error| error.to_string())?;
             touch_board(db, board_id)?;
             Ok(deleted)
-        })?;
-        Ok(deleted)
+        })
     }
 }
 
@@ -882,7 +892,7 @@ impl AgentSessions {
             format!("\n## User instructions\n\n{instructions}\n")
         });
         let text = format!(
-            "# Design board \"{}\"\n\nThe user picked these screens of the design board linked to this session. {MOCKUPS} Read one with `soreno design frame show <id>`; `soreno design frame list` lists every screen of the board.\n\n{screens}{instructions}\n## Changing the board\n\nOnly when the user asks to create or change screens, and after reading `soreno design guide`.\n",
+            "# Design board \"{}\"\n\nThe user picked these screens of the design board linked to this session. {MOCKUPS} Read one with `soreno design frame show -- <id>`; `soreno design frame list` lists every screen of the board.\n\n{screens}{instructions}\n## Changing the board\n\nOnly when the user asks to create or change screens, and after reading `soreno design guide`.\n",
             found.name,
         );
         Ok(vec![PromptAttachment {
@@ -926,12 +936,12 @@ impl AgentSessions {
         };
         let body = if update {
             format!(
-                "Soreno: design board \"{}\" was updated{picked}; re-read the screens you need with `soreno design frame list` and `soreno design frame show <id>`, and do not change your work until the user asks.",
+                "Soreno: design board \"{}\" was updated{picked}; re-read the screens you need with `soreno design frame list` and `soreno design frame show -- <id>`, and do not change your work until the user asks.",
                 found.name
             )
         } else {
             format!(
-                "Soreno: this session is now linked to design board \"{}\"{picked}, context for your current work: do not implement it until the user asks; read its screens with `soreno design frame list` and `soreno design frame show <id>` when you need them.",
+                "Soreno: this session is now linked to design board \"{}\"{picked}, context for your current work: do not implement it until the user asks; read its screens with `soreno design frame list` and `soreno design frame show -- <id>` when you need them.",
                 found.name
             )
         };

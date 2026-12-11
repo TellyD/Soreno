@@ -400,7 +400,7 @@ fn a_duplicate_takes_the_next_free_copy_id_on_top() {
     ingest(&state, &board, &long, "<p>").unwrap();
     let copy = state.duplicate_design_frame(&board.id, &long).unwrap();
     assert_eq!(copy.id, format!("{}-copy", "a".repeat(95)));
-    state.delete_design_frame(&board.id, "home").unwrap();
+    state.delete_design_frame(&board.id, "home", None).unwrap();
     assert!(state.duplicate_design_frame(&board.id, "home").is_err());
     let count = || state.design_frames(&board.id).unwrap().len() as i64;
     let missing = design::FRAME_CAPACITY - count();
@@ -431,7 +431,7 @@ fn a_deleted_frame_is_restored_as_it_was_once() {
     // The agent rewrites the frame after the front's last snapshot.
     ingest(&state, &board, "home", "<title>Home</title><p>v2</p>").unwrap();
     let stored = state.design_frames(&board.id).unwrap().pop().unwrap();
-    let moved = state.delete_design_frame(&board.id, "home").unwrap();
+    let moved = state.delete_design_frame(&board.id, "home", None).unwrap();
     assert_eq!(moved, stored);
     assert!(moved.html.contains("v2"));
     let restored = state.restore_design_frame(moved.clone()).unwrap();
@@ -682,6 +682,10 @@ fn a_coding_agent_writes_only_into_the_board_it_is_still_linked_to() {
         state.cli_put_frame("coder", &a.id, "home", "<title>Late</title></html>"),
         Err(design::BOARD_CHANGED.into())
     );
+    assert_eq!(
+        state.delete_design_frame(&a.id, "home", Some("coder")),
+        Err(design::BOARD_CHANGED.into())
+    );
     assert_eq!(titles(&a), ["Home"]);
     assert!(titles(&b).is_empty());
 
@@ -722,7 +726,7 @@ fn launch_attachments_name_the_selected_frames_of_the_board_only() {
         text.contains("\n## User instructions\n\nUse Tailwind.\n"),
         "{text}"
     );
-    assert!(text.contains("`soreno design frame show <id>`"), "{text}");
+    assert!(text.contains("soreno design frame show -- <id>"), "{text}");
     assert!(!text.contains("<title>Card"), "{text}");
     let blank = state
         .design_prompt_attachments(&selection(&["home"], Some(" \n")))
@@ -755,12 +759,13 @@ fn a_running_agent_is_told_to_read_the_board_with_the_cli() {
     // One line, typed into the agent's prompt as is: the board and the CLI, no rules or HTML.
     assert!(!message.body.contains('\n'));
     assert!(message.body.contains("design board \"Maquettes\""));
-    assert!(message.body.contains("`soreno design frame show <id>`"));
+    assert!(message.body.contains("soreno design frame show -- <id>"));
     let picked = vec!["home".to_owned()];
     let (update, _) = state
         .send_design_to_session("coder", &board.id, Some(&picked), true)
         .unwrap();
     assert!(!update.body.contains('\n'));
+    assert!(update.body.contains("soreno design frame show -- <id>"));
     assert!(update
         .body
         .contains("was updated (the user picked `home` Home)"));

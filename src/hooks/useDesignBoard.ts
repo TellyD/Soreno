@@ -374,7 +374,7 @@ export function useDesignBoard(
 
   // A failed replay drops its entry: the frame it needs is gone or its id is taken.
   async function replay(direction: DesignHistoryDirection) {
-    if (!boardId) return;
+    if (!boardId || loadedFrames.boardId !== boardId) return;
     const id = boardId;
     const taken = takeDesignHistory(historyOf(id), direction);
     if (!taken) return;
@@ -385,15 +385,25 @@ export function useDesignBoard(
       entry.kind !== "update" && (entry.kind === "delete") === forward;
     let settled = entry;
     let done: boolean;
-    if (entry.kind === "update")
+    if (entry.kind === "update") {
+      // Check at replay time: undoing a local deletion can restore a frame first.
+      // shortcut: replay during an agent deletion reload can lose redo for a tidy; wait for fresh frames if users hit this race.
+      const present = new Set(frames.map((frame) => frame.id));
+      const before = entry.before.filter((frame) => present.has(frame.id));
+      if (!before.length) return;
+      const after =
+        before.length === entry.before.length
+          ? entry.after
+          : entry.after.filter((frame) => present.has(frame.id));
+      settled = { kind: "update", before, after };
       done = (
         await Promise.all(
-          (forward ? entry.after : entry.before).map((geometry) =>
+          (forward ? after : before).map((geometry) =>
             saveGeometry(geometry, false),
           ),
         )
       ).every(Boolean);
-    else if (removal) {
+    } else if (removal) {
       // The inverse restores the frame as the server deleted it, agent edits included.
       const deleted = await removeFrame(id, entry.frame.id);
       if (deleted) settled = { ...entry, frame: deleted };

@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "../data/designApi";
 import type { DesignBoard, DesignFrame } from "../domain/design";
+import { notifyError } from "../notifications";
 import { deferred } from "../testing/deferred";
 import { useDesignBoard } from "./useDesignBoard";
 
@@ -190,21 +191,51 @@ it("returns to the saved position when overlapping saves of a frame all fail", a
   expect(hook.frames[0].x).toBe(0);
 });
 
-it("redoes a duplicate with the HTML the agent wrote into the copy after it", async () => {
+it("undoes and redoes a tidy only for frames surviving an agent deletion", async () => {
+  const a = frame("a", { y: 30 });
+  const c = frame("c", { x: 100 });
+  vi.mocked(api.loadDesignFrames).mockResolvedValue([a, c]);
+  await act(async () => framesChanged("b"));
+  const update = vi.mocked(api.updateDesignFrame);
+  update.mockImplementation(async (sent) => frame(sent.id, sent));
+  await act(async () => hook.tidyFrames());
+  expect(update).toHaveBeenCalledTimes(2);
+  const tidied = hook.frames[1];
+
+  vi.mocked(api.loadDesignFrames).mockResolvedValue([tidied]);
+  await act(async () => framesChanged("b"));
+  update.mockClear();
+  await act(async () => hook.undo());
+  expect(update).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ id: "c", x: c.x }),
+  );
+  expect(hook.frames).toEqual([c]);
+  expect(hook.canRedo).toBe(true);
+
+  // Even if the missing id returns, it wasn't part of the undo.
+  vi.mocked(api.loadDesignFrames).mockResolvedValue([a, c]);
+  await act(async () => framesChanged("b"));
+  update.mockClear();
+  await act(async () => hook.redo());
+  expect(update).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ id: "c", x: tidied.x }),
+  );
+  expect(hook.frames).toEqual([a, tidied]);
+  expect(notifyError).not.toHaveBeenCalled();
+});
+
+it("keeps agent edits and deletions outside the undo history of a duplicate", async () => {
   const copy = frame("a-copy", { x: 40, y: 40, z: 2 });
   vi.mocked(api.duplicateDesignFrame).mockResolvedValue(copy);
   await act(async () => hook.duplicateFrame("a"));
   const rewritten = { ...copy, html: "<p>agent</p>" };
-  vi.mocked(api.loadDesignFrames).mockResolvedValue([
-    frame("a"),
-    frame("c"),
-    rewritten,
-  ]);
+  vi.mocked(api.loadDesignFrames).mockResolvedValue([frame("a"), rewritten]);
   await act(async () => framesChanged("b"));
+  expect(ids()).toEqual(["a", "a-copy"]);
 
   vi.mocked(api.deleteDesignFrame).mockResolvedValue(rewritten);
   await act(async () => hook.undo());
-  expect(ids()).not.toContain("a-copy");
+  expect(ids()).toEqual(["a"]);
   vi.mocked(api.restoreDesignFrame).mockImplementation(async (sent) => sent);
   await act(async () => hook.redo());
 
