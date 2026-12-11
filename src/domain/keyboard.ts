@@ -10,6 +10,18 @@ export function isImeComposing(
   return event.isComposing || event.keyCode === 229;
 }
 
+export function isSubmitChord(
+  event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey"> & {
+    nativeEvent: KeyboardEvent;
+  },
+): boolean {
+  return (
+    event.key === "Enter" &&
+    (event.ctrlKey || event.metaKey) &&
+    !isImeComposing(event.nativeEvent)
+  );
+}
+
 /** Typing targets keep their native shortcuts, such as the text undo. */
 export const isTextFieldTarget = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
