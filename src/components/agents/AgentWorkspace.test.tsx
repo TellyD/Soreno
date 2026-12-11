@@ -2175,8 +2175,6 @@ it("links a session to a Design board from its side panel, sends it the board an
   expect(designApi.sendDesignToSession).toHaveBeenCalledExactlyOnceWith(
     "s1",
     "board-1",
-    null,
-    false,
   );
   await vi.waitFor(() =>
     expect(
@@ -2234,7 +2232,5 @@ it("creates a Design board in the session's project from its side panel, links t
   expect(designApi.sendDesignToSession).toHaveBeenCalledExactlyOnceWith(
     "s1",
     "board-2",
-    null,
-    false,
   );
 });

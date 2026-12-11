@@ -749,26 +749,15 @@ fn a_running_agent_is_told_to_read_the_board_with_the_cli() {
     ingest(&state, &board, "home", "<title>Home</title>").unwrap();
     coder(&state);
     assert!(state
-        .send_design_to_session("coder", &board.id, None, false)
+        .send_design_to_session("coder", &board.id)
         .is_err_and(|error| error == design::NOT_RUNNING));
 
     state.start("coder", 80, 24, None).unwrap();
-    let (message, _) = state
-        .send_design_to_session("coder", &board.id, None, false)
-        .unwrap();
+    let (message, _) = state.send_design_to_session("coder", &board.id).unwrap();
     // One line, typed into the agent's prompt as is: the board and the CLI, no rules or HTML.
     assert!(!message.body.contains('\n'));
     assert!(message.body.contains("design board \"Maquettes\""));
     assert!(message.body.contains("soreno design frame show -- <id>"));
-    let picked = vec!["home".to_owned()];
-    let (update, _) = state
-        .send_design_to_session("coder", &board.id, Some(&picked), true)
-        .unwrap();
-    assert!(!update.body.contains('\n'));
-    assert!(update.body.contains("soreno design frame show -- <id>"));
-    assert!(update
-        .body
-        .contains("was updated (the user picked `home` Home)"));
     state.stop("coder").unwrap();
     state.shutdown();
     std::fs::remove_dir_all(&directory).unwrap();

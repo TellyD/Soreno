@@ -14,6 +14,7 @@ use frame_file::{meta_after, meta_size, parse_frame};
 use frame_layout::{place_after, reading_rows};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use std::fmt::Write;
 
 /// Local project of the boards attached to no project.
 pub(super) const PROJECT_ID: &str = "design";
@@ -216,30 +217,6 @@ pub(super) fn record_turn(
     )
     .map(|_| ())
     .map_err(|error| error.to_string())
-}
-
-/// The board and the requested frames in order, else all its frames in reading order.
-fn selected_frames(
-    db: &Connection,
-    board_id: &str,
-    frame_ids: Option<&[String]>,
-) -> Result<(DesignBoard, Vec<DesignFrame>)> {
-    id(board_id)?;
-    let found = board(db, board_id)?;
-    let frames = match frame_ids {
-        Some(frame_ids) => frame_ids
-            .iter()
-            .map(|frame_id| {
-                require_frame_id(frame_id)?;
-                frame(db, board_id, frame_id)
-            })
-            .collect::<Result<Vec<_>>>()?,
-        None => reading_rows(query_frames(db, board_id, None)?, |frame| {
-            (frame.x, frame.y, frame.height)
-        })
-        .concat(),
-    };
-    Ok((found, frames))
 }
 
 fn screen_title(frame: &DesignFrame) -> &str {
@@ -812,7 +789,9 @@ impl AgentSessions {
     }
 }
 
-pub(super) const NOT_RUNNING: &str = "[Design/notRunning] Start the agent to send it the design.";
+// shortcut: a dropped SSH client can look stopped while the remote agent runs; revisit if disconnects during linking recur.
+pub(super) const NOT_RUNNING: &str =
+    "[Design/notRunning] The board is linked, but the agent wasn’t notified because it isn’t running.";
 
 impl AgentSessions {
     /// Replaces the session's previous board, if any.
@@ -870,24 +849,26 @@ impl AgentSessions {
         }) {
             return Err("Instructions too long (16 KiB max) or contain a NUL character.".into());
         }
+        id(&selection.board_id)?;
         let store = lock(&self.store)?;
-        let (found, frames) =
-            selected_frames(&store.db, &selection.board_id, Some(&selection.frame_ids))?;
-        if frames.is_empty() {
+        let found = board(&store.db, &selection.board_id)?;
+        if selection.frame_ids.is_empty() {
             return Err("This board has no frames.".into());
         }
-        let screens = frames
-            .iter()
-            .map(|frame| {
-                format!(
-                    "- {} (`{}`, {:.0}×{:.0})\n",
-                    screen_title(frame),
-                    frame.id,
-                    frame.width,
-                    frame.height
-                )
-            })
-            .collect::<String>();
+        let mut screens = String::new();
+        for frame_id in &selection.frame_ids {
+            require_frame_id(frame_id)?;
+            let frame = frame(&store.db, &selection.board_id, frame_id)?;
+            writeln!(
+                screens,
+                "- {} (`{}`, {:.0}×{:.0})",
+                screen_title(&frame),
+                frame.id,
+                frame.width,
+                frame.height
+            )
+            .expect("writing to a String cannot fail");
+        }
         let instructions = instructions.map_or(String::new(), |instructions| {
             format!("\n## User instructions\n\n{instructions}\n")
         });
@@ -901,17 +882,15 @@ impl AgentSessions {
         }])
     }
 
-    /// Queues a message telling the running session to read the board with the CLI, naming the
-    /// selected frames if any; `true` asks the caller to start the session's delivery worker.
+    /// `true` asks the caller to start the session's delivery worker.
     pub fn send_design_to_session(
         &self,
         session_id: &str,
         board_id: &str,
-        frame_ids: Option<&[String]>,
-        update: bool,
     ) -> Result<(AgentSessionMessage, bool)> {
         id(session_id)?;
-        let (found, frames, message_id) = {
+        id(board_id)?;
+        let (found, message_id) = {
             let store = lock(&self.store)?;
             if require_session(&store, session_id)?.design {
                 return Err("Only a coding agent can receive a Design board.".into());
@@ -919,32 +898,12 @@ impl AgentSessions {
             if runtime_status(&store, session_id)?.state != "running" {
                 return Err(NOT_RUNNING.into());
             }
-            let (found, frames) = selected_frames(&store.db, board_id, frame_ids)?;
-            let message_id = new_id(&store.db)?;
-            (found, frames, message_id)
+            (board(&store.db, board_id)?, new_id(&store.db)?)
         };
-        let picked = match frame_ids {
-            Some(_) => format!(
-                " (the user picked {})",
-                frames
-                    .iter()
-                    .map(|frame| format!("`{}` {}", frame.id, screen_title(frame)))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-            None => String::new(),
-        };
-        let body = if update {
-            format!(
-                "Soreno: design board \"{}\" was updated{picked}; re-read the screens you need with `soreno design frame list` and `soreno design frame show -- <id>`, and do not change your work until the user asks.",
-                found.name
-            )
-        } else {
-            format!(
-                "Soreno: this session is now linked to design board \"{}\"{picked}, context for your current work: do not implement it until the user asks; read its screens with `soreno design frame list` and `soreno design frame show -- <id>` when you need them.",
-                found.name
-            )
-        };
+        let body = format!(
+            "Soreno: this session is now linked to design board \"{}\", context for your current work: do not implement it until the user asks; read its screens with `soreno design frame list` and `soreno design frame show -- <id>` when you need them.",
+            found.name
+        );
         self.send_message(session_id, &message_id, &body, None)
     }
 }
