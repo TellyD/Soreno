@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { isMacOS, isModalOpen } from "../domain/keyboard";
+import { hasPlatformModifier, isMacOS, isModalOpen } from "../domain/keyboard";
 import {
   emptyNavigationHistory,
   recordLocation,
@@ -91,9 +91,7 @@ export function useNavigationHistory<T>(
         event.isComposing ||
         event.altKey ||
         event.shiftKey ||
-        (isMacOS
-          ? !event.metaKey || event.ctrlKey
-          : !event.ctrlKey || event.metaKey) ||
+        !hasPlatformModifier(event, isMacOS) ||
         isModalOpen() ||
         !goRef.current(step)
       )

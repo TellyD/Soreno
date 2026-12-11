@@ -80,7 +80,7 @@ import {
 } from "./data/projectLinkApi";
 import { readPreference, writePreference } from "./data/localStoragePreference";
 import type { KanbanIssueSelection } from "./domain/kanban";
-import { isMacOS, isModalOpen } from "./domain/keyboard";
+import { hasPlatformModifier, isMacOS, isModalOpen } from "./domain/keyboard";
 import type { Note } from "./domain/notes";
 import { selectStatusBarSaveStateText } from "./domain/saveStatus";
 import { agentTextSizeOptions, defaultAppSettings } from "./data/settingsApi";
@@ -393,9 +393,7 @@ function App() {
         event.altKey ||
         event.shiftKey ||
         event.key.toLowerCase() !== "b" ||
-        (isMacOS
-          ? !event.metaKey || event.ctrlKey
-          : !event.ctrlKey || event.metaKey) ||
+        !hasPlatformModifier(event, isMacOS) ||
         isModalOpen()
       )
         return;
@@ -428,9 +426,7 @@ function App() {
   useEffect(() => {
     // Capture phase: a focused terminal would otherwise send the chord as input.
     function toggleGitPanel(event: KeyboardEvent) {
-      const mod = isMacOS
-        ? event.metaKey && !event.ctrlKey
-        : event.ctrlKey && !event.metaKey;
+      const mod = hasPlatformModifier(event, isMacOS);
       // macOS Option composes event.key; elsewhere event.key keeps AltGr characters out.
       const toggle =
         event.altKey &&
@@ -489,9 +485,7 @@ function App() {
       if (
         event.isComposing ||
         event.altKey ||
-        (isMacOS
-          ? !event.metaKey || event.ctrlKey
-          : !event.ctrlKey || event.metaKey) ||
+        !hasPlatformModifier(event, isMacOS) ||
         isModalOpen() ||
         // A focused Design preview zooms with the same chords.
         (event.target as Element | null)?.closest?.(".design-canvas")
@@ -530,9 +524,7 @@ function App() {
       if (
         event.isComposing ||
         event.altKey ||
-        (isMacOS
-          ? !event.metaKey || event.ctrlKey
-          : !event.ctrlKey || event.metaKey) ||
+        !hasPlatformModifier(event, isMacOS) ||
         isModalOpen()
       )
         return;
