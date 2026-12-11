@@ -135,7 +135,7 @@ export function DesignImplement({
       >
         {t("design.implement.button")}
       </Button>
-      {/* Portalled: the toolbar's stacking context sits under the Logs drawer and prompt bar. */}
+      {/* Portalled: the toolbar's stacking context sits under the terminal drawer and prompt bar. */}
       {form
         ? createPortal(
             <FormDialog

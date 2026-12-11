@@ -1808,6 +1808,7 @@ it("opens a Design board whose hidden session stays out of the agents space and 
     "design-1",
     expect.any(String),
     expect.stringContaining("Un écran de connexion"),
+    "Un écran de connexion",
   );
   expect(designApi.renameDesignBoard).toHaveBeenCalledExactlyOnceWith(
     "board-1",

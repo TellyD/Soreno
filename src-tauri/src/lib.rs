@@ -376,6 +376,7 @@ pub fn run() {
             commands::design::design_set_board_launch,
             commands::design::design_delete_board,
             commands::design::design_frames,
+            commands::design::design_conversation,
             commands::design::design_update_frame,
             commands::design::design_duplicate_frame,
             commands::design::design_delete_frame,

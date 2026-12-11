@@ -47,11 +47,11 @@ fn statuses(state: &AgentSessions) -> Vec<String> {
 #[test]
 fn queued_message_is_written_to_a_private_file_and_submitted_as_one_terminal_line() {
     let state = running_state();
-    let (message, start_worker) = state.send_message("session", "m1", BODY).unwrap();
+    let (message, start_worker) = state.send_message("session", "m1", BODY, None).unwrap();
     assert!(start_worker);
     assert_eq!(message.status, "queued");
     let (_, second_worker) = state
-        .send_message("session", "m2", "Et ajoute un test.")
+        .send_message("session", "m2", "Et ajoute un test.", None)
         .unwrap();
     assert!(!second_worker, "one delivery worker per session");
 
@@ -102,6 +102,7 @@ fn a_short_single_line_is_typed_as_is_and_a_command_like_one_goes_through_a_file
             "session",
             "m1",
             "Soreno: lis SOR-1 avec `soreno issue show`.",
+            None,
         )
         .unwrap();
     state.deliver_messages("session").unwrap();
@@ -115,7 +116,9 @@ fn a_short_single_line_is_typed_as_is_and_a_command_like_one_goes_through_a_file
 
     // A leading `/` would run a CLI command instead of reaching the agent.
     let state = running_state();
-    state.send_message("session", "m1", "/compact").unwrap();
+    state
+        .send_message("session", "m1", "/compact", None)
+        .unwrap();
     state.deliver_messages("session").unwrap();
     wait_for(|| output(&state).contains("received:Soreno: new message for you in '"));
     state.shutdown();
@@ -132,7 +135,7 @@ fn linked_kanban_images_reach_the_agent_as_readable_copies() {
     std::fs::write(directory.join(&name), b"shot").unwrap();
     let url = format!("asset://localhost/%2Fdata%2Fkanban-images%2F{name}");
     let body = format!("Regarde ![shot]({url}), encore {url}.");
-    state.send_message("session", "m1", &body).unwrap();
+    state.send_message("session", "m1", &body, None).unwrap();
 
     assert_eq!(
         state.deliver_messages("session").unwrap(),
@@ -163,8 +166,8 @@ fn linked_kanban_images_reach_the_agent_as_readable_copies() {
 #[test]
 fn a_message_to_a_stopped_session_waits_for_its_next_start() {
     let state = stopped_state();
-    assert!(state.send_message("session", "m0", " \n").is_err());
-    let (message, start_worker) = state.send_message("session", "m1", BODY).unwrap();
+    assert!(state.send_message("session", "m0", " \n", None).is_err());
+    let (message, start_worker) = state.send_message("session", "m1", BODY, None).unwrap();
     assert!(!start_worker, "nothing can deliver it before a start");
     assert_eq!(message.status, "queued");
     assert!(message.error.is_some(), "the wait is shown");
@@ -191,7 +194,7 @@ fn a_message_to_a_stopped_session_waits_for_its_next_start() {
 #[test]
 fn a_message_fails_when_its_run_stops_first() {
     let state = running_state();
-    state.send_message("session", "m1", BODY).unwrap();
+    state.send_message("session", "m1", BODY, None).unwrap();
     state.stop("session").unwrap();
     wait_for(|| terminal(&state, "session").unwrap().status.state != "running");
     assert_eq!(
@@ -221,7 +224,7 @@ fn a_message_fails_when_its_run_stops_first() {
 #[test]
 fn a_batch_bound_to_a_stopped_run_never_reaches_the_restarted_process() {
     let state = running_state();
-    state.send_message("session", "m1", BODY).unwrap();
+    state.send_message("session", "m1", BODY, None).unwrap();
     let stale = lock(&state.store).unwrap().runtimes["session"].clone();
     state.stop("session").unwrap();
     wait_for(|| terminal(&state, "session").unwrap().status.state != "running");
@@ -251,7 +254,7 @@ fn a_batch_bound_to_a_stopped_run_never_reaches_the_restarted_process() {
 #[test]
 fn a_message_queued_for_a_stopped_run_is_failed_when_the_session_restarts() {
     let state = running_state();
-    state.send_message("session", "m1", BODY).unwrap();
+    state.send_message("session", "m1", BODY, None).unwrap();
     state.stop("session").unwrap();
     wait_for(|| terminal(&state, "session").unwrap().status.state != "running");
     state.start("session", 80, 24, None).unwrap();
@@ -282,7 +285,7 @@ fn a_message_queued_for_a_stopped_run_is_failed_when_the_session_restarts() {
 fn a_message_waits_until_the_users_draft_is_submitted() {
     let state = running_state();
     state.write("session", "'src/a.ts' ").unwrap();
-    state.send_message("session", "m1", BODY).unwrap();
+    state.send_message("session", "m1", BODY, None).unwrap();
     assert_eq!(
         state.deliver_messages("session").unwrap(),
         MessageDelivery::Changed
@@ -389,7 +392,9 @@ fn messages_still_queued_when_soreno_closes_are_marked_undelivered_on_reopen() {
             )
             .unwrap();
         // Sent to the stopped session: still waits for its next start after a reopen.
-        state.send_message("session", "m2", "Lier SOR-1").unwrap();
+        state
+            .send_message("session", "m2", "Lier SOR-1", None)
+            .unwrap();
     }
     let state = AgentSessions::open(&dir).unwrap();
     let messages = state.session_messages("session").unwrap();
@@ -522,7 +527,7 @@ fn claude_gets_no_message_before_reporting_its_first_state() {
         .unwrap();
     state.start("session", 80, 24, None).unwrap();
     wait_for(|| output(&state).contains("Trust this folder?"));
-    state.send_message("session", "m1", BODY).unwrap();
+    state.send_message("session", "m1", BODY, None).unwrap();
     assert_eq!(
         state.deliver_messages("session").unwrap(),
         MessageDelivery::Waiting

@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { AgentSessionMessage } from "../domain/agentSessions";
 import type {
   DesignBoard,
+  DesignConversationEntry,
   DesignFrame,
   DesignFrameGeometry,
   DesignLaunch,
@@ -33,6 +34,8 @@ export const setDesignBoardLaunch = (
 ) => invoke<DesignBoard>("design_set_board_launch", { boardId, effort, model });
 export const deleteDesignBoard = (boardId: string) =>
   invoke<void>("design_delete_board", { boardId });
+export const loadDesignConversation = (boardId: string) =>
+  invoke<DesignConversationEntry[]>("design_conversation", { boardId });
 export const loadDesignFrames = (boardId: string) =>
   invoke<DesignFrame[]>("design_frames", { boardId });
 export const updateDesignFrame = ({

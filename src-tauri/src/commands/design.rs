@@ -1,5 +1,7 @@
 use super::agents::{blocking, notify_reply};
-use crate::agent_sessions::{AgentSessionMessage, DesignBoard, DesignFrame, DesignLaunch};
+use crate::agent_sessions::{
+    AgentSessionMessage, DesignBoard, DesignConversationEntry, DesignFrame, DesignLaunch,
+};
 use tauri::AppHandle;
 
 #[tauri::command]
@@ -74,6 +76,14 @@ pub(crate) async fn design_frames(
     board_id: String,
 ) -> Result<Vec<DesignFrame>, String> {
     blocking(app, move |state| state.design_frames(&board_id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn design_conversation(
+    app: AppHandle,
+    board_id: String,
+) -> Result<Vec<DesignConversationEntry>, String> {
+    blocking(app, move |state| state.design_conversation(&board_id)).await
 }
 
 #[tauri::command]

@@ -691,11 +691,12 @@ pub(crate) async fn agent_send_message(
     session_id: String,
     message_id: String,
     body: String,
+    display: Option<String>,
 ) -> Result<AgentSessionMessage, String> {
     let worker_app = app.clone();
     let worker_session = session_id.clone();
     let (message, start_worker) = blocking(app, move |state| {
-        state.send_message(&session_id, &message_id, &body)
+        state.send_message(&session_id, &message_id, &body, display.as_deref())
     })
     .await?;
     let _ = worker_app.emit(MESSAGES_EVENT, &worker_session);

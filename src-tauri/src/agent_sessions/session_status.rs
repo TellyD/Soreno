@@ -1,5 +1,5 @@
 use super::{
-    conversation, conversations, lock, require_project, AgentProject, AgentSession,
+    conversation, conversations, design, lock, require_project, AgentProject, AgentSession,
     AgentSessionStatus, RemoteHost, RemoteRun, Result, Store, MISSING_EXECUTABLE_EXIT_CODE,
 };
 use std::sync::Arc;
@@ -23,6 +23,14 @@ pub(super) fn session_status(
         }
         conversations::reconcile_cached(&store.db, session, &project, process_active)?
     };
+    // shortcut: a turn the agent starts on its own before the next status read (typed in its terminal, or self-continued) replaces this one unrecorded; persist turns from the hook events if replies go missing.
+    if let Some(conversations::AgentTurn {
+        id,
+        message: Some(message),
+    }) = &activity.turn
+    {
+        design::record_turn(&store.db, &session.id, id, message)?;
+    }
     let mut status = status(store, session)?;
     let last_message = activity
         .turn

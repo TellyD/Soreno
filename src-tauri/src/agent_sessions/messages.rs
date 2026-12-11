@@ -5,6 +5,7 @@ use super::{
     AGENT_ATTACHMENT_LIMIT,
 };
 use crate::linear::images::LinkedImage;
+use crate::sqlite::table_column_exists;
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::{
@@ -63,6 +64,16 @@ pub(super) fn initialize(db: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS agent_session_messages_session ON agent_session_messages(session_id, created_at);",
     )
     .map_err(|error| error.to_string())?;
+    // What the user typed, when the body wraps it for the agent; shown in Design's conversation.
+    if !table_column_exists(db, "agent_session_messages", "display")
+        .map_err(|error| error.to_string())?
+    {
+        db.execute(
+            "ALTER TABLE agent_session_messages ADD COLUMN display TEXT",
+            [],
+        )
+        .map_err(|error| error.to_string())?;
+    }
     // Versions with French texts marked messages kept for the next start with this reason.
     db.execute(
         "UPDATE agent_session_messages SET error=?1 WHERE status='queued' AND error='prochain démarrage de la session'",
@@ -300,23 +311,28 @@ impl AgentSessions {
         session_id: &str,
         message_id: &str,
         body: &str,
+        display: Option<&str>,
     ) -> Result<(AgentSessionMessage, bool)> {
         id(session_id)?;
         id(message_id)?;
         text(body, "Message", MESSAGE_LIMIT)?;
+        if let Some(display) = display {
+            text(display, "Message", MESSAGE_LIMIT)?;
+        }
         let mut store = lock(&self.store)?;
         require_session(&store, session_id)?;
         let running = runtime_status(&store, session_id)?.state == "running";
         store
             .db
             .execute(
-                "INSERT INTO agent_session_messages(id, session_id, body, status, error, created_at)
-                VALUES (?1, ?2, ?3, 'queued', ?4, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+                "INSERT INTO agent_session_messages(id, session_id, body, status, error, created_at, display)
+                VALUES (?1, ?2, ?3, 'queued', ?4, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?5)",
                 params![
                     message_id,
                     session_id,
                     body,
-                    (!running).then_some(START_PENDING)
+                    (!running).then_some(START_PENDING),
+                    display
                 ],
             )
             .map_err(|error| error.to_string())?;

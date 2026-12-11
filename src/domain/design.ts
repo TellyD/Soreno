@@ -92,6 +92,14 @@ export type DesignFrame = {
   updatedAt: string;
 };
 
+/** A prompt the user sent, or a reply of the board's agent with the frames it wrote that turn. */
+export type DesignConversationEntry = {
+  id: string;
+  role: "user" | "agent";
+  text: string;
+  frameIds: string[];
+};
+
 /** What a canvas gesture changes; html and title belong to the agent. */
 export type DesignFrameGeometry = Pick<
   DesignFrame,

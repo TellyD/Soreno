@@ -131,6 +131,7 @@ vi.mock("../../data/designApi", () => ({
   setDesignBoardLaunch: vi.fn(),
   deleteDesignBoard: vi.fn(),
   loadDesignFrames: vi.fn(),
+  loadDesignConversation: vi.fn(),
   updateDesignFrame: vi.fn(),
   duplicateDesignFrame: vi.fn(),
   deleteDesignFrame: vi.fn(),
@@ -374,6 +375,7 @@ beforeEach(() => {
   vi.mocked(forgeApi.readForgeRemote).mockReturnValue(new Promise(() => {}));
   vi.mocked(forgeApi.readForgeRequests).mockResolvedValue([]);
   vi.mocked(designApi.loadDesignFrames).mockResolvedValue([]);
+  vi.mocked(designApi.loadDesignConversation).mockResolvedValue([]);
   vi.mocked(designApi.listenDesignFramesChanged).mockResolvedValue(() => {});
   vi.mocked(api.listAgentSessionMessages).mockResolvedValue([]);
   vi.mocked(api.listenAgentSessionMessages).mockResolvedValue(() => {});

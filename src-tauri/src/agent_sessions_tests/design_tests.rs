@@ -455,6 +455,90 @@ fn a_deleted_frame_is_restored_as_it_was_once() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
+#[test]
+fn the_conversation_keeps_prompts_and_each_designer_turn_with_its_frames() {
+    let (state, directory) = board_state();
+    let board = create_board(&state, None, &directory);
+    let session = board.session_id.as_str();
+    ingest(&state, &board, "old", "<title>Old</title>").unwrap();
+    state
+        .send_message(
+            session,
+            "m1",
+            "Soreno design request: settings",
+            Some("Add settings"),
+        )
+        .unwrap();
+    state
+        .send_message(
+            session,
+            "lost",
+            "Soreno design request: x",
+            Some("Never delivered"),
+        )
+        .unwrap();
+    state
+        .kanban(|db, _| {
+            db.execute_batch(
+                "UPDATE design_frames SET updated_at='2000-01-01T00:00:00.000Z';
+                UPDATE agent_session_messages SET status='delivered', delivered_at='2000-01-01T00:00:01.000Z' WHERE id='m1';
+                UPDATE agent_session_messages SET status='failed' WHERE id='lost';",
+            )
+            .map_err(|error| error.to_string())
+        })
+        .unwrap();
+    ingest(&state, &board, "settings", "<title>Settings</title>").unwrap();
+    state
+        .send_message(
+            session,
+            "m2",
+            "Soreno design request: darker",
+            Some("Darker"),
+        )
+        .unwrap();
+    let record = |turn: &str, message: &str| {
+        state
+            .kanban(|db, _| design::record_turn(db, session, turn, message))
+            .unwrap()
+    };
+    record("t1", "Added Settings. Keep sign-out here?");
+    // Every later status read sees the same turn.
+    record("t1", "Added Settings. Keep sign-out here?");
+    // A coding agent's turn is not the board's.
+    state
+        .kanban(|db, _| design::record_turn(db, "session", "t9", "Implemented."))
+        .unwrap();
+    let entries: Vec<_> = state
+        .design_conversation(&board.id)
+        .unwrap()
+        .into_iter()
+        .map(|entry| (entry.role, entry.text, entry.frame_ids))
+        .collect();
+    let line = |role: &str, text: &str, frames: &[&str]| {
+        (
+            role.to_owned(),
+            text.to_owned(),
+            frames
+                .iter()
+                .map(|frame| frame.to_string())
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(
+        entries,
+        [
+            line("user", "Add settings", &[]),
+            line(
+                "agent",
+                "Added Settings. Keep sign-out here?",
+                &["settings"]
+            ),
+            line("user", "Darker", &[]),
+        ]
+    );
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn a_design_agent_launches_with_the_design_instruction() {

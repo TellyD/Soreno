@@ -11,7 +11,6 @@ import {
   Paperclip,
   Play,
   Redo2,
-  ScrollText,
   X,
   Undo2,
 } from "lucide-react";
@@ -56,6 +55,7 @@ import {
 import { designTidy } from "../../domain/designCanvas";
 import type { DesignFrameMode } from "../../domain/designFrameDocument";
 import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
+import { useDesignConversation } from "../../hooks/useDesignConversation";
 import {
   isImeComposing,
   isMacOS,
@@ -65,6 +65,7 @@ import {
 import { useFileDropTarget } from "../../hooks/useFileDropTarget";
 import { useI18n } from "../../i18n";
 import { notifyError } from "../../notifications";
+import { MarkdownContent } from "../MarkdownContent";
 import { useAgentStrings } from "../agents/agentStrings";
 import { AgentConversationDraftBackdrop } from "../agents/AgentConversationDraftBackdrop";
 import { AgentImagePreview } from "../agents/AgentImagePreview";
@@ -76,8 +77,12 @@ import { Select } from "../ui/Select";
 import { DesignCanvas } from "./DesignCanvas";
 import { DesignImplement, type DesignImplementOptions } from "./DesignAgents";
 import { useDesignLaunchOptions } from "./DesignBoardForm";
+import "../agents/AgentConversationTranscript.css";
 
 const boardTarget: DesignTarget = { kind: "board" };
+
+// Within this distance of the end, the thread follows new replies.
+const STICK_PX = 80;
 
 /** A pasted image: its marker `[Image #n]` in the draft stands for the nth one. */
 type DesignDraftImage = { name: string; file: File; src: string };
@@ -132,7 +137,7 @@ type DesignBoardViewProps = {
   agents: ReactNode;
 };
 
-/** One open board: keyed by board, so its target and logs reset on switch; its draft lives outside. */
+/** One open board: keyed by board, so its target and terminal reset on switch; its draft lives outside. */
 export function DesignBoardView({
   board,
   frames,
@@ -167,7 +172,8 @@ export function DesignBoardView({
   const [sending, setSending] = useState(false);
   // Native clipboard reads in flight, before their image reaches the draft.
   const [reading, setReading] = useState(0);
-  const [logsOpen, setLogsOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [threadOpen, setThreadOpen] = useState(true);
   const [mode, setMode] = useState<DesignFrameMode>("canvas");
   const [presenting, setPresenting] = useState(false);
   const [changingLaunch, setChangingLaunch] = useState(false);
@@ -175,7 +181,9 @@ export function DesignBoardView({
   const [restarting, setRestarting] = useState(false);
   const starting = launching || restarting;
   if (presenting && !visible) setPresenting(false);
-  const logsButtonRef = useRef<HTMLButtonElement>(null);
+  const threadRef = useRef<HTMLOListElement>(null);
+  const nearBottom = useRef(true);
+  const lastScrollTop = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pickerRef = useRef<HTMLInputElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
@@ -385,7 +393,6 @@ export function DesignBoardView({
   }
   // In the prompt bar, the latest step of what was sent: sending, queued, then the agent's turn.
   const working = !sending && !queued && activity === "working";
-  const awaiting = !sending && !queued && activity === "awaiting";
   const promptStatus = sending
     ? t("design.sending")
     : queued
@@ -394,9 +401,42 @@ export function DesignBoardView({
         : t("design.queued")
       : working
         ? t("design.drawing")
-        : awaiting
-          ? t("design.awaitingAnswer")
+        : null;
+  // Only what the prompt bar cannot answer opens the agent's terminal: a block or a failed turn.
+  const notice =
+    !session || sending
+      ? null
+      : activity === "awaiting"
+        ? (status?.awaitingMessage ?? t("design.awaitingAnswer"))
+        : activity !== "working" && status?.turnEnd === "failed"
+          ? status.failureMessage
+            ? t("design.turnFailedReason", { reason: status.failureMessage })
+            : t("design.turnFailed")
           : null;
+  // shortcut: a whole turn finished between two status polls with the same 200-character preview leaves this key unchanged, so its reply shows at the next change; expose a turn id in the status if users notice.
+  const conversation = useDesignConversation(
+    board.id,
+    [activity, status?.lastMessage, status?.turnEnd, queued?.id, sending].join(
+      "|",
+    ),
+  );
+  // shortcut: content that grows after render (a Mermaid diagram) is not followed; add a ResizeObserver like AgentConversation if replies start carrying such blocks.
+  useLayoutEffect(() => {
+    const thread = threadRef.current;
+    if (thread && nearBottom.current) thread.scrollTop = thread.scrollHeight;
+  }, [conversation.length, threadOpen, visible]);
+  // The startup screen (trust, hooks) holds a queued prompt without a notice: the terminal answers it.
+  const terminalButton = (
+    <button
+      type="button"
+      className="design-prompt-terminal"
+      aria-expanded={terminalOpen}
+      aria-controls={terminalOpen ? `design-terminal-${board.id}` : undefined}
+      onClick={() => setTerminalOpen(true)}
+    >
+      {t("design.openTerminal")}
+    </button>
+  );
   const statusLabel = starting
     ? s.starting
     : activity === "working"
@@ -462,6 +502,11 @@ export function DesignBoardView({
         session.id,
         crypto.randomUUID(),
         body,
+        draft.text.trim() ||
+          [...draft.images, ...draft.files]
+            .map((file) => file.name)
+            .join(", ") ||
+          undefined,
       );
       onSent(
         message,
@@ -566,17 +611,6 @@ export function DesignBoardView({
           target={shownTarget}
           options={implement}
         />
-        <Button
-          ref={logsButtonRef}
-          size="small"
-          startIcon={<ScrollText />}
-          aria-pressed={logsOpen}
-          aria-controls={logsOpen ? `design-logs-${board.id}` : undefined}
-          disabled={!session}
-          onClick={() => setLogsOpen(!logsOpen)}
-        >
-          {t("design.logs")}
-        </Button>
         <IconButton
           aria-label={t("design.close")}
           title={t("design.close")}
@@ -595,6 +629,109 @@ export function DesignBoardView({
             <FileUp size={34} strokeWidth={1.75} />
             <span>{s.conversation.dropFiles}</span>
           </div>
+        ) : null}
+        {conversation.length > 0 || notice ? (
+          <section
+            className="design-thread"
+            aria-label={t("design.conversation")}
+          >
+            {conversation.length > 0 ? (
+              <header className="design-thread-header">
+                <h2>{t("design.conversation")}</h2>
+                <button
+                  type="button"
+                  className="design-thread-toggle"
+                  aria-expanded={threadOpen}
+                  onClick={() => {
+                    nearBottom.current = true;
+                    setThreadOpen(!threadOpen);
+                  }}
+                >
+                  {threadOpen
+                    ? t("design.conversationHide")
+                    : t("design.conversationShow")}
+                </button>
+              </header>
+            ) : null}
+            {threadOpen && conversation.length > 0 ? (
+              <ol
+                ref={threadRef}
+                className="design-thread-entries"
+                tabIndex={0}
+                aria-label={t("design.conversation")}
+                onScroll={(event) => {
+                  const { scrollHeight, scrollTop, clientHeight } =
+                    event.currentTarget;
+                  // A scroll event lands a frame late: content grown meanwhile must not unstick.
+                  nearBottom.current =
+                    scrollHeight - scrollTop - clientHeight < STICK_PX ||
+                    (nearBottom.current && scrollTop >= lastScrollTop.current);
+                  lastScrollTop.current = scrollTop;
+                }}
+              >
+                {conversation.map((entry) => {
+                  if (entry.role === "user")
+                    return (
+                      <li
+                        key={entry.id}
+                        className="agent-conversation-user-row"
+                      >
+                        <p className="agent-conversation-user-text">
+                          {entry.text}
+                        </p>
+                      </li>
+                    );
+                  const written = entry.frameIds.flatMap((id) =>
+                    frames.filter((frame) => frame.id === id),
+                  );
+                  return (
+                    <li key={entry.id} className="agent-conversation-message">
+                      <MarkdownContent
+                        className="agent-conversation-prose"
+                        content={entry.text}
+                      />
+                      {written.length > 0 ? (
+                        <ul
+                          className="agent-conversation-attachments"
+                          aria-label={t("design.conversationFrames")}
+                        >
+                          {written.map((frame) => (
+                            <li key={frame.id}>
+                              <button
+                                type="button"
+                                className="design-thread-frame"
+                                title={t("design.target.frame", {
+                                  title: frame.title,
+                                })}
+                                onClick={() =>
+                                  setTarget({
+                                    kind: "frame",
+                                    frameId: frame.id,
+                                  })
+                                }
+                              >
+                                {frame.title}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ol>
+            ) : null}
+            {notice ? (
+              <p className="design-thread-notice" role="status">
+                <span
+                  className={`agent-status-dot is-${activity === "awaiting" ? "awaiting" : "failed"}`}
+                  aria-hidden="true"
+                />
+                <span>{notice}</span>
+                {terminalButton}
+              </p>
+            ) : null}
+          </section>
         ) : null}
         <div
           className="agent-conversation-input"
@@ -804,15 +941,7 @@ export function DesignBoardView({
                 ) : null}
                 {promptStatus}
               </span>
-              {awaiting && session ? (
-                <button
-                  type="button"
-                  className="design-prompt-logs"
-                  onClick={() => setLogsOpen(true)}
-                >
-                  {t("design.openLogs")}
-                </button>
-              ) : null}
+              {queued && running && !notice ? terminalButton : null}
               <IconButton
                 className="agent-conversation-send"
                 aria-label={t("design.send")}
@@ -833,21 +962,21 @@ export function DesignBoardView({
           </div>
         </div>
       </div>
-      {logsOpen && session ? (
+      {terminalOpen && session ? (
         <aside
-          id={`design-logs-${board.id}`}
-          className="design-logs"
-          aria-label={t("design.logs")}
+          id={`design-terminal-${board.id}`}
+          className="design-terminal"
+          aria-label={t("design.terminal")}
           inert={presenting}
         >
-          <header className="design-logs-header">
-            <h2>{t("design.logs")}</h2>
+          <header className="design-terminal-header">
+            <h2>{t("design.terminal")}</h2>
             <IconButton
-              aria-label={t("design.closeLogs")}
-              title={t("design.closeLogs")}
+              aria-label={t("design.closeTerminal")}
+              title={t("design.closeTerminal")}
               onClick={() => {
-                setLogsOpen(false);
-                logsButtonRef.current?.focus();
+                setTerminalOpen(false);
+                textareaRef.current?.focus();
               }}
             >
               <X />

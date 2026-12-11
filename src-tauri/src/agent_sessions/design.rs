@@ -122,7 +122,8 @@ pub(super) fn initialize(db: &Connection) -> Result<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS design_boards (id TEXT PRIMARY KEY, name TEXT NOT NULL, session_id TEXT NOT NULL UNIQUE REFERENCES agent_sessions(id) ON DELETE CASCADE, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS design_frames (board_id TEXT NOT NULL REFERENCES design_boards(id) ON DELETE CASCADE, id TEXT NOT NULL, title TEXT NOT NULL, html TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL, width REAL NOT NULL, height REAL NOT NULL, z INTEGER NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (board_id, id));
-        CREATE TABLE IF NOT EXISTS design_board_sessions (board_id TEXT NOT NULL REFERENCES design_boards(id) ON DELETE CASCADE, session_id TEXT NOT NULL UNIQUE REFERENCES agent_sessions(id) ON DELETE CASCADE, linked_at TEXT NOT NULL, PRIMARY KEY (board_id, session_id));",
+        CREATE TABLE IF NOT EXISTS design_board_sessions (board_id TEXT NOT NULL REFERENCES design_boards(id) ON DELETE CASCADE, session_id TEXT NOT NULL UNIQUE REFERENCES agent_sessions(id) ON DELETE CASCADE, linked_at TEXT NOT NULL, PRIMARY KEY (board_id, session_id));
+        CREATE TABLE IF NOT EXISTS design_turns (session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE, id TEXT NOT NULL, message TEXT NOT NULL, frames TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (session_id, id));",
     )
     .map_err(|error| error.to_string())?;
     if !table_column_exists(db, "design_boards", "auto_named").map_err(|error| error.to_string())? {
@@ -179,6 +180,43 @@ pub(super) fn session_board(db: &Connection, session_id: &str) -> Result<Option<
         |row| row.get(0),
     )
     .optional()
+    .map_err(|error| error.to_string())
+}
+
+/// One line of a board's conversation: a prompt the user sent, or a reply of the designer with
+/// the frames it wrote during that turn.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DesignConversationEntry {
+    pub id: String,
+    /// `user` or `agent`.
+    pub role: String,
+    pub text: String,
+    pub frame_ids: Vec<String>,
+}
+
+/// Keeps a finished turn of a board's designer, with the frames written since the user's last
+/// delivered prompt or the previous turn. A status read records it before the next delivery.
+// shortcut: frames are matched by write time, so a copy the user makes mid-turn counts as the agent's; record the writer in `ingest_frame` if that confuses users.
+pub(super) fn record_turn(
+    db: &Connection,
+    session_id: &str,
+    turn_id: &str,
+    message: &str,
+) -> Result<()> {
+    db.execute(
+        "INSERT OR IGNORE INTO design_turns(session_id, id, message, frames, created_at)
+        SELECT ?1, ?2, ?3,
+            (SELECT json_group_array(id) FROM (SELECT id FROM design_frames WHERE board_id=b.id AND updated_at > MAX(
+                COALESCE((SELECT MAX(delivered_at) FROM agent_session_messages WHERE session_id=?1), ''),
+                COALESCE((SELECT MAX(created_at) FROM design_turns WHERE session_id=?1), '')
+            ) ORDER BY y, x)),
+            strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        FROM design_boards b
+        WHERE b.session_id=?1 AND NOT EXISTS (SELECT 1 FROM design_turns WHERE session_id=?1 AND id=?2)",
+        params![session_id, turn_id, message],
+    )
+    .map(|_| ())
     .map_err(|error| error.to_string())
 }
 
@@ -602,6 +640,44 @@ impl AgentSessions {
         query_frames(&store.db, board_id, None)
     }
 
+    /// Delivered prompts and replies in order, then the prompts still queued.
+    // shortcut: the whole conversation loads on each refresh; page it if long-lived boards get slow.
+    pub fn design_conversation(&self, board_id: &str) -> Result<Vec<DesignConversationEntry>> {
+        id(board_id)?;
+        let store = lock(&self.store)?;
+        let session_id = board(&store.db, board_id)?.session_id;
+        let mut statement = store
+            .db
+            .prepare(
+                "SELECT id, 'user', display, '[]', COALESCE(delivered_at, '~') FROM agent_session_messages
+                WHERE session_id=?1 AND display IS NOT NULL AND status!='failed'
+                UNION ALL
+                SELECT id, 'agent', message, frames, created_at FROM design_turns WHERE session_id=?1
+                ORDER BY 5",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([&session_id], |row| {
+                Ok(DesignConversationEntry {
+                    id: row.get(0)?,
+                    role: row.get(1)?,
+                    text: row.get(2)?,
+                    frame_ids: serde_json::from_str(&row.get::<_, String>(3)?).map_err(
+                        |error| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                3,
+                                rusqlite::types::Type::Text,
+                                Box::new(error),
+                            )
+                        },
+                    )?,
+                })
+            })
+            .map_err(|error| error.to_string())?;
+        rows.collect::<rusqlite::Result<_>>()
+            .map_err(|error| error.to_string())
+    }
+
     pub fn update_design_frame(
         &self,
         board_id: &str,
@@ -859,6 +935,6 @@ impl AgentSessions {
                 found.name
             )
         };
-        self.send_message(session_id, &message_id, &body)
+        self.send_message(session_id, &message_id, &body, None)
     }
 }

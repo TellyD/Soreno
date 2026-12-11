@@ -15,7 +15,8 @@ mod conversation;
 mod conversations;
 mod design;
 pub use design::{
-    DesignBoard, DesignBoardSession, DesignFrame, DesignFrameSelection, DesignLaunch,
+    DesignBoard, DesignBoardSession, DesignConversationEntry, DesignFrame, DesignFrameSelection,
+    DesignLaunch,
 };
 mod environment;
 pub(crate) mod grid;

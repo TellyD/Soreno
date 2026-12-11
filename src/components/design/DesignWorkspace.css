@@ -120,8 +120,8 @@
   margin: 0;
 }
 
-.design-prompt-logs {
-  margin-right: 4px;
+.design-prompt-terminal {
+  margin-left: auto;
   padding: 0;
   border: 0;
   border-radius: 2px;
@@ -134,12 +134,89 @@
   cursor: pointer;
 }
 
-.design-prompt-logs:focus-visible {
+.design-prompt-terminal:focus-visible,
+.design-thread-toggle:focus-visible,
+.design-thread-frame:focus-visible,
+.design-thread-entries:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
-.design-logs {
+/* The conversation sits on the prompt bar, opaque over the whiteboard. */
+.design-thread {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border-muted);
+  border-radius: 16px;
+  padding: 10px 16px 12px;
+  background: var(--surface);
+}
+
+.design-thread-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.design-thread-header h2 {
+  margin: 0;
+  color: var(--text-meta);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.design-thread-toggle {
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  color: var(--text-muted);
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.design-thread-toggle:hover {
+  color: var(--text-heading);
+}
+
+.design-thread-entries {
+  display: grid;
+  gap: 16px;
+  max-height: min(420px, 45vh);
+  /* The scrollbar sits in the frame's padding, clear of the text. */
+  margin: 0 -10px 0 0;
+  padding: 0 12px 0 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.design-thread-frame {
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  color: inherit;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.design-thread-frame:hover {
+  color: var(--text-heading);
+}
+
+.design-thread-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 13px;
+}
+
+.design-terminal {
   position: absolute;
   top: 0;
   right: 0;
@@ -152,7 +229,7 @@
   background: var(--surface);
 }
 
-.design-logs-header {
+.design-terminal-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -161,7 +238,7 @@
   padding: 6px 8px 6px 14px;
 }
 
-.design-logs-header h2 {
+.design-terminal-header h2 {
   margin: 0;
   color: var(--text-heading);
   font-size: 13px;

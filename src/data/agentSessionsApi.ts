@@ -211,15 +211,18 @@ export const listAgentStatuses = () =>
   invoke<AgentSessionStatus[]>("agent_statuses");
 export const listAgentSessionMessages = (sessionId: string) =>
   invoke<AgentSessionMessage[]>("agent_session_messages", { sessionId });
+/** `display`: what the user typed, when `body` wraps it for the agent. */
 export const sendAgentSessionMessage = (
   sessionId: string,
   messageId: string,
   body: string,
+  display?: string,
 ) =>
   invoke<AgentSessionMessage>("agent_send_message", {
     sessionId,
     messageId,
     body,
+    display,
   });
 /** Fires with the session ID whenever the backend delivers or fails queued messages. */
 export const listenAgentSessionMessages = (
