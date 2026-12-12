@@ -10,7 +10,6 @@ import {
   ChevronsUpDown,
   Folder,
   FolderPlus,
-  Funnel,
   GitBranch,
   GitBranchPlus,
   GitMerge,
@@ -1810,7 +1809,7 @@ export function AgentProjectRail({
                   disabled={loading || orderedProjects.length === 0}
                   onClick={() => onOnlyWithAgentsChange(!onlyWithAgents)}
                 >
-                  <Funnel aria-hidden="true" />
+                  <ListFilter aria-hidden="true" />
                 </IconButton>
                 <IconButton
                   size="small"
