@@ -1663,6 +1663,12 @@ it("hides tools and reasoning in every open conversation and remembers it", asyn
               name: "bash",
               arguments: { command: "npm test" },
             },
+            {
+              type: "toolCall",
+              id: "call-skill",
+              name: "read",
+              arguments: { path: "skill://ponytail-review" },
+            },
             { type: "text", text: "Tests verts." },
           ],
         },
@@ -1685,6 +1691,7 @@ it("hides tools and reasoning in every open conversation and remembers it", asyn
     expect(pane.textContent).not.toContain("npm test");
     expect(pane.textContent).not.toContain(s.reasoning);
     expect(pane.textContent).toContain("Tests verts.");
+    expect(pane.textContent).toContain("skill://ponytail-review");
   }
   expect(localStorage.getItem("soreno.agents.hide-tools.v1")).toBe("true");
 

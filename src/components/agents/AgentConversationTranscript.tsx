@@ -228,8 +228,9 @@ export const ConversationEntry = memo(function ConversationEntry({
     if (hideTools)
       return (
         block.type === "tool" &&
-        block.name === "task" &&
-        finished.some((agent) => agent.parentToolCallId === block.id)
+        (isSkillRead(block) ||
+          (block.name === "task" &&
+            finished.some((agent) => agent.parentToolCallId === block.id)))
       );
     return block.type === "tool" || block.text.trim();
   });
@@ -238,7 +239,7 @@ export const ConversationEntry = memo(function ConversationEntry({
     <article className="agent-conversation-message is-agent">
       {blocks.map((block, index) => (
         <Fragment key={index}>
-          {hideTools && block.type === "tool" ? null : (
+          {hideTools && block.type === "tool" && !isSkillRead(block) ? null : (
             <Block
               block={block}
               streaming={entry.streaming}
@@ -276,6 +277,16 @@ export const ConversationEntry = memo(function ConversationEntry({
     </article>
   );
 });
+
+// Loaded skills stay visible with tools hidden: they tell how the agent works.
+function isSkillRead(block: AgentConversationBlock) {
+  return (
+    block.type === "tool" &&
+    block.name === "read" &&
+    typeof block.args.path === "string" &&
+    block.args.path.startsWith("skill://")
+  );
+}
 
 function CopyButton({
   text,
