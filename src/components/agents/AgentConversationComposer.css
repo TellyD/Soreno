@@ -19,13 +19,23 @@
 
 /* Opens above the field, where the transcript leaves room. */
 .agent-conversation-mentions {
+  --suggestion-gap: 4px;
   --menu-item-columns: auto minmax(0, 1fr);
   position: absolute;
   right: 0;
-  bottom: calc(100% + 4px);
+  bottom: calc(100% + var(--suggestion-gap));
   left: 0;
   max-height: 280px;
   overflow-y: auto;
+}
+
+/* Leave at least one row; 100% is the whole composer, including attachments. */
+.agent-conversation-body.has-goal .agent-conversation-mentions {
+  max-height: clamp(
+    42px,
+    100cqh - 100% - var(--dock-bottom) - var(--suggestion-gap),
+    280px
+  );
 }
 
 .agent-conversation-mention-detail {
@@ -47,6 +57,11 @@
   background: transparent;
   font-size: calc(14px * var(--agent-text-scale));
   line-height: 1.55;
+}
+
+.agent-conversation-body.has-goal .agent-conversation-input textarea {
+  min-height: min(66px, 100cqh);
+  max-height: min(260px, 100cqh);
 }
 
 .agent-conversation-input textarea::placeholder {
@@ -189,21 +204,12 @@
   white-space: nowrap;
 }
 
-.agent-conversation-context,
-.agent-conversation-goal {
+.agent-conversation-context {
   margin-right: 4px;
   color: var(--text-meta);
   font-size: calc(12px * var(--agent-text-scale));
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.agent-conversation-separator {
-  width: 1px;
-  height: 12px;
-  flex: 0 0 auto;
-  margin-right: 4px;
-  background: var(--border-muted);
 }
 
 .agent-conversation-send {

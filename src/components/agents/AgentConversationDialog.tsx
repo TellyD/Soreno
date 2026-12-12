@@ -2,6 +2,7 @@ import {
   Fragment,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -21,7 +22,7 @@ import {
   type AgentConversationFormField,
   type AgentConversationFormInput,
 } from "../../domain/agentConversationForm";
-import { isImeComposing } from "../../domain/keyboard";
+import { isImeComposing, isModalOpen } from "../../domain/keyboard";
 import { MarkdownInline } from "../MarkdownContent";
 import { MermaidDiagram } from "../MermaidDiagram";
 import { Button } from "../ui/Button";
@@ -33,12 +34,26 @@ import "./AgentConversationDialog.css";
 
 /** A new request takes the focus only from nowhere or from its own conversation, unless the user is typing there. */
 function focusUnlessTyping(target: HTMLElement | null) {
+  if (!target || target.closest("[hidden]") || isModalOpen()) return;
   const active = document.activeElement;
-  if (
-    active !== document.body &&
-    !target?.closest(".agent-conversation")?.contains(active)
-  )
+  const approval = target.closest<HTMLElement>(
+    ".agent-conversation-body.has-goal .agent-conversation-dialog.is-approval",
+  );
+  if (approval) {
+    // Removing the previous request can leave focus on body. Never arm Approve.
+    if (active === document.body) approval.focus({ preventScroll: true });
     return;
+  }
+  if (active !== document.body) {
+    if (!target.closest(".agent-conversation")?.contains(active)) return;
+    const chat = target.closest(".agent-conversation-body.has-goal");
+    if (
+      chat &&
+      (!active?.matches(".agent-conversation-draft textarea") ||
+        chat.querySelector(".agent-conversation-attachments"))
+    )
+      return;
+  }
   const typing =
     active instanceof HTMLTextAreaElement ||
     (active instanceof HTMLInputElement &&
@@ -47,30 +62,33 @@ function focusUnlessTyping(target: HTMLElement | null) {
       ));
   if (typing && active.value.trim()) return;
   // The radio already shows the selection; the ring returns on keyboard navigation.
-  target?.focus({ preventScroll: true, focusVisible: false });
+  target.focus({ preventScroll: true, focusVisible: false });
 }
 
 type Strings = AgentStrings["conversation"];
 
 /**
  * The oldest request OMP waits on, docked above the composer: one decision at a time.
- * Enter takes the first choice and Escape the refusal while focus is inside it.
+ * Enter activates the focused choice; Escape refuses from anywhere inside.
  */
 export function AgentConversationDialog({
   dialog,
   waiting,
+  onUnmount,
   onAnswer,
   s,
 }: {
   dialog: Dialog;
   /** Further requests queued behind this one. */
   waiting: number;
+  onUnmount: () => void;
   onAnswer: (answer: AgentConversationDialogAnswer) => void;
   s: Strings;
 }) {
   const titleId = useId();
   const primary = useRef<HTMLButtonElement>(null);
 
+  useLayoutEffect(() => onUnmount, [onUnmount]);
   useEffect(() => focusUnlessTyping(primary.current), [dialog.id]);
 
   const cancel = () => onAnswer({ cancelled: true });
@@ -107,7 +125,9 @@ export function AgentConversationDialog({
           onClick={() => onAnswer({ value: option })}
           endIcon={
             index === 0 ? (
-              <kbd>{s.enterKey}</kbd>
+              <kbd className="agent-conversation-dialog-enter">
+                {s.enterKey}
+              </kbd>
             ) : option === "Deny" ? (
               <kbd>{s.escapeKey}</kbd>
             ) : undefined
@@ -225,6 +245,7 @@ function DialogFrame({
     <section
       className={`agent-conversation-dialog is-${kind}`}
       role="group"
+      tabIndex={-1}
       aria-labelledby={titleId}
       onKeyDown={onKeyDown}
     >

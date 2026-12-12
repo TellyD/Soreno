@@ -65,15 +65,14 @@ export const agentConversationStringsEn = {
           : ` (${Math.round(before / 1000)}k → ${Math.round(after / 1000)}k tokens)`
     }.`,
   goalStatuses: {
-    active: "active",
-    paused: "paused",
-    "budget-limited": "budget reached",
-    complete: "complete",
-    dropped: "dropped",
+    active: "Active",
+    paused: "Paused",
+    "budget-limited": "Budget reached",
+    complete: "Complete",
+    dropped: "Dropped",
   } as Record<string, string>,
-  goal: (objective: string, status: string) => `Goal (${status}): ${objective}`,
+  goal: "Goal",
   noGoal: "No goal for this session.",
-  goalIndicator: (status: string) => `Goal: ${status}`,
   commandAttachments: (command: string) =>
     `${command} takes no attachments: remove them or send them in another message.`,
   btw: "Side question",
@@ -323,16 +322,14 @@ export const agentConversationStringsFr: typeof agentConversationStringsEn = {
           : ` (${Math.round(before / 1000)} k → ${Math.round(after / 1000)} k jetons)`
     }.`,
   goalStatuses: {
-    active: "actif",
-    paused: "en pause",
-    "budget-limited": "budget atteint",
-    complete: "atteint",
-    dropped: "abandonné",
+    active: "Actif",
+    paused: "En pause",
+    "budget-limited": "Budget atteint",
+    complete: "Atteint",
+    dropped: "Abandonné",
   } as Record<string, string>,
-  goal: (objective: string, status: string) =>
-    `Goal (${status}) : ${objective}`,
-  noGoal: "Aucun goal pour cette session.",
-  goalIndicator: (status: string) => `Goal : ${status}`,
+  goal: "Objectif",
+  noGoal: "Aucun objectif pour cette session.",
   commandAttachments: (command: string) =>
     `${command} ne prend pas de pièce jointe : retirez-les ou envoyez-les dans un autre message.`,
   btw: "Question annexe",

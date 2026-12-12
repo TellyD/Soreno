@@ -1,8 +1,17 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { FileUp, MessagesSquare, Newspaper, RotateCw, X } from "lucide-react";
+import {
+  ChevronRight,
+  FileUp,
+  MessagesSquare,
+  Newspaper,
+  RotateCw,
+  Target,
+  X,
+} from "lucide-react";
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useLayoutEffect,
   useRef,
@@ -76,6 +85,7 @@ import {
   Elapsed,
   Stopped,
 } from "./AgentConversationTranscript";
+import { label } from "./agentConversationStrings";
 import { useAgentStrings } from "./agentStrings";
 import "./AgentConversation.css";
 
@@ -165,6 +175,7 @@ export function AgentConversation({
   );
   const composer = useRef<HTMLTextAreaElement>(null);
   const history = useRef<HTMLDivElement>(null);
+  const dock = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
   const lastScrollTop = useRef(0);
   // Each send's generation: an older refusal never restores over a newer message.
@@ -510,6 +521,13 @@ export function AgentConversation({
     const generation = ++submission.current;
     const sent = attachments;
     nearBottom.current = true;
+    // A click need not focus Send. Only an actual submission hands off the draft.
+    const request =
+      hasGoal && dialog && visible && !isModalOpen()
+        ? dock.current?.querySelector<HTMLElement>(".agent-conversation-dialog")
+        : null;
+    request?.focus({ preventScroll: true });
+    request?.scrollIntoView?.({ block: "nearest" });
     setDraft("");
     setAttachments([]);
     void conversation
@@ -526,6 +544,14 @@ export function AgentConversation({
         if (draftNow.current.trim() || attachmentsNow.current.length) return;
         setDraft(draft);
         setAttachments(sent);
+        if (
+          draft &&
+          request &&
+          document.activeElement === request &&
+          !request.closest("[hidden]") &&
+          !isModalOpen()
+        )
+          composer.current?.focus();
       });
   }
 
@@ -614,14 +640,68 @@ export function AgentConversation({
     !compacting &&
     (state.historyLoaded || !resumable);
   const dialog = running ? dialogs[0] : undefined;
+  const hasGoal = !!state.goal;
+  // OMP can withdraw a request without an answer. Remember its focus before React removes it.
+  const restoreDraftFocus = useRef(false);
+  const onDialogUnmount = useCallback(() => {
+    const active = document.activeElement;
+    restoreDraftFocus.current = !!(
+      active?.matches(".agent-conversation-dialog") &&
+      dock.current?.contains(active)
+    );
+  }, []);
+  useLayoutEffect(() => {
+    if (!restoreDraftFocus.current) return;
+    restoreDraftFocus.current = false;
+    if (
+      !dialog &&
+      visible &&
+      document.activeElement === document.body &&
+      !isModalOpen()
+    )
+      composer.current?.focus();
+  }, [dialog, visible]);
+  useEffect(() => {
+    if (!hasGoal || !visible || dialog?.id === undefined) return;
+    const panel = dock.current;
+    const chat = panel?.parentElement;
+    const request = panel?.querySelector<HTMLElement>(
+      ".agent-conversation-dialog",
+    );
+    if (!panel || !chat || !request) return;
+
+    // On arrival or return, Escape should refuse, but Enter must not approve.
+    if (
+      !draftNow.current &&
+      document.activeElement === composer.current &&
+      !isModalOpen()
+    )
+      request.focus({ preventScroll: true });
+
+    const reveal = () => {
+      const active = document.activeElement;
+      if (!request.contains(active) || isModalOpen()) return;
+      request.scrollIntoView?.({ block: "nearest" });
+      // Keep the details in view when possible, the focused choice when they don't fit.
+      if (active !== request) active?.scrollIntoView?.({ block: "nearest" });
+    };
+    reveal();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(chat);
+    observer.observe(panel);
+    observer.observe(request);
+    return () => observer.disconnect();
+  }, [hasGoal, dialog?.id, visible, focusRequest, ready]);
   const dialogView = dialog ? (
     <AgentConversationDialog
       key={dialog.id}
       dialog={dialog}
       waiting={dialogs.length - 1}
+      onUnmount={onDialogUnmount}
       onAnswer={(answer) => {
         void conversation.answer(dialog, answer);
-        composer.current?.focus({ preventScroll: true });
+        composer.current?.focus({ preventScroll: !hasGoal });
       }}
       s={s}
     />
@@ -657,19 +737,8 @@ export function AgentConversation({
     }
   }
 
-  return (
-    <section
-      className="agent-conversation"
-      hidden={!visible}
-      aria-label={s.label(name)}
-      {...drop.handlers}
-    >
-      {drop.active ? (
-        <div className="agent-conversation-file-drop" aria-hidden="true">
-          <FileUp size={34} strokeWidth={1.75} />
-          <span>{s.dropFiles}</span>
-        </div>
-      ) : null}
+  const content = (
+    <div className={`agent-conversation-body${hasGoal ? " has-goal" : ""}`}>
       <div
         ref={history}
         className="agent-conversation-history"
@@ -774,7 +843,7 @@ export function AgentConversation({
             : null}
         </div>
       </div>
-      <div className="agent-conversation-dock">
+      <div ref={dock} className="agent-conversation-dock">
         <AgentConversationBtw
           key={
             state.btwView && state.btwView !== "history"
@@ -825,6 +894,13 @@ export function AgentConversation({
             })}
           </ul>
         ) : null}
+        {state.goal ? (
+          <GoalPanel
+            title={s.goal}
+            objective={state.goal.objective}
+            status={label(s.goalStatuses, state.goal.status)}
+          />
+        ) : null}
         <AgentConversationComposer
           mentionRoots={mentionRoots ?? [{ projectId, folder: "" }]}
           textareaRef={composer}
@@ -871,7 +947,75 @@ export function AgentConversation({
             )
           : null}
       </div>
+    </div>
+  );
+
+  return (
+    <section
+      className="agent-conversation"
+      hidden={!visible}
+      aria-label={s.label(name)}
+      {...drop.handlers}
+    >
+      {drop.active ? (
+        <div className="agent-conversation-file-drop" aria-hidden="true">
+          <FileUp size={34} strokeWidth={1.75} />
+          <span>{s.dropFiles}</span>
+        </div>
+      ) : null}
+      {content}
     </section>
+  );
+}
+
+function GoalPanel({
+  title,
+  objective,
+  status,
+}: {
+  title: string;
+  objective: string;
+  status: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const toggle = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (open) toggle.current?.scrollIntoView?.({ block: "nearest" });
+  }, [open]);
+  return (
+    <div className={`agent-conversation-panel${open ? " is-open" : ""}`}>
+      <button
+        type="button"
+        ref={toggle}
+        className="agent-conversation-panel-toggle agent-conversation-goal-toggle"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={() => setOpen(!open)}
+      >
+        <ChevronRight size={14} aria-hidden="true" />
+        <Target size={14} aria-hidden="true" />
+        <span className={open ? "agent-conversation-panel-title" : "sr-only"}>
+          {title}
+        </span>
+        {!open ? (
+          <span className="agent-conversation-panel-current">{objective}</span>
+        ) : null}
+        <span className="agent-conversation-panel-progress">{status}</span>
+      </button>
+      {/* shortcut: switching between long goals can retain the scroll offset, key the region by objective if this becomes common. */}
+      {open ? (
+        <div
+          id={id}
+          className="agent-conversation-panel-list agent-conversation-goal-text"
+          role="region"
+          aria-label={title}
+          tabIndex={0}
+        >
+          {objective}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

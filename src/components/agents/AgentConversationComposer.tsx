@@ -94,6 +94,7 @@ type AgentConversationComposerProps = {
     | "background"
     | "compacting"
     | "entries"
+    | "goal"
     | "queued"
     | "model"
     | "models"
@@ -102,7 +103,6 @@ type AgentConversationComposerProps = {
     | "thinkingLevels"
     | "thinkingAuto"
     | "stats"
-    | "goal"
   >;
   running: boolean;
   /** Running, with no step, compaction or conversation switch in progress. */
@@ -135,6 +135,35 @@ export const modelSelectOptions = (models: readonly AgentConversationModel[]) =>
       ? `${model.provider} · ${model.id}`
       : model.provider,
   }));
+
+// Resizing a textarea doesn't scroll its selection back into view.
+function revealSelection(textarea: HTMLTextAreaElement) {
+  if (textarea.scrollHeight <= textarea.clientHeight) return;
+  const caret =
+    textarea.selectionDirection === "backward"
+      ? textarea.selectionStart
+      : textarea.selectionEnd;
+  if (caret === textarea.value.length) {
+    textarea.scrollTop = textarea.scrollHeight;
+    return;
+  }
+  // Measure the wrapped line without changing the selection or the chip markup.
+  const mirror = document.createElement("div");
+  mirror.className = "agent-conversation-draft-backdrop";
+  mirror.style.visibility = "hidden";
+  mirror.style.scrollbarGutter = "auto";
+  mirror.style.width = `${textarea.clientWidth}px`;
+  const tail = document.createElement("span");
+  tail.textContent = textarea.value.slice(caret);
+  mirror.append(textarea.value.slice(0, caret), tail);
+  textarea.before(mirror);
+  const top = tail.offsetTop;
+  const bottom = top + parseFloat(getComputedStyle(textarea).lineHeight);
+  mirror.remove();
+  if (top < textarea.scrollTop) textarea.scrollTop = top;
+  else if (bottom > textarea.scrollTop + textarea.clientHeight)
+    textarea.scrollTop = bottom - textarea.clientHeight;
+}
 
 export function AgentConversationComposer({
   mentionRoots,
@@ -224,7 +253,7 @@ export function AgentConversationComposer({
 
   // Grows with its content up to the stylesheet's max height.
   // shortcut: an agent text size change keeps a pending draft's old height until the next edit; add the scale to the deps if users notice.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const textarea = textareaRef.current;
     if (!textarea) return;
     textarea.style.height = "auto";
@@ -253,11 +282,66 @@ export function AgentConversationComposer({
   // shortcut: a catalog update shrinking the open list keeps a stale index (Enter falls back to the first); reset on `conversation.commands` if it bites.
   useEffect(() => setMentionIndex(0), [commandStart, commandQuery]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!suggestions) return;
     document
       .getElementById(`${mentionListId}-${mentionIndex}`)
       ?.scrollIntoView?.({ block: "nearest" });
-  }, [mentionListId, mentionIndex]);
+  }, [mentionListId, mentionIndex, suggestions, mentionResults]);
+
+  const suggestionsOpen = suggestions > 0;
+  const hasGoal = !!conversation.goal;
+  const revealDraft = useRef(false);
+  function revealFocusedDraft() {
+    const textarea = textareaRef.current;
+    if (
+      !hasGoal ||
+      !textarea ||
+      textarea !== document.activeElement ||
+      textarea.hasAttribute("aria-controls")
+    )
+      return;
+    revealSelection(textarea);
+    syncBackdrop();
+    textarea.scrollIntoView?.({ block: "nearest" });
+  }
+
+  useLayoutEffect(() => {
+    if (!hasGoal) return;
+    revealFocusedDraft();
+    const textarea = textareaRef.current;
+    const body = textarea?.closest(".agent-conversation-body");
+    if (!textarea || !body || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(revealFocusedDraft);
+    observer.observe(body);
+    observer.observe(textarea);
+    return () => observer.disconnect();
+  }, [hasGoal, textareaRef]);
+
+  useLayoutEffect(() => {
+    if (!suggestionsOpen) {
+      // Revealing the menu can push the caret below a short chat.
+      if (revealDraft.current) {
+        revealDraft.current = false;
+        revealFocusedDraft();
+      }
+      return;
+    }
+    if (typeof ResizeObserver === "undefined") return;
+    const menu = document.getElementById(mentionListId);
+    if (!menu) return;
+    const observer = new ResizeObserver(() => {
+      menu
+        .querySelector('[aria-selected="true"]')
+        ?.scrollIntoView?.({ block: "nearest" });
+    });
+    observer.observe(menu);
+    // At its minimum height the menu can still move outside the chat.
+    if (menu.parentElement) observer.observe(menu.parentElement);
+    const body = menu.closest(".agent-conversation-body");
+    if (body) observer.observe(body);
+    return () => observer.disconnect();
+  }, [mentionListId, suggestionsOpen, textareaRef]);
 
   useEffect(() => {
     setMentionIndex(0);
@@ -337,6 +421,7 @@ export function AgentConversationComposer({
     if (!activeMention) return;
     const next = insertAgentConversationMention(draft, activeMention, path);
     if (!next) return;
+    revealDraft.current = true;
     mentionCaret.current = next.caret;
     mentionDone.current = next;
     setMention(null);
@@ -346,6 +431,7 @@ export function AgentConversationComposer({
   function chooseCommand(name: string) {
     if (!activeCommand) return;
     const next = insertAgentConversationCommand(draft, activeCommand, name);
+    revealDraft.current = true;
     mentionCaret.current = next.caret;
     mentionDone.current = next;
     setCommand(null);
@@ -356,6 +442,7 @@ export function AgentConversationComposer({
     if (isImeComposing(event.nativeEvent) || locked) return;
     if ((activeMention || activeCommand) && event.key === "Escape") {
       event.preventDefault();
+      revealDraft.current = suggestionsOpen;
       setMention(null);
       setCommand(null);
       return;
@@ -699,24 +786,6 @@ export function AgentConversationComposer({
             />
           ) : null}
           <div className="agent-conversation-controls-end">
-            {conversation.goal ? (
-              <>
-                <span
-                  className="agent-conversation-goal"
-                  title={conversation.goal.objective}
-                >
-                  {s.goalIndicator(
-                    label(s.goalStatuses, conversation.goal.status),
-                  )}
-                </span>
-                {stats?.contextPercent != null ? (
-                  <span
-                    className="agent-conversation-separator"
-                    aria-hidden="true"
-                  />
-                ) : null}
-              </>
-            ) : null}
             {stats?.contextPercent != null ? (
               <span
                 className="agent-conversation-context"

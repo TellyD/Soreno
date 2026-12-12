@@ -87,6 +87,12 @@
   opacity: 0.7;
 }
 
+.agent-conversation-body.has-goal
+  button:not(:focus)
+  .agent-conversation-dialog-enter {
+  visibility: hidden;
+}
+
 .agent-conversation-dialog-options {
   display: grid;
   gap: 6px;

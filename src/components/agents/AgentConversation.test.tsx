@@ -560,7 +560,7 @@ it("completes @ mentions of a group overview from its members, under their folde
   expect(options()).toEqual(["web/p2/main.rs"]);
 });
 
-it("shows OMP's goal beside the context while it runs", async () => {
+it("keeps the goal in the chat after its live reminder disappears", async () => {
   let emit = (_record: AgentConversationRecord) => {};
   vi.mocked(api.subscribeAgentConversation).mockImplementation(
     async (_sessionId, onRecord) => {
@@ -586,16 +586,170 @@ it("shows OMP's goal beside the context while it runs", async () => {
       />,
     ),
   );
-  const indicator = s.goalIndicator(s.goalStatuses.active);
-  const goal = { objective: "Fais un schéma", status: "active" };
-  await act(async () => emit({ type: "goal_updated", goal }));
-  expect(
-    container.querySelector(`[title="${goal.objective}"]`)?.textContent,
-  ).toBe(indicator);
+  const goal = {
+    objective: "Fais un schéma\nPuis vérifie-le",
+    status: "active",
+  };
+  await act(async () =>
+    emit({ type: "response", command: "goal", success: true, data: { goal } }),
+  );
+  const toggle = Array.from(container.querySelectorAll("button")).find(
+    (button) => button.textContent?.includes(goal.objective),
+  )!;
+  expect(toggle.textContent).toContain(s.goalStatuses.active);
+  const reminder = () =>
+    container.querySelector(`[role="region"][aria-label="${s.goal}"]`);
+  await act(async () => toggle.click());
+  expect(reminder()?.textContent).toBe(goal.objective);
+  await act(async () =>
+    emit({ type: "goal_updated", goal: { ...goal, status: "paused" } }),
+  );
+  expect(toggle.textContent).toContain(s.goalStatuses.paused);
+  expect(reminder()?.textContent).toBe(goal.objective);
+  await act(async () => toggle.click());
+  expect(reminder()).toBeNull();
   await act(async () =>
     emit({ type: "goal_updated", goal: { ...goal, status: "dropped" } }),
   );
-  expect(container.textContent).not.toContain(indicator);
+  expect(toggle.isConnected).toBe(false);
+  expect(container.textContent).toContain(goal.objective);
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  await act(async () =>
+    container
+      .querySelector<HTMLButtonElement>(`button[aria-label="${s.copy}"]`)!
+      .click(),
+  );
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(goal.objective);
+});
+
+it("refuses a pending approval on Escape after reopening a goal or sending a draft", async () => {
+  let emit = (_record: AgentConversationRecord) => {};
+  vi.mocked(api.subscribeAgentConversation).mockImplementation(
+    async (_sessionId, onRecord) => {
+      emit = onRecord;
+      return () => {};
+    },
+  );
+  vi.mocked(api.sendAgentConversationCommand).mockResolvedValue(undefined);
+  const sent = () =>
+    vi.mocked(api.sendAgentConversationCommand).mock.calls.map(([, r]) => r);
+  const render = (visible: boolean) =>
+    act(async () =>
+      root.render(
+        <AgentConversation
+          sessionId="s1"
+          projectId="p1"
+          name="Chat"
+          state="running"
+          resumable={false}
+          starting={false}
+          visible={visible}
+          runRevision={1}
+          focusRequest={visible ? 1 : null}
+          onStart={() => {}}
+          onRestart={() => {}}
+        />,
+      ),
+    );
+  const requestApproval = (id: string) =>
+    act(async () =>
+      emit({
+        type: "extension_ui_request",
+        id,
+        method: "select",
+        title: "Allow tool: bash\nCommand: npm test",
+        options: ["Approve", "Deny"],
+      }),
+    );
+  const press = (key: string) =>
+    act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    });
+
+  await render(false);
+  await act(async () => {
+    for (const record of sent())
+      emit({
+        type: "response",
+        id: record.id,
+        command: record.type,
+        success: true,
+        data: record.type === "get_state" ? { isStreaming: true } : {},
+      });
+    emit({
+      type: "goal_updated",
+      goal: { objective: "Vérifie le projet", status: "active" },
+    });
+  });
+  await requestApproval("hidden");
+  // jsdom, unlike a browser, allows focus inside a hidden conversation.
+  await act(async () => (document.activeElement as HTMLElement).blur());
+  await render(true);
+  await press("Escape");
+  expect(sent()).toContainEqual({
+    type: "extension_ui_response",
+    id: "hidden",
+    value: "Deny",
+  });
+
+  const composer = container.querySelector("textarea")!;
+  await act(async () => setInputValue(composer, "x"));
+  await requestApproval("draft");
+  await act(async () => setInputValue(composer, ""));
+  expect(document.activeElement).toBe(composer);
+  await act(async () => setInputValue(composer, "a"));
+  await press("Enter");
+  expect(sent()).toContainEqual(
+    expect.objectContaining({
+      type: "prompt",
+      message: "a",
+      streamingBehavior: "steer",
+    }),
+  );
+  await press("Escape");
+  expect(sent()).toContainEqual({
+    type: "extension_ui_response",
+    id: "draft",
+    value: "Deny",
+  });
+
+  await requestApproval("first");
+  await requestApproval("next");
+  expect(document.activeElement?.getAttribute("role")).toBe("group");
+  await act(async () =>
+    emit({
+      type: "extension_ui_request",
+      method: "cancel",
+      targetId: "first",
+    }),
+  );
+  expect(document.activeElement?.getAttribute("role")).toBe("group");
+  await press("Escape");
+  expect(sent()).toContainEqual({
+    type: "extension_ui_response",
+    id: "next",
+    value: "Deny",
+  });
+  expect(document.activeElement).toBe(composer);
+
+  await act(async () => setInputValue(composer, "b"));
+  await requestApproval("withdrawn");
+  await press("Enter");
+  expect(document.activeElement).not.toBe(composer);
+  await act(async () =>
+    emit({
+      type: "extension_ui_request",
+      method: "cancel",
+      targetId: "withdrawn",
+    }),
+  );
+  expect(document.activeElement).toBe(composer);
+  expect(sent().some(({ type }) => type === "abort_and_restore_queue")).toBe(
+    false,
+  );
 });
 
 it("asks a side question during a turn, streams it apart, stops it and follows it up", async () => {

@@ -37,6 +37,16 @@
   overflow-wrap: anywhere;
 }
 
+.agent-conversation-goal-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  color: var(--text-soft);
+  font-size: calc(12.5px * var(--agent-text-scale));
+  font-weight: 600;
+}
+
 .agent-conversation-skill {
   color: color-mix(in srgb, var(--primary) 50%, var(--text));
   font-weight: 600;

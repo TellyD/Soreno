@@ -12,11 +12,12 @@ import {
   LoaderCircle,
   MessageCircleQuestion,
   SquareTerminal,
+  Target,
   Timer,
   Wrench,
   type LucideIcon,
 } from "lucide-react";
-import { Fragment, memo, useEffect, useState } from "react";
+import { Fragment, memo, useEffect, useState, type ReactNode } from "react";
 import type {
   AgentConversationBlock,
   AgentConversationDiffLine,
@@ -63,6 +64,21 @@ export const ConversationEntry = memo(function ConversationEntry({
   hideTools: boolean;
   s: Strings;
 }) {
+  function userRow(text: string, content: ReactNode) {
+    return (
+      <div className="agent-conversation-user-row">
+        <div
+          className="agent-conversation-actions"
+          role="group"
+          aria-label={s.messageActions}
+        >
+          <CopyButton text={text} onCopy={onCopy} s={s} />
+        </div>
+        <div className="agent-conversation-user-text">{content}</div>
+      </div>
+    );
+  }
+
   if (entry.role === "user") {
     const notices = entry.images.length ? null : sorenoNotices(entry.text);
     if (notices)
@@ -115,18 +131,11 @@ export const ConversationEntry = memo(function ConversationEntry({
             ))}
           </div>
         ) : null}
-        {text ? (
-          <div className="agent-conversation-user-row">
-            <div
-              className="agent-conversation-actions"
-              role="group"
-              aria-label={s.messageActions}
-            >
-              <CopyButton text={text} onCopy={onCopy} s={s} />
-            </div>
-            <p className="agent-conversation-user-text">
-              {/* Split keeps [text, blank, skill name] triples. */}
-              {text.split(/(^|\s)\/skill:(\S+)/).map((part, index) =>
+        {text
+          ? userRow(
+              text,
+              // Split keeps [text, blank, skill name] triples.
+              text.split(/(^|\s)\/skill:(\S+)/).map((part, index) =>
                 index % 3 === 2 ? (
                   <span key={index} className="agent-conversation-skill">
                     {part}
@@ -134,10 +143,9 @@ export const ConversationEntry = memo(function ConversationEntry({
                 ) : (
                   part
                 ),
-              )}
-            </p>
-          </div>
-        ) : null}
+              ),
+            )
+          : null}
         {files.length > 0 ? (
           <ul className="agent-conversation-files" aria-label={s.attachments}>
             {files.map((file, index) => (
@@ -166,6 +174,27 @@ export const ConversationEntry = memo(function ConversationEntry({
           content={notice.markdown}
         />
       );
+    if (notice.kind === "goal") {
+      const { goal } = notice;
+      if (!goal) return <p className="agent-conversation-notice">{s.noGoal}</p>;
+      return (
+        <article className="agent-conversation-message">
+          {userRow(
+            goal.objective,
+            <>
+              <div className="agent-conversation-goal-heading">
+                <Target size={14} aria-hidden="true" />
+                {s.goal}
+                {goal.status !== "active"
+                  ? ` · ${label(s.goalStatuses, goal.status)}`
+                  : null}
+              </div>
+              {goal.objective}
+            </>,
+          )}
+        </article>
+      );
+    }
     // OMP info notices can list hundreds of names (e.g. mounted MCP tools).
     if (notice.kind === "info" && notice.message.length > 200)
       return (
@@ -188,14 +217,7 @@ export const ConversationEntry = memo(function ConversationEntry({
           ? s.retry(notice.attempt, notice.maxAttempts, notice.message)
           : notice.kind === "compacted"
             ? s.compacted(notice.tokensBefore, notice.tokensAfter)
-            : notice.kind === "goal"
-              ? notice.goal
-                ? s.goal(
-                    notice.goal.objective,
-                    label(s.goalStatuses, notice.goal.status),
-                  )
-                : s.noGoal
-              : notice.message}
+            : notice.message}
       </p>
     );
   }

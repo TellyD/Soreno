@@ -1,10 +1,14 @@
-.agent-conversation {
-  position: relative;
+.agent-conversation,
+.agent-conversation-body {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+}
+
+.agent-conversation {
+  position: relative;
   color: var(--text);
   background: var(--surface);
 }
@@ -131,13 +135,14 @@
 
 /* In a short window the dock panels and the request body shrink first: their items set min-height: 0. */
 .agent-conversation-dock {
+  --dock-bottom: 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-height: 0;
   width: min(54rem, calc(100% - 40px));
   margin-inline: auto;
-  padding-bottom: 16px;
+  padding-bottom: var(--dock-bottom);
 }
 
 /* A collapsible dock panel (todos, running agents): a summary line, a list once opened. */
@@ -225,6 +230,46 @@
 .agent-conversation-panel-list:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
+}
+
+/* Anchor the composer at the bottom and allow upward scrolling even past the history for menus. */
+.agent-conversation-body.has-goal {
+  container-type: size;
+  flex-direction: column-reverse;
+  overflow-y: auto;
+}
+
+.agent-conversation-body.has-goal .agent-conversation-history {
+  order: 1;
+  /* Allow for spacing and a code scrollbar, one reply line and two activity lines. */
+  min-height: calc(60px + 62px * var(--agent-text-scale));
+}
+
+.agent-conversation-body.has-goal .agent-conversation-dock {
+  flex-shrink: 0;
+}
+
+.agent-conversation-goal-toggle {
+  color: var(--text-soft);
+}
+
+.agent-conversation-goal-toggle > svg:first-child {
+  order: 1;
+}
+
+.agent-conversation-goal-toggle .agent-conversation-panel-progress {
+  margin-left: auto;
+  color: var(--text-muted);
+}
+
+.agent-conversation-goal-text {
+  min-height: calc(1lh + 14px);
+  padding-left: 34px;
+  color: var(--text-strong);
+  font-size: calc(13.5px * var(--agent-text-scale));
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .agent-conversation-queue {
