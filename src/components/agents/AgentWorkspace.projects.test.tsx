@@ -1679,20 +1679,9 @@ it("preserves hidden section positions across a filter round trip", async () => 
   );
   await render();
   expect(projectNames()).toEqual(["Without agent", "Soreno", "Third"]);
-  const toggleAgentFilter = async () => {
-    if (!document.querySelector('[role="menu"]'))
-      await click("Options d’affichage");
-    const item = [
-      ...document.querySelectorAll<HTMLElement>(
-        '[role="menu"] [role^="menuitem"]',
-      ),
-    ].find(
-      (element) => element.textContent === "Uniquement les projets avec agents",
-    )!;
-    await act(async () => item.click());
-  };
+  const onlyWithAgents = "Uniquement les projets avec agents";
 
-  await toggleAgentFilter();
+  await click(onlyWithAgents);
   expect(projectNames()).toEqual(["Soreno", "Third"]);
   expect(JSON.parse(localStorage.getItem(projectSectionOrderKey)!)).toEqual([
     "project:p2",
@@ -1700,7 +1689,7 @@ it("preserves hidden section positions across a filter round trip", async () => 
     "project:p3",
   ]);
 
-  await toggleAgentFilter();
+  await click(onlyWithAgents);
   expect(projectNames()).toEqual(["Without agent", "Soreno", "Third"]);
 });
 

@@ -10,6 +10,7 @@ import {
   ChevronsUpDown,
   Folder,
   FolderPlus,
+  Funnel,
   GitBranch,
   GitBranchPlus,
   GitMerge,
@@ -1790,28 +1791,41 @@ export function AgentProjectRail({
                 >
                   <X aria-hidden="true" />
                 </IconButton>
-                {projectsShelfOpen ? (
+              </>
+            ) : null}
+            {projectsShelfOpen ? (
+              <>
+                {scopeItem ? (
                   <span
                     className="agent-priority-separator"
                     aria-hidden="true"
                   />
                 ) : null}
+                <IconButton
+                  size="small"
+                  aria-label={s.onlyProjectsWithAgents}
+                  title={s.onlyProjectsWithAgents}
+                  aria-pressed={onlyWithAgents}
+                  selected={onlyWithAgents}
+                  disabled={loading || orderedProjects.length === 0}
+                  onClick={() => onOnlyWithAgentsChange(!onlyWithAgents)}
+                >
+                  <Funnel aria-hidden="true" />
+                </IconButton>
+                <IconButton
+                  size="small"
+                  aria-label={collapseAllLabel}
+                  title={collapseAllLabel}
+                  disabled={disabled || loading}
+                  onClick={toggleCollapseAll}
+                >
+                  {allProjectsCollapsed ? (
+                    <ChevronsUpDown aria-hidden="true" />
+                  ) : (
+                    <ChevronsDownUp aria-hidden="true" />
+                  )}
+                </IconButton>
               </>
-            ) : null}
-            {projectsShelfOpen ? (
-              <IconButton
-                size="small"
-                aria-label={collapseAllLabel}
-                title={collapseAllLabel}
-                disabled={disabled || loading}
-                onClick={toggleCollapseAll}
-              >
-                {allProjectsCollapsed ? (
-                  <ChevronsUpDown aria-hidden="true" />
-                ) : (
-                  <ChevronsDownUp aria-hidden="true" />
-                )}
-              </IconButton>
             ) : null}
           </h3>
           {projectsShelfOpen ? projectList : null}
@@ -1841,9 +1855,6 @@ export function AgentProjectRail({
         <div className="agent-rail-actions">
           {hasLoaded && orderedProjects.length === 0 ? null : (
             <ProjectViewControls
-              filterDisabled={loading || orderedProjects.length === 0}
-              onlyWithAgents={onlyWithAgents}
-              onOnlyWithAgentsChange={onOnlyWithAgentsChange}
               hiddenDetails={hiddenDetails}
               onHiddenDetailsChange={(value) => {
                 setHiddenDetails(value);
@@ -1875,7 +1886,7 @@ export function AgentProjectRail({
           />
         </div>
       ) : null}
-      {onlyWithAgents && !loading ? (
+      {projectsShelfOpen && onlyWithAgents && !loading ? (
         <footer className="agent-rail-filter-notice" role="status">
           <span>{s.hiddenProjects(hiddenProjectCount)}</span>
           <button

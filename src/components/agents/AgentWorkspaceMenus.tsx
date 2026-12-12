@@ -169,15 +169,9 @@ const railDetails = [
 ] as const;
 
 export function ProjectViewControls({
-  filterDisabled,
-  onlyWithAgents,
-  onOnlyWithAgentsChange,
   hiddenDetails,
   onHiddenDetailsChange,
 }: {
-  filterDisabled: boolean;
-  onlyWithAgents: boolean;
-  onOnlyWithAgentsChange: (value: boolean) => void;
   hiddenDetails: ReadonlySet<string>;
   onHiddenDetailsChange: (value: Set<string>) => void;
 }) {
@@ -228,16 +222,6 @@ export function ProjectViewControls({
                 );
               })}
             </Menu.Group>
-            <Menu.Separator className="agent-menu-separator" />
-            <Menu.CheckboxItem
-              nativeButton
-              disabled={filterDisabled}
-              checked={onlyWithAgents}
-              onCheckedChange={onOnlyWithAgentsChange}
-              render={<MenuItem trailing={<Check aria-hidden="true" />} />}
-            >
-              {s.onlyProjectsWithAgents}
-            </Menu.CheckboxItem>
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>

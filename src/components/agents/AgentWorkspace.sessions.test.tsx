@@ -58,8 +58,7 @@ async function toggleShelf(label: string) {
   await act(async () => toggle.click());
 }
 
-/** Opens the rail's view menu, then returns the item. */
-async function viewOption(label: string) {
+async function chooseViewOption(label: string) {
   if (!document.querySelector('[role="menu"]'))
     await click("Options d’affichage");
   const found = [
@@ -68,11 +67,7 @@ async function viewOption(label: string) {
     ),
   ].find((element) => element.textContent === label);
   if (!found) throw new Error(`Missing menu item: ${label}`);
-  return found;
-}
-async function chooseViewOption(label: string) {
-  const item = await viewOption(label);
-  await act(async () => item.click());
+  await act(async () => found.click());
 }
 /** The first inbox card's context line, and the Git branch it shows. */
 function cardContext() {
@@ -82,7 +77,7 @@ function cardBranch() {
   return container.querySelector(".agent-priority-branch")?.textContent;
 }
 
-it("filters projects without agents from the view menu and keeps the filter visible", async () => {
+it("filters projects without agents and keeps the filter visible across reloads", async () => {
   data.projects.push({
     ...project,
     id: "p2",
@@ -93,11 +88,16 @@ it("filters projects without agents from the view menu and keeps the filter visi
   const onlyWithAgents = "Uniquement les projets avec agents";
 
   expect(projectNames()).toEqual(["Soreno", "Sans agent"]);
-  expect((await viewOption(onlyWithAgents)).getAttribute("aria-checked")).toBe(
-    "false",
-  );
-  await chooseViewOption(onlyWithAgents);
+  expect(button(onlyWithAgents).getAttribute("aria-pressed")).toBe("false");
+  await click(onlyWithAgents);
   expect(projectNames()).toEqual(["Soreno"]);
+  await toggleShelf("Projets");
+  expect(
+    container.querySelector(`button[aria-label="${onlyWithAgents}"]`),
+  ).toBeNull();
+  expect(container.querySelector(".agent-rail-filter-notice")).toBeNull();
+  await toggleShelf("Projets");
+  expect(button(onlyWithAgents).getAttribute("aria-pressed")).toBe("true");
   expect(
     container.querySelector(".agent-rail-filter-notice span")?.textContent,
   ).toBe("1 projet masqué");
@@ -109,15 +109,14 @@ it("filters projects without agents from the view menu and keeps the filter visi
   await render();
   expect(projectNames()).toEqual(["Soreno"]);
   expect(cardContext() ?? "").not.toContain("Local");
-  expect((await viewOption(onlyWithAgents)).getAttribute("aria-checked")).toBe(
-    "true",
-  );
-  await chooseViewOption(onlyWithAgents);
+  expect(button(onlyWithAgents).getAttribute("aria-pressed")).toBe("true");
+  await click(onlyWithAgents);
   expect(projectNames()).toEqual(["Soreno", "Sans agent"]);
   expect(container.querySelector(".agent-rail-filter-notice")).toBeNull();
 
-  await chooseViewOption(onlyWithAgents);
+  await click(onlyWithAgents);
   await click("Tout afficher");
+  expect(button(onlyWithAgents).getAttribute("aria-pressed")).toBe("false");
   expect(projectNames()).toEqual(["Soreno", "Sans agent"]);
   expect(container.querySelector(".agent-rail-filter-notice")).toBeNull();
 });

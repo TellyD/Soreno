@@ -640,7 +640,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* As the editor toolbar's `.toolbar-separator`, sized for small buttons: sets the clear button apart from collapse all. */
+/* Separate the scope's clear button from the project list controls. */
 .agent-priority-separator {
   flex: none;
   width: 1px;
