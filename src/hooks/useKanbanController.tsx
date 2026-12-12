@@ -163,12 +163,13 @@ export function useKanbanController({
   onStartIssueTask,
   onLinkSessionIssue,
   onUnlinkSessionIssue,
-}: KanbanControllerOptions) {
+  enabled,
+}: KanbanControllerOptions & { enabled: boolean }) {
   const { locale, t } = useI18n();
   const [linearTeamId, setLinearTeamId] = useState(() =>
     readPreference(linearTeamKey),
   );
-  const kanban = useKanbanBoard({ linearTeamId, visible });
+  const kanban = useKanbanBoard({ enabled, linearTeamId, visible });
   const {
     board,
     connectLinear,
@@ -635,6 +636,7 @@ export function useKanbanController({
   );
 
   useKanbanIssueRequests(({ issue, updated }) => {
+    if (!enabled) return;
     if (updated) {
       issueContentSaved(issue);
       if (issue.source === "local" && issueAgentsRef.current.live.has(issue.id))
@@ -684,145 +686,76 @@ export function useKanbanController({
     ],
   );
 
-  return useMemo(
-    () => ({
-      agentPreset,
-      board,
-      connectLinear,
-      createBoardLabel,
-      createDialog,
-      deleteBoardIssue,
-      disconnectLinear,
-      error,
-      followLinearTeam,
-      formatError,
-      isCreating,
-      attachSessionIssue,
-      detachSessionIssue,
-      createBoardIssue,
-      issueAgents,
-      issueSessions,
-      issueContentSaved,
-      issueRevisions,
-      issues,
-      kanbanProjects,
-      knownProjects,
-      linear,
-      linearAvailable,
-      linearConnected,
-      linearError,
-      linearAgentProjects,
-      linearKanbanProjects,
-      linearUnlinked,
-      linearWorkspaces,
-      loading,
-      moveBoardIssue,
-      onOpenProject,
-      onOpenSession,
-      openExternal,
-      overviewProjectIds,
-      releaseLinearTeam,
-      reload: reloadBoard,
-      rememberedCreateSource,
-      replacedIssues,
-      selectLinearTeam,
-      sessions,
-      startDetailIssueAgent,
-      startingAgentIssueIds,
-      statuses,
-      taskProjectIds,
-      terminalTitles,
-      transferBoardIssue,
-    }),
-    [
-      agentPreset,
-      board,
-      connectLinear,
-      createBoardLabel,
-      createDialog,
-      deleteBoardIssue,
-      disconnectLinear,
-      error,
-      followLinearTeam,
-      formatError,
-      isCreating,
-      attachSessionIssue,
-      detachSessionIssue,
-      createBoardIssue,
-      issueAgents,
-      issueSessions,
-      issueContentSaved,
-      issueRevisions,
-      issues,
-      kanbanProjects,
-      knownProjects,
-      linear,
-      linearAvailable,
-      linearConnected,
-      linearError,
-      linearAgentProjects,
-      linearKanbanProjects,
-      linearUnlinked,
-      linearWorkspaces,
-      loading,
-      moveBoardIssue,
-      onOpenProject,
-      onOpenSession,
-      openExternal,
-      overviewProjectIds,
-      releaseLinearTeam,
-      reloadBoard,
-      rememberedCreateSource,
-      replacedIssues,
-      selectLinearTeam,
-      sessions,
-      startDetailIssueAgent,
-      startingAgentIssueIds,
-      statuses,
-      taskProjectIds,
-      terminalTitles,
-      transferBoardIssue,
-    ],
-  );
+  return {
+    agentPreset,
+    board,
+    connectLinear,
+    createBoardLabel,
+    createDialog,
+    deleteBoardIssue,
+    disconnectLinear,
+    error,
+    followLinearTeam,
+    formatError,
+    isCreating,
+    attachSessionIssue,
+    detachSessionIssue,
+    createBoardIssue,
+    issueAgents,
+    issueSessions,
+    issueContentSaved,
+    issueRevisions,
+    issues,
+    kanbanProjects,
+    knownProjects,
+    linear,
+    linearAvailable,
+    linearConnected,
+    linearError,
+    linearAgentProjects,
+    linearKanbanProjects,
+    linearUnlinked,
+    linearWorkspaces,
+    loading,
+    moveBoardIssue,
+    onOpenProject,
+    onOpenSession,
+    openExternal,
+    overviewProjectIds,
+    releaseLinearTeam,
+    reload: reloadBoard,
+    rememberedCreateSource,
+    replacedIssues,
+    selectLinearTeam,
+    sessions,
+    startDetailIssueAgent,
+    startingAgentIssueIds,
+    statuses,
+    taskProjectIds,
+    terminalTitles,
+    transferBoardIssue,
+  };
 }
 
 export type KanbanController = ReturnType<typeof useKanbanController>;
 
 const KanbanControllerContext = createContext<KanbanController | null>(null);
 
-/** Null until the provider is enabled and its controller mounted. */
+/** Null until the provider is enabled. */
 export function useKanbanControllerContext() {
   return useContext(KanbanControllerContext);
 }
 
-/**
- * Wraps a subtree that stays mounted: enabling it mounts the controller beside the children,
- * so Kanban is only fetched once enabled and the children never remount.
- */
+/** Kanban is only fetched once `enabled`; the children stay in place so they never remount. */
 export function KanbanControllerProvider({
   children,
   enabled,
   ...options
 }: KanbanControllerOptions & { children: ReactNode; enabled: boolean }) {
-  const [controller, setController] = useState<KanbanController | null>(null);
+  const controller = useKanbanController({ ...options, enabled });
   return (
     <KanbanControllerContext.Provider value={enabled ? controller : null}>
-      {enabled ? (
-        <KanbanControllerHost {...options} onChange={setController} />
-      ) : null}
       {children}
     </KanbanControllerContext.Provider>
   );
-}
-
-function KanbanControllerHost({
-  onChange,
-  ...options
-}: KanbanControllerOptions & {
-  onChange: (controller: KanbanController | null) => void;
-}) {
-  const controller = useKanbanController(options);
-  useLayoutEffect(() => onChange(controller), [controller, onChange]);
-  useLayoutEffect(() => () => onChange(null), [onChange]);
-  return null;
 }
