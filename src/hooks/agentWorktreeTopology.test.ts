@@ -157,7 +157,10 @@ it("keeps aliases with their checkout when a subfolder becomes a repository in e
       fullGroup.worktrees[1],
     ],
   };
-  for (const updates of [[linkedOnly, independent], [independent, linkedOnly]]) {
+  for (const updates of [
+    [linkedOnly, independent],
+    [independent, linkedOnly],
+  ]) {
     const groups = mergePartialWorktreeGroups([known], updates, [
       nested,
       sibling,

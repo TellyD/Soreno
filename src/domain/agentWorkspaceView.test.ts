@@ -474,9 +474,11 @@ it("allows another SSH key only for an explicit owner and prefers an exact owner
   const find = (...projectIds: string[]) =>
     findWorktreeProject(
       [other, owner, exact],
-      group("repo", ["repo", ...projectIds], [
-        { path: "/wt", head: "h", branch: "b", projectIds },
-      ]),
+      group(
+        "repo",
+        ["repo", ...projectIds],
+        [{ path: "/wt", head: "h", branch: "b", projectIds }],
+      ),
       "/wt",
       environment,
     );

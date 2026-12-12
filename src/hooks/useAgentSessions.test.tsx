@@ -548,7 +548,9 @@ it.each(["during", "after"])(
     expect(hook.worktreesLoaded).toBe(true);
     expect(hook.missingProjectIds).toEqual([]);
     expect(hook.branches.project).toBe("fresh");
-    await act(async () => expect(await hook.execute(async () => {})).toBe(true));
+    await act(async () =>
+      expect(await hook.execute(async () => {})).toBe(true),
+    );
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     expect(api.listAgentWorktrees).toHaveBeenCalledTimes(2);
     expect(api.listAgentBranches).toHaveBeenCalledTimes(2);

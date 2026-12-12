@@ -1000,7 +1000,10 @@ it("closes the new session menu when a worktree changes its sole owner", async (
 
   await render();
   await click("Nouvelle session · Feature");
-  const preset = button("Claude Code", document.querySelector('[role="menu"]')!);
+  const preset = button(
+    "Claude Code",
+    document.querySelector('[role="menu"]')!,
+  );
   await act(async () => vi.advanceTimersByTimeAsync(5000));
 
   expect(button("Feature")).not.toBeNull();

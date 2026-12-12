@@ -2821,7 +2821,9 @@ export function AgentWorkspace({
       let projects = latestWorkspace.projects;
       // A save may have succeeded before a failed reload, or an exact SSH owner may be missing.
       if (needsRefresh || checkout?.projectIds.length) {
-        projects = agentsSpaceWorkspace(await api.loadAgentWorkspace()).projects;
+        projects = agentsSpaceWorkspace(
+          await api.loadAgentWorkspace(),
+        ).projects;
         const fresh = projects.find((item) => item.id === sourceProjectId);
         if (
           !fresh ||

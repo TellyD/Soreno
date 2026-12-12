@@ -277,7 +277,10 @@ export function mergePartialWorktreeGroups(
       if (
         group.worktrees.some(({ path }) => paths.has(path)) &&
         (sharesProject ||
-          sameEnvironment(update.repositoryProjectId, group.repositoryProjectId))
+          sameEnvironment(
+            update.repositoryProjectId,
+            group.repositoryProjectId,
+          ))
       ) {
         match = candidate;
         break;

@@ -172,7 +172,11 @@ export function useAgentSessions(
     [],
   );
   const publishBranch = useCallback(
-    (projectIds: readonly string[], branch: string | null, startedAt: number) => {
+    (
+      projectIds: readonly string[],
+      branch: string | null,
+      startedAt: number,
+    ) => {
       for (const id of projectIds) branchAppliedAt.current[id] = startedAt;
       updateBranches((current) => {
         if (projectIds.every((id) => current[id] === branch)) return current;

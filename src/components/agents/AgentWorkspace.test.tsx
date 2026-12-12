@@ -974,9 +974,9 @@ it("passively resumes the main checkout after migrating its manual group", async
   expect(api.startAgentSession).not.toHaveBeenCalled();
   expect(api.saveAgentProject).not.toHaveBeenCalled();
   await vi.waitFor(() => {
-    expect(
-      container.querySelector(".agent-priority-branch")?.textContent,
-    ).toBe("fresh-main");
+    expect(container.querySelector(".agent-priority-branch")?.textContent).toBe(
+      "fresh-main",
+    );
     expect(
       container.querySelector(".agent-project-list")?.hasAttribute("aria-busy"),
     ).toBe(false);
