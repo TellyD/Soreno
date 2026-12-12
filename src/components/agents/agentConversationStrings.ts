@@ -170,6 +170,7 @@ export const agentConversationStringsEn = {
           : `OMP wants to use ${tool}`,
   approvalChoice: (option: string) =>
     label({ Approve: "Allow", Deny: "Deny" }, option),
+  permissionRequest: (title: string) => `Permission request: ${title}`,
   enterKey: "Enter",
   escapeKey: "Esc",
   dialogsWaiting: (count: number) =>
@@ -436,6 +437,7 @@ export const agentConversationStringsFr: typeof agentConversationStringsEn = {
           : `OMP veut utiliser ${tool}`,
   approvalChoice: (option: string) =>
     label({ Approve: "Autoriser", Deny: "Refuser" }, option),
+  permissionRequest: (title: string) => `Demande d’autorisation : ${title}`,
   enterKey: "Entrée",
   escapeKey: "Échap",
   dialogsWaiting: (count: number) =>

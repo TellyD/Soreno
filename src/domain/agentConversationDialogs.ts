@@ -108,6 +108,8 @@ export function agentConversationDialog(
       return {
         kind: "select",
         id,
+        // OMP 19.5.1 lets extensions request permission without an "Allow tool:" title.
+        approval: record.approval === true,
         ...prompt(title),
         marker,
         options: labels.map((label, index) => {

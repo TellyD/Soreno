@@ -286,8 +286,8 @@ function SelectDialog({
   };
   return (
     <DialogFrame
-      kind="select"
-      title={dialog.title}
+      kind={dialog.approval ? "approval" : "select"}
+      title={dialog.approval ? s.permissionRequest(dialog.title) : dialog.title}
       context={dialog.context}
       titleId={titleId}
       waiting={waiting}
