@@ -283,7 +283,7 @@ fn wsl_output(environment: &AgentEnvironment, command: &[&str]) -> Result<Vec<u8
 }
 #[cfg(not(windows))]
 fn wsl_output(_environment: &AgentEnvironment, _command: &[&str]) -> Result<Vec<u8>> {
-    Err("WSL is only available on Windows.".into())
+    Err(super::WSL_UNAVAILABLE.into())
 }
 
 pub(super) fn resolve_group_directory(
@@ -314,7 +314,7 @@ pub(super) fn resolve_group_directory(
                 )?)
             }
             #[cfg(not(windows))]
-            Err("WSL is only available on Windows.".into())
+            Err(super::WSL_UNAVAILABLE.into())
         }
         "ssh" => {
             let script = format!(
@@ -346,7 +346,7 @@ pub(crate) fn canonical_directory(environment: &AgentEnvironment, path: &str) ->
                 )?)
             }
             #[cfg(not(windows))]
-            Err("WSL is only available on Windows.".into())
+            Err(super::WSL_UNAVAILABLE.into())
         }
         "ssh" => {
             let output = crate::ssh::run(

@@ -287,7 +287,7 @@ pub(super) fn start(
             #[cfg(not(windows))]
             {
                 let _ = (launch_args, initial_prompt);
-                return Err("WSL is only available on Windows.".into());
+                return Err(super::WSL_UNAVAILABLE.into());
             }
         }
         _ => {

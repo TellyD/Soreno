@@ -111,7 +111,7 @@ fn command(
             script,
         ));
         #[cfg(not(windows))]
-        return Err("WSL is only available on Windows.".into());
+        return Err(super::WSL_UNAVAILABLE.into());
     }
     #[cfg(unix)]
     {

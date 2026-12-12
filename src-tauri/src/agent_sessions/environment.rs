@@ -36,7 +36,7 @@ pub(crate) fn validate_environment(environment: &AgentEnvironment) -> Result<()>
             if cfg!(windows) {
                 Ok(())
             } else {
-                Err("WSL is only available on Windows.".into())
+                Err(super::WSL_UNAVAILABLE.into())
             }
         }
         "wsl" => Err("A WSL environment must not set an SSH connection.".into()),
@@ -255,7 +255,7 @@ fn validate_wsl_directory(environment: &AgentEnvironment, path: &str) -> Result<
 }
 #[cfg(not(windows))]
 fn validate_wsl_directory(_environment: &AgentEnvironment, _path: &str) -> Result<Option<String>> {
-    Err("WSL is only available on Windows.".into())
+    Err(super::WSL_UNAVAILABLE.into())
 }
 fn validate_ssh_directory(environment: &AgentEnvironment, path: &str) -> Result<Option<String>> {
     text(path, "SSH folder", 4096)?;
@@ -315,7 +315,7 @@ pub(crate) fn project_filesystem_directory(
                 path,
             )));
             #[cfg(not(windows))]
-            return Err("WSL is only available on Windows.".into());
+            return Err(super::WSL_UNAVAILABLE.into());
         }
         "ssh" => Err(
             "An SSH folder cannot be converted to a local path or opened by the native picker."

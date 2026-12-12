@@ -152,6 +152,7 @@ const REPAINT_SETTLE: Duration = Duration::from_millis(300);
 /// Time a shell gets to save its history and exit after SIGHUP, before the run is killed.
 #[cfg(unix)]
 const SHELL_HANGUP_GRACE: Duration = Duration::from_millis(500);
+pub(crate) const WSL_UNAVAILABLE: &str = "WSL is only available on Windows.";
 const REMOTE_CLIPBOARD_IMAGE_LIMIT: usize = 4 * 1024 * 1024;
 pub(crate) const AGENT_ATTACHMENT_LIMIT: usize = 32 * 1024 * 1024;
 const NORMALIZE_DISCONNECTED_SSH_GROUPS_MIGRATION: &str = "normalize_disconnected_ssh_groups_v1";

@@ -53,7 +53,7 @@ pub(in crate::agent_sessions) fn history_files(
             )?,
         ));
         #[cfg(not(windows))]
-        return Err("WSL is only available on Windows.".into());
+        return Err(crate::agent_sessions::WSL_UNAVAILABLE.into());
     }
     local_history_files(Path::new(directory), offset, limit)
 }
@@ -174,7 +174,7 @@ pub(super) fn history_exists(project: &AgentProject, path: &str) -> Result<bool>
             &["-c", &script()],
         ))?);
         #[cfg(not(windows))]
-        return Err("WSL is only available on Windows.".into());
+        return Err(crate::agent_sessions::WSL_UNAVAILABLE.into());
     }
     match std::fs::metadata(path) {
         Ok(metadata) => Ok(metadata.is_file()),
@@ -209,7 +209,7 @@ pub(in crate::agent_sessions) fn delete_history(project: &AgentProject, path: &s
         ))
         .map(|_| ());
         #[cfg(not(windows))]
-        return Err("WSL is only available on Windows.".into());
+        return Err(crate::agent_sessions::WSL_UNAVAILABLE.into());
     }
     let failed = |error: std::io::Error| format!("Could not delete the OMP conversation: {error}");
     match std::fs::remove_file(path) {
@@ -263,7 +263,7 @@ fn history_prefix(project: &AgentProject, path: &str) -> Result<Vec<u8>> {
             &["-c", "65536", "--", path],
         ));
         #[cfg(not(windows))]
-        return Err("WSL is only available on Windows.".into());
+        return Err(crate::agent_sessions::WSL_UNAVAILABLE.into());
     }
     let mut data = Vec::new();
     std::fs::File::open(path)
