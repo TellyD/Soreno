@@ -7,6 +7,7 @@ import {
   type AgentWorkspace,
 } from "../../domain/agentSessions";
 import { sameItems } from "../../domain/sameItems";
+import type { Execute } from "../../hooks/useAgentSessions";
 import { notifyWarning } from "../../notifications";
 import type { AgentProjectGroup } from "./AgentForms";
 import { useAgentStrings } from "./agentStrings";
@@ -44,7 +45,7 @@ export function useProjectGroupMigration({
   railProjects: AgentProject[];
   projectGroups: AgentProjectGroup[];
   groupByProjectId: ReadonlyMap<string, AgentProjectWorktreeGroup>;
-  execute: (work: () => Promise<void>) => Promise<boolean>;
+  execute: Execute;
   setCollapsed: (update: (current: Set<string>) => Set<string>) => void;
 }) {
   const s = useAgentStrings();
@@ -112,8 +113,8 @@ export function useProjectGroupMigration({
     groupReconciliation.current = attempt;
     void execute(async () => {
       for (const group of changed) await api.saveAgentProjectGroup(group);
-    }).then((succeeded) => {
-      if (succeeded) groupReconciliation.current = null;
+    }).then(({ ok }) => {
+      if (ok) groupReconciliation.current = null;
     });
   }, [
     desktop,
@@ -153,28 +154,21 @@ export function useProjectGroupMigration({
       return;
     }
     groupMigrationStarted.current = true;
-    const result = {
-      ran: false,
-      ungroupedProjectIds: [] as string[],
-      groupIds: [] as string[],
-    };
-    void execute(async () => {
-      result.ran = true;
-      const imported = await api.importAgentProjectGroups(
+    void execute(() =>
+      api.importAgentProjectGroups(
         legacyProjectGroups.map(({ id, name, projectIds }) => ({
           id,
           name,
           projectIds,
         })),
-      );
-      result.ungroupedProjectIds = imported.ungroupedProjectIds;
-      result.groupIds = imported.groupIds;
-    }).then((succeeded) => {
-      if (!succeeded) {
+      ),
+    ).then((run) => {
+      if (!run.ok) {
         // Not started because another operation was running: retry once it ends.
-        if (!result.ran) groupMigrationStarted.current = false;
+        if (run.outcome === "refused") groupMigrationStarted.current = false;
         return;
       }
+      const result = run.value;
       setCollapsed((current) => {
         const next = new Set(current);
         legacyProjectGroups.forEach((group, index) => {

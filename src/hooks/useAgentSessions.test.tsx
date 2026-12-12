@@ -526,7 +526,7 @@ it.each(["during", "after"])(
     const work = deferred<void>();
     let mutation!: Promise<boolean>;
     await act(async () => {
-      mutation = hook.execute(() => work.promise);
+      mutation = hook.execute(() => work.promise).then(({ ok }) => ok);
     });
     const finishReads = () => {
       branches.resolve([{ projectId: "project", branch: "old" }]);
@@ -549,7 +549,7 @@ it.each(["during", "after"])(
     expect(hook.missingProjectIds).toEqual([]);
     expect(hook.branches.project).toBe("fresh");
     await act(async () =>
-      expect(await hook.execute(async () => {})).toBe(true),
+      expect((await hook.execute(async () => {})).ok).toBe(true),
     );
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     expect(api.listAgentWorktrees).toHaveBeenCalledTimes(2);
@@ -567,14 +567,18 @@ it("does not retry a delayed branch read again on the next mutation", async () =
   await renderHook();
   expect(hook.worktreesLoaded).toBe(true);
 
-  await act(async () => expect(await hook.execute(async () => {})).toBe(true));
+  await act(async () =>
+    expect((await hook.execute(async () => {})).ok).toBe(true),
+  );
   await act(async () => vi.advanceTimersByTimeAsync(0));
   await act(async () => {
     branches.resolve([{ projectId: "project", branch: "old" }]);
   });
   expect(hook.branches.project).toBe("fresh");
 
-  await act(async () => expect(await hook.execute(async () => {})).toBe(true));
+  await act(async () =>
+    expect((await hook.execute(async () => {})).ok).toBe(true),
+  );
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(api.listAgentWorktrees).toHaveBeenCalledTimes(2);
   expect(api.listAgentBranches).toHaveBeenCalledTimes(2);
@@ -590,7 +594,7 @@ it("lets an explicit refresh after external worktree removal replace the mutatio
   await renderHook();
 
   await act(async () => {
-    const removed = await hook.execute(async () => {
+    const { ok: removed } = await hook.execute(async () => {
       hook.forgetWorktree("project", "/tmp/external");
       branches.resolve([]);
       topology.resolve({ groups: [], complete: true, missingProjectIds: [] });
@@ -617,7 +621,9 @@ it("starts just one worktree read for the new scope while old reads finish", asy
   await renderHook();
 
   data.projects[0].path = "/tmp/moved";
-  await act(async () => expect(await hook.execute(async () => {})).toBe(true));
+  await act(async () =>
+    expect((await hook.execute(async () => {})).ok).toBe(true),
+  );
   expect(hook.worktreesLoaded).toBe(true);
   await act(async () => {
     branches.resolve([{ projectId: "project", branch: "old" }]);
@@ -1339,7 +1345,9 @@ it("keeps refreshed fallback worktrees after an incomplete scope response", asyn
     name: "Two",
     path: "/projects/two",
   });
-  await act(async () => expect(await hook.execute(async () => {})).toBe(true));
+  await act(async () =>
+    expect((await hook.execute(async () => {})).ok).toBe(true),
+  );
   await act(async () =>
     vi.waitFor(() => expect(api.listAgentWorktrees).toHaveBeenCalledTimes(2)),
   );
@@ -1448,7 +1456,9 @@ it("keeps worktree groups for unchanged targets during a scoped refresh", async 
   );
 
   data.projects = [{ ...one, path: "/projects/one-moved" }, two];
-  await act(async () => expect(await hook.execute(async () => {})).toBe(true));
+  await act(async () =>
+    expect((await hook.execute(async () => {})).ok).toBe(true),
+  );
 
   expect(hook.worktrees).toEqual([groups[1]]);
   expect(hook.worktreesLoaded).toBe(false);
@@ -1479,7 +1489,9 @@ it("drops branches only for deleted or retargeted projects during reload", async
     new Error("branch refresh failed"),
   );
   data.projects = [{ ...one, path: "/projects/one-moved" }, two];
-  await act(async () => expect(await hook.execute(async () => {})).toBe(true));
+  await act(async () =>
+    expect((await hook.execute(async () => {})).ok).toBe(true),
+  );
   await act(async () =>
     vi.waitFor(() => expect(hook.branchError).toBe("branch refresh failed")),
   );
@@ -1508,7 +1520,9 @@ it("stops hiding a missing project once its target is edited, before the next po
   );
 
   data.projects = [{ ...project, path: "/projects/one" }];
-  await act(async () => expect(await hook.execute(async () => {})).toBe(true));
+  await act(async () =>
+    expect((await hook.execute(async () => {})).ok).toBe(true),
+  );
 
   expect(hook.missingProjectIds).toEqual([]);
 });
@@ -1648,7 +1662,7 @@ it("keeps a confirmed appearance over a workspace reload that started before it"
   );
   let reloaded!: Promise<boolean>;
   await act(async () => {
-    reloaded = hook.execute(async () => {});
+    reloaded = hook.execute(async () => {}).then(({ ok }) => ok);
   });
   await act(async () =>
     expect(await hook.saveProjectAppearance("one", { icon: "rocket" })).toBe(
@@ -1662,7 +1676,9 @@ it("keeps a confirmed appearance over a workspace reload that started before it"
   expect(hook.workspace.projects[0].icon).toBe("rocket");
 
   data.projects = [{ ...data.projects[0], name: "Renamed" }];
-  await act(async () => expect(await hook.execute(async () => {})).toBe(true));
+  await act(async () =>
+    expect((await hook.execute(async () => {})).ok).toBe(true),
+  );
   expect(hook.workspace.projects[0]).toMatchObject({
     name: "Renamed",
     icon: "rocket",
@@ -1705,7 +1721,7 @@ it("keeps a failed mutation's error and resolves only after the queued workspace
   let settled = false;
   let executed!: Promise<boolean>;
   await act(async () => {
-    executed = hook.execute(() => work.promise);
+    executed = hook.execute(() => work.promise).then(({ ok }) => ok);
     void executed.then(() => (settled = true));
   });
   await act(async () => expect(await hook.retry()).toBe(false));
@@ -1721,7 +1737,7 @@ it("keeps a failed mutation's error and resolves only after the queued workspace
   expect(hook.workspace.projects[0].name).toBe("Renamed");
   expect(hook.error?.message).toBe("launch failed");
   const next = vi.fn(async () => {});
-  await act(async () => expect(await hook.execute(next)).toBe(true));
+  await act(async () => expect((await hook.execute(next)).ok).toBe(true));
   expect(next).toHaveBeenCalledOnce();
 });
 
@@ -1730,9 +1746,11 @@ it("keeps the workspace error while a background refresh disables the workspace"
   await renderHook();
   await act(async () =>
     expect(
-      await hook.execute(async () => {
-        throw new Error("merge conflict");
-      }),
+      (
+        await hook.execute(async () => {
+          throw new Error("merge conflict");
+        })
+      ).ok,
     ).toBe(false),
   );
   const pending = deferred<AgentWorkspace>();

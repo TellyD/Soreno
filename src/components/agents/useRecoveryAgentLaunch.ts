@@ -16,6 +16,7 @@ import {
   mergeConflictPrompt,
   type GitMergeConflict,
 } from "../../domain/mergeConflictAgent";
+import type { Execute } from "../../hooks/useAgentSessions";
 import { useAppSettings } from "../../settings";
 import { useAgentStrings } from "./agentStrings";
 import { useGitStrings } from "./gitStrings";
@@ -42,7 +43,7 @@ export function useRecoveryAgentLaunch({
   busy: boolean;
   loading: boolean;
   isBusy: () => boolean;
-  execute: (work: () => Promise<void>) => Promise<boolean>;
+  execute: Execute;
   start: StartAgentSession;
   selectSession: (session: AgentSession) => Promise<boolean>;
   statusById: ReadonlyMap<string, AgentSessionStatus>;
@@ -119,7 +120,7 @@ export function useRecoveryAgentLaunch({
       }),
       createdAt: new Date().toISOString(),
     };
-    const started = await execute(async () => {
+    const { ok: started } = await execute(async () => {
       if (sessionLaunchBlocked(current.current.workspace, project.id))
         throw new LocalizedOperationError(s.issueAgentProjectDisconnected);
       await api.saveAgentSession(session);
@@ -153,7 +154,7 @@ export function useRecoveryAgentLaunch({
       ...forgeLoginSession(kind),
       createdAt: new Date().toISOString(),
     };
-    const started = await execute(async () => {
+    const { ok: started } = await execute(async () => {
       if (sessionLaunchBlocked(current.current.workspace, projectId))
         throw new LocalizedOperationError(s.issueAgentProjectDisconnected);
       await api.saveAgentSession(session);
