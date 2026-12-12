@@ -18,6 +18,7 @@ pub use design::{
     DesignBoard, DesignBoardSession, DesignConversationEntry, DesignFrame, DesignFrameSelection,
     DesignLaunch,
 };
+pub(crate) use design::{BOARD_CHANGED, FRAME_NOT_FOUND};
 mod environment;
 pub(crate) mod grid;
 mod grid_log;
@@ -28,6 +29,7 @@ pub(crate) use grid_log::{
 };
 mod groups;
 mod issue_requests;
+mod json_rows;
 mod kanban_issue_sessions;
 mod linear_links;
 mod listening_ports;
@@ -92,6 +94,7 @@ pub use groups::{
     AgentProjectGroupImport, AgentProjectGroupInput,
 };
 pub use issue_requests::{CreatedIssue, LinearIssueCreator, LinearIssueRequest};
+use json_rows::{capacity, get, list, put};
 pub use kanban_issue_sessions::AgentSessionKanbanIssue;
 pub(crate) use kanban_issue_sessions::{transfer_incomplete, SessionEnd, TransferredComment};
 pub use linear_links::AgentProjectLinearLink;
@@ -132,7 +135,7 @@ pub use conversations::AgentConversation;
 use portable_pty::CommandBuilder;
 use portable_pty::{native_pty_system, ChildKiller, MasterPty, PtySize};
 use remote_host::{RemoteHost, RemoteRun};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 #[cfg(all(windows, test))]
 use std::collections::VecDeque;
@@ -151,6 +154,7 @@ const REPAINT_SETTLE: Duration = Duration::from_millis(300);
 /// Time a shell gets to save its history and exit after SIGHUP, before the run is killed.
 #[cfg(unix)]
 const SHELL_HANGUP_GRACE: Duration = Duration::from_millis(500);
+pub(crate) const WSL_UNAVAILABLE: &str = "WSL is only available on Windows.";
 const REMOTE_CLIPBOARD_IMAGE_LIMIT: usize = 4 * 1024 * 1024;
 pub(crate) const AGENT_ATTACHMENT_LIMIT: usize = 32 * 1024 * 1024;
 const NORMALIZE_DISCONNECTED_SSH_GROUPS_MIGRATION: &str = "normalize_disconnected_ssh_groups_v1";
@@ -2790,54 +2794,6 @@ fn ensure_stopped(store: &Store, session_id: &str) -> Result<()> {
     // processes may outlive a delete or restart; call its `stop()` too if that is ever reported.
     if let Some(runtime) = store.runtimes.get(session_id) {
         runtime.stop()?;
-    }
-    Ok(())
-}
-fn list<T: serde::de::DeserializeOwned>(db: &Connection, table: &str) -> Result<Vec<T>> {
-    // Table names are internal constants, never IPC data.
-    let mut stmt = db
-        .prepare(&format!("SELECT data FROM {table} ORDER BY rowid"))
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([], |r| r.get::<_, String>(0))
-        .map_err(|e| e.to_string())?;
-    rows.map(|row| {
-        serde_json::from_str(&row.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
-    })
-    .collect()
-}
-/// Inserts or replaces the JSON row `id` of `table`.
-fn put<T: Serialize>(db: &Connection, table: &str, id: &str, value: &T) -> Result<()> {
-    // Table names are internal constants, never IPC data.
-    db.execute(
-        &format!("INSERT INTO {table}(id,data) VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data"),
-        params![id, serde_json::to_string(value).map_err(|e| e.to_string())?],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
-}
-fn get<T: serde::de::DeserializeOwned>(
-    db: &Connection,
-    table: &str,
-    id: &str,
-) -> Result<Option<T>> {
-    let data: Option<String> = db
-        .query_row(
-            &format!("SELECT data FROM {table} WHERE id=?1"),
-            [id],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?;
-    data.map(|data| serde_json::from_str(&data).map_err(|e| e.to_string()))
-        .transpose()
-}
-fn capacity(db: &Connection, table: &str, limit: i64) -> Result<()> {
-    let count: i64 = db
-        .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
-        .map_err(|e| e.to_string())?;
-    if count >= limit {
-        return Err(format!("[Session/entryLimit] {limit}"));
     }
     Ok(())
 }

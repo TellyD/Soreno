@@ -94,6 +94,7 @@ type AgentConversationComposerProps = {
     | "background"
     | "compacting"
     | "entries"
+    | "goal"
     | "queued"
     | "model"
     | "models"
@@ -102,7 +103,6 @@ type AgentConversationComposerProps = {
     | "thinkingLevels"
     | "thinkingAuto"
     | "stats"
-    | "goal"
   >;
   running: boolean;
   /** Running, with no step, compaction or conversation switch in progress. */
@@ -135,6 +135,35 @@ export const modelSelectOptions = (models: readonly AgentConversationModel[]) =>
       ? `${model.provider} · ${model.id}`
       : model.provider,
   }));
+
+// Resizing a textarea doesn't scroll its selection back into view.
+function revealSelection(textarea: HTMLTextAreaElement) {
+  if (textarea.scrollHeight <= textarea.clientHeight) return;
+  const caret =
+    textarea.selectionDirection === "backward"
+      ? textarea.selectionStart
+      : textarea.selectionEnd;
+  if (caret === textarea.value.length) {
+    textarea.scrollTop = textarea.scrollHeight;
+    return;
+  }
+  // Measure the wrapped line without changing the selection or the chip markup.
+  const mirror = document.createElement("div");
+  mirror.className = "agent-conversation-draft-backdrop";
+  mirror.style.visibility = "hidden";
+  mirror.style.scrollbarGutter = "auto";
+  mirror.style.width = `${textarea.clientWidth}px`;
+  const tail = document.createElement("span");
+  tail.textContent = textarea.value.slice(caret);
+  mirror.append(textarea.value.slice(0, caret), tail);
+  textarea.before(mirror);
+  const top = tail.offsetTop;
+  const bottom = top + parseFloat(getComputedStyle(textarea).lineHeight);
+  mirror.remove();
+  if (top < textarea.scrollTop) textarea.scrollTop = top;
+  else if (bottom > textarea.scrollTop + textarea.clientHeight)
+    textarea.scrollTop = bottom - textarea.clientHeight;
+}
 
 export function AgentConversationComposer({
   mentionRoots,
@@ -170,6 +199,10 @@ export function AgentConversationComposer({
     preview?.kind === "file" && attachments.includes(preview) ? preview : null;
   const { stats } = conversation;
   const working = conversation.busy || conversation.compacting;
+  const escapeStops =
+    working && !draft && !attachments.length && !pending.length;
+  const stopLabel = conversation.background ? s.stopBackground : s.stop;
+  const stopHint = conversation.background ? s.stopBackground : s.stopHint;
   const mentionListId = useId();
   // Callers rebuild the list on each render: key the searches on its content.
   const [, roots] = useContentStableValue(mentionRoots);
@@ -181,7 +214,7 @@ export function AgentConversationComposer({
   const [mentionIndex, setMentionIndex] = useState(0);
   const mentionCaret = useRef<number | null>(null);
   const mentionRefresh = useRef<Promise<unknown>>(Promise.resolve());
-  // The text and caret a completion left: its token must not reopen as a mention.
+  // A late selection event must not reopen a completed or dismissed token.
   const mentionDone = useRef<{ text: string; caret: number } | null>(null);
   // The draft may have changed without a caret event (sent, restored): drop a stale mention.
   const activeMention =
@@ -224,7 +257,7 @@ export function AgentConversationComposer({
 
   // Grows with its content up to the stylesheet's max height.
   // shortcut: an agent text size change keeps a pending draft's old height until the next edit; add the scale to the deps if users notice.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const textarea = textareaRef.current;
     if (!textarea) return;
     textarea.style.height = "auto";
@@ -253,11 +286,54 @@ export function AgentConversationComposer({
   // shortcut: a catalog update shrinking the open list keeps a stale index (Enter falls back to the first); reset on `conversation.commands` if it bites.
   useEffect(() => setMentionIndex(0), [commandStart, commandQuery]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!suggestions) return;
     document
       .getElementById(`${mentionListId}-${mentionIndex}`)
       ?.scrollIntoView?.({ block: "nearest" });
-  }, [mentionListId, mentionIndex]);
+  }, [mentionListId, mentionIndex, suggestions, mentionResults]);
+
+  const suggestionsOpen = suggestions > 0;
+  const hasGoal = !!conversation.goal;
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current;
+    if (!hasGoal || suggestionsOpen || !textarea) return;
+    const revealFocusedDraft = (entries?: ResizeObserverEntry[]) => {
+      if (textarea !== document.activeElement) return;
+      if (!entries || entries.some(({ target }) => target === textarea)) {
+        revealSelection(textarea);
+        syncBackdrop();
+      }
+      textarea.scrollIntoView?.({ block: "nearest" });
+    };
+    const body = textarea.closest(".agent-conversation-body");
+    if (!body || typeof ResizeObserver === "undefined") {
+      revealFocusedDraft();
+      return;
+    }
+    // The first observation also restores the caret whenever the menu closes.
+    const observer = new ResizeObserver(revealFocusedDraft);
+    observer.observe(body);
+    observer.observe(textarea);
+    return () => observer.disconnect();
+  }, [hasGoal, suggestionsOpen, textareaRef]);
+
+  useLayoutEffect(() => {
+    if (!suggestionsOpen || typeof ResizeObserver === "undefined") return;
+    const menu = document.getElementById(mentionListId);
+    if (!menu) return;
+    const observer = new ResizeObserver(() => {
+      menu
+        .querySelector('[aria-selected="true"]')
+        ?.scrollIntoView?.({ block: "nearest" });
+    });
+    observer.observe(menu);
+    // At its minimum height the menu can still move outside the chat.
+    if (menu.parentElement) observer.observe(menu.parentElement);
+    const body = menu.closest(".agent-conversation-body");
+    if (body) observer.observe(body);
+    return () => observer.disconnect();
+  }, [mentionListId, suggestionsOpen]);
 
   useEffect(() => {
     setMentionIndex(0);
@@ -326,9 +402,13 @@ export function AgentConversationComposer({
   function updateMention(textarea: HTMLTextAreaElement) {
     const caret = textarea.selectionStart;
     const done = mentionDone.current;
-    const open =
-      caret === textarea.selectionEnd &&
-      !(done?.text === textarea.value && done.caret === caret);
+    const collapsed = caret === textarea.selectionEnd;
+    if (
+      done &&
+      (!collapsed || done.caret !== caret || done.text !== textarea.value)
+    )
+      mentionDone.current = null;
+    const open = collapsed && !mentionDone.current;
     setMention(open ? agentConversationMentionAt(textarea.value, caret) : null);
     setCommand(open ? agentConversationCommandAt(textarea.value, caret) : null);
   }
@@ -356,6 +436,10 @@ export function AgentConversationComposer({
     if (isImeComposing(event.nativeEvent) || locked) return;
     if ((activeMention || activeCommand) && event.key === "Escape") {
       event.preventDefault();
+      mentionDone.current = {
+        text: draft,
+        caret: event.currentTarget.selectionStart,
+      };
       setMention(null);
       setCommand(null);
       return;
@@ -411,7 +495,7 @@ export function AgentConversationComposer({
         return;
       }
     }
-    if (event.key === "Escape" && working && !draft) {
+    if (event.key === "Escape" && escapeStops) {
       event.preventDefault();
       onAbort();
       return;
@@ -627,7 +711,11 @@ export function AgentConversationComposer({
               onDraftChange(event.currentTarget.value);
               updateMention(event.currentTarget);
             }}
-            onSelect={(event) => updateMention(event.currentTarget)}
+            onSelect={(event) => {
+              // The completion keydown can still report the old selection.
+              if (mentionCaret.current === null)
+                updateMention(event.currentTarget);
+            }}
             onScroll={syncBackdrop}
             onBlur={() => {
               setMention(null);
@@ -699,24 +787,6 @@ export function AgentConversationComposer({
             />
           ) : null}
           <div className="agent-conversation-controls-end">
-            {conversation.goal ? (
-              <>
-                <span
-                  className="agent-conversation-goal"
-                  title={conversation.goal.objective}
-                >
-                  {s.goalIndicator(
-                    label(s.goalStatuses, conversation.goal.status),
-                  )}
-                </span>
-                {stats?.contextPercent != null ? (
-                  <span
-                    className="agent-conversation-separator"
-                    aria-hidden="true"
-                  />
-                ) : null}
-              </>
-            ) : null}
             {stats?.contextPercent != null ? (
               <span
                 className="agent-conversation-context"
@@ -786,8 +856,8 @@ export function AgentConversationComposer({
             {working && !draft.trim() && attachments.length === 0 ? (
               <IconButton
                 className="agent-conversation-send is-stop"
-                aria-label={conversation.background ? s.stopBackground : s.stop}
-                title={conversation.background ? s.stopBackground : s.stopHint}
+                aria-label={stopLabel}
+                title={escapeStops ? `${stopHint} (${s.escapeKey})` : stopLabel}
                 onClick={onAbort}
               >
                 <Square />

@@ -18,7 +18,7 @@ import {
   type KanbanWorkflowState,
 } from "../../domain/kanban";
 import type { KanbanIssueAgentTarget } from "../../domain/kanbanAgent";
-import { isImeComposing } from "../../domain/keyboard";
+import { isImeComposing, isSubmitChord } from "../../domain/keyboard";
 import { useI18n } from "../../i18n";
 import { notifyError } from "../../notifications";
 import { useAppSettings } from "../../settings";
@@ -321,11 +321,7 @@ export function KanbanIssueCreateDialog({
       >
         <form
           onKeyDown={(event) => {
-            if (
-              event.key === "Enter" &&
-              (event.ctrlKey || event.metaKey) &&
-              !isImeComposing(event.nativeEvent)
-            ) {
+            if (isSubmitChord(event)) {
               event.preventDefault();
               void submit();
             }
@@ -400,11 +396,7 @@ export function KanbanIssueCreateDialog({
               className="kanban-create-description"
               // Capture phase: CodeMirror binds Mod-Enter to insert a blank line.
               onKeyDownCapture={(event) => {
-                if (
-                  event.key === "Enter" &&
-                  (event.ctrlKey || event.metaKey) &&
-                  !isImeComposing(event.nativeEvent)
-                ) {
+                if (isSubmitChord(event)) {
                   event.preventDefault();
                   event.stopPropagation();
                   void submit();

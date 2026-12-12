@@ -244,7 +244,7 @@ export const fr = {
   "backendError.Automation.writeFailed":
     "Impossible d’écrire les fichiers de l’automatisation sur le serveur (`~/.config/soreno/automations`, `~/.config/systemd/user`).",
   "backendError.Design.notRunning":
-    "Démarrez l’agent pour lui transmettre le design.",
+    "Le tableau est lié, mais l’agent est arrêté et n’a pas pu être prévenu.",
   "backendError.Env.commandLineTooLong":
     "La commande de lancement dépasse la limite de Windows (32 767 caractères). Raccourcissez les arguments de la session.",
   "backendError.Env.folderMissing": "Le dossier sélectionné n’existe plus.",
@@ -1281,9 +1281,7 @@ export const fr = {
   "design.panel.missing": "Ce tableau n’existe plus.",
   "design.panel.frames": "{count} cadre(s)",
   "design.panel.edit": "Modifier dans Design",
-  "design.panel.send": "Transmettre la dernière version",
   "design.panel.unlink": "Délier",
-  "design.panel.notRunning": "Démarrez l’agent pour lui transmettre le design.",
   "design.panel.delivered": "Design transmis à l’agent.",
   "design.panel.sendFailed": "Le design n’a pas été remis à l’agent.",
   "design.panel.sendFailedReason":

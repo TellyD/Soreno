@@ -241,7 +241,8 @@ export const en = {
     "systemd rejected the automation timer: check `systemctl --user status 'soreno-automation-*'` on the server.",
   "backendError.Automation.writeFailed":
     "Could not write the automation files on the server (`~/.config/soreno/automations`, `~/.config/systemd/user`).",
-  "backendError.Design.notRunning": "Start the agent to send it the design.",
+  "backendError.Design.notRunning":
+    "The board is linked, but the agent wasn’t notified because it isn’t running.",
   "backendError.Env.commandLineTooLong":
     "The launch command exceeds the Windows limit of 32,767 characters. Shorten the session’s arguments.",
   "backendError.Env.folderMissing": "The selected folder no longer exists.",
@@ -1262,9 +1263,7 @@ export const en = {
   "design.panel.missing": "This board no longer exists.",
   "design.panel.frames": "{count} frame(s)",
   "design.panel.edit": "Edit in Design",
-  "design.panel.send": "Send latest version",
   "design.panel.unlink": "Unlink",
-  "design.panel.notRunning": "Start the agent to send it the design.",
   "design.panel.delivered": "Design delivered to the agent.",
   "design.panel.sendFailed": "The design was not delivered to the agent.",
   "design.panel.sendFailedReason":

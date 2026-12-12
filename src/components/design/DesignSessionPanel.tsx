@@ -2,7 +2,6 @@ import {
   Palette,
   PencilRuler,
   Search,
-  Send,
   SquarePen,
   Unlink,
   X,
@@ -143,18 +142,11 @@ export function DesignSessionPanel({
       setBusy(false);
     }
   }
-  const send = (id: string) =>
-    run(async () => {
-      setSent(await designApi.sendDesignToSession(sessionId, id, null, true));
-    });
   const link = (id: string) =>
     run(async () => {
       await designApi.linkDesignSession(sessionId, id);
       onLinkChange();
-      if (running)
-        setSent(
-          await designApi.sendDesignToSession(sessionId, id, null, false),
-        );
+      if (running) setSent(await designApi.sendDesignToSession(sessionId, id));
     });
   const unlink = () =>
     run(async () => {
@@ -162,7 +154,6 @@ export function DesignSessionPanel({
       setSent(null);
       onLinkChange();
     });
-  // Even empty, the board is sent: the message tells the agent how to draw in it.
   const create = (values: DesignBoardFormValues) =>
     run(async () => {
       const created = await designApi.createDesignBoard(
@@ -180,14 +171,7 @@ export function DesignSessionPanel({
         await designApi.linkDesignSession(sessionId, created.id);
         focusEditFor.current = created.id;
         if (running)
-          setSent(
-            await designApi.sendDesignToSession(
-              sessionId,
-              created.id,
-              null,
-              false,
-            ),
-          );
+          setSent(await designApi.sendDesignToSession(sessionId, created.id));
       } finally {
         // Also brings the board's hidden designer session into the workspace.
         onLinkChange();
@@ -271,16 +255,6 @@ export function DesignSessionPanel({
                   </Button>
                   <Button
                     size="small"
-                    variant="primary"
-                    startIcon={<Send />}
-                    disabled={busy || !running}
-                    title={running ? undefined : t("design.panel.notRunning")}
-                    onClick={() => void send(board.id)}
-                  >
-                    {t("design.panel.send")}
-                  </Button>
-                  <Button
-                    size="small"
                     startIcon={<Unlink />}
                     disabled={busy}
                     onClick={() => void unlink()}
@@ -288,11 +262,6 @@ export function DesignSessionPanel({
                     {t("design.panel.unlink")}
                   </Button>
                 </div>
-                {running ? null : (
-                  <p className="kanban-issue-muted">
-                    {t("design.panel.notRunning")}
-                  </p>
-                )}
                 {status ? (
                   <p className="kanban-issue-muted" role="status">
                     {status}

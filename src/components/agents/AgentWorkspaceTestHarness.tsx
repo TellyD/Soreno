@@ -348,6 +348,26 @@ const worktreeScope = (workspace: WorkspaceData) =>
     ]),
     disconnectedProjectIds: workspace.disconnectedProjectIds ?? [],
   });
+function linkedWorktreeGroups(
+  path: string,
+  branch: string,
+): AgentProjectWorktreeGroup[] {
+  return [
+    {
+      repositoryProjectId: "p1",
+      projectIds: ["p1", "p2"],
+      worktrees: [
+        {
+          path: project.path,
+          head: "a".repeat(40),
+          branch: "main",
+          projectIds: ["p1"],
+        },
+        { path, head: "b".repeat(40), branch, projectIds: ["p2"] },
+      ],
+    },
+  ];
+}
 function cacheWorktrees(
   workspace: WorkspaceData,
   groups: AgentProjectWorktreeGroup[],
@@ -1425,6 +1445,7 @@ export {
   guard,
   worktreeCacheKey,
   cacheWorktrees,
+  linkedWorktreeGroups,
   session,
   setStatus,
   render,

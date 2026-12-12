@@ -365,10 +365,12 @@ it("completes @ mentions and / commands instead of sending", async () => {
 
   // A completion before a pasted delimiter must not reopen on the caret it sets.
   files.entries[0].path = "src/AgentForms.tsx";
-  composer.focus();
+  await act(async () => composer.blur());
   await type("(@agfo)", 6);
   await act(async () => vi.advanceTimersByTimeAsync(100));
   expect(container.querySelector('[role="listbox"]')).not.toBeNull();
+  // Focus just before Enter so React first reports the selection during keydown.
+  composer.focus();
   await act(async () =>
     composer.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
@@ -413,15 +415,25 @@ it("completes @ mentions and / commands instead of sending", async () => {
   expect(composer.selectionStart).toBe(20);
   await act(async () => composer.blur());
 
-  // Escape before the results arrive closes the mention for good.
+  // A late selection event after Escape must not reopen the pending mention.
+  composer.focus();
   await type("@agf", 4);
-  await act(async () =>
+  await act(async () => {
     composer.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-    ),
-  );
+    );
+    document.dispatchEvent(new Event("selectionchange"));
+  });
   await act(async () => vi.advanceTimersByTimeAsync(100));
   expect(container.querySelector('[role="listbox"]')).toBeNull();
+  for (const caret of [3, 4]) {
+    await act(async () => {
+      composer.setSelectionRange(caret, caret);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+  }
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  expect(container.querySelector('[role="listbox"]')).not.toBeNull();
 
   // `/` in prose lists OMP's skills, except those hidden in settings; choosing one writes its token.
   // A hidden chat leaves the settings' catalog to the one on screen until it is shown again.
@@ -560,7 +572,7 @@ it("completes @ mentions of a group overview from its members, under their folde
   expect(options()).toEqual(["web/p2/main.rs"]);
 });
 
-it("shows OMP's goal beside the context while it runs", async () => {
+it("keeps the goal in the chat after its live reminder disappears", async () => {
   let emit = (_record: AgentConversationRecord) => {};
   vi.mocked(api.subscribeAgentConversation).mockImplementation(
     async (_sessionId, onRecord) => {
@@ -586,16 +598,282 @@ it("shows OMP's goal beside the context while it runs", async () => {
       />,
     ),
   );
-  const indicator = s.goalIndicator(s.goalStatuses.active);
-  const goal = { objective: "Fais un schéma", status: "active" };
-  await act(async () => emit({ type: "goal_updated", goal }));
-  expect(
-    container.querySelector(`[title="${goal.objective}"]`)?.textContent,
-  ).toBe(indicator);
+  const goal = {
+    objective: "Fais un schéma\nPuis vérifie-le",
+    status: "active",
+  };
+  await act(async () =>
+    emit({ type: "response", command: "goal", success: true, data: { goal } }),
+  );
+  const toggle = Array.from(container.querySelectorAll("button")).find(
+    (button) => button.textContent?.includes(goal.objective),
+  )!;
+  expect(toggle.textContent).toContain(s.goalStatuses.active);
+  const reminder = () =>
+    container.querySelector(`[role="region"][aria-label="${s.goal}"]`);
+  await act(async () => toggle.click());
+  expect(reminder()?.textContent).toBe(goal.objective);
+  await act(async () =>
+    emit({ type: "goal_updated", goal: { ...goal, status: "paused" } }),
+  );
+  expect(toggle.textContent).toContain(s.goalStatuses.paused);
+  expect(reminder()?.textContent).toBe(goal.objective);
+  await act(async () => toggle.click());
+  expect(reminder()).toBeNull();
   await act(async () =>
     emit({ type: "goal_updated", goal: { ...goal, status: "dropped" } }),
   );
-  expect(container.textContent).not.toContain(indicator);
+  expect(toggle.isConnected).toBe(false);
+  expect(container.textContent).toContain(goal.objective);
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  await act(async () =>
+    container
+      .querySelector<HTMLButtonElement>(`button[aria-label="${s.copy}"]`)!
+      .click(),
+  );
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(goal.objective);
+});
+
+async function openDialogConversation() {
+  let emit = (_record: AgentConversationRecord) => {};
+  vi.mocked(api.subscribeAgentConversation).mockImplementation(
+    async (_sessionId, onRecord) => {
+      emit = onRecord;
+      return () => {};
+    },
+  );
+  vi.mocked(api.sendAgentConversationCommand).mockResolvedValue(undefined);
+  const sent = () =>
+    vi.mocked(api.sendAgentConversationCommand).mock.calls.map(([, r]) => r);
+  const render = (visible: boolean) =>
+    act(async () =>
+      root.render(
+        <AgentConversation
+          sessionId="s1"
+          projectId="p1"
+          name="Chat"
+          state="running"
+          resumable={false}
+          starting={false}
+          visible={visible}
+          runRevision={1}
+          focusRequest={visible ? 1 : null}
+          onStart={() => {}}
+          onRestart={() => {}}
+        />,
+      ),
+    );
+  await render(true);
+  return { emit, sent, render };
+}
+
+it("keeps typing out of the composer when OMP withdraws a secret before or after loading", async () => {
+  const { emit, sent } = await openDialogConversation();
+  const composer = container.querySelector("textarea")!;
+  const withdrawSecret = async (id: string) => {
+    await act(async () =>
+      emit({
+        type: "extension_ui_request",
+        id,
+        method: "input",
+        title: "Token",
+        secret: true,
+      }),
+    );
+    const secret = container.querySelector<HTMLInputElement>(
+      'input[type="password"]',
+    )!;
+    await act(async () => {
+      secret.focus();
+      setInputValue(secret, "prefix");
+    });
+    expect(document.activeElement).toBe(secret);
+    await act(async () =>
+      emit({ type: "extension_ui_request", method: "cancel", targetId: id }),
+    );
+    expect(secret.isConnected).toBe(false);
+    expect(document.activeElement).not.toBe(composer);
+  };
+
+  await withdrawSecret("before");
+  expect(composer.disabled).toBe(true);
+  await act(async () => {
+    for (const record of sent())
+      emit({
+        type: "response",
+        id: record.id,
+        command: record.type,
+        success: true,
+        data: {},
+      });
+  });
+  expect(composer.disabled).toBe(false);
+  expect(document.activeElement).not.toBe(composer);
+
+  await act(async () => composer.focus());
+  await withdrawSecret("after");
+});
+
+it("focuses approvals without arming them, preserving text and file drafts", async () => {
+  const { emit, sent, render } = await openDialogConversation();
+  const requestApproval = (id: string) =>
+    act(async () =>
+      emit({
+        type: "extension_ui_request",
+        id,
+        method: "select",
+        title: "Allow tool: bash\nCommand: npm test",
+        options: ["Approve", "Deny"],
+      }),
+    );
+  const press = (key: string) =>
+    act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    });
+
+  const reopen = async () => {
+    // jsdom, unlike a browser, allows focus inside a hidden conversation.
+    await act(async () => (document.activeElement as HTMLElement).blur());
+    await render(true);
+  };
+
+  await requestApproval("replayed");
+  expect(document.activeElement?.getAttribute("role")).toBe("group");
+  await act(async () => {
+    for (const record of sent())
+      emit({
+        type: "response",
+        id: record.id,
+        command: record.type,
+        success: true,
+        data: record.type === "get_state" ? { isStreaming: true } : {},
+      });
+  });
+  expect(document.activeElement?.getAttribute("role")).toBe("group");
+  await press("Escape");
+  expect(sent()).toContainEqual({
+    type: "extension_ui_response",
+    id: "replayed",
+    value: "Deny",
+  });
+  await requestApproval("no-goal");
+  expect(document.activeElement?.getAttribute("role")).toBe("group");
+  await act(async () => {
+    emit({
+      type: "goal_updated",
+      goal: { objective: "Vérifie le projet", status: "active" },
+    });
+  });
+  expect(document.activeElement?.getAttribute("role")).toBe("group");
+  await press("Escape");
+  await render(false);
+  await requestApproval("hidden");
+  await reopen();
+  await press("Escape");
+  expect(sent()).toContainEqual({
+    type: "extension_ui_response",
+    id: "hidden",
+    value: "Deny",
+  });
+
+  const composer = container.querySelector("textarea")!;
+  await act(async () => setInputValue(composer, "x"));
+  await requestApproval("draft");
+  await act(async () => setInputValue(composer, ""));
+  expect(document.activeElement).toBe(composer);
+  await act(async () => setInputValue(composer, "a"));
+  await press("Enter");
+  expect(sent()).toContainEqual(
+    expect.objectContaining({
+      type: "prompt",
+      message: "a",
+      streamingBehavior: "steer",
+    }),
+  );
+  await press("Escape");
+  expect(sent()).toContainEqual({
+    type: "extension_ui_response",
+    id: "draft",
+    value: "Deny",
+  });
+
+  await requestApproval("first");
+  await requestApproval("next");
+  expect(document.activeElement?.getAttribute("role")).toBe("group");
+  await act(async () =>
+    emit({
+      type: "extension_ui_request",
+      method: "cancel",
+      targetId: "first",
+    }),
+  );
+  expect(document.activeElement?.getAttribute("role")).toBe("group");
+  await press("Escape");
+  expect(sent()).toContainEqual({
+    type: "extension_ui_response",
+    id: "next",
+    value: "Deny",
+  });
+  expect(document.activeElement).toBe(composer);
+
+  await act(async () => setInputValue(composer, "b"));
+  await requestApproval("withdrawn");
+  await press("Enter");
+  expect(document.activeElement).not.toBe(composer);
+  await act(async () =>
+    emit({
+      type: "extension_ui_request",
+      method: "cancel",
+      targetId: "withdrawn",
+    }),
+  );
+  expect(document.activeElement).toBe(composer);
+
+  const read = deferred<ArrayBuffer>();
+  const file = new File(["abc"], "notes.txt", { type: "text/plain" });
+  file.arrayBuffer = () => read.promise;
+  const picker =
+    container.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(picker, "files", { value: [file] });
+  await act(async () => {
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await requestApproval("file");
+  expect(document.activeElement).toBe(composer);
+  await press("Escape");
+  await act(async () => read.resolve(new TextEncoder().encode("abc").buffer));
+  await render(false);
+  await reopen();
+  expect(document.activeElement).toBe(composer);
+  await press("Escape");
+  await press("Enter");
+  const prompt = sent().pop()!;
+  expect(prompt).toMatchObject({
+    type: "prompt",
+    message: agentConversationPrompt("", [
+      { name: "notes.txt", content: "abc" },
+    ]),
+  });
+  expect(document.activeElement?.getAttribute("role")).toBe("group");
+  await act(async () =>
+    emit({
+      type: "response",
+      id: prompt.id,
+      command: "prompt",
+      success: false,
+      error: "refused",
+    }),
+  );
+  expect(document.activeElement).toBe(composer);
+  expect(
+    container.querySelector(`[aria-label="${s.attachments}"] li`)?.textContent,
+  ).toContain("notes.txt");
+  expect(sent().some(({ type }) => type === "abort_and_restore_queue")).toBe(
+    false,
+  );
 });
 
 it("asks a side question during a turn, streams it apart, stops it and follows it up", async () => {
@@ -1315,6 +1593,21 @@ it("stops the background jobs once only they keep OMP busy", async () => {
       });
   });
   expect(container.textContent).toContain(s.background);
+  const composer = container.querySelector("textarea")!;
+  const read = deferred<ArrayBuffer>();
+  const file = new File(["data"], "report.txt");
+  file.arrayBuffer = () => read.promise;
+  const picker = container.querySelector('input[type="file"]')!;
+  Object.defineProperty(picker, "files", { value: [file] });
+  await act(async () =>
+    picker.dispatchEvent(new Event("change", { bubbles: true })),
+  );
+  await act(async () =>
+    composer.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    ),
+  );
+  expect(sent().some(({ type }) => type === "prompt")).toBe(false);
   await act(async () =>
     container
       .querySelector<HTMLButtonElement>(
@@ -1322,6 +1615,7 @@ it("stops the background jobs once only they keep OMP busy", async () => {
       )!
       .click(),
   );
+  await act(async () => read.resolve(new TextEncoder().encode("data").buffer));
   expect(sent()).toContainEqual(
     expect.objectContaining({ type: "prompt", message: "/jobs kill all" }),
   );
@@ -1390,6 +1684,12 @@ it("hides tools and reasoning in every open conversation and remembers it", asyn
               name: "bash",
               arguments: { command: "npm test" },
             },
+            {
+              type: "toolCall",
+              id: "call-skill",
+              name: "read",
+              arguments: { path: "skill://ponytail-review" },
+            },
             { type: "text", text: "Tests verts." },
           ],
         },
@@ -1412,6 +1712,7 @@ it("hides tools and reasoning in every open conversation and remembers it", asyn
     expect(pane.textContent).not.toContain("npm test");
     expect(pane.textContent).not.toContain(s.reasoning);
     expect(pane.textContent).toContain("Tests verts.");
+    expect(pane.textContent).toContain("skill://ponytail-review");
   }
   expect(localStorage.getItem("soreno.agents.hide-tools.v1")).toBe("true");
 

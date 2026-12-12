@@ -432,7 +432,7 @@ pub(super) fn agent_local_path(environment: &AgentEnvironment, path: String) -> 
     }
     #[cfg(not(windows))]
     {
-        Err("WSL is only available on Windows.".into())
+        Err(super::WSL_UNAVAILABLE.into())
     }
 }
 /// Writes `bytes` where this run's agent can read them and returns its quoted terminal path.

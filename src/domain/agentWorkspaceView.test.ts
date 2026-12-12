@@ -1,6 +1,5 @@
 import { expect, it } from "vitest";
 import {
-  agentEnvironmentKey,
   designProjectId,
   type AgentEnvironment,
   type AgentProject,
@@ -59,13 +58,19 @@ const group = (
   worktrees,
 });
 
-it("drops unknown worktree members and elects a surviving repository", () => {
+it("filters group members but preserves checkout ownership for unloaded projects", () => {
+  const checkout = {
+    path: "/wt",
+    head: "h",
+    branch: "b",
+    projectIds: ["gone"],
+  };
   expect(
     railWorktreeGroups(
-      [group("gone", ["gone", "b", "c"]), group("x", ["x"])],
+      [group("gone", ["gone", "b", "c"], [checkout]), group("x", ["x"])],
       [project("b"), project("c")],
     ),
-  ).toEqual([group("b", ["b", "c"])]);
+  ).toEqual([group("b", ["b", "c"], [checkout])]);
 });
 
 it("attaches a new task's worktree to its repository before the topology poll lists it", () => {
@@ -449,17 +454,41 @@ it("prefers the project associated with a worktree on the same machine", () => {
   const find = (
     environment: AgentEnvironment,
     worktreeGroup: AgentProjectWorktreeGroup | undefined,
-  ) =>
-    findWorktreeProject(
-      projects,
-      worktreeGroup,
-      "/wt",
-      agentEnvironmentKey(environment),
-    )?.id;
+  ) => findWorktreeProject(projects, worktreeGroup, "/wt", environment)?.id;
 
   expect(find(local, worktrees)).toBe("linked");
   expect(find(wsl, worktrees)).toBe("linux");
   expect(find(local, undefined)).toBe("path-match");
+});
+
+it("allows another SSH key only for an explicit owner and prefers an exact owner", () => {
+  const ssh = (identityFile: string, host = "server"): AgentEnvironment => ({
+    kind: "ssh",
+    distribution: null,
+    ssh: { host, user: "dev", port: 22, identityFile, hostKey: null },
+  });
+  const environment = ssh("/repo-key");
+  const other = project("other", ssh("/repo-key", "elsewhere"), "/wt");
+  const owner = project("owner", ssh("/other-key"), "/wt");
+  const exact = project("exact", environment, "/wt");
+  const find = (...projectIds: string[]) =>
+    findWorktreeProject(
+      [other, owner, exact],
+      group(
+        "repo",
+        ["repo", ...projectIds],
+        [{ path: "/wt", head: "h", branch: "b", projectIds }],
+      ),
+      "/wt",
+      environment,
+    );
+
+  expect(find("other", "owner", "exact")).toBe(exact);
+  expect(find("other", "owner")).toBe(owner);
+  expect(find("other")).toBe(exact);
+  expect(
+    findWorktreeProject([owner], undefined, "/wt", environment),
+  ).toBeUndefined();
 });
 
 it("ranks issue worktree candidates by cached branch before worktree metadata", () => {

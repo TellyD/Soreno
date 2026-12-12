@@ -570,9 +570,9 @@
 }
 /* Projects are not sessions: a rule sets them apart from Snoozed and Settled. */
 .agent-priority-shelves > * + .agent-priority-projects {
-  margin-top: 6px;
+  margin: 6px -8px 0;
   border-top: 1px solid var(--border-muted);
-  padding-top: 6px;
+  padding: 6px 8px 0;
 }
 .agent-priority-shelf-heading {
   display: flex;
@@ -640,7 +640,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* As the editor toolbar's `.toolbar-separator`, sized for small buttons: sets the clear button apart from collapse all. */
+/* Separate the scope's clear button from the project list controls. */
 .agent-priority-separator {
   flex: none;
   width: 1px;
@@ -785,6 +785,11 @@
   color: var(--text-muted);
   font-size: 11px;
   white-space: nowrap;
+}
+/* Keep the pin at the right edge even when the provider folds into the title. */
+.agent-priority-reason > .lucide-pin,
+.agent-priority-title > .agent-priority-reason:has(> .lucide-pin) {
+  order: 1;
 }
 /* An 11px icon centered in an even line lands on a half pixel and reads low; this puts the clock face on the text's center. */
 .agent-priority-reason > .lucide-alarm-clock {

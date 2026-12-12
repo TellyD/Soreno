@@ -42,7 +42,7 @@ import {
   readBranchCache,
   readWorktreeCache,
   workspaceProjectScope,
-  worktreeAliasIds,
+  worktreeForProject,
   writeBranchCache,
   writeWorktreeCache,
 } from "./agentWorktreeTopology";
@@ -144,11 +144,16 @@ export function useAgentSessions(
   >(null);
   const [branchRevision, setBranchRevision] = useState(0);
   const branchPollGeneration = useRef(0);
-  const branchReadInFlight = useRef(false);
-  const branchRereadPending = useRef(false);
+  const branchReadInFlight = useRef<{
+    startedAt: number;
+    keptIds: Set<string>;
+  } | null>(null);
+  const branchRereadPending = useRef<((woken: boolean) => void) | null>(null);
   // When the read behind each project's shown branch started; older observations lose.
   const branchAppliedAt = useRef<Record<string, number>>({});
-  const wakeTopologyPoll = useRef<(() => void) | undefined>(undefined);
+  const wakeTopologyPoll = useRef<
+    ((afterMutation?: boolean) => void) | undefined
+  >(undefined);
   const worktreePollGeneration = useRef(0);
   const workspaceRef = useRef(emptyWorkspace);
   // Latest queued branch map; reads must not wait for React to render it.
@@ -167,8 +172,11 @@ export function useAgentSessions(
     [],
   );
   const publishBranch = useCallback(
-    (projectId: string, branch: string | null, startedAt: number) => {
-      const projectIds = worktreeAliasIds(worktreeGrouping.groups, projectId);
+    (
+      projectIds: readonly string[],
+      branch: string | null,
+      startedAt: number,
+    ) => {
       for (const id of projectIds) branchAppliedAt.current[id] = startedAt;
       updateBranches((current) => {
         if (projectIds.every((id) => current[id] === branch)) return current;
@@ -184,43 +192,57 @@ export function useAgentSessions(
         readBranchCache(),
       );
     },
-    [updateBranches, worktreeGrouping.groups],
+    [updateBranches],
   );
+  const worktreeGroupingRef = useRef(worktreeGrouping);
+  worktreeGroupingRef.current = worktreeGrouping;
   const refreshBranches = useCallback(
     (projectId?: string, branch?: string | null) => {
       branchPollGeneration.current += 1;
-      if (projectId && branch !== undefined)
-        publishBranch(projectId, branch, Date.now());
+      if (projectId && branch !== undefined) {
+        const worktree = worktreeForProject(
+          worktreeGroupingRef.current.groups,
+          projectId,
+        );
+        publishBranch(worktree?.projectIds ?? [projectId], branch, Date.now());
+      }
       setBranchRevision((value) => value + 1);
     },
     [publishBranch],
   );
-  const publishBranchRef = useRef(publishBranch);
-  publishBranchRef.current = publishBranch;
-  const worktreeGroupingRef = useRef(worktreeGrouping);
-  worktreeGroupingRef.current = worktreeGrouping;
   // Git panels read HEAD sooner than the topology poll; publish what they saw.
   const observeBranch = useCallback(
     (projectId: string, branch: string, startedAt: number) => {
       // Aliases share one HEAD, so the freshest stamp among them decides.
-      const projectIds = worktreeAliasIds(
+      const worktree = worktreeForProject(
         worktreeGroupingRef.current.groups,
         projectId,
       );
+      const projectIds = worktree?.projectIds ?? [projectId];
       const appliedAt = Math.max(
         ...projectIds.map((id) => branchAppliedAt.current[id] ?? -Infinity),
       );
       if (startedAt < appliedAt) return;
+      // Break millisecond ties only against the poll already in flight.
+      const poll = branchReadInFlight.current;
+      if (poll?.startedAt === startedAt)
+        for (const id of projectIds) poll.keptIds.add(id);
       if (projectIds.every((id) => branchesRef.current[id] === branch)) {
         // Already shown: only record that this newer read confirmed it.
         for (const id of projectIds) branchAppliedAt.current[id] = startedAt;
         return;
       }
+      // The rail falls back to the worktree branch until the first branch poll finishes.
+      const unchanged = projectIds.every((id) => {
+        const current = branchesRef.current[id];
+        return (current === undefined ? worktree?.branch : current) === branch;
+      });
+      publishBranch(projectIds, branch, startedAt);
+      if (unchanged) return;
       branchPollGeneration.current += 1;
-      publishBranchRef.current(projectId, branch, startedAt);
       setBranchRevision((value) => value + 1);
     },
-    [],
+    [publishBranch],
   );
   const rememberWorktreeProject = useCallback(
     (
@@ -566,12 +588,21 @@ export function useAgentSessions(
     let timer: ReturnType<typeof setTimeout>;
     let polling = false;
     let wakePending = false;
+    let interrupted = false;
+    const branchGeneration = branchPollGeneration.current;
     let hasMatchingGrouping =
       worktreeGrouping.scope === projectScope && !worktreeGrouping.refreshing;
     let hasSettledGrouping = hasMatchingGrouping;
     const scopeIsCurrent = () =>
       !cancelled &&
       workspaceProjectScope(workspaceRef.current) === projectScope;
+    function canApply(revision: number) {
+      if (!scopeIsCurrent()) return false;
+      // Reads still outstanding at mutation end already have a wake scheduled.
+      if (!inFlight.current) return revision === mutationRevision.current;
+      interrupted = true;
+      return false;
+    }
     // Removed elsewhere (another Soreno instance, `git worktree remove`): drop the stale rows.
     // shortcut: deletion does not recheck the path; a worktree re-registered at the same path within one poll would lose its project, add a conditional backend delete if that happens.
     // shortcut: manual project group membership is not handed over to sibling worktrees, unlike in-app removal; reuse handOverGroupMembership if users group worktrees.
@@ -601,18 +632,15 @@ export function useAgentSessions(
     function readBranches(rereadIfBusy: boolean) {
       if (branchReadInFlight.current) {
         // The running read may predate the change that woke this poll.
-        if (rereadIfBusy) branchRereadPending.current = true;
+        if (rereadIfBusy) branchRereadPending.current = readBranches;
         return;
       }
-      branchReadInFlight.current = true;
       const startedAt = Date.now();
+      const keptIds = new Set<string>();
+      branchReadInFlight.current = { startedAt, keptIds };
       const revision = mutationRevision.current;
-      const generation = branchPollGeneration.current;
       const responseIsCurrent = () =>
-        scopeIsCurrent() &&
-        !inFlight.current &&
-        revision === mutationRevision.current &&
-        generation === branchPollGeneration.current;
+        canApply(revision) && branchGeneration === branchPollGeneration.current;
       void listAgentBranches()
         .then((entries) => {
           if (!responseIsCurrent()) return;
@@ -621,15 +649,11 @@ export function useAgentSessions(
           const dormantIds = new Set(
             workspaceRef.current.dormantProjectIds ?? [],
           );
-          const keptIds = new Set([
-            ...Object.keys(branchAppliedAt.current).filter(
-              (id) => branchAppliedAt.current[id] > startedAt,
-            ),
-            // Unknown dormant branches take the backend null, else the rail spins forever.
-            ...[...dormantIds].filter(
-              (id) => branchesRef.current[id] !== undefined,
-            ),
-          ]);
+          for (const id of Object.keys(branchAppliedAt.current))
+            if (branchAppliedAt.current[id] > startedAt) keptIds.add(id);
+          // Unknown dormant branches take the backend null, else the rail spins forever.
+          for (const id of dormantIds)
+            if (branchesRef.current[id] !== undefined) keptIds.add(id);
           const taken = Object.fromEntries(
             entries
               .filter(({ projectId }) => !keptIds.has(projectId))
@@ -665,23 +689,20 @@ export function useAgentSessions(
           if (responseIsCurrent()) setBranchError(errorMessage(reason));
         })
         .finally(() => {
-          branchReadInFlight.current = false;
+          branchReadInFlight.current = null;
           const reread = branchRereadPending.current;
-          branchRereadPending.current = false;
-          if (cancelled) {
-            if (mounted.current) setBranchRevision((value) => value + 1);
-          } else if (reread) readBranches(false);
+          branchRereadPending.current = null;
+          // shortcut: a second refresh just before cleanup can start a stale read; check its generation if SSH refreshes lag.
+          reread?.(false);
         });
     }
     async function poll(woken = false) {
       polling = true;
+      interrupted = false;
       const revision = mutationRevision.current;
       const generation = worktreePollGeneration.current;
       const responseIsCurrent = () =>
-        scopeIsCurrent() &&
-        !inFlight.current &&
-        revision === mutationRevision.current &&
-        generation === worktreePollGeneration.current;
+        canApply(revision) && generation === worktreePollGeneration.current;
       let retryIncompleteTopology = false;
       readBranches(woken);
       try {
@@ -746,6 +767,8 @@ export function useAgentSessions(
                 groups,
                 snapshot.groups,
                 workspace.projects,
+                snapshot.missingProjectIds,
+                workspaceRef.current.disconnectedProjectIds ?? [],
               );
             }
             return current.scope === projectScope &&
@@ -769,32 +792,51 @@ export function useAgentSessions(
       } finally {
         polling = false;
         if (scopeIsCurrent()) {
-          const woke = wakePending;
-          wakePending = false;
-          timer = setTimeout(
-            () => void poll(woke),
-            woke
-              ? 0
-              : retryIncompleteTopology
+          if (wakePending) {
+            wakePending = false;
+            scheduleWake();
+          } else {
+            timer = setTimeout(
+              () => void poll(),
+              retryIncompleteTopology
                 ? incompleteTopologyRetryDelay
                 : topologyPollDelay,
-          );
+            );
+          }
         }
       }
     }
+    function scheduleWake() {
+      // An explicit refresh after execute replaces this wake, even before React cleans up.
+      timer = setTimeout(() => {
+        if (branchGeneration === branchPollGeneration.current) void poll(true);
+      }, 0);
+    }
     // Coalesces wakes: one in-flight read leaves exactly one immediate follow-up.
-    const wake = () => {
+    const wake = (afterMutation = false) => {
+      if (!scopeIsCurrent()) return;
+      // A mutation can finish either before or after its invalidated reads return.
+      if (
+        afterMutation &&
+        !interrupted &&
+        !polling &&
+        !branchReadInFlight.current
+      )
+        return;
       if (polling) {
         wakePending = true;
         return;
       }
       clearTimeout(timer);
-      void poll(true);
+      if (afterMutation) scheduleWake();
+      else void poll(true);
     };
     wakeTopologyPoll.current = wake;
-    void poll();
+    // A previous scope's branch read must not restart this scope's worktree poll.
+    void poll(true);
     return () => {
       cancelled = true;
+      branchRereadPending.current = null;
       clearTimeout(timer);
       if (wakeTopologyPoll.current === wake)
         wakeTopologyPoll.current = undefined;
@@ -836,7 +878,10 @@ export function useAgentSessions(
         inFlight.current = false;
         // Callers open or launch right after, which a still-held lock would refuse.
         await refreshQueued();
-        if (mounted.current) setBusy(false);
+        if (mounted.current) {
+          setBusy(false);
+          wakeTopologyPoll.current?.(true);
+        }
       }
       return succeeded;
     },

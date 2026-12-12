@@ -41,7 +41,7 @@ pub(super) fn execution_path(project: &AgentProject, path: &Path) -> Result<Stri
         #[cfg(windows)]
         return wsl_path(project.environment.distribution.as_deref().unwrap(), path);
         #[cfg(not(windows))]
-        return Err("WSL is only available on Windows.".into());
+        return Err(crate::agent_sessions::WSL_UNAVAILABLE.into());
     }
     let path = path
         .to_str()

@@ -150,8 +150,7 @@ fn a_designer_only_reaches_its_board_frames() {
     assert_eq!(board(&coder).unwrap_err().status, Status::Denied);
 }
 
-#[test]
-fn an_agent_reads_any_board_but_a_designer_only_its_own() {
+fn two_boards() -> Fixture {
     let fixture = fixture();
     for (session, board, frame) in [
         ("designer-a", "board-a", "home"),
@@ -190,6 +189,74 @@ fn an_agent_reads_any_board_but_a_designer_only_its_own() {
             })
             .unwrap();
     }
+    fixture
+}
+
+fn parse_command(args: &str) -> Command {
+    use soreno_cli::args::{parse, Parsed};
+
+    let args = args
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let Parsed::Call { command, .. } = parse(&args, &mut std::io::empty()).unwrap() else {
+        panic!("expected a command");
+    };
+    command
+}
+
+#[test]
+fn an_agent_deletes_only_on_its_linked_board_and_only_notifies_on_success() {
+    let fixture = two_boards();
+    let delete = |session: &str, args: &str| {
+        let request = Request {
+            version: MESSAGE_VERSION,
+            token: session_token(session),
+            files_dir: FILES_DIR.into(),
+            command: parse_command(args),
+        };
+        handle(&fixture.sessions, &serde_json::to_vec(&request).unwrap())
+    };
+    let home = "design frame delete home";
+    let (unlinked, events) = delete("session", home);
+    assert_eq!(unlinked.status, Status::Denied);
+    assert!(events.is_empty());
+
+    fixture
+        .sessions
+        .link_design_session("session", "board-a")
+        .unwrap();
+    for session in ["session", "designer-a"] {
+        let (denied, events) = delete(session, "design frame delete home --board board-b");
+        assert_eq!(denied.status, Status::Denied);
+        assert!(events.is_empty());
+    }
+    let (deleted, events) = delete("session", home);
+    assert_eq!(deleted.status, Status::Ok, "{}", deleted.text);
+    assert_eq!(deleted.json, json!({"id": "home", "boardId": "board-a"}));
+    assert_eq!(
+        events,
+        [(DESIGN_FRAMES_EVENT, json!({"boardId": "board-a"}))]
+    );
+
+    let (missing, events) = delete("session", home);
+    assert_eq!(missing.status, Status::NotFound);
+    assert!(missing.text.contains("soreno design frame list"));
+    assert!(events.is_empty());
+    assert_eq!(
+        delete("designer-b", "design frame delete list").0.status,
+        Status::Ok
+    );
+    assert!(fixture
+        .sessions
+        .design_frames("board-b")
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn an_agent_reads_any_board_but_a_designer_only_its_own() {
+    let fixture = two_boards();
     let boards = agent_call(&fixture, json!({ "name": "board-list" }));
     assert_eq!(
         boards.json.as_array().map(Vec::len),
@@ -219,7 +286,16 @@ fn an_agent_reads_any_board_but_a_designer_only_its_own() {
     };
     // Only a coding agent is told how to implement the mockups.
     let note = AgentSessions::cli_mockups_note();
-    assert!(list(&session_token("session"), "board-b").contains(note));
+    let listed = list(&session_token("session"), "board-b");
+    assert!(listed.contains(note));
+    let example = listed
+        .split('`')
+        .find_map(|part| part.strip_prefix("soreno "))
+        .unwrap();
+    assert!(matches!(
+        parse_command(&example.replace("<id>", "--help")),
+        Command::FrameShow { id, board: Some(board) } if id == "--help" && board == "board-b"
+    ));
     assert!(!list(&session_token("designer-a"), "board-a").contains(note));
     assert_eq!(
         show(&session_token("session"), "missing", "list").status,

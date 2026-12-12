@@ -8,13 +8,14 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { useState } from "react";
 import type {
   AgentConversationTodoPhase,
   AgentConversationTodoStatus,
 } from "../../domain/agentConversation";
 import { IconButton } from "../ui/IconButton";
 import type { AgentStrings } from "./agentStrings";
+import { useConversationPanel } from "./useConversationPanel";
 import "./AgentConversationTodos.css";
 
 const TODO_ICONS: Record<AgentConversationTodoStatus, LucideIcon> = {
@@ -36,11 +37,10 @@ export function AgentConversationTodos({
   phases: readonly AgentConversationTodoPhase[];
   s: AgentStrings["conversation"];
 }) {
-  const [open, setOpen] = useState(false);
+  const { open, id, toggleRef, toggle } = useConversationPanel();
   // Content, not identity: `get_state` rebuilds the same list, and any change shows it again.
   // shortcut: a list that changes then returns to the dismissed content stays hidden, track changes if users hit it.
   const [dismissed, setDismissed] = useState<string | null>(null);
-  const listId = useId();
   const tasks = phases.flatMap((phase) => phase.tasks);
   const key = JSON.stringify(phases);
   if (tasks.length === 0 || dismissed === key) return null;
@@ -58,9 +58,10 @@ export function AgentConversationTodos({
         <button
           className="agent-conversation-panel-toggle"
           type="button"
+          ref={toggleRef}
           aria-expanded={open}
-          aria-controls={listId}
-          onClick={() => setOpen(!open)}
+          aria-controls={id}
+          onClick={toggle}
         >
           <ChevronRight size={14} aria-hidden="true" />
           <span className="agent-conversation-panel-title">{s.todos}</span>
@@ -86,7 +87,7 @@ export function AgentConversationTodos({
       </div>
       {open ? (
         <div
-          id={listId}
+          id={id}
           className="agent-conversation-panel-list"
           role="region"
           tabIndex={0}

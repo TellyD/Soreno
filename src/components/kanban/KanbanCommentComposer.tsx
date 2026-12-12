@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { isImeComposing } from "../../domain/keyboard";
+import { isSubmitChord } from "../../domain/keyboard";
 import { useI18n } from "../../i18n";
 import { notifyError } from "../../notifications";
 import { Button } from "../ui/Button";
@@ -56,11 +56,7 @@ export function KanbanCommentComposer({
         aria-label={t("kanban.issue.comment.label")}
         onChange={(event) => changeDraft(event.currentTarget.value)}
         onKeyDown={(event) => {
-          if (
-            event.key === "Enter" &&
-            (event.ctrlKey || event.metaKey) &&
-            !isImeComposing(event.nativeEvent)
-          ) {
+          if (isSubmitChord(event)) {
             event.preventDefault();
             void submit();
           }

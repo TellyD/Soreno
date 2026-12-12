@@ -9,7 +9,7 @@ import {
 } from "../../domain/diffLineComment";
 import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
 import { gitPathParts } from "../../domain/projectGit";
-import { isImeComposing } from "../../domain/keyboard";
+import { isImeComposing, isSubmitChord } from "../../domain/keyboard";
 import { useAgentSessionMessage } from "../../hooks/useAgentSessionMessage";
 import { notifyError } from "../../notifications";
 import { Button } from "../ui/Button";
@@ -141,11 +141,7 @@ export function GitDiffLineComment({
           setSent(null);
         }}
         onKeyDown={(event) => {
-          if (
-            event.key === "Enter" &&
-            (event.ctrlKey || event.metaKey) &&
-            !isImeComposing(event.nativeEvent)
-          ) {
+          if (isSubmitChord(event)) {
             event.preventDefault();
             void submit();
           }

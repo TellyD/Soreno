@@ -122,7 +122,7 @@ pub(crate) async fn design_delete_frame(
     frame_id: String,
 ) -> Result<DesignFrame, String> {
     blocking(app, move |state| {
-        state.delete_design_frame(&board_id, &frame_id)
+        state.delete_design_frame(&board_id, &frame_id, None)
     })
     .await
 }
@@ -160,13 +160,11 @@ pub(crate) async fn design_send_to_session(
     app: AppHandle,
     session_id: String,
     board_id: String,
-    frame_ids: Option<Vec<String>>,
-    update: bool,
 ) -> Result<AgentSessionMessage, String> {
     let worker_app = app.clone();
     let worker_session = session_id.clone();
     let (message, start_worker) = blocking(app, move |state| {
-        state.send_design_to_session(&session_id, &board_id, frame_ids.as_deref(), update)
+        state.send_design_to_session(&session_id, &board_id)
     })
     .await?;
     notify_reply(&worker_app, &worker_session, true, start_worker);

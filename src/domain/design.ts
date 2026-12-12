@@ -143,11 +143,11 @@ export function designPrompt(
   if (!frame) parts.push("Target: the whole board.");
   else if (target.kind === "element")
     parts.push(
-      `Target: the element \`${target.selector}\` in frame ${frame.id} (current HTML: \`soreno design frame show ${frame.id}\`). Its outerHTML:\n\`\`\`html\n${target.outerHTML}\n\`\`\``,
+      `Target: the element \`${target.selector}\` in frame ${frame.id} (current HTML: \`soreno design frame show -- ${frame.id}\`). Its outerHTML:\n\`\`\`html\n${target.outerHTML}\n\`\`\``,
     );
   else
     parts.push(
-      `Target: frame ${frame.id} (current HTML: \`soreno design frame show ${frame.id}\`).`,
+      `Target: frame ${frame.id} (current HTML: \`soreno design frame show -- ${frame.id}\`).`,
     );
   const body = parts.join(
     request.includes("\n") || target.kind === "element" ? "\n\n" : " ",
@@ -245,5 +245,5 @@ export function designInstructionsAccepted(instructions: string): boolean {
 export function designLaunchPrompt(boardName: string): string {
   // Windows PowerShell launchers reject arguments holding `"` (legacy_powershell_args_safe).
   const name = boardName.trim().replace(/"/g, "'");
-  return `Design board “${name}” from Soreno: implement its screens in this project. Start from the attached instructions.md: it lists the screens to implement; read each with \`soreno design frame show <id>\`.`;
+  return `Design board “${name}” from Soreno: implement its screens in this project. Start from the attached instructions.md: it lists the screens to implement; read each with \`soreno design frame show -- <id>\`.`;
 }

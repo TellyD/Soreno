@@ -260,5 +260,8 @@ pub(super) fn run_wsl(
     _timeout: Duration,
     _stdout_limit: u64,
 ) -> Result<CommandOutput, SkillsError> {
-    Err(SkillsError::new("wsl", "WSL is only available on Windows."))
+    Err(SkillsError::new(
+        "wsl",
+        crate::agent_sessions::WSL_UNAVAILABLE,
+    ))
 }

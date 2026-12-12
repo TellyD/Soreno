@@ -7,10 +7,10 @@ import {
   Square,
   type LucideIcon,
 } from "lucide-react";
-import { useId, useState } from "react";
 import type { AgentConversationSubagent } from "../../domain/agentConversation";
 import { IconButton } from "../ui/IconButton";
 import type { AgentStrings } from "./agentStrings";
+import { useConversationPanel } from "./useConversationPanel";
 import "./AgentConversationSubagents.css";
 
 type Strings = AgentStrings["conversation"];
@@ -90,8 +90,7 @@ export function AgentConversationSubagents({
   onCancel: (id: string) => void;
   s: Strings;
 }) {
-  const [open, setOpen] = useState(false);
-  const listId = useId();
+  const { open, id, toggleRef, toggle } = useConversationPanel();
   const running = agents.filter(({ status }) => status === "running");
   if (running.length === 0) return null;
   return (
@@ -99,9 +98,10 @@ export function AgentConversationSubagents({
       <button
         className="agent-conversation-panel-toggle"
         type="button"
+        ref={toggleRef}
         aria-expanded={open}
-        aria-controls={listId}
-        onClick={() => setOpen(!open)}
+        aria-controls={id}
+        onClick={toggle}
       >
         <ChevronRight size={14} aria-hidden="true" />
         <span className="agent-conversation-panel-title">{s.subagents}</span>
@@ -116,7 +116,7 @@ export function AgentConversationSubagents({
       </button>
       {open ? (
         <div
-          id={listId}
+          id={id}
           className="agent-conversation-panel-list"
           role="region"
           tabIndex={0}

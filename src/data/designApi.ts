@@ -74,16 +74,5 @@ export const linkDesignSession = (sessionId: string, boardId: string) =>
   invoke<void>("design_link_session", { sessionId, boardId });
 export const unlinkDesignSession = (sessionId: string) =>
   invoke<void>("design_unlink_session", { sessionId });
-/** Drops the frames (all when `frameIds` is null) in the session's folder and queues a message about them; `update` sends the short "board updated" message. */
-export const sendDesignToSession = (
-  sessionId: string,
-  boardId: string,
-  frameIds: string[] | null,
-  update: boolean,
-) =>
-  invoke<AgentSessionMessage>("design_send_to_session", {
-    sessionId,
-    boardId,
-    frameIds,
-    update,
-  });
+export const sendDesignToSession = (sessionId: string, boardId: string) =>
+  invoke<AgentSessionMessage>("design_send_to_session", { sessionId, boardId });

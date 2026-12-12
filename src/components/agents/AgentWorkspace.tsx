@@ -2150,7 +2150,7 @@ export function AgentWorkspace({
         const { issue } = boardRequest;
         if (selected && issue) setKanbanIssueRequest({ issue });
       });
-    else if (!closing.current) setBoard(null);
+    else if (!closing.current) closeBoard();
   }, [boardRequest]);
 
   const { resolveMergeConflict, startForgeLogin, forgeLoginRevision } =
@@ -2243,7 +2243,7 @@ export function AgentWorkspace({
       return next;
     });
     lastSessionByProject.current[session.projectId] = session.id;
-    setBoard(null);
+    closeBoard();
     setSelection({ projectId: session.projectId, sessionId: session.id });
     setFocusRequest((value) => value + 1);
     if (
@@ -2293,7 +2293,7 @@ export function AgentWorkspace({
     return true;
   }
   function showProject(projectId: string | null) {
-    setBoard(null);
+    closeBoard();
     setSelection({ projectId, sessionId: null });
   }
   async function openFoundFile(request: Omit<ProjectFileOpenRequest, "id">) {
@@ -2304,9 +2304,15 @@ export function AgentWorkspace({
     onGitPanelVisibleChange?.(true);
     setOpenFileRequest({ id: ++openFileRequestId.current, ...request });
   }
+  function closeBoard() {
+    if (board !== null) workspaceView.current++;
+    setBoard(null);
+  }
   async function selectBoard(next: AgentBoard) {
     if (closing.current) return false;
     if (board === next) return true;
+    // A deferred worktree must not join the board's pending discard prompt.
+    workspaceView.current++;
     if (!(await prepareProjectNavigation(null))) return false;
     setBoard(next);
     if (next === "kanban") setKanbanOpened(true);
@@ -2743,56 +2749,114 @@ export function AgentWorkspace({
     showProject(project.id);
     refreshBranches();
   }
+  const workspaceView = useRef(0);
+  useEffect(() => {
+    workspaceView.current++;
+  }, [hidden]);
+  const [worktreeToOpen, setWorktreeToOpen] = useState<{
+    projectId: string;
+    transferNavigationFocus: boolean;
+    view: number;
+  } | null>(null);
+  // Select from the render that includes the reloaded sessions and their statuses.
+  useEffect(() => {
+    // Group migration can take the lock in this render and finish before busy renders.
+    if (!worktreeToOpen || busy || isBusy()) return;
+    setWorktreeToOpen(null);
+    if (worktreeToOpen.view !== workspaceView.current) return;
+    const project = workspace.projects.find(
+      (item) => item.id === worktreeToOpen.projectId,
+    );
+    if (!project) return;
+    void selectProject(project).then((selected) => {
+      if (!selected) return;
+      if (worktreeToOpen.transferNavigationFocus)
+        setNavigationFocusRequest((value) => value + 1);
+      onGitPanelVisibleChange?.(true);
+    });
+  }, [worktreeToOpen, busy, workspace, loadError]);
   async function openExternalWorktree(
-    repositoryProjectId: string,
+    sourceProjectId: string,
     worktree: AgentProjectWorktree,
     transferNavigationFocus = false,
   ) {
     if (closing.current || isBusy()) return;
     const latestWorkspace = current.current.workspace;
-    const repositoryProject = latestWorkspace.projects.find(
-      (project) => project.id === repositoryProjectId,
+    const sourceProject = latestWorkspace.projects.find(
+      (project) => project.id === sourceProjectId,
     );
-    if (!repositoryProject) return;
+    if (!sourceProject) return;
     const group = worktrees.find(
       (value) =>
-        value.repositoryProjectId === repositoryProjectId ||
-        value.projectIds.includes(repositoryProjectId),
+        value.repositoryProjectId === sourceProjectId ||
+        value.projectIds.includes(sourceProjectId),
     );
-    const existing = findWorktreeProject(
-      latestWorkspace.projects,
-      group,
-      worktree.path,
-      agentEnvironmentKey(repositoryProject.environment),
+    const repositoryProjectId = group?.repositoryProjectId ?? sourceProjectId;
+    const environmentKey = agentEnvironmentKey(sourceProject.environment);
+    const checkout = group?.worktrees.find(
+      (item) => item.path === worktree.path,
     );
+    const needsRefresh =
+      loadError ||
+      checkout?.projectIds.some(
+        (id) => !latestWorkspace.projects.some((project) => project.id === id),
+      );
+    const findCheckout = (projects: readonly AgentProject[]) =>
+      findWorktreeProject(
+        projects,
+        group,
+        worktree.path,
+        sourceProject.environment,
+      );
+    const existing = !needsRefresh && findCheckout(latestWorkspace.projects);
     if (existing) {
-      await selectProject(existing);
-      onGitPanelVisibleChange?.(true);
+      if (await selectProject(existing)) onGitPanelVisibleChange?.(true);
       return;
     }
-    const project: AgentProject = {
-      ...repositoryProject,
-      id: crypto.randomUUID(),
-      name: worktreeName(worktree),
-      path: worktree.path,
-    };
-    rememberWorktreeProject(
-      group?.repositoryProjectId ?? repositoryProjectId,
-      project.id,
-      {
+    const view = workspaceView.current;
+    preserveDisplayedProjectSelection();
+    let projectId: string | undefined;
+    const succeeded = await execute(async () => {
+      let source = sourceProject;
+      let projects = latestWorkspace.projects;
+      // A save may have succeeded before a failed reload, or an exact SSH owner may be missing.
+      if (needsRefresh || checkout?.projectIds.length) {
+        projects = agentsSpaceWorkspace(
+          await api.loadAgentWorkspace(),
+        ).projects;
+        const fresh = projects.find((item) => item.id === sourceProjectId);
+        if (
+          !fresh ||
+          fresh.path !== source.path ||
+          agentEnvironmentKey(fresh.environment) !== environmentKey
+        )
+          return;
+        source = fresh;
+        projectId = findCheckout(projects)?.id;
+      }
+      if (!projectId) {
+        const template =
+          repositoryProjectId === sourceProjectId
+            ? source
+            : (projects.find((item) => item.id === repositoryProjectId) ??
+              source);
+        projectId = crypto.randomUUID();
+        await api.saveAgentProject({
+          ...template,
+          environment: source.environment,
+          id: projectId,
+          name: worktreeName(worktree),
+          path: worktree.path,
+        });
+      }
+      rememberWorktreeProject(repositoryProjectId, projectId, {
         path: worktree.path,
         head: worktree.head,
         branch: worktree.branch,
-      },
-    );
-    if (await execute(() => api.saveAgentProject(project))) {
-      if (!(await prepareProjectNavigation(project.id))) return;
-      showProject(project.id);
-      if (transferNavigationFocus)
-        setNavigationFocusRequest((value) => value + 1);
-      refreshBranches();
-      onGitPanelVisibleChange?.(true);
-    }
+      });
+    });
+    if (succeeded && projectId)
+      setWorktreeToOpen({ projectId, transferNavigationFocus, view });
   }
   async function openPreservedClone(recovery: GitCloneRecovery) {
     if (closing.current || isBusy()) return;
@@ -4126,11 +4190,10 @@ export function AgentWorkspace({
                 }}
                 onOpenExternalWorktree={(worktree) => {
                   if (selectedProject)
-                    void openExternalWorktree(
-                      groupByProjectId.get(selectedProject.id)
-                        ?.repositoryProjectId ?? selectedProject.id,
-                      { ...worktree, projectIds: [] },
-                    );
+                    void openExternalWorktree(selectedProject.id, {
+                      ...worktree,
+                      projectIds: [],
+                    });
                 }}
                 onWorktreeCreated={openWorktree}
                 onWorktreeRemoved={(worktree) => {

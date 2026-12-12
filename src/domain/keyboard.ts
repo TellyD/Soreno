@@ -10,10 +10,31 @@ export function isImeComposing(
   return event.isComposing || event.keyCode === 229;
 }
 
+export function isSubmitChord(
+  event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey"> & {
+    nativeEvent: KeyboardEvent;
+  },
+): boolean {
+  return (
+    event.key === "Enter" &&
+    (event.ctrlKey || event.metaKey) &&
+    !isImeComposing(event.nativeEvent)
+  );
+}
+
 /** Typing targets keep their native shortcuts, such as the text undo. */
 export const isTextFieldTarget = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || !!target.closest("input, textarea, select"));
+
+export function hasPlatformModifier(
+  event: Pick<KeyboardEvent, "ctrlKey" | "metaKey">,
+  isMacOS: boolean,
+): boolean {
+  return isMacOS
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey;
+}
 
 // macOS Option composes event.key; elsewhere event.key keeps AltGr characters out.
 export function isPanelToggleChord(
@@ -35,10 +56,9 @@ export function isPanelToggleChord(
     !event.shiftKey &&
     event.altKey &&
     (isMacOS
-      ? event.code === `Key${letter.toUpperCase()}` &&
-        event.metaKey &&
-        !event.ctrlKey
-      : event.key.toLowerCase() === letter && event.ctrlKey && !event.metaKey)
+      ? event.code === `Key${letter.toUpperCase()}`
+      : event.key.toLowerCase() === letter) &&
+    hasPlatformModifier(event, isMacOS)
   );
 }
 
