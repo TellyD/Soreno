@@ -786,6 +786,11 @@
   font-size: 11px;
   white-space: nowrap;
 }
+/* Keep the pin at the right edge even when the provider folds into the title. */
+.agent-priority-reason > .lucide-pin,
+.agent-priority-title > .agent-priority-reason:has(> .lucide-pin) {
+  order: 1;
+}
 /* An 11px icon centered in an even line lands on a half pixel and reads low; this puts the clock face on the text's center. */
 .agent-priority-reason > .lucide-alarm-clock {
   margin-top: -1px;
