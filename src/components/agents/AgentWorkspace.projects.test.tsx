@@ -915,7 +915,12 @@ it("keeps project actions on the project row and only Git actions on worktree ro
     projectId: "p2",
     name: "Feature agent",
   });
-  data.statuses.push({ sessionId: "s3", state: "running", exitCode: null });
+  data.statuses.push({
+    sessionId: "s3",
+    state: "running",
+    exitCode: null,
+    working: true,
+  });
   await render();
   await vi.waitFor(() =>
     expect(container.querySelectorAll(".agent-worktree")).toHaveLength(1),
@@ -1968,7 +1973,12 @@ it("collapses and expands all projects and groups", async () => {
     projectId: "p3",
     name: "Other agent",
   });
-  data.statuses.push({ sessionId: "s3", state: "running", exitCode: null });
+  data.statuses.push({
+    sessionId: "s3",
+    state: "running",
+    exitCode: null,
+    working: true,
+  });
   await renderWithWorktree();
   const groupActivity = () =>
     button("Suite").querySelector(".agent-project-activity");
@@ -1985,7 +1995,9 @@ it("collapses and expands all projects and groups", async () => {
     button("Déplier le groupe · Suite").getAttribute("aria-expanded"),
   ).toBe("false");
   expect(projectNames()).not.toContain("Other");
-  expect(groupActivity()?.getAttribute("aria-label")).toBe("1 agent actif");
+  expect(groupActivity()?.getAttribute("aria-label")).toBe(
+    "1 agent actif · Agent en cours…",
+  );
   expect(JSON.parse(localStorage.getItem(collapsedProjectsKey)!)).toEqual(
     expect.arrayContaining(["p1", "p2", "p3", "group:g1"]),
   );
@@ -2024,20 +2036,17 @@ it("summarizes active agents on the project row", async () => {
   const activity = () =>
     projectRow.querySelector<HTMLElement>(".agent-project-activity");
 
-  expect(activity()?.textContent).toBe("2");
-  expect(
-    activity()?.querySelector(".agent-status-dot.is-running"),
-  ).not.toBeNull();
+  // Live but idle agents are not counted as active.
+  expect(activity()).toBeNull();
 
   data.statuses[0].working = true;
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(activity()?.querySelector(".app-loading-spinner")).not.toBeNull();
+  expect(activity()?.textContent).toBe("1");
 
   setStatus("s1", "exited");
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(activity()?.getAttribute("aria-label")).toBe(
-    "1 agent actif · Agent terminé · non lu",
-  );
+  expect(activity()?.getAttribute("aria-label")).toBe("Agent terminé · non lu");
   expect(
     activity()?.querySelector(".agent-status-dot.is-unread"),
   ).not.toBeNull();
@@ -2778,6 +2787,7 @@ it("counts task agents in a collapsed group's activity", async () => {
       working: true,
     });
   }
+  data.statuses[0].working = true;
   await render();
 
   // Collapsed, the group counts its members' agents (Soreno's s1 too) and its tasks'.
