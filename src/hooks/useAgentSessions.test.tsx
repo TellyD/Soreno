@@ -5,7 +5,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { deferred } from "../testing/deferred";
 import * as api from "../data/agentSessionsApi";
 import type {
+  AgentProjectBranch,
   AgentProjectWorktreeGroup,
+  AgentProjectWorktreeSnapshot,
   AgentSession,
   AgentSessionStatus,
   AgentWorkspace,
@@ -199,6 +201,100 @@ it("adopts a branch read by a Git panel without re-polling when it is already sh
   await act(async () =>
     vi.waitFor(() => expect(api.listAgentWorktrees).toHaveBeenCalledTimes(2)),
   );
+});
+
+it("keeps a Git confirmation for all aliases over a simultaneous first poll only", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.now());
+  const project = localProject();
+  const linked = { ...project, id: "linked", path: "/tmp/linked" };
+  const alias = { ...linked, id: "alias" };
+  data.projects = [project, linked, alias];
+  const branches = deferred<AgentProjectBranch[]>();
+  vi.mocked(api.listAgentBranches).mockReturnValueOnce(branches.promise);
+  vi.mocked(api.listAgentWorktrees).mockResolvedValue({
+    groups: [
+      {
+        repositoryProjectId: project.id,
+        projectIds: [project.id, linked.id, alias.id],
+        worktrees: [project, linked].map(({ id, path }) => ({
+          path,
+          head: "a".repeat(40),
+          branch: id === linked.id ? "Test" : "main",
+          projectIds: id === linked.id ? [id, alias.id] : [id],
+        })),
+      },
+    ],
+    complete: true,
+    missingProjectIds: [],
+  });
+  await renderHook();
+
+  act(() => hook.observeBranch(linked.id, "Test", Date.now()));
+  expect(hook.branches).toEqual({ linked: "Test", alias: "Test" });
+  await act(async () =>
+    branches.resolve([
+      { projectId: project.id, branch: "main" },
+      { projectId: linked.id, branch: "old" },
+      { projectId: alias.id, branch: "old" },
+    ]),
+  );
+  expect(hook.branches).toEqual({
+    project: "main",
+    linked: "Test",
+    alias: "Test",
+  });
+  expect(readBranchCache()).toMatchObject({
+    project: { branch: "main" },
+    linked: { branch: "Test" },
+    alias: { branch: "Test" },
+  });
+  expect(api.listAgentWorktrees).toHaveBeenCalledOnce();
+
+  vi.mocked(api.listAgentBranches).mockResolvedValueOnce([
+    { projectId: project.id, branch: "main" },
+    { projectId: linked.id, branch: "next" },
+    { projectId: alias.id, branch: "next" },
+  ]);
+  await act(async () => hook.refreshBranches());
+  expect(hook.branches).toEqual({
+    project: "main",
+    linked: "next",
+    alias: "next",
+  });
+});
+
+it("invalidates Git refs when a panel confirms the worktree branch after a null poll", async () => {
+  const project = localProject();
+  data.projects = [project];
+  vi.mocked(api.listAgentBranches)
+    .mockResolvedValueOnce([{ projectId: project.id, branch: null }])
+    .mockResolvedValue([{ projectId: project.id, branch: "Test" }]);
+  vi.mocked(api.listAgentWorktrees).mockResolvedValue({
+    groups: [
+      {
+        repositoryProjectId: project.id,
+        projectIds: [project.id],
+        worktrees: [
+          {
+            path: project.path,
+            head: "a".repeat(40),
+            branch: "Test",
+            projectIds: [project.id],
+          },
+        ],
+      },
+    ],
+    complete: true,
+    missingProjectIds: [],
+  });
+  await renderHook();
+  expect(hook.branches.project).toBeNull();
+  const revision = hook.branchRevision;
+
+  await act(async () => hook.observeBranch(project.id, "Test", Date.now()));
+
+  expect(hook.branches.project).toBe("Test");
+  expect(hook.branchRevision).toBeGreaterThan(revision);
 });
 
 it("ignores a Git panel read that started before the shown branch was polled", async () => {
@@ -412,6 +508,129 @@ it("rejects a Git panel read for one alias that predates another alias's branch"
 
   expect(hook.branches).toEqual({ p1: "main" });
   expect(api.listAgentWorktrees).toHaveBeenCalledTimes(1);
+});
+
+it.each(["during", "after"])(
+  "retries topology once when the first reads settle %s a same-scope mutation",
+  async (timing) => {
+    vi.useFakeTimers();
+    data.projects.push(localProject());
+    const branches = deferred<AgentProjectBranch[]>();
+    const topology = deferred<AgentProjectWorktreeSnapshot>();
+    vi.mocked(api.listAgentBranches)
+      .mockReturnValueOnce(branches.promise)
+      .mockResolvedValue([{ projectId: "project", branch: "fresh" }]);
+    vi.mocked(api.listAgentWorktrees).mockReturnValueOnce(topology.promise);
+    await renderHook();
+
+    const work = deferred<void>();
+    let mutation!: Promise<boolean>;
+    await act(async () => {
+      mutation = hook.execute(() => work.promise);
+    });
+    const finishReads = () => {
+      branches.resolve([{ projectId: "project", branch: "old" }]);
+      topology.resolve({
+        groups: [],
+        complete: true,
+        missingProjectIds: ["project"],
+      });
+    };
+    if (timing === "during") await act(async () => finishReads());
+    expect(hook.worktreesLoaded).toBe(false);
+    await act(async () => {
+      work.resolve();
+      await mutation;
+    });
+    if (timing === "after") await act(async () => finishReads());
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+
+    expect(hook.worktreesLoaded).toBe(true);
+    expect(hook.missingProjectIds).toEqual([]);
+    expect(hook.branches.project).toBe("fresh");
+    await act(async () => expect(await hook.execute(async () => {})).toBe(true));
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(api.listAgentWorktrees).toHaveBeenCalledTimes(2);
+    expect(api.listAgentBranches).toHaveBeenCalledTimes(2);
+  },
+);
+
+it("does not retry a delayed branch read again on the next mutation", async () => {
+  vi.useFakeTimers();
+  data.projects.push(localProject());
+  const branches = deferred<AgentProjectBranch[]>();
+  vi.mocked(api.listAgentBranches)
+    .mockReturnValueOnce(branches.promise)
+    .mockResolvedValue([{ projectId: "project", branch: "fresh" }]);
+  await renderHook();
+  expect(hook.worktreesLoaded).toBe(true);
+
+  await act(async () => expect(await hook.execute(async () => {})).toBe(true));
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  await act(async () => {
+    branches.resolve([{ projectId: "project", branch: "old" }]);
+  });
+  expect(hook.branches.project).toBe("fresh");
+
+  await act(async () => expect(await hook.execute(async () => {})).toBe(true));
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(api.listAgentWorktrees).toHaveBeenCalledTimes(2);
+  expect(api.listAgentBranches).toHaveBeenCalledTimes(2);
+});
+
+it("lets an explicit refresh after external worktree removal replace the mutation wake", async () => {
+  vi.useFakeTimers();
+  data.projects.push(localProject());
+  const branches = deferred<AgentProjectBranch[]>();
+  const topology = deferred<AgentProjectWorktreeSnapshot>();
+  vi.mocked(api.listAgentBranches).mockReturnValueOnce(branches.promise);
+  vi.mocked(api.listAgentWorktrees).mockReturnValueOnce(topology.promise);
+  await renderHook();
+
+  await act(async () => {
+    const removed = await hook.execute(async () => {
+      hook.forgetWorktree("project", "/tmp/external");
+      branches.resolve([]);
+      topology.resolve({ groups: [], complete: true, missingProjectIds: [] });
+    });
+    expect(removed).toBe(true);
+    hook.refreshBranches();
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(hook.worktreesLoaded).toBe(true);
+  expect(api.listAgentWorktrees).toHaveBeenCalledTimes(2);
+  expect(api.listAgentBranches).toHaveBeenCalledTimes(2);
+});
+
+it("starts just one worktree read for the new scope while old reads finish", async () => {
+  vi.useFakeTimers();
+  data.projects.push(localProject());
+  const branches = deferred<AgentProjectBranch[]>();
+  const topology = deferred<AgentProjectWorktreeSnapshot>();
+  vi.mocked(api.listAgentBranches)
+    .mockReturnValueOnce(branches.promise)
+    .mockResolvedValue([{ projectId: "project", branch: "new" }]);
+  vi.mocked(api.listAgentWorktrees).mockReturnValueOnce(topology.promise);
+  await renderHook();
+
+  data.projects[0].path = "/tmp/moved";
+  await act(async () => expect(await hook.execute(async () => {})).toBe(true));
+  expect(hook.worktreesLoaded).toBe(true);
+  await act(async () => {
+    branches.resolve([{ projectId: "project", branch: "old" }]);
+    topology.resolve({
+      groups: [],
+      complete: true,
+      missingProjectIds: ["project"],
+    });
+    await vi.advanceTimersByTimeAsync(0);
+  });
+
+  expect(hook.branches.project).toBe("new");
+  expect(hook.missingProjectIds).toEqual([]);
+  expect(api.listAgentWorktrees).toHaveBeenCalledTimes(2);
+  expect(api.listAgentBranches).toHaveBeenCalledTimes(2);
 });
 
 it("coalesces agent turn endings during a topology read into one immediate follow-up poll", async () => {

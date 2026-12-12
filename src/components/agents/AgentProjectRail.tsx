@@ -112,8 +112,9 @@ type PriorityShelf = "snoozed" | "settled" | "projects";
 type WorktreeEntry = {
   worktree: AgentProjectWorktree;
   index: number;
-  /** Absent for a worktree Soreno has not opened yet. */
+  /** Absent until at least one owner is loaded. */
   project?: AgentProject;
+  pending: boolean;
 };
 
 /** Settle, reopen or wake over a contiguous range of one section's rows, dragged from a row's button. */
@@ -571,30 +572,24 @@ export function AgentProjectRail({
       </ContextMenu.Item>
     </>
   );
+  const worktreeProjects = (worktree: AgentProjectWorktree) => {
+    const owners = worktree.projectIds.flatMap(
+      (id) => orderedProjects.find((item) => item.id === id) ?? [],
+    );
+    return { owners, pending: owners.length !== worktree.projectIds.length };
+  };
   const worktreeActions = (
     group: AgentProjectWorktreeGroup,
     worktree: AgentProjectWorktree,
-    registered = false,
   ) => {
     const repositoryProjectId = group.repositoryProjectId;
-    const projects = worktree.projectIds.flatMap(
-      (id) => orderedProjects.find((item) => item.id === id) ?? [],
-    );
+    const { owners: projects, pending } = worktreeProjects(worktree);
+    // Removing the checkout also deletes sessions of owners not yet loaded.
+    if (pending) return null;
     const base = group.worktrees[0]?.branch;
     const branch = worktree.branch;
     return (
       <>
-        {registered ? null : (
-          <ContextMenu.Item
-            nativeButton
-            render={<MenuItem leading={<Folder />} />}
-            onClick={() =>
-              void openExternalWorktree(repositoryProjectId, worktree, true)
-            }
-          >
-            {s.openWorktree}
-          </ContextMenu.Item>
-        )}
         {branch && base && branch !== base ? (
           <ContextMenu.Item
             nativeButton
@@ -694,7 +689,7 @@ export function AgentProjectRail({
         (item, index) => index > 0 && item.projectIds.includes(projectId),
       );
       if (worktree) {
-        items = worktreeActions(group, worktree, true);
+        items = worktreeActions(group, worktree);
         break;
       }
     }
@@ -831,25 +826,22 @@ export function AgentProjectRail({
     group: AgentProjectWorktreeGroup,
     project: AgentProject,
   ): WorktreeEntry[] =>
-    group.worktrees.flatMap((worktree, index) =>
-      worktree.projectIds.length === 0
-        ? [{ worktree, index }]
-        : worktree.projectIds.flatMap((projectId) => {
-            if (index === 0 && projectId === project.id) return [];
-            const worktreeProject = orderedProjects.find(
-              (item) => item.id === projectId,
-            );
-            return worktreeProject
-              ? [{ worktree, index, project: worktreeProject }]
-              : [];
-          }),
-    );
+    group.worktrees.flatMap<WorktreeEntry>((worktree, index) => {
+      const { owners, pending } = worktreeProjects(worktree);
+      if (!owners.length) return [{ worktree, index, pending }];
+      return owners.flatMap((owner) =>
+        index === 0 && owner.id === project.id
+          ? []
+          : [{ worktree, index, project: owner, pending }],
+      );
+    });
   const worktreeRow = (
     group: AgentProjectWorktreeGroup,
-    { worktree, index, project: worktreeProject }: WorktreeEntry,
+    { worktree, index, project: worktreeProject, pending }: WorktreeEntry,
   ) => {
     const newSession = worktreeProject ? (
       <NewSessionMenu
+        key={worktreeProject.id}
         projectName={worktreeProject.name}
         size="small"
         disabled={
@@ -863,42 +855,46 @@ export function AgentProjectRail({
     return (
       <div
         className="agent-worktree"
-        key={worktreeProject?.id ?? worktree.path}
+        key={
+          // shortcut: discovering a second alias can lose menu focus; revisit if this happens often.
+          worktreeProject && worktree.projectIds.length > 1
+            ? worktreeProject.id
+            : worktree.path
+        }
       >
         <RowContextMenu
-          disabled={disabled}
+          disabled={disabled || (index > 0 && !!worktreeProject && pending)}
           returnFocusRef={returnFocusRef}
           actions={() =>
-            worktreeProject ? (
-              index === 0 ? (
-                projectActions(
-                  worktreeProject,
-                  projectGroups.find((manualGroup) =>
-                    manualGroup.projectIds.includes(worktreeProject.id),
-                  ),
-                  railProjects.some(
-                    (railProject) => railProject.id === worktreeProject.id,
-                  ),
-                )
-              ) : (
-                worktreeActions(group, worktree, true)
+            worktreeProject && index === 0 ? (
+              projectActions(
+                worktreeProject,
+                projectGroups.find((manualGroup) =>
+                  manualGroup.projectIds.includes(worktreeProject.id),
+                ),
+                railProjects.some(
+                  (railProject) => railProject.id === worktreeProject.id,
+                ),
               )
-            ) : index === 0 ? (
-              <ContextMenu.Item
-                nativeButton
-                render={<MenuItem leading={<Folder />} />}
-                onClick={() =>
-                  void openExternalWorktree(
-                    group.repositoryProjectId,
-                    worktree,
-                    true,
-                  )
-                }
-              >
-                {s.openWorktree}
-              </ContextMenu.Item>
             ) : (
-              worktreeActions(group, worktree)
+              <>
+                {!worktreeProject && (
+                  <ContextMenu.Item
+                    nativeButton
+                    render={<MenuItem leading={<Folder />} />}
+                    onClick={() =>
+                      void openExternalWorktree(
+                        group.repositoryProjectId,
+                        worktree,
+                        true,
+                      )
+                    }
+                  >
+                    {s.openWorktree}
+                  </ContextMenu.Item>
+                )}
+                {index > 0 && worktreeActions(group, worktree)}
+              </>
             )
           }
         >

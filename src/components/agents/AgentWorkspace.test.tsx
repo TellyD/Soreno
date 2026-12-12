@@ -34,7 +34,10 @@ import {
 import { localTestProject as project } from "./testProject";
 import * as api from "../../data/agentSessionsApi";
 import * as designApi from "../../data/designApi";
-import { designProjectId } from "../../domain/agentSessions";
+import {
+  designProjectId,
+  type AgentProjectWorktreeSnapshot,
+} from "../../domain/agentSessions";
 import { setInputValue } from "../ui/testInput";
 import * as gitApi from "../../data/projectGitApi";
 import { getNotifications } from "../../notifications";
@@ -581,9 +584,8 @@ it("shows a matching cached grouping while refreshing topology", async () => {
   );
   await act(async () => root.render(null));
 
-  vi.mocked(api.listAgentWorktrees).mockImplementationOnce(
-    () => new Promise(() => {}),
-  );
+  const refresh = deferred<AgentProjectWorktreeSnapshot>();
+  vi.mocked(api.listAgentWorktrees).mockReturnValueOnce(refresh.promise);
   await render();
   expect(projectNames()).toEqual(["Soreno"]);
   expect(container.querySelectorAll(".agent-worktree")).toHaveLength(1);
@@ -591,6 +593,17 @@ it("shows a matching cached grouping while refreshing topology", async () => {
   expect(
     container.querySelector(".agent-project-list")?.getAttribute("aria-busy"),
   ).toBe("true");
+
+  await click("Test");
+  await act(async () =>
+    refresh.resolve({
+      groups: [{ ...groups[0], repositoryProjectId: linked.id }],
+      complete: false,
+      missingProjectIds: [],
+    }),
+  );
+  expect(projectNames()).toEqual(["Soreno"]);
+  expect(button("Test").getAttribute("aria-current")).toBe("page");
 });
 
 it("keeps cached groups when only the SSH connection state changed", async () => {
@@ -821,7 +834,7 @@ it("opens an external worktree once while backend group data stays stale", async
   expect(api.saveAgentProject).toHaveBeenCalledTimes(1);
 });
 
-it("keeps an opened external worktree under its repository before the next topology read", async () => {
+async function renderExternalWorktree(gitPanel?: HTMLElement) {
   vi.mocked(api.listAgentWorktrees)
     .mockResolvedValueOnce({
       groups: [
@@ -848,12 +861,215 @@ it("keeps an opened external worktree under its repository before the next topol
       missingProjectIds: [],
     })
     .mockImplementation(() => new Promise(() => {}));
+  await render(false, null, gitPanel);
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain("pas encore ouvert"),
+  );
+}
+
+it("reuses the saved external worktree when retrying after a failed workspace reload", async () => {
+  await renderExternalWorktree();
+  vi.mocked(api.loadAgentWorkspace).mockRejectedValueOnce(
+    new Error("Reload failed"),
+  );
+
+  await click("nuit/2026-09-28");
+  expect(data.projects).toHaveLength(2);
+  expect(container.textContent).toContain("pas encore ouvert");
+
+  await click("nuit/2026-09-28");
+  expect(api.saveAgentProject).toHaveBeenCalledTimes(1);
+  expect(data.projects).toHaveLength(2);
+  expect(button("nuit/2026-09-28").getAttribute("aria-current")).toBe("page");
+  expect(projectNames()).toEqual(["Soreno"]);
+});
+
+it("allows retrying an external worktree when saving the project failed", async () => {
+  await renderExternalWorktree();
+  vi.mocked(api.saveAgentProject).mockRejectedValueOnce(
+    new Error("Save failed"),
+  );
+
+  await click("nuit/2026-09-28");
+  expect(data.projects).toHaveLength(1);
+  await click("nuit/2026-09-28");
+  expect(data.projects).toHaveLength(2);
+  expect(button("nuit/2026-09-28").getAttribute("aria-current")).toBe("page");
+});
+
+it("passively resumes a project known only to the topology without overwriting its settings", async () => {
+  vi.mocked(api.listAgentWorktrees).mockResolvedValue({
+    groups: linkedWorktreeGroups("/actual/feature", "feature"),
+    complete: true,
+    missingProjectIds: [],
+  });
   await render();
   await vi.waitFor(() =>
     expect(container.textContent).toContain("pas encore ouvert"),
   );
+  data.projects.push({
+    ...project,
+    id: "p2",
+    name: "Custom name",
+    path: "/symlink/feature",
+  });
+  data.sessions.push({
+    ...session,
+    id: "s3",
+    projectId: "p2",
+    name: "Feature agent",
+  });
+
+  await click("feature");
+  expect(api.saveAgentProject).not.toHaveBeenCalled();
+  expect(button("feature").getAttribute("aria-current")).toBe("page");
+  expect(button("Feature agent").getAttribute("aria-current")).toBe("page");
+  expect(api.startAgentSession).not.toHaveBeenCalled();
+});
+
+async function renderManualWorktreeGroup() {
+  const feature = {
+    ...project,
+    id: "p2",
+    name: "Feature",
+    path: "/worktrees/feature",
+  };
+  data.projects = [feature];
+  data.sessions = [];
+  data.statuses = [];
+  data.groups = [
+    { id: "local", name: "Local", projectIds: ["p2"], groupProjectId: null },
+  ];
+  vi.mocked(api.listAgentWorktrees).mockResolvedValue({
+    groups: linkedWorktreeGroups(feature.path, "feature"),
+    complete: true,
+    missingProjectIds: [],
+  });
+  setGitPanelContainer(document.createElement("div"));
+  document.body.append(gitPanelContainer);
+  const onPanelChange = vi.fn();
+  await render(false, null, gitPanelContainer, true, onPanelChange);
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain("pas encore ouvert"),
+  );
+  data.projects.push(project);
+  data.sessions.push(session);
+  return onPanelChange;
+}
+
+it("passively resumes the main checkout after migrating its manual group", async () => {
+  await renderManualWorktreeGroup();
+  vi.mocked(api.listAgentBranches).mockResolvedValue([
+    { projectId: "p1", branch: "fresh-main" },
+  ]);
+
+  await click("main");
+
+  expect(api.saveAgentProjectGroup).toHaveBeenCalledExactlyOnceWith({
+    id: "local",
+    name: "Local",
+    projectIds: ["p1"],
+  });
+  expect(button("Pi notes").getAttribute("aria-current")).toBe("page");
+  expect(api.startAgentSession).not.toHaveBeenCalled();
+  expect(api.saveAgentProject).not.toHaveBeenCalled();
+  await vi.waitFor(() => {
+    expect(
+      container.querySelector(".agent-priority-branch")?.textContent,
+    ).toBe("fresh-main");
+    expect(
+      container.querySelector(".agent-project-list")?.hasAttribute("aria-busy"),
+    ).toBe(false);
+  });
+});
+
+it("keeps the default project's editor and welcome when navigation is refused after migration", async () => {
+  const onPanelChange = await renderManualWorktreeGroup();
+  const panel = gitPanelContainer.querySelector(".agent-git-panel");
+  expect(panel?.textContent).toContain("Feature");
+  runtime.projectNavigationPrepare.mockResolvedValueOnce(false);
+
+  await click("main");
+
+  expect(runtime.projectNavigationPrepare).toHaveBeenCalledOnce();
+  expect(gitPanelContainer.querySelector(".agent-git-panel")).toBe(panel);
+  expect(panel?.textContent).toContain("Feature");
+  expect(
+    gitPanelContainer.querySelector('[data-active-agent=""]'),
+  ).not.toBeNull();
+  expect(onPanelChange).not.toHaveBeenCalled();
+});
+
+it("keeps Kanban open when an external worktree finishes reloading", async () => {
+  await renderExternalWorktree();
+  const reload = deferred<WorkspaceData>();
+  vi.mocked(api.loadAgentWorkspace).mockReturnValueOnce(reload.promise);
+  await click("nuit/2026-09-28");
+  await requestKanban(true);
+  await act(async () => reload.resolve(structuredClone(data)));
+
+  expect(container.querySelector<HTMLElement>(".agent-kanban")?.hidden).toBe(
+    false,
+  );
+  await requestKanban(false);
+  expect(button("Soreno").getAttribute("aria-current")).toBe("page");
+});
+
+it("keeps Kanban open when a worktree reload finishes during its discard prompt", async () => {
+  setGitPanelContainer(document.createElement("div"));
+  document.body.append(gitPanelContainer);
+  await renderExternalWorktree(gitPanelContainer);
+  const reload = deferred<WorkspaceData>();
+  const discard = deferred<boolean>();
+  vi.mocked(api.loadAgentWorkspace).mockReturnValueOnce(reload.promise);
+  runtime.projectNavigationPrepare.mockReturnValue(discard.promise);
 
   await click("nuit/2026-09-28");
+  await requestKanban(true);
+  expect(runtime.projectNavigationPrepare).toHaveBeenCalledOnce();
+  await act(async () => reload.resolve(structuredClone(data)));
+  await act(async () => discard.resolve(true));
+
+  expect(container.querySelector<HTMLElement>(".agent-kanban")?.hidden).toBe(
+    false,
+  );
+  await requestKanban(false);
+  expect(button("Soreno").getAttribute("aria-current")).toBe("page");
+});
+
+it("cancels the pending main checkout when hidden during group migration", async () => {
+  const onPanelChange = await renderManualWorktreeGroup();
+  const migration = deferred<void>();
+  const save = vi.mocked(api.saveAgentProjectGroup).getMockImplementation()!;
+  vi.mocked(api.saveAgentProjectGroup).mockImplementationOnce(async (input) => {
+    await migration.promise;
+    return save(input);
+  });
+  await click("main");
+  await render(true, null, gitPanelContainer, true, onPanelChange);
+  await act(async () => migration.resolve());
+  await render(false, null, gitPanelContainer, true, onPanelChange);
+
+  expect(gitPanelContainer.textContent).toContain("Feature");
+  expect(
+    gitPanelContainer.querySelector('[data-active-agent=""]'),
+  ).not.toBeNull();
+  expect(onPanelChange).not.toHaveBeenCalled();
+});
+
+it("keeps an opened external worktree under its repository before the next topology read", async () => {
+  await renderExternalWorktree();
+  const reload = deferred<WorkspaceData>();
+  vi.mocked(api.loadAgentWorkspace).mockReturnValueOnce(reload.promise);
+  const target = button("nuit/2026-09-28");
+  target.focus();
+  expect(document.activeElement).toBe(target);
+  await click("nuit/2026-09-28");
+  expect(document.activeElement).toBe(target);
+  expect(container.textContent).toContain("nuit/2026-09-28");
+  expect(projectNames()).toEqual(["Soreno"]);
+
+  await act(async () => reload.resolve(structuredClone(data)));
   await vi.waitFor(() =>
     expect(
       container.querySelector('.agent-worktree-select[aria-current="page"]')
@@ -861,6 +1077,7 @@ it("keeps an opened external worktree under its repository before the next topol
     ).toBe("nuit/2026-09-28"),
   );
 
+  expect(document.activeElement).toBe(target);
   expect(projectNames()).toEqual(["Soreno"]);
   expect(container.textContent).not.toContain("pas encore ouvert");
 });
@@ -1367,6 +1584,82 @@ it("uses the backend worktree association across WSL distribution casing for a G
   expect(api.saveAgentProject).not.toHaveBeenCalled();
   expect(gitPanelContainer.textContent).toContain("Feature");
   expect(button("feature").getAttribute("aria-current")).toBe("page");
+});
+
+it("reloads the exact SSH owner for the active Git checkout rather than the repository key", async () => {
+  const environment = {
+    kind: "ssh" as const,
+    distribution: null,
+    ssh: {
+      host: "server",
+      user: "dev",
+      port: 22,
+      identityFile: "/repo-key",
+      hostKey: null,
+    },
+  };
+  const repository = { ...project, environment };
+  const linked = {
+    ...repository,
+    id: "p2",
+    name: "Repository key",
+    path: "/actual/feature",
+  };
+  const active = {
+    ...repository,
+    id: "p4",
+    name: "Active checkout",
+    path: "/actual/active",
+    environment: {
+      ...environment,
+      ssh: { ...environment.ssh, identityFile: "/other-key" },
+    },
+  };
+  data.projects = [repository, linked, active];
+  localStorage.setItem(
+    "soreno.agents.selection.v1",
+    JSON.stringify({ projectId: active.id, sessionId: null }),
+  );
+  const groups = linkedWorktreeGroups(linked.path, "feature");
+  groups[0].projectIds.push("p3", active.id);
+  groups[0].worktrees[1].projectIds.push("p3");
+  groups[0].worktrees.push({
+    path: active.path,
+    head: "c".repeat(40),
+    branch: "active",
+    projectIds: [active.id],
+  });
+  vi.mocked(api.listAgentWorktrees).mockResolvedValue({
+    groups,
+    complete: true,
+    missingProjectIds: [],
+  });
+  setGitPanelContainer(document.createElement("div"));
+  document.body.append(gitPanelContainer);
+  await render(false, null, gitPanelContainer);
+  await vi.waitFor(() =>
+    expect(container.querySelector(".agent-worktree")).not.toBeNull(),
+  );
+  expect(gitPanelContainer.textContent).toContain(active.name);
+  data.projects.push({
+    ...linked,
+    id: "p3",
+    name: "Exact key",
+    environment: active.environment,
+  });
+  data.sessions.push({
+    ...session,
+    id: "s3",
+    projectId: "p3",
+    name: "Feature agent",
+  });
+
+  await click("Ouvrir le worktree Git", gitPanelContainer);
+
+  expect(gitPanelContainer.textContent).toContain("Exact key");
+  expect(button("Feature agent").getAttribute("aria-current")).toBe("page");
+  expect(api.startAgentSession).not.toHaveBeenCalled();
+  expect(api.saveAgentProject).not.toHaveBeenCalled();
 });
 
 it("expands the repository parent when selecting a child worktree session", async () => {

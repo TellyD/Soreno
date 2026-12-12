@@ -1,6 +1,7 @@
-import type {
-  AgentProjectWorktreeGroup,
-  AgentWorkspace,
+import {
+  type AgentProjectWorktreeGroup,
+  type AgentWorkspace,
+  sameAgentMachine,
 } from "../domain/agentSessions";
 import { writeStoredJson } from "../data/localStoragePreference";
 
@@ -185,16 +186,16 @@ export function writeBranchCache(
     ),
   });
 }
-export function worktreeAliasIds(
+export function worktreeForProject(
   groups: AgentProjectWorktreeGroup[],
   projectId: string,
-): readonly string[] {
-  return (
-    groups
-      .flatMap((group) => group.worktrees)
-      .find((worktree) => worktree.projectIds.includes(projectId))
-      ?.projectIds ?? [projectId]
-  );
+) {
+  for (const group of groups) {
+    const worktree = group.worktrees.find((item) =>
+      item.projectIds.includes(projectId),
+    );
+    if (worktree) return worktree;
+  }
 }
 /** Missing projects whose worktree a still-reachable repository no longer lists were removed elsewhere. */
 export function orphanedWorktreeProjectIds(
@@ -245,42 +246,70 @@ export function mergePartialWorktreeGroups(
   current: AgentProjectWorktreeGroup[],
   updates: AgentProjectWorktreeGroup[],
   projects: AgentWorkspace["projects"],
+  missingProjectIds: readonly string[] = [],
+  disconnectedProjectIds: readonly string[] = [],
 ) {
-  const remaining = [...current];
+  const owners = new Map<string, AgentProjectWorktreeGroup>();
+  for (const update of updates) {
+    for (const id of update.projectIds) owners.set(id, update);
+  }
   const environments = new Map(
     projects.map((project) => [project.id, project.environment]),
   );
   const sameEnvironment = (leftId: string, rightId: string) => {
     const left = environments.get(leftId);
     const right = environments.get(rightId);
-    if (!left || !right || left.kind !== right.kind) return false;
-    if (left.kind === "local") return true;
-    if (left.kind === "wsl")
-      return (
-        !!left.distribution &&
-        !!right.distribution &&
-        left.distribution.toLowerCase() === right.distribution.toLowerCase()
-      );
-    return !!left.ssh && JSON.stringify(left.ssh) === JSON.stringify(right.ssh);
+    return !!left && !!right && sameAgentMachine(left, right);
   };
-  const groups = updates.map((update) => {
-    const paths = new Set(update.worktrees.map((worktree) => worktree.path));
-    const matches = remaining.filter(
+  const pending = updates.map((update) => ({
+    update,
+    paths: new Set(update.worktrees.map((worktree) => worktree.path)),
+    matches: [] as AgentProjectWorktreeGroup[],
+  }));
+  const remaining = current.filter((group) => {
+    // A subfolder can become its own repository. Prefer the original checkout over a moved ID.
+    let match: (typeof pending)[number] | undefined;
+    for (const candidate of pending) {
+      const { update, paths } = candidate;
+      const sharesProject = group.projectIds.some(
+        (id) => owners.get(id) === update,
+      );
+      if (
+        group.worktrees.some(({ path }) => paths.has(path)) &&
+        (sharesProject ||
+          sameEnvironment(update.repositoryProjectId, group.repositoryProjectId))
+      ) {
+        match = candidate;
+        break;
+      }
+      if (sharesProject) match ??= candidate;
+    }
+    match?.matches.push(group);
+    return !match;
+  });
+  const unclaimed = (id: string) => !owners.has(id);
+  const groups = pending.map(({ update, matches }) => {
+    // A partial probe can nominate a linked checkout while the main one is still loading.
+    const main = update.worktrees[0];
+    // shortcut: a failing SSH key on the retained main can block Git actions; separate the probe source if mixed-key failures recur.
+    const knownMain = matches.find(
       (group) =>
-        update.projectIds.some((id) => group.projectIds.includes(id)) ||
-        (sameEnvironment(
-          update.repositoryProjectId,
-          group.repositoryProjectId,
-        ) &&
-          group.worktrees.some((worktree) => paths.has(worktree.path))),
+        group.worktrees[0]?.path === main?.path &&
+        group.worktrees[0]?.projectIds.includes(group.repositoryProjectId) &&
+        (unclaimed(group.repositoryProjectId) ||
+          main?.projectIds.includes(group.repositoryProjectId)) &&
+        !missingProjectIds.includes(group.repositoryProjectId) &&
+        !disconnectedProjectIds.includes(group.repositoryProjectId),
     );
-    matches.forEach((group) => remaining.splice(remaining.indexOf(group), 1));
     return {
       ...update,
+      repositoryProjectId: main?.projectIds.includes(update.repositoryProjectId)
+        ? update.repositoryProjectId
+        : (knownMain?.repositoryProjectId ?? update.repositoryProjectId),
       projectIds: [
         ...new Set([
           ...update.projectIds,
-          ...matches.flatMap((group) => group.projectIds),
+          ...matches.flatMap((group) => group.projectIds.filter(unclaimed)),
         ]),
       ],
       worktrees: update.worktrees.map((worktree) => ({
@@ -291,7 +320,7 @@ export function mergePartialWorktreeGroups(
             ...matches.flatMap((group) =>
               group.worktrees
                 .filter((candidate) => candidate.path === worktree.path)
-                .flatMap((candidate) => candidate.projectIds),
+                .flatMap((candidate) => candidate.projectIds.filter(unclaimed)),
             ),
           ]),
         ],

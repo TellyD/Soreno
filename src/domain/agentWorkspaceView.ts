@@ -5,6 +5,8 @@ import {
   orderAgentItems,
   agentProjectNameFromPath,
   pinnedAgentItemsFirst,
+  sameAgentMachine,
+  type AgentEnvironment,
   type AgentProject,
   type AgentProjectGroupRecord,
   type AgentProjectWorktree,
@@ -56,6 +58,7 @@ export function railWorktreeGroups(
     const repositoryProjectId = projectIds.includes(group.repositoryProjectId)
       ? group.repositoryProjectId
       : projectIds[0];
+    // Checkout ownership still protects linked sessions while a project is loading.
     return [{ ...group, projectIds, repositoryProjectId }];
   });
   for (const task of tasks)
@@ -394,24 +397,32 @@ export function uniqueAgentSessionName(
   return name;
 }
 
-/** Prefers projects already associated with the worktree, then any project on its path. */
+/** Only explicit checkout ownership allows a different SSH key on the same machine. */
 export function findWorktreeProject(
   projects: readonly AgentProject[],
   group: AgentProjectWorktreeGroup | undefined,
   worktreePath: string,
-  environmentKey: string,
+  environment: AgentEnvironment,
 ): AgentProject | undefined {
-  const matches = (project: AgentProject | undefined) =>
-    !!project && agentEnvironmentKey(project.environment) === environmentKey;
+  const environmentKey = agentEnvironmentKey(environment);
   const associatedIds =
     group?.worktrees.find((worktree) => worktree.path === worktreePath)
       ?.projectIds ?? [];
+  let owner: AgentProject | undefined;
+  for (const id of associatedIds) {
+    const project = projects.find((item) => item.id === id);
+    if (!project) continue;
+    if (agentEnvironmentKey(project.environment) === environmentKey)
+      return project;
+    if (!owner && sameAgentMachine(project.environment, environment))
+      owner = project;
+  }
   return (
-    associatedIds
-      .map((id) => projects.find((project) => project.id === id))
-      .find((project): project is AgentProject => matches(project)) ??
+    owner ??
     projects.find(
-      (project) => project.path === worktreePath && matches(project),
+      (project) =>
+        project.path === worktreePath &&
+        agentEnvironmentKey(project.environment) === environmentKey,
     )
   );
 }

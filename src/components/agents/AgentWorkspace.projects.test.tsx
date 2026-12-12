@@ -948,6 +948,117 @@ it("keeps project actions on the project row and only Git actions on worktree ro
   ).not.toBeNull();
 });
 
+it("keeps an open new session menu on its owner when a partial probe reorders aliases", async () => {
+  vi.useFakeTimers();
+  const path = "/worktrees/feature";
+  data.projects.push(
+    { ...project, id: "p2", name: "Feature", path },
+    { ...project, id: "p3", name: "Alias", path },
+  );
+  const groups = linkedWorktreeGroups(path, "feature");
+  groups[0].projectIds.push("p3");
+  groups[0].worktrees[1].projectIds.push("p3");
+  const partial = linkedWorktreeGroups(path, "feature");
+  partial[0].projectIds = ["p1", "p3"];
+  partial[0].worktrees[1].projectIds = ["p3"];
+  vi.mocked(api.listAgentWorktrees)
+    .mockResolvedValueOnce({ groups, complete: false, missingProjectIds: [] })
+    .mockResolvedValue({
+      groups: partial,
+      complete: false,
+      missingProjectIds: [],
+    });
+
+  await render();
+  await click("Nouvelle session · Feature");
+  await act(async () => vi.advanceTimersByTimeAsync(500));
+  expect(api.listAgentWorktrees).toHaveBeenCalledTimes(2);
+
+  await click("Claude Code", document.querySelector('[role="menu"]')!);
+  expect(api.saveAgentSession).toHaveBeenCalledWith(
+    expect.objectContaining({ projectId: "p2", executable: "claude" }),
+  );
+});
+
+it("closes the new session menu when a worktree changes its sole owner", async () => {
+  vi.useFakeTimers();
+  const path = "/worktrees/shared";
+  data.projects.push(
+    { ...project, id: "p2", name: "Feature", path: `${path}/feature` },
+    { ...project, id: "p3", name: "Docs", path: `${path}/docs` },
+  );
+  const groups = linkedWorktreeGroups(path, "docs");
+  groups[0].projectIds = ["p1", "p3"];
+  groups[0].worktrees[1].projectIds = ["p3"];
+  vi.mocked(api.listAgentWorktrees)
+    .mockResolvedValueOnce({
+      groups: linkedWorktreeGroups(path, "feature"),
+      complete: true,
+      missingProjectIds: [],
+    })
+    .mockResolvedValue({ groups, complete: true, missingProjectIds: [] });
+
+  await render();
+  await click("Nouvelle session · Feature");
+  const preset = button("Claude Code", document.querySelector('[role="menu"]')!);
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+
+  expect(button("Feature")).not.toBeNull();
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  await act(async () => preset.click());
+  expect(api.saveAgentSession).not.toHaveBeenCalled();
+});
+
+it("allows opening but not removing worktrees while their owners are still loading", async () => {
+  const path = "/worktrees/feature";
+  data.projects.push({ ...project, id: "p2", name: "Feature", path });
+  data.sessions.push({
+    ...session,
+    id: "s3",
+    projectId: "p2",
+    name: "Feature agent",
+  });
+  const groups = linkedWorktreeGroups(path, "feature");
+  const [group] = groups;
+  group.projectIds.push("p3", "p4");
+  group.worktrees[1].projectIds.push("p3");
+  group.worktrees.push({
+    path: "/worktrees/kanban",
+    branch: "kanban",
+    head: "c".repeat(40),
+    projectIds: ["p4"],
+  });
+  vi.mocked(api.listAgentWorktrees).mockResolvedValue({
+    groups,
+    complete: true,
+    missingProjectIds: [],
+  });
+  await render();
+  await vi.waitFor(() =>
+    expect(container.querySelectorAll(".agent-worktree")).toHaveLength(2),
+  );
+
+  const menu = await context("kanban", true);
+  expect(menu.textContent).toBe("Ouvrir le worktree");
+  await escape();
+  expect(button("Nouvelle session · Feature")).not.toBeNull();
+  expect(await context("feature", true)).toBeNull();
+
+  const card = container.querySelector(
+    '[data-session-id="s3"] .agent-priority-session',
+  )!;
+  await act(async () =>
+    card.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    ),
+  );
+  const sessionMenu = document.querySelector<HTMLElement>('[role="menu"]')!;
+  expect(button("Épingler l’onglet", sessionMenu)).not.toBeNull();
+  expect(sessionMenu.textContent).not.toMatch(
+    /Fusionner|Supprimer le worktree/,
+  );
+});
+
 it("waits for complete topology before migrating a manual group to a missing partial representative", async () => {
   vi.useFakeTimers();
   const linked = {
