@@ -11,7 +11,6 @@ import {
 import {
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useLayoutEffect,
   useRef,
@@ -87,6 +86,7 @@ import {
 } from "./AgentConversationTranscript";
 import { label } from "./agentConversationStrings";
 import { useAgentStrings } from "./agentStrings";
+import { useConversationPanel } from "./useConversationPanel";
 import "./AgentConversation.css";
 
 type AgentConversationProps = {
@@ -523,7 +523,7 @@ export function AgentConversation({
     nearBottom.current = true;
     // A click need not focus Send. Only an actual submission hands off the draft.
     const request =
-      hasGoal && dialog && visible && !isModalOpen()
+      handOffToDialog && !isModalOpen()
         ? dock.current?.querySelector<HTMLElement>(".agent-conversation-dialog")
         : null;
     request?.focus({ preventScroll: true });
@@ -545,7 +545,6 @@ export function AgentConversation({
         setDraft(draft);
         setAttachments(sent);
         if (
-          draft &&
           request &&
           document.activeElement === request &&
           !request.closest("[hidden]") &&
@@ -641,14 +640,23 @@ export function AgentConversation({
     (state.historyLoaded || !resumable);
   const dialog = running ? dialogs[0] : undefined;
   const hasGoal = !!state.goal;
+  // OMP can replay an approval before get_state tells us about the goal.
+  const approval = dialog?.kind === "approval";
+  const handOffToDialog = visible && !!dialog && (approval || hasGoal);
   // OMP can withdraw a request without an answer. Remember its focus before React removes it.
   const restoreDraftFocus = useRef(false);
   const onDialogUnmount = useCallback(() => {
     const active = document.activeElement;
-    restoreDraftFocus.current = !!(
-      active?.matches(".agent-conversation-dialog") &&
-      dock.current?.contains(active)
-    );
+    restoreDraftFocus.current = false;
+    if (
+      !active?.closest(".agent-conversation-dialog") ||
+      !dock.current?.contains(active)
+    )
+      return;
+    // Never redirect typing from a withdrawn field into the draft, even once OMP loads.
+    if (active.matches(".agent-conversation-dialog, button"))
+      restoreDraftFocus.current = true;
+    else deferredFocus.current = undefined;
   }, []);
   useLayoutEffect(() => {
     if (!restoreDraftFocus.current) return;
@@ -662,7 +670,7 @@ export function AgentConversation({
       composer.current?.focus();
   }, [dialog, visible]);
   useEffect(() => {
-    if (!hasGoal || !visible || dialog?.id === undefined) return;
+    if (!handOffToDialog) return;
     const panel = dock.current;
     const chat = panel?.parentElement;
     const request = panel?.querySelector<HTMLElement>(
@@ -671,13 +679,19 @@ export function AgentConversation({
     if (!panel || !chat || !request) return;
 
     // On arrival or return, Escape should refuse, but Enter must not approve.
-    if (
+    const active = document.activeElement;
+    const emptyComposer =
+      active === composer.current &&
       !draftNow.current &&
-      document.activeElement === composer.current &&
-      !isModalOpen()
-    )
+      !attachmentsNow.current.length &&
+      !pendingNow.current.length;
+    // shortcut: after an inbox handoff, a second approval can lose focus on remote cancellation; track prior focus if this recurs.
+    const takeApproval =
+      approval && active === document.body && focusRequest !== null;
+    if ((emptyComposer || takeApproval) && !isModalOpen())
       request.focus({ preventScroll: true });
 
+    if (!hasGoal) return;
     const reveal = () => {
       const active = document.activeElement;
       if (!request.contains(active) || isModalOpen()) return;
@@ -692,7 +706,7 @@ export function AgentConversation({
     observer.observe(panel);
     observer.observe(request);
     return () => observer.disconnect();
-  }, [hasGoal, dialog?.id, visible, focusRequest, ready]);
+  }, [handOffToDialog, approval, hasGoal, dialog?.id, focusRequest, ready]);
   const dialogView = dialog ? (
     <AgentConversationDialog
       key={dialog.id}
@@ -977,21 +991,16 @@ function GoalPanel({
   objective: string;
   status: string;
 }) {
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  const toggle = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    if (open) toggle.current?.scrollIntoView?.({ block: "nearest" });
-  }, [open]);
+  const { open, id, toggleRef, toggle } = useConversationPanel();
   return (
     <div className={`agent-conversation-panel${open ? " is-open" : ""}`}>
       <button
         type="button"
-        ref={toggle}
+        ref={toggleRef}
         className="agent-conversation-panel-toggle agent-conversation-goal-toggle"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        onClick={() => setOpen(!open)}
+        onClick={toggle}
       >
         <ChevronRight size={14} aria-hidden="true" />
         <Target size={14} aria-hidden="true" />

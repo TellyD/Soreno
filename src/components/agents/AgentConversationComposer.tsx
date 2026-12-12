@@ -199,6 +199,10 @@ export function AgentConversationComposer({
     preview?.kind === "file" && attachments.includes(preview) ? preview : null;
   const { stats } = conversation;
   const working = conversation.busy || conversation.compacting;
+  const escapeStops =
+    working && !draft && !attachments.length && !pending.length;
+  const stopLabel = conversation.background ? s.stopBackground : s.stop;
+  const stopHint = conversation.background ? s.stopBackground : s.stopHint;
   const mentionListId = useId();
   // Callers rebuild the list on each render: key the searches on its content.
   const [, roots] = useContentStableValue(mentionRoots);
@@ -210,7 +214,7 @@ export function AgentConversationComposer({
   const [mentionIndex, setMentionIndex] = useState(0);
   const mentionCaret = useRef<number | null>(null);
   const mentionRefresh = useRef<Promise<unknown>>(Promise.resolve());
-  // The text and caret a completion left: its token must not reopen as a mention.
+  // A late selection event must not reopen a completed or dismissed token.
   const mentionDone = useRef<{ text: string; caret: number } | null>(null);
   // The draft may have changed without a caret event (sent, restored): drop a stale mention.
   const activeMention =
@@ -291,43 +295,31 @@ export function AgentConversationComposer({
 
   const suggestionsOpen = suggestions > 0;
   const hasGoal = !!conversation.goal;
-  const revealDraft = useRef(false);
-  function revealFocusedDraft() {
-    const textarea = textareaRef.current;
-    if (
-      !hasGoal ||
-      !textarea ||
-      textarea !== document.activeElement ||
-      textarea.hasAttribute("aria-controls")
-    )
-      return;
-    revealSelection(textarea);
-    syncBackdrop();
-    textarea.scrollIntoView?.({ block: "nearest" });
-  }
-
   useLayoutEffect(() => {
-    if (!hasGoal) return;
-    revealFocusedDraft();
     const textarea = textareaRef.current;
-    const body = textarea?.closest(".agent-conversation-body");
-    if (!textarea || !body || typeof ResizeObserver === "undefined") return;
+    if (!hasGoal || suggestionsOpen || !textarea) return;
+    const revealFocusedDraft = (entries?: ResizeObserverEntry[]) => {
+      if (textarea !== document.activeElement) return;
+      if (!entries || entries.some(({ target }) => target === textarea)) {
+        revealSelection(textarea);
+        syncBackdrop();
+      }
+      textarea.scrollIntoView?.({ block: "nearest" });
+    };
+    const body = textarea.closest(".agent-conversation-body");
+    if (!body || typeof ResizeObserver === "undefined") {
+      revealFocusedDraft();
+      return;
+    }
+    // The first observation also restores the caret whenever the menu closes.
     const observer = new ResizeObserver(revealFocusedDraft);
     observer.observe(body);
     observer.observe(textarea);
     return () => observer.disconnect();
-  }, [hasGoal, textareaRef]);
+  }, [hasGoal, suggestionsOpen, textareaRef]);
 
   useLayoutEffect(() => {
-    if (!suggestionsOpen) {
-      // Revealing the menu can push the caret below a short chat.
-      if (revealDraft.current) {
-        revealDraft.current = false;
-        revealFocusedDraft();
-      }
-      return;
-    }
-    if (typeof ResizeObserver === "undefined") return;
+    if (!suggestionsOpen || typeof ResizeObserver === "undefined") return;
     const menu = document.getElementById(mentionListId);
     if (!menu) return;
     const observer = new ResizeObserver(() => {
@@ -341,7 +333,7 @@ export function AgentConversationComposer({
     const body = menu.closest(".agent-conversation-body");
     if (body) observer.observe(body);
     return () => observer.disconnect();
-  }, [mentionListId, suggestionsOpen, textareaRef]);
+  }, [mentionListId, suggestionsOpen]);
 
   useEffect(() => {
     setMentionIndex(0);
@@ -410,9 +402,13 @@ export function AgentConversationComposer({
   function updateMention(textarea: HTMLTextAreaElement) {
     const caret = textarea.selectionStart;
     const done = mentionDone.current;
-    const open =
-      caret === textarea.selectionEnd &&
-      !(done?.text === textarea.value && done.caret === caret);
+    const collapsed = caret === textarea.selectionEnd;
+    if (
+      done &&
+      (!collapsed || done.caret !== caret || done.text !== textarea.value)
+    )
+      mentionDone.current = null;
+    const open = collapsed && !mentionDone.current;
     setMention(open ? agentConversationMentionAt(textarea.value, caret) : null);
     setCommand(open ? agentConversationCommandAt(textarea.value, caret) : null);
   }
@@ -421,7 +417,6 @@ export function AgentConversationComposer({
     if (!activeMention) return;
     const next = insertAgentConversationMention(draft, activeMention, path);
     if (!next) return;
-    revealDraft.current = true;
     mentionCaret.current = next.caret;
     mentionDone.current = next;
     setMention(null);
@@ -431,7 +426,6 @@ export function AgentConversationComposer({
   function chooseCommand(name: string) {
     if (!activeCommand) return;
     const next = insertAgentConversationCommand(draft, activeCommand, name);
-    revealDraft.current = true;
     mentionCaret.current = next.caret;
     mentionDone.current = next;
     setCommand(null);
@@ -442,7 +436,10 @@ export function AgentConversationComposer({
     if (isImeComposing(event.nativeEvent) || locked) return;
     if ((activeMention || activeCommand) && event.key === "Escape") {
       event.preventDefault();
-      revealDraft.current = suggestionsOpen;
+      mentionDone.current = {
+        text: draft,
+        caret: event.currentTarget.selectionStart,
+      };
       setMention(null);
       setCommand(null);
       return;
@@ -498,7 +495,7 @@ export function AgentConversationComposer({
         return;
       }
     }
-    if (event.key === "Escape" && working && !draft) {
+    if (event.key === "Escape" && escapeStops) {
       event.preventDefault();
       onAbort();
       return;
@@ -714,7 +711,11 @@ export function AgentConversationComposer({
               onDraftChange(event.currentTarget.value);
               updateMention(event.currentTarget);
             }}
-            onSelect={(event) => updateMention(event.currentTarget)}
+            onSelect={(event) => {
+              // The completion keydown can still report the old selection.
+              if (mentionCaret.current === null)
+                updateMention(event.currentTarget);
+            }}
             onScroll={syncBackdrop}
             onBlur={() => {
               setMention(null);
@@ -855,8 +856,8 @@ export function AgentConversationComposer({
             {working && !draft.trim() && attachments.length === 0 ? (
               <IconButton
                 className="agent-conversation-send is-stop"
-                aria-label={conversation.background ? s.stopBackground : s.stop}
-                title={conversation.background ? s.stopBackground : s.stopHint}
+                aria-label={stopLabel}
+                title={escapeStops ? `${stopHint} (${s.escapeKey})` : stopLabel}
                 onClick={onAbort}
               >
                 <Square />

@@ -87,9 +87,7 @@
   opacity: 0.7;
 }
 
-.agent-conversation-body.has-goal
-  button:not(:focus)
-  .agent-conversation-dialog-enter {
+button:not(:focus) .agent-conversation-dialog-enter {
   visibility: hidden;
 }
 

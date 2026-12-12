@@ -36,14 +36,6 @@ import "./AgentConversationDialog.css";
 function focusUnlessTyping(target: HTMLElement | null) {
   if (!target || target.closest("[hidden]") || isModalOpen()) return;
   const active = document.activeElement;
-  const approval = target.closest<HTMLElement>(
-    ".agent-conversation-body.has-goal .agent-conversation-dialog.is-approval",
-  );
-  if (approval) {
-    // Removing the previous request can leave focus on body. Never arm Approve.
-    if (active === document.body) approval.focus({ preventScroll: true });
-    return;
-  }
   if (active !== document.body) {
     if (!target.closest(".agent-conversation")?.contains(active)) return;
     const chat = target.closest(".agent-conversation-body.has-goal");
@@ -119,7 +111,6 @@ export function AgentConversationDialog({
       actions = dialog.options.map((option, index) => (
         <Button
           key={option}
-          ref={index === 0 ? primary : undefined}
           size="small"
           variant={index === 0 ? "primary" : "secondary"}
           onClick={() => onAnswer({ value: option })}
