@@ -118,7 +118,8 @@ mod tag {
 }
 
 pub fn encode(frame: &Frame) -> Vec<u8> {
-    let mut payload = Vec::new();
+    // Header placeholder: tag and length are filled once the payload is written.
+    let mut payload = vec![0; 5];
     let tag = match frame {
         Frame::Hello { version, kind, run } => {
             payload.extend(version.to_be_bytes());
@@ -202,11 +203,10 @@ pub fn encode(frame: &Frame) -> Vec<u8> {
             tag::RESPONSE
         }
     };
-    let mut bytes = Vec::with_capacity(5 + payload.len());
-    bytes.push(tag);
-    bytes.extend((payload.len() as u32).to_be_bytes());
-    bytes.extend(payload);
-    bytes
+    let length = (payload.len() - 5) as u32;
+    payload[0] = tag;
+    payload[1..5].copy_from_slice(&length.to_be_bytes());
+    payload
 }
 
 pub fn write_frame(writer: &mut impl Write, frame: &Frame) -> io::Result<()> {
