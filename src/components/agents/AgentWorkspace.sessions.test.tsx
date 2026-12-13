@@ -18,6 +18,7 @@ import {
   action,
   newAgent,
   projectNames,
+  linkedWorktreeGroups,
   setSidebarContainer,
   setGitPanelContainer,
   type WorkspaceData,
@@ -578,6 +579,31 @@ it("shows priority cards newest first with their project on top and the group ov
   expect(
     card.querySelector(".agent-priority-title .agent-provider-icon"),
   ).not.toBeNull();
+});
+
+it("names a worktree session's card after its repository", async () => {
+  const worktree = {
+    ...project,
+    id: "p2",
+    name: "feat/topic",
+    path: "/worktrees/topic",
+  };
+  data.projects.push(worktree);
+  data.sessions.push({ ...session, id: "s3", projectId: "p2", name: "Wt" });
+  data.statuses.push({ sessionId: "s3", state: "running", exitCode: null });
+  vi.mocked(api.listAgentWorktrees).mockResolvedValue({
+    groups: linkedWorktreeGroups(worktree.path, "feat/topic"),
+    complete: true,
+    missingProjectIds: [],
+  });
+  await render();
+
+  const card = () => container.querySelector('[data-session-id="s3"]')!;
+  await vi.waitFor(() =>
+    expect(card().querySelector(".agent-priority-project")?.textContent).toBe(
+      project.name,
+    ),
+  );
 });
 
 it("shows live work in tabs and the sidebar, including hidden sessions, without confusing it with process lifetime", async () => {

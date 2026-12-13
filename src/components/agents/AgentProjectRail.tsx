@@ -1222,16 +1222,28 @@ export function AgentProjectRail({
       const branch = hiddenDetails.has("branch")
         ? null
         : (task?.branch ?? branches[session.projectId]);
+      // A worktree session reads its repository's name and icon, with its own branch below.
+      const repositoryId = worktreeGroups.find((group) =>
+        group.projectIds.includes(session.projectId),
+      )?.repositoryProjectId;
+      const repository =
+        (repositoryId !== session.projectId &&
+          workspace.projects.find((item) => item.id === repositoryId)) ||
+        project;
       const shownProject = hiddenDetails.has("project") ? undefined : project;
       const projectName =
         shownProject &&
+        repository &&
         (taskGroup?.name ??
-          projectNameWithoutBranch(shownProject.name, branch));
+          projectNameWithoutBranch(
+            repository.name,
+            repository === project ? branch : branches[repository.id],
+          ));
       const slim = section === "snoozed" || section === "settled";
       const projectIcon =
-        project && !hiddenDetails.has("projectIcon") ? (
+        repository && !hiddenDetails.has("projectIcon") ? (
           <AgentProjectIcon
-            project={iconGroup ?? project}
+            project={iconGroup ?? repository}
             size={shownProject && !slim ? 13 : 14}
             group={!!iconGroup}
           />
