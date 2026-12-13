@@ -236,6 +236,8 @@ export const agentConversationStringsEn = {
     high: "High",
     xhigh: "Very high",
     max: "Maximum",
+    // OMP 19.6.0: renewable task deadline on some Codex models.
+    persistent: "Persistent",
   } as Record<string, string>,
   context: (percent: number) => `Context ${Math.round(percent)}%`,
   contextTitle: (
@@ -501,6 +503,7 @@ export const agentConversationStringsFr: typeof agentConversationStringsEn = {
     high: "Élevé",
     xhigh: "Très élevé",
     max: "Maximal",
+    persistent: "Persistant",
   },
   context: (percent: number) => `Contexte ${Math.round(percent)} %`,
   contextTitle: (
