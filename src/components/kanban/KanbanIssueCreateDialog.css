@@ -113,10 +113,33 @@
   font-weight: 550;
 }
 
+.kanban-create-dialog .kanban-field-chip[aria-invalid="true"] {
+  border-color: var(--warning-border);
+  color: var(--warning-text);
+  background: var(--warning-bg);
+}
+
+.kanban-create-dialog [aria-invalid="true"] .app-select-start-icon {
+  color: inherit;
+}
+
+.kanban-create-project-warning {
+  flex-basis: 100%;
+  color: var(--warning-text);
+  font-size: 12px;
+}
+
 .kanban-create-dialog .kanban-field-chip:hover:not(:disabled) {
   border-color: var(--border);
   color: var(--text-heading);
   background: var(--surface-hover);
+}
+
+.kanban-create-dialog
+  .kanban-field-chip[aria-invalid="true"]:hover:not(:disabled) {
+  border-color: var(--warning-text);
+  color: var(--warning-text);
+  background: color-mix(in srgb, var(--warning-text) 8%, var(--warning-bg));
 }
 
 .kanban-create-dialog .kanban-field-chip:focus-visible,

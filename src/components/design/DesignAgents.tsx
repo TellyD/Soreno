@@ -206,7 +206,7 @@ export function DesignImplement({
                       projects,
                       overviewProjectIds,
                       t("kanban.project.local"),
-                      t("kanban.project.group"),
+                      t("kanban.project.overview"),
                     )}
                     onValueChange={(projectId) =>
                       setForm({ ...form, projectId })

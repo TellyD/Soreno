@@ -28,6 +28,7 @@ import type {
 } from "../../domain/kanban";
 import type { KanbanIssueAgentRequest } from "../../domain/kanbanAgent";
 import { I18nProvider } from "../../i18n";
+import { en } from "../../i18n/locales/en";
 import { notifyError } from "../../notifications";
 import { deferred } from "../../testing/deferred";
 import * as agentApi from "../../data/agentSessionsApi";
@@ -2177,7 +2178,16 @@ it("creates the issue, then starts an agent in the issue's project", async () =>
     dialogCheckbox("Work in a dedicated worktree").getAttribute("aria-checked"),
   ).toBe("true");
   expect(agentSubmitButton().disabled).toBe(true);
-  await chooseOption(dialogField("Project"), "Soreno app");
+  const project = dialogField("Project");
+  expect(project.getAttribute("aria-invalid")).toBe("true");
+  const warningId = project.getAttribute("aria-describedby")!;
+  expect(document.getElementById(warningId)?.textContent).toMatch(
+    /project.*agent/i,
+  );
+
+  await chooseOption(project, "Soreno app");
+  expect(dialogField("Project").hasAttribute("aria-invalid")).toBe(false);
+  expect(document.getElementById(warningId)).toBeNull();
   await act(async () => agentSubmitButton().click());
 
   expect(api.createKanbanIssue).toHaveBeenCalledExactlyOnceWith("local", {
@@ -2220,13 +2230,9 @@ it("lists group overviews first and starts their agent without a worktree", asyn
   const checkbox = '[role="checkbox"]';
   const before = createDialog()!.querySelectorAll(checkbox).length;
 
-  await act(async () => dialogField("Project").click());
-  expect(
-    [...document.querySelectorAll('[role="option"]')].map(
-      (option) => option.textContent,
-    ),
-  ).toEqual(["No project", "WebsiteGroup", "Soreno appLocal"]);
-  await act(async () => dialogField("Project").click());
+  expect(await projectOptionLabels(dialogField("Project"))).toEqual(
+    overviewProjectOptions,
+  );
   await chooseOption(dialogField("Project"), "Website");
   // The overview folder is no Git repo: the worktree option gives way to the multi-repo one.
   expect(createDialog()!.querySelectorAll(checkbox)).toHaveLength(before);
@@ -3754,6 +3760,12 @@ const linearOverviewProps: BoardProps = {
   overviewProjectIds: new Set(["sp2"]),
 };
 
+const overviewProjectOptions = [
+  en["kanban.project.none"],
+  `Website${en["kanban.project.overview"]}`,
+  `Soreno app${en["kanban.project.local"]}`,
+];
+
 async function projectOptionLabels(select: HTMLElement) {
   await act(async () => select.click());
   // A popup closed just before may still be leaving the DOM.
@@ -3792,11 +3804,9 @@ it("starts a new Linear issue's agent in a group overview and files the issue wi
     "Soreno appLocal",
   ]);
   await toggleAgent();
-  expect(await projectOptionLabels(dialogField("Project"))).toEqual([
-    "No project",
-    "WebsiteGroup",
-    "Soreno appLocal",
-  ]);
+  expect(await projectOptionLabels(dialogField("Project"))).toEqual(
+    overviewProjectOptions,
+  );
   await chooseOption(dialogField("Project"), "Website");
   expect(createDialog()!.textContent).toContain(
     "The Linear issue gets no project: only the agent runs in the overview.",

@@ -154,6 +154,7 @@ export function KanbanIssueCreateDialog({
   const { t } = useI18n();
   const { settings } = useAppSettings();
   const headingId = useId();
+  const projectWarningId = useId();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   // A fresh editor per draft, so undo cannot bring back the previous issue's text.
@@ -197,12 +198,8 @@ export function KanbanIssueCreateDialog({
       ({ executable }) => executable === (agent.executable ?? agentPreset),
     ) ?? agentPresets[0];
   const agentUnavailable = projectChoices(destination, true).length === 0;
-  const agentProjectUnavailable =
-    agent.enabled &&
-    fields.project !== null &&
-    !knownProjects.has(fields.project.id);
   const agentBlocked =
-    (agent.enabled && !fields.project) || agentProjectUnavailable;
+    agent.enabled && (!fields.project || !knownProjects.has(fields.project.id));
   const agentWorktree =
     !fields.project ||
     (!overviewProjectIds.has(fields.project.id) &&
@@ -443,6 +440,7 @@ export function KanbanIssueCreateDialog({
               emptyLabel={
                 agent.enabled ? t("kanban.agent.chooseProject") : undefined
               }
+              errorId={agentBlocked ? projectWarningId : undefined}
               onChange={(project) => changeFields({ project })}
               overviewProjectIds={overviewProjectIds}
               projects={projects}
@@ -465,6 +463,19 @@ export function KanbanIssueCreateDialog({
                 onChange={(assignee) => changeFields({ assignee })}
                 value={fields.assignee}
               />
+            ) : null}
+            {agentBlocked ? (
+              <p
+                className={
+                  fields.project ? "kanban-create-project-warning" : "sr-only"
+                }
+                id={projectWarningId}
+                role="status"
+              >
+                {fields.project
+                  ? t("kanban.agent.projectUnavailable")
+                  : t("kanban.create.projectRequired")}
+              </p>
             ) : null}
           </div>
 
@@ -500,11 +511,6 @@ export function KanbanIssueCreateDialog({
                   />
                   {t("kanban.agent.task")}
                 </label>
-              ) : null}
-              {agentProjectUnavailable ? (
-                <span className="kanban-issue-muted">
-                  {t("kanban.agent.projectUnavailable")}
-                </span>
               ) : null}
               {overviewWithoutProject ? (
                 <span className="kanban-issue-muted">
