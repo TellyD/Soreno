@@ -2,7 +2,7 @@ import { ensureSyntaxTree, type LanguageSupport } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { highlightTree } from "@lezer/highlight";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Maximize2 } from "lucide-react";
+import { Check, Copy, Maximize2 } from "lucide-react";
 import {
   Fragment,
   memo,
@@ -19,6 +19,7 @@ import {
   type MarkdownContentBlock,
   type MarkdownContentInline,
 } from "../domain/markdownContent";
+import { writeClipboardText } from "../data/clipboard";
 import { useI18n } from "../i18n";
 import { codeLanguage } from "./markdown-editor/codeLanguages";
 import { markdownHighlightStyle } from "./markdown-editor/highlighting";
@@ -314,9 +315,49 @@ function CodeBlock({ code, info }: { code: string; info: string | null }) {
     [code, support],
   );
   return (
-    <pre>
-      <code>{content}</code>
-    </pre>
+    <div className="markdown-code-frame">
+      <pre>
+        <code>{content}</code>
+      </pre>
+      <CodeCopyButton code={code} />
+    </div>
+  );
+}
+
+function CodeCopyButton({ code }: { code: string }) {
+  const { t } = useI18n();
+  const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
+  useEffect(() => {
+    if (status === "idle") return;
+    const timer = window.setTimeout(() => setStatus("idle"), 1500);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+  const label = t(
+    status === "copied"
+      ? "editor.codeCopied"
+      : status === "failed"
+        ? "editor.copyCodeError"
+        : "editor.copyCode",
+  );
+  return (
+    <IconButton
+      size="small"
+      className="markdown-code-copy"
+      aria-label={label}
+      title={label}
+      onClick={() =>
+        void writeClipboardText(code).then(
+          () => setStatus("copied"),
+          () => setStatus("failed"),
+        )
+      }
+    >
+      {status === "copied" ? (
+        <Check aria-hidden="true" className="app-icon-button-feedback" />
+      ) : (
+        <Copy aria-hidden="true" />
+      )}
+    </IconButton>
   );
 }
 

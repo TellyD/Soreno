@@ -39,6 +39,28 @@
   opacity: 1;
 }
 
+/* The pre keeps each prose context's margin; the frame only stands in for it as last child. */
+.markdown-code-frame {
+  position: relative;
+}
+
+.markdown-code-frame:last-child > pre {
+  margin-bottom: 0;
+}
+
+.markdown-code-frame .markdown-code-copy {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  background: var(--surface-control);
+  opacity: 0;
+}
+
+.markdown-code-frame:hover .markdown-code-copy,
+.markdown-code-frame:focus-within .markdown-code-copy {
+  opacity: 1;
+}
+
 /* One scroll container for both axes: the surface. */
 .app-dialog-surface.markdown-table-dialog {
   max-width: calc(100vw - 58px);

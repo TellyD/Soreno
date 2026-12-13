@@ -5,6 +5,8 @@ import { expect, it, vi } from "vitest";
 import { MarkdownContent } from "./MarkdownContent";
 import * as markdown from "../domain/markdownContent";
 
+vi.mock("../i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }));
+
 it("does not reparse unchanged messages during unrelated renders", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const parse = vi.spyOn(markdown, "parseMarkdownContent");
@@ -52,7 +54,7 @@ it("makes tables a keyboard-scrollable Tab stop", async () => {
   }
 });
 
-it("highlights known fenced languages without altering the code text", async () => {
+it("highlights and copies fenced code without altering its text", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -77,7 +79,16 @@ it("highlights known fenced languages without altering the code text", async () 
     expect(blocks[0].textContent).toBe(source);
     expect(blocks[1].textContent).toBe(source);
     expect(blocks[1].children).toHaveLength(0);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const copy = container.querySelector<HTMLButtonElement>(
+      '[aria-label="editor.copyCode"]',
+    )!;
+    await act(async () => copy.click());
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(source);
+    expect(copy.getAttribute("aria-label")).toBe("editor.codeCopied");
   } finally {
     await act(async () => root.unmount());
+    vi.unstubAllGlobals();
   }
 });
