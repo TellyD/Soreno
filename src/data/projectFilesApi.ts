@@ -10,6 +10,10 @@ import type {
   ProjectTextSearchResult,
 } from "../domain/projectFiles";
 
+/** Data URL of an image an agent message links to by absolute path, read where the project's agents run. */
+export const loadLinkedImage = (projectId: string, path: string) =>
+  invoke<string>("project_files_linked_image", { projectId, path });
+
 export const listProjectFiles = (projectId: string, directory: string) =>
   invoke<ProjectFileListing>("project_files_list", { projectId, directory });
 

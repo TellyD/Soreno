@@ -79,6 +79,18 @@ pub(crate) async fn project_files_search_text(
 }
 
 #[tauri::command]
+pub(crate) async fn project_files_linked_image(
+    app: AppHandle,
+    project_id: String,
+    path: String,
+) -> Result<String, ProjectFileError> {
+    with_project(app, project_id, move |project| {
+        project_files::linked_image(project, &path)
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn project_files_read(
     app: AppHandle,
     project_id: String,

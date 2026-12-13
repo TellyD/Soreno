@@ -487,17 +487,14 @@ struct Handling {
     rename: bool,
 }
 
-/// OMP titles conversations only in its TUI: Soreno has `rpc-ui` do it as the TUI would.
+/// OMP skips automatic titles in `rpc-ui`, so Soreno requests the initial title.
 #[derive(Default, Debug, PartialEq)]
 enum Titling {
     /// Before this process's first `get_state`.
     #[default]
     Unknown,
-    /// Named by the user, or by OMP before this run.
     Off,
     Untitled,
-    /// Titled by Soreno: refreshed when the agent replans its todos.
-    Generated,
 }
 
 /// When a run takes input.

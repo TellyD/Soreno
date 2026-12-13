@@ -29,11 +29,13 @@ import { IconButton } from "./ui/IconButton";
 import { useDismissibleLayer } from "./ui/useDismissibleLayer";
 import "./MarkdownContent.css";
 
-/** Local link targets a consumer renders and opens itself, e.g. stored images. */
+/** Local link targets a consumer opens or renders itself, e.g. stored images. */
 export type MarkdownLocalLinks = {
   accepts: (href: string) => boolean;
-  open: (href: string) => void;
-};
+} & (
+  | { open: (href: string) => void }
+  | { render: (href: string, text: string) => ReactNode }
+);
 
 type MarkdownContentProps = {
   className: string;
@@ -412,13 +414,28 @@ function renderInlineTokens(
     }
 
     if (token.type === "link") {
+      if (
+        localLinks &&
+        "render" in localLinks &&
+        localLinks.accepts(token.href)
+      )
+        return (
+          <Fragment key={key}>
+            {localLinks.render(token.href, token.text)}
+          </Fragment>
+        );
       return (
         <a
           href={token.href}
           key={key}
           onClick={(event) => {
             event.preventDefault();
-            if (localLinks?.accepts(token.href)) localLinks.open(token.href);
+            if (
+              localLinks &&
+              "open" in localLinks &&
+              localLinks.accepts(token.href)
+            )
+              localLinks.open(token.href);
             else void openUrl(token.href);
           }}
         >

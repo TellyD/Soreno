@@ -155,9 +155,9 @@ describe("parseInlineMarkdown", () => {
     ]);
   });
 
-  it("accepts asset link targets only where the consumer opts in", () => {
+  it("accepts local link targets only where the consumer opts in", () => {
     const markdown =
-      "![shot](asset://localhost/a.png) [b](asset://localhost/b)";
+      "![shot](asset://localhost/a.png) [b](asset://localhost/b) ![c](/tmp/c.png)";
     expect(parseInlineMarkdown(markdown)).toEqual([
       { text: markdown, type: "text" },
     ]);
@@ -165,7 +165,8 @@ describe("parseInlineMarkdown", () => {
       parseInlineMarkdown(markdown, (href) => href.endsWith(".png")),
     ).toEqual([
       { href: "asset://localhost/a.png", text: "shot", type: "link" },
-      { text: " [b](asset://localhost/b)", type: "text" },
+      { text: " [b](asset://localhost/b) ", type: "text" },
+      { href: "/tmp/c.png", text: "c", type: "link" },
     ]);
   });
 

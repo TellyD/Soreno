@@ -176,7 +176,20 @@ pub(super) fn read_remote(project: &AgentProject, path: &str) -> Result<Vec<u8>,
 }
 
 /// The relay rejects requests whose output limit (cap + 1 byte) exceeds its 8 MiB output limit.
-const REMOTE_DOWNLOAD_LIMIT: u64 = 8 * 1024 * 1024 - 1;
+pub(super) const REMOTE_DOWNLOAD_LIMIT: u64 = 8 * 1024 * 1024 - 1;
+
+/// A file of the SSH host outside the project, by absolute path.
+pub(super) fn read_remote_absolute(
+    project: &AgentProject,
+    path: &str,
+) -> Result<Vec<u8>, ProjectFileError> {
+    remote_run(
+        project,
+        &remote_read_script(path, "", REMOTE_DOWNLOAD_LIMIT),
+        None,
+        REMOTE_DOWNLOAD_LIMIT as usize + 1,
+    )
+}
 
 pub(super) fn download_remote(
     project: &AgentProject,

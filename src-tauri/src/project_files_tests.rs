@@ -869,6 +869,46 @@ fn ignores_avif_brands_beyond_the_declared_ftyp_box() {
 }
 
 #[test]
+fn reads_only_images_a_message_links_to_by_absolute_path() {
+    let temp = TempProject::new();
+    let project = temp.project();
+    let image = temp.0.join("shot.png");
+    fs::write(&image, b"\x89PNG\r\n\x1a\nrest").unwrap();
+    fs::write(temp.0.join("fake.png"), b"not an image").unwrap();
+    fs::write(temp.0.join("notes.txt"), b"\x89PNG\r\n\x1a\nrest").unwrap();
+    let absolute = |name: &str| temp.0.join(name).to_string_lossy().into_owned();
+
+    assert!(linked_image(&project, &absolute("shot.png"))
+        .unwrap()
+        .starts_with("data:image/png;base64,"));
+    for (path, code) in [
+        ("shot.png".to_owned(), "notFile"),
+        (absolute("fake.png"), "notFile"),
+        (absolute("notes.txt"), "notFile"),
+        (absolute("missing.png"), "notFound"),
+    ] {
+        assert_eq!(
+            linked_image(&project, &path).unwrap_err().code,
+            code,
+            "{path}"
+        );
+    }
+    #[cfg(windows)]
+    for path in [
+        r"//server/share/x.png",
+        r"\\server\share\x.png",
+        r"\\?\UNC\server\share\x.png",
+        r"\\.\C:\x.png",
+    ] {
+        assert_eq!(
+            linked_image(&project, path).unwrap_err().code,
+            "notFile",
+            "{path}"
+        );
+    }
+}
+
+#[test]
 fn parses_bounded_remote_directory_records() {
     let listing = parse_remote_listing(b"d\0src\0f\0App.tsx\0f\0image.png\0t\0\0", "").unwrap();
     assert!(listing.truncated);
