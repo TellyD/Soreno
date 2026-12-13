@@ -314,7 +314,9 @@ function KanbanIssueAttach({
                                 >
                                   {state ? (
                                     <KanbanStateIcon size={14} state={state} />
-                                  ) : null}
+                                  ) : (
+                                    <span />
+                                  )}
                                   <span className="kanban-card-identifier">
                                     {issue.identifier}
                                   </span>

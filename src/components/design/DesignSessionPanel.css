@@ -1,4 +1,4 @@
-.design-session-panel .kanban-issue-child {
+.design-session-panel .kanban-issue-children {
   grid-template-columns: auto minmax(0, 1fr) auto;
 }
 
