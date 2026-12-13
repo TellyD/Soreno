@@ -17,6 +17,7 @@ import {
 import type { AgentSession, AgentSessionStatus } from "../domain/agentSessions";
 import { notifyWarning } from "../notifications";
 import { useAppSettings } from "../settings";
+import { effectSubscription } from "./effectSubscription";
 
 /** Turns ending within this delay share one notification. */
 const NOTIFICATION_BATCH_MS = 1000;
@@ -101,22 +102,17 @@ export function useAgentAttention({
 
   useEffect(() => {
     if (!desktop) return;
-    let disposed = false;
-    let stopListening: (() => void) | undefined;
     void isWindowFocused()
       .then((focused) => {
-        if (!disposed) windowFocused.current = focused;
+        if (!subscription.disposed) windowFocused.current = focused;
       })
       .catch(() => undefined);
-    void listenWindowFocus((focused) => {
-      windowFocused.current = focused;
-    })
-      .then((stop) => (disposed ? stop() : (stopListening = stop)))
-      .catch(() => undefined);
-    return () => {
-      disposed = true;
-      stopListening?.();
-    };
+    const subscription = effectSubscription(
+      listenWindowFocus((focused) => {
+        windowFocused.current = focused;
+      }),
+    );
+    return subscription.dispose;
   }, [desktop]);
 
   const badge = enabled

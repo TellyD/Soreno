@@ -20,6 +20,7 @@ import {
   type DesignAgentRequest,
 } from "../../domain/design";
 import { errorMessage } from "../../domain/errors";
+import type { Execute } from "../../hooks/useAgentSessions";
 import { useAppSettings } from "../../settings";
 import { kanbanErrorCode } from "../../domain/kanban";
 import {
@@ -58,7 +59,7 @@ export function useLinkedAgentLaunch({
   orderedProjects: readonly AgentProject[];
   groupByProjectId: ReadonlyMap<string, AgentProjectWorktreeGroup>;
   branches: Readonly<Record<string, string | null>>;
-  execute: (work: () => Promise<void>) => Promise<boolean>;
+  execute: Execute;
   start: StartAgentSession;
   selectSession: (session: AgentSession) => Promise<boolean>;
   rememberWorktreeProject: (
@@ -74,30 +75,26 @@ export function useLinkedAgentLaunch({
 
   // Rejects with localized text, or a coded Kanban error the board translates: the board shows
   // it instead of the workspace notification.
-  async function runIssueAgentStep(work: () => Promise<void>) {
-    const outcome: { done: boolean; failure: unknown } = {
-      done: false,
-      failure: null,
-    };
-    const reloaded = await execute(async () => {
-      try {
-        await work();
-        outcome.done = true;
-      } catch (reason) {
-        outcome.failure = reason;
-      }
-    });
-    if (outcome.done && reloaded) return;
-    if (outcome.done) throw new LocalizedOperationError(s.workspaceLoadError);
-    const { failure } = outcome;
-    if (failure !== null && kanbanErrorCode(errorMessage(failure)))
-      throw failure;
+  async function runIssueAgentStep<T>(work: () => Promise<T>) {
+    const run = await execute(() =>
+      work().then(
+        (value) => ({ done: true as const, value }),
+        (failure: unknown) => ({ done: false as const, failure }),
+      ),
+    );
+    if (run.outcome !== "done")
+      throw new LocalizedOperationError(s.issueAgentBusy);
+    const step = run.value;
+    if (step.done) {
+      if (run.ok) return step.value;
+      throw new LocalizedOperationError(s.workspaceLoadError);
+    }
+    const { failure } = step;
+    if (kanbanErrorCode(errorMessage(failure))) throw failure;
     throw new LocalizedOperationError(
-      failure === null
-        ? s.issueAgentBusy
-        : failure instanceof LocalizedOperationError
-          ? failure.message
-          : formatOperationError(s, { message: errorMessage(failure) }),
+      failure instanceof LocalizedOperationError
+        ? failure.message
+        : formatOperationError(s, { message: errorMessage(failure) }),
     );
   }
 
@@ -125,13 +122,14 @@ export function useLinkedAgentLaunch({
     const overview = groups.find(
       (group) => groupOverviewProjectId(group) === projectId,
     );
-    const prepared: { project?: AgentProject } = {};
-    if (overview && !overview.groupProjectId)
-      await runIssueAgentStep(async () => {
-        prepared.project = await api.prepareAgentGroupProject(overview.id);
-      });
+    const prepared =
+      overview && !overview.groupProjectId
+        ? await runIssueAgentStep(() =>
+            api.prepareAgentGroupProject(overview.id),
+          )
+        : undefined;
     const source =
-      projects.find((project) => project.id === projectId) ?? prepared.project;
+      projects.find((project) => project.id === projectId) ?? prepared;
     if (!source || missingProjectIds.includes(projectId))
       throw new LocalizedOperationError(s.issueAgentProjectUnavailable);
     if (sessionLaunchBlocked(current.current.workspace, projectId))

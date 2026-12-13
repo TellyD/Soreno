@@ -291,7 +291,7 @@ fn the_first_user_message_names_the_conversation_until_omp_does() {
 }
 
 #[test]
-fn soreno_titles_an_untitled_conversation_as_the_omp_tui_does() {
+fn soreno_titles_an_untitled_conversation_once() {
     let get_state = |session_id: &str, name: Option<&str>| {
         json!({
             "type": "response", "id": "soreno-host-state-1", "command": "get_state", "success": true,
@@ -301,10 +301,8 @@ fn soreno_titles_an_untitled_conversation_as_the_omp_tui_does() {
     let user = json!({ "type": "message_start", "message": { "role": "user", "content": "Corrige le bug" } });
     let reply =
         json!({ "type": "message_start", "message": { "role": "assistant", "content": [] } });
-    let todo = |op: &str| {
-        json!({ "type": "tool_execution_end", "toolName": "todo", "isError": false,
-            "result": { "details": { "op": op, "phases": [] } } })
-    };
+    let replan = json!({ "type": "tool_execution_end", "toolName": "todo", "isError": false,
+        "result": { "details": { "op": "init", "phases": [] } } });
     let renamed =
         json!({ "type": "session_info_update", "title": "Bug corrigé", "sessionId": "one" });
     let output = json!({ "type": "command_output", "text": "Session renamed to Bug corrigé." });
@@ -328,9 +326,9 @@ fn soreno_titles_an_untitled_conversation_as_the_omp_tui_does() {
         !handle(&mut state, reply.clone()).rename,
         "once per user message"
     );
-    assert!(!handle(&mut state, accepted.clone()).forward);
+    assert!(!handle(&mut state, accepted).forward);
     state.sent("prompt", Some("/compact"));
-    assert!(handle(&mut state, renamed.clone()).refresh);
+    assert!(handle(&mut state, renamed).refresh);
     assert!(
         !handle(&mut state, output.clone()).forward,
         "Soreno's rename stays silent"
@@ -342,22 +340,19 @@ fn soreno_titles_an_untitled_conversation_as_the_omp_tui_does() {
     );
     handle(&mut state, get_state("one", Some("Bug corrigé")));
 
-    assert!(!handle(&mut state, todo("done")).rename);
     assert!(
-        handle(&mut state, todo("init")).rename,
-        "a replan refreshes the title"
+        !handle(&mut state, replan).rename,
+        "a replan keeps the title"
     );
-    assert!(
-        !handle(&mut state, todo("init")).rename,
-        "one rename at a time"
-    );
-    handle(&mut state, renamed.clone());
-    handle(&mut state, output.clone());
+    handle(&mut state, user.clone());
+    assert!(!handle(&mut state, reply.clone()).rename);
 
+    handle(&mut state, get_state("manual", None));
+    handle(&mut state, user.clone());
     state.sent("prompt", Some("  /rename Mon titre"));
     assert!(
-        !handle(&mut state, todo("init")).rename,
-        "a name the user gives stays"
+        !handle(&mut state, reply.clone()).rename,
+        "a manual name cancels the pending title"
     );
 
     // Another conversation starts untitled; one OMP already named is left alone.
@@ -375,7 +370,6 @@ fn soreno_titles_an_untitled_conversation_as_the_omp_tui_does() {
     handle(&mut state, get_state("three", Some("Nommée")));
     handle(&mut state, user);
     assert!(!handle(&mut state, reply).rename);
-    assert!(!handle(&mut state, todo("init")).rename);
 }
 
 #[test]

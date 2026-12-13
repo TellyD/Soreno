@@ -336,6 +336,7 @@ describe("OMP conversation transcript", () => {
       {
         kind: "select",
         id: "ui-10",
+        approval: false,
         title: "(2 selected) Fruits",
         context: "Context paragraph.\n\n- item",
         marker: "checkbox",

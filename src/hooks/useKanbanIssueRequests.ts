@@ -6,6 +6,7 @@ import type {
 } from "../domain/kanban";
 import { useI18n } from "../i18n";
 import { notifyInfo } from "../notifications";
+import { effectSubscription } from "./effectSubscription";
 
 /** Subscribes for the owner's lifetime; the latest `onRequest` is always called. */
 export function useKanbanIssueRequests(
@@ -15,22 +16,13 @@ export function useKanbanIssueRequests(
   onRequestRef.current = onRequest;
 
   useEffect(() => {
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
     // Tauri registers the handler before the promise settles, so a disposed subscription can still fire.
-    listenKanbanIssueRequests((event) => {
-      if (!disposed) onRequestRef.current(event);
-    }).then(
-      (stop) => {
-        if (disposed) stop();
-        else unlisten = stop;
-      },
-      () => undefined,
+    const subscription = effectSubscription(
+      listenKanbanIssueRequests((event) => {
+        if (!subscription.disposed) onRequestRef.current(event);
+      }),
     );
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
+    return subscription.dispose;
   }, []);
 }
 

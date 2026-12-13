@@ -82,6 +82,7 @@ import { AgentConversationTodos } from "./AgentConversationTodos";
 import {
   ConversationEntry,
   Elapsed,
+  linkedImageLinks,
   Stopped,
 } from "./AgentConversationTranscript";
 import { label } from "./agentConversationStrings";
@@ -143,6 +144,7 @@ export function AgentConversation({
 }: AgentConversationProps) {
   const s = useAgentStrings().conversation;
   const formatError = useBackendErrorFormatter();
+  const linkedImages = useMemo(() => linkedImageLinks(projectId), [projectId]);
   const running = runState === "running";
   const conversation = useAgentConversation(
     sessionId,
@@ -813,6 +815,7 @@ export function AgentConversation({
               subagents={state.subagents}
               onCopy={copy}
               hideTools={toolsHidden}
+              linkedImages={linkedImages}
               s={s}
             />
           ))}

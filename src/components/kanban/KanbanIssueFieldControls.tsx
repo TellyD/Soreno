@@ -179,13 +179,13 @@ export function kanbanProjectOption(
   };
 }
 
-/** Group overviews first, ruled off from the projects; a group reads as a group, not by its host. */
+/** Overviews come first and show their role instead of their host environment. */
 export function kanbanProjectOptions(
   refs: readonly KanbanProjectRef[],
   projects: readonly AgentProject[],
   overviewProjectIds: ReadonlySet<string>,
   localLabel: string,
-  groupLabel: string,
+  overviewLabel: string,
 ) {
   const overviews = refs.filter(({ id }) => overviewProjectIds.has(id));
   const others = refs.filter(({ id }) => !overviewProjectIds.has(id));
@@ -195,7 +195,7 @@ export function kanbanProjectOptions(
       projects.find((item) => item.id === ref.id),
       localLabel,
     ),
-    ...(index < overviews.length && { hint: groupLabel }),
+    ...(index < overviews.length && { hint: overviewLabel }),
     separated: index === overviews.length && index > 0,
   }));
 }
@@ -210,6 +210,7 @@ export function KanbanProjectSelect({
   chip,
   disabled,
   emptyLabel,
+  errorId,
   label,
   onChange,
   overviewProjectIds,
@@ -218,6 +219,7 @@ export function KanbanProjectSelect({
   value,
 }: FieldControlProps<KanbanProjectRef | null> & {
   emptyLabel?: string;
+  errorId?: string;
   // Defaults to the issue's project field.
   label?: string;
   overviewProjectIds: ReadonlySet<string>;
@@ -233,12 +235,14 @@ export function KanbanProjectSelect({
     projects,
     overviewProjectIds,
     t("kanban.project.local"),
-    t("kanban.project.group"),
+    t("kanban.project.overview"),
   );
   return (
     <Select
       ref={triggerRef}
       {...selectClasses(chip)}
+      aria-describedby={errorId}
+      aria-invalid={errorId ? true : undefined}
       aria-label={name}
       disabled={disabled}
       onValueChange={(option) => {

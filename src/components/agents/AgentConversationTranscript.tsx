@@ -29,11 +29,11 @@ import type {
 } from "../../domain/agentConversation";
 import { splitAgentConversationPrompt } from "../../domain/agentConversationAttachments";
 import { sorenoNotices } from "../../domain/agentSessions";
-import { MarkdownContent } from "../MarkdownContent";
+import { MarkdownContent, type MarkdownLocalLinks } from "../MarkdownContent";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
 import { IconButton } from "../ui/IconButton";
-import { AgentImagePreview } from "./AgentImagePreview";
+import { AgentImagePreview, AgentLinkedImage } from "./AgentImagePreview";
 import { modelSelectOptions } from "./AgentConversationComposer";
 import { SubagentList } from "./AgentConversationSubagents";
 import { label } from "./agentConversationStrings";
@@ -46,6 +46,23 @@ const COPIED_FEEDBACK_MS = 1500;
 
 type Strings = AgentStrings["conversation"];
 
+/** Agents show images they saved, e.g. screenshots, by linking their absolute path. */
+export function linkedImageLinks(projectId: string): MarkdownLocalLinks {
+  return {
+    accepts: (href) =>
+      /^(?:\/|[a-z]:[\\/]).*\.(?:png|jpe?g|gif|webp|avif|bmp)$/i.test(href),
+    render: (href, text) => {
+      let path = href;
+      try {
+        path = decodeURIComponent(href);
+      } catch {
+        // Malformed escape such as `100%.png`: the raw href is the path.
+      }
+      return <AgentLinkedImage projectId={projectId} path={path} alt={text} />;
+    },
+  };
+}
+
 // Memoized: every delta re-renders the view, and old diffs are costly to rebuild.
 export const ConversationEntry = memo(function ConversationEntry({
   entry,
@@ -53,6 +70,7 @@ export const ConversationEntry = memo(function ConversationEntry({
   subagents,
   onCopy,
   hideTools,
+  linkedImages,
   s,
 }: {
   entry: AgentConversationEntry;
@@ -62,6 +80,8 @@ export const ConversationEntry = memo(function ConversationEntry({
   onCopy: (text: string) => Promise<boolean>;
   /** Shows only the replies: tool calls and reasoning are left out. */
   hideTools: boolean;
+  /** From `linkedImageLinks`, kept across renders. */
+  linkedImages: MarkdownLocalLinks;
   s: Strings;
 }) {
   function userRow(text: string, content: ReactNode) {
@@ -228,8 +248,9 @@ export const ConversationEntry = memo(function ConversationEntry({
     if (hideTools)
       return (
         block.type === "tool" &&
-        block.name === "task" &&
-        finished.some((agent) => agent.parentToolCallId === block.id)
+        (isSkillRead(block) ||
+          (block.name === "task" &&
+            finished.some((agent) => agent.parentToolCallId === block.id)))
       );
     return block.type === "tool" || block.text.trim();
   });
@@ -238,11 +259,12 @@ export const ConversationEntry = memo(function ConversationEntry({
     <article className="agent-conversation-message is-agent">
       {blocks.map((block, index) => (
         <Fragment key={index}>
-          {hideTools && block.type === "tool" ? null : (
+          {hideTools && block.type === "tool" && !isSkillRead(block) ? null : (
             <Block
               block={block}
               streaming={entry.streaming}
               awaiting={block.type === "tool" && awaiting.has(block.id)}
+              linkedImages={linkedImages}
               s={s}
             />
           )}
@@ -276,6 +298,16 @@ export const ConversationEntry = memo(function ConversationEntry({
     </article>
   );
 });
+
+// Loaded skills stay visible with tools hidden: they tell how the agent works.
+function isSkillRead(block: AgentConversationBlock) {
+  return (
+    block.type === "tool" &&
+    block.name === "read" &&
+    typeof block.args.path === "string" &&
+    block.args.path.startsWith("skill://")
+  );
+}
 
 function CopyButton({
   text,
@@ -377,11 +409,13 @@ function Block({
   block,
   streaming,
   awaiting,
+  linkedImages,
   s,
 }: {
   block: AgentConversationBlock;
   streaming: boolean;
   awaiting: boolean;
+  linkedImages: MarkdownLocalLinks;
   s: Strings;
 }) {
   if (block.type === "text")
@@ -389,6 +423,7 @@ function Block({
       <MarkdownContent
         className="agent-conversation-prose"
         content={block.text}
+        localLinks={linkedImages}
       />
     );
   if (block.type === "thinking")

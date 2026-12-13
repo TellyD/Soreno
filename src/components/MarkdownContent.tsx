@@ -2,7 +2,7 @@ import { ensureSyntaxTree, type LanguageSupport } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { highlightTree } from "@lezer/highlight";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Maximize2 } from "lucide-react";
+import { Check, Copy, Maximize2 } from "lucide-react";
 import {
   Fragment,
   memo,
@@ -19,6 +19,7 @@ import {
   type MarkdownContentBlock,
   type MarkdownContentInline,
 } from "../domain/markdownContent";
+import { writeClipboardText } from "../data/clipboard";
 import { useI18n } from "../i18n";
 import { codeLanguage } from "./markdown-editor/codeLanguages";
 import { markdownHighlightStyle } from "./markdown-editor/highlighting";
@@ -28,11 +29,13 @@ import { IconButton } from "./ui/IconButton";
 import { useDismissibleLayer } from "./ui/useDismissibleLayer";
 import "./MarkdownContent.css";
 
-/** Local link targets a consumer renders and opens itself, e.g. stored images. */
+/** Local link targets a consumer opens or renders itself, e.g. stored images. */
 export type MarkdownLocalLinks = {
   accepts: (href: string) => boolean;
-  open: (href: string) => void;
-};
+} & (
+  | { open: (href: string) => void }
+  | { render: (href: string, text: string) => ReactNode }
+);
 
 type MarkdownContentProps = {
   className: string;
@@ -314,9 +317,49 @@ function CodeBlock({ code, info }: { code: string; info: string | null }) {
     [code, support],
   );
   return (
-    <pre>
-      <code>{content}</code>
-    </pre>
+    <div className="markdown-code-frame">
+      <pre>
+        <code>{content}</code>
+      </pre>
+      <CodeCopyButton code={code} />
+    </div>
+  );
+}
+
+function CodeCopyButton({ code }: { code: string }) {
+  const { t } = useI18n();
+  const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
+  useEffect(() => {
+    if (status === "idle") return;
+    const timer = window.setTimeout(() => setStatus("idle"), 1500);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+  const label = t(
+    status === "copied"
+      ? "editor.codeCopied"
+      : status === "failed"
+        ? "editor.copyCodeError"
+        : "editor.copyCode",
+  );
+  return (
+    <IconButton
+      size="small"
+      className="markdown-code-copy"
+      aria-label={label}
+      title={label}
+      onClick={() =>
+        void writeClipboardText(code).then(
+          () => setStatus("copied"),
+          () => setStatus("failed"),
+        )
+      }
+    >
+      {status === "copied" ? (
+        <Check aria-hidden="true" className="app-icon-button-feedback" />
+      ) : (
+        <Copy aria-hidden="true" />
+      )}
+    </IconButton>
   );
 }
 
@@ -371,13 +414,28 @@ function renderInlineTokens(
     }
 
     if (token.type === "link") {
+      if (
+        localLinks &&
+        "render" in localLinks &&
+        localLinks.accepts(token.href)
+      )
+        return (
+          <Fragment key={key}>
+            {localLinks.render(token.href, token.text)}
+          </Fragment>
+        );
       return (
         <a
           href={token.href}
           key={key}
           onClick={(event) => {
             event.preventDefault();
-            if (localLinks?.accepts(token.href)) localLinks.open(token.href);
+            if (
+              localLinks &&
+              "open" in localLinks &&
+              localLinks.accepts(token.href)
+            )
+              localLinks.open(token.href);
             else void openUrl(token.href);
           }}
         >

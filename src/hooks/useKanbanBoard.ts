@@ -431,9 +431,12 @@ function useSourceBoard<B extends KanbanBoard>(
 }
 
 export function useKanbanBoard({
+  enabled,
   linearTeamId,
   visible,
 }: {
+  // Nothing loads until enabled; Linear then follows once its workspaces are listed.
+  enabled: boolean;
   linearTeamId: string | null;
   visible: boolean;
 }) {
@@ -464,10 +467,11 @@ export function useKanbanBoard({
   }, [loadLinear]);
 
   useEffect(() => {
-    void loadLocal();
-  }, [loadLocal]);
+    if (enabled) void loadLocal();
+  }, [enabled, loadLocal]);
 
   useEffect(() => {
+    if (!enabled) return;
     let current = true;
     listLinearWorkspaces().then(
       (workspaces) => current && setLinearWorkspaces(workspaces),
@@ -476,7 +480,7 @@ export function useKanbanBoard({
     return () => {
       current = false;
     };
-  }, []);
+  }, [enabled]);
 
   useEffect(() => {
     teamIdRef.current = linearTeamId;

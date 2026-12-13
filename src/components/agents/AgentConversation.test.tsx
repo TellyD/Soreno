@@ -1032,7 +1032,7 @@ it("asks a side question during a turn, streams it apart, stops it and follows i
   expect(topics).not.toContain("Pourquoi ?");
 });
 
-it("answers an ask round, an ask form field and a whole form in the dock", async () => {
+it("answers permission requests and ask questions in the dock", async () => {
   let emit = (_record: AgentConversationRecord) => {};
   vi.mocked(api.subscribeAgentConversation).mockImplementation(
     async (_sessionId, onRecord) => {
@@ -1074,6 +1074,27 @@ it("answers an ask round, an ask form field and a whole form in the dock", async
         });
     });
   await acknowledge();
+  const title = "Publish the report?";
+  await act(async () =>
+    emit({
+      type: "extension_ui_request",
+      id: "ui-permission",
+      method: "select",
+      approval: true,
+      title,
+      options: ["Publish once", "Deny"],
+      initialIndex: 1,
+    }),
+  );
+  expect(container.textContent).toContain(s.permissionRequest(title));
+  expect(document.activeElement?.textContent).toBe("Deny");
+  await act(async () => (document.activeElement as HTMLElement).click());
+  expect(sent().pop()).toEqual({
+    type: "extension_ui_response",
+    id: "ui-permission",
+    value: "Deny",
+  });
+
   // In a round, picking an option only selects it; a cleared question leaves blank without losing the others.
   const question = {
     id: "db",
@@ -1663,6 +1684,12 @@ it("hides tools and reasoning in every open conversation and remembers it", asyn
               name: "bash",
               arguments: { command: "npm test" },
             },
+            {
+              type: "toolCall",
+              id: "call-skill",
+              name: "read",
+              arguments: { path: "skill://ponytail-review" },
+            },
             { type: "text", text: "Tests verts." },
           ],
         },
@@ -1685,6 +1712,7 @@ it("hides tools and reasoning in every open conversation and remembers it", asyn
     expect(pane.textContent).not.toContain("npm test");
     expect(pane.textContent).not.toContain(s.reasoning);
     expect(pane.textContent).toContain("Tests verts.");
+    expect(pane.textContent).toContain("skill://ponytail-review");
   }
   expect(localStorage.getItem("soreno.agents.hide-tools.v1")).toBe("true");
 

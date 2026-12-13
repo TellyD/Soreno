@@ -705,12 +705,9 @@ export function AgentProjectRail({
     const sessions = visibleSessions.filter((session) =>
       projectIds.includes(session.projectId),
     );
+    // Next to the spinner, the count reads as working agents; idle live ones stay uncounted.
     const count = counted
-      ? sessions.filter(
-          (session) =>
-            startingSessionId === session.id ||
-            statusOf(session.id)?.state === "running",
-        ).length
+      ? sessions.filter((session) => busy(session.id)).length
       : 0;
     // T3's folder dot has no woken state: a woken unread session still shows "done".
     const dot = agentFolderDot(

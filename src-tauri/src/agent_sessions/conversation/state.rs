@@ -124,7 +124,8 @@ impl State {
             "session_info_update" => {
                 handling.refresh = !backlog;
                 if self.renaming {
-                    self.titling = Titling::Generated;
+                    self.titling = Titling::Off;
+                    self.title_pending = false;
                 }
             }
             // shortcut: a user command's output landing first is hidden instead; fix if OMP tags it.
@@ -136,18 +137,14 @@ impl State {
                 let message = record.get("message").unwrap_or(&Value::Null);
                 if has_role(message, "user") {
                     self.user_message(message_text(message));
-                } else if has_role(message, "assistant") && std::mem::take(&mut self.title_pending)
+                } else if has_role(message, "assistant")
+                    && std::mem::take(&mut self.title_pending)
+                    && !backlog
+                    && !self.renaming
                 {
-                    handling.rename = !backlog && self.start_renaming();
+                    self.renaming = true;
+                    handling.rename = true;
                 }
-            }
-            "tool_execution_end"
-                if self.titling == Titling::Generated
-                    && field("toolName") == Some("todo")
-                    && record.get("isError") != Some(&Value::Bool(true))
-                    && record.pointer("/result/details/op") == Some(&Value::from("init")) =>
-            {
-                handling.rename = !backlog && self.start_renaming();
             }
             "message_end" => {
                 let message = record.get("message").unwrap_or(&Value::Null);
@@ -209,11 +206,6 @@ impl State {
                 }
             }
         }
-    }
-
-    /// Whether to send Soreno's `/rename`: one at a time.
-    fn start_renaming(&mut self) -> bool {
-        !std::mem::replace(&mut self.renaming, true)
     }
 
     /// A command the view sends: a name the user gives stops Soreno titling the conversation.

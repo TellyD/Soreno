@@ -7,6 +7,7 @@ import {
   type AgentWorkspace,
 } from "../../domain/agentSessions";
 import type { DesignLaunchFrames } from "../../domain/design";
+import type { Execute } from "../../hooks/useAgentSessions";
 import { useAgentStrings } from "./agentStrings";
 import { LocalizedOperationError } from "./operationError";
 
@@ -40,7 +41,7 @@ export function useAgentSessionLifecycle({
   }>;
   closing: RefObject<boolean>;
   isBusy: () => boolean;
-  execute: (work: () => Promise<void>) => Promise<boolean>;
+  execute: Execute;
   fullWorkspace: AgentWorkspace;
   updateStatuses: (statuses: AgentSessionStatus[]) => void;
   bumpRevision: (id: string) => void;
@@ -102,14 +103,16 @@ export function useAgentSessionLifecycle({
     setStartingSessionId(session.id);
     try {
       if (
-        await execute(async () => {
-          const statuses = await api.listAgentStatuses();
-          updateStatuses(statuses);
-          const status = statuses.find(
-            (status) => status.sessionId === session.id,
-          );
-          if (status?.state !== "running") await start(session.id, status);
-        })
+        (
+          await execute(async () => {
+            const statuses = await api.listAgentStatuses();
+            updateStatuses(statuses);
+            const status = statuses.find(
+              (status) => status.sessionId === session.id,
+            );
+            if (status?.state !== "running") await start(session.id, status);
+          })
+        ).ok
       ) {
         if (focusOnSuccess) setFocusRequest((value) => value + 1);
       } else setLaunchFailed(session.id);

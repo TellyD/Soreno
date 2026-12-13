@@ -149,6 +149,45 @@ fn search_inventory(
     }
 }
 
+/// Data URL of an image an agent message links to by absolute path, read where the agent runs.
+pub fn linked_image(project: &AgentProject, path: &str) -> Result<String, ProjectFileError> {
+    use std::path::{Component, Prefix};
+    let local = project.environment.kind == "local";
+    // A local path must stay on this machine: UNC, verbatim or device prefixes could reach an SMB server.
+    let absolute = if local {
+        match Path::new(path).components().next() {
+            Some(Component::RootDir) => true,
+            Some(Component::Prefix(prefix)) => matches!(prefix.kind(), Prefix::Disk(_)),
+            _ => false,
+        }
+    } else {
+        // ssh and wsl paths are POSIX paths on another machine, not host paths.
+        path.starts_with('/')
+    };
+    if image_mime_type(path).is_none() || !absolute {
+        return Err(not_file());
+    }
+    let bytes = if project.environment.kind == "ssh" {
+        read_remote_absolute(project, path)?
+    } else {
+        // Maps a WSL path to its Windows UNC path; a relative local path gives None.
+        let host_path =
+            crate::agent_sessions::project_filesystem_directory(&project.environment, Some(path))
+                .map_err(|message| ProjectFileError::new("project", message))?
+                .ok_or_else(not_file)?;
+        let mut bytes = Vec::new();
+        // shortcut: a FIFO named like an image blocks this worker until a writer opens it; open with O_NONBLOCK as `import_source` does if agents ever link one.
+        File::open(host_path)
+            .and_then(|file| file.take(REMOTE_DOWNLOAD_LIMIT + 1).read_to_end(&mut bytes))
+            .map_err(|error| file_io_error(path, error))?;
+        if bytes.len() as u64 > REMOTE_DOWNLOAD_LIMIT {
+            return Err(too_large());
+        }
+        bytes
+    };
+    media::image_data_url(&bytes).ok_or_else(not_file)
+}
+
 pub fn read(project: &AgentProject, path: &str) -> Result<ProjectFileContent, ProjectFileError> {
     validate_relative_path(path, false)?;
     let bytes = if project.environment.kind == "ssh" {
@@ -934,7 +973,10 @@ use media::valid_image_signature;
 use operations::unix::{c_name, open_at, open_root};
 pub use operations::{create, delete, duplicate, import_files, rename, ProjectFileKind};
 use paths::{filesystem_root, is_local_link, resolve_local, validate_relative_path};
-use remote::{download_remote, list_remote, read_remote, remote_run, search_remote, write_remote};
+use remote::{
+    download_remote, list_remote, read_remote, read_remote_absolute, remote_run, search_remote,
+    write_remote, REMOTE_DOWNLOAD_LIMIT,
+};
 #[cfg(test)]
 use remote::{parse_remote_listing, parse_remote_search, remote_guard, remote_search_script};
 #[cfg(all(test, unix))]

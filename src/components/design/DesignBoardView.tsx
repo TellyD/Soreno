@@ -173,7 +173,7 @@ export function DesignBoardView({
   // Native clipboard reads in flight, before their image reaches the draft.
   const [reading, setReading] = useState(0);
   const [terminalOpen, setTerminalOpen] = useState(false);
-  const [threadOpen, setThreadOpen] = useState(true);
+  const [threadOpen, setThreadOpen] = useState(false);
   const [mode, setMode] = useState<DesignFrameMode>("canvas");
   const [presenting, setPresenting] = useState(false);
   const [changingLaunch, setChangingLaunch] = useState(false);
@@ -476,6 +476,8 @@ export function DesignBoardView({
     if (!draft.text.trim() && !draft.images.length && !draft.files.length)
       return;
     setSending(true);
+    nearBottom.current = true;
+    setThreadOpen(true);
     try {
       const upload = async (files: readonly File[]) => {
         const paths: string[] = [];

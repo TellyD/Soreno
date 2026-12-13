@@ -130,7 +130,7 @@ const BLOCK_STARTS = [
   COMMENT_START,
 ];
 
-/** `acceptLocalLink` lets a consumer accept `asset:` link targets besides `http(s):` ones. */
+/** `acceptLocalLink` lets a consumer accept other link targets (`asset:` URLs, file paths) besides `http(s):` ones. */
 export function parseMarkdownContent(
   markdown: string,
   acceptLocalLink?: (href: string) => boolean,
@@ -399,9 +399,8 @@ export function parseInlineMarkdown(
   let linkClose = -1;
   let linkTargetEnd = -1;
   let angleTargetEnd = -1;
-  const linkStart = acceptLocalLink
-    ? /\]\(<?(?:https?|asset):\/\//iy
-    : /\]\(<?https?:\/\//iy;
+  const linkStart = acceptLocalLink ? /\]\(<?/y : /\]\(<?https?:\/\//iy;
+  // shortcut: a target ends at its first space, and outside `<…>` at its first `)`; local paths like `shot (1).png` stay text until agents link such names.
   const linkEnd = /[\s)]/gu;
   const angleLinkEnd = /[\s<>]/gu;
   const bareUrl = /https?:\/\/[\w-][\w.-]*[^\s<]*/iy;
@@ -478,7 +477,7 @@ export function parseInlineMarkdown(
           }
           if (
             linkHref &&
-            !/^https?:/i.test(linkHref) &&
+            !/^https?:\/\/./i.test(linkHref) &&
             !acceptLocalLink?.(linkHref)
           ) {
             linkHref = null;

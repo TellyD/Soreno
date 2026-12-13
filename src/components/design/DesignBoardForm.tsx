@@ -217,7 +217,7 @@ export function DesignBoardForm({
                     projects,
                     overviewProjectIds,
                     t("kanban.project.local"),
-                    t("kanban.project.group"),
+                    t("kanban.project.overview"),
                   ),
                 ]}
                 onValueChange={setProjectId}

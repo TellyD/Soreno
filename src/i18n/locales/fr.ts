@@ -224,6 +224,8 @@ export const fr = {
   "kanban.create.more": "Créer à la suite",
   "kanban.create.overviewWithoutProject":
     "L’issue Linear reste sans projet : seul l’agent démarre dans la vue d’ensemble.",
+  "kanban.create.projectRequired":
+    "Sélectionnez un projet pour lancer un agent.",
   "kanban.create.submit": "Créer l’issue",
   "kanban.create.submitWithAgent": "Créer et lancer l’agent",
   "kanban.create.title": "Nouvelle issue",
@@ -498,10 +500,10 @@ export const fr = {
   "kanban.priority.none": "Aucune priorité",
   "kanban.priority.urgent": "Urgente",
   "kanban.project.all": "Tous les projets",
-  "kanban.project.group": "Groupe",
   "kanban.project.label": "Projet",
   "kanban.project.local": "Local",
   "kanban.project.none": "Sans projet",
+  "kanban.project.overview": "Vue d’ensemble",
   "kanban.project.link": "Lier…",
   "kanban.project.unlinked": "Non liés à Linear",
   "kanban.pullRequest": "Ouvrir la pull request #{number}",

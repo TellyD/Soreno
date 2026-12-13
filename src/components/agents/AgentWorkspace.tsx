@@ -502,7 +502,7 @@ export function AgentWorkspace({
   );
   const current = useRef({ workspace, fullWorkspace, loading });
   current.current = { workspace, fullWorkspace, loading };
-  async function execute(work: () => Promise<void>) {
+  async function execute<T>(work: () => Promise<T>) {
     setFailedConnectProjectId(null);
     setLaunchFailed(null);
     setFailedDeletion(null);
@@ -2347,7 +2347,9 @@ export function AgentWorkspace({
     const transition = reserveSshTransition(projectId, true);
     if (!transition) return;
     try {
-      if (!(await execute(() => api.setAgentProjectConnected(projectId, true))))
+      if (
+        !(await execute(() => api.setAgentProjectConnected(projectId, true))).ok
+      )
         setFailedConnectProjectId(projectId);
     } finally {
       releaseSshTransition(transition);
@@ -2388,13 +2390,15 @@ export function AgentWorkspace({
       if (
         group &&
         !group.projectIds.includes(existingProject.id) &&
-        !(await execute(() =>
-          api.saveAgentProjectGroup({
-            id: group.id,
-            name: group.name,
-            projectIds: [...group.projectIds, existingProject.id],
-          }),
-        ))
+        !(
+          await execute(() =>
+            api.saveAgentProjectGroup({
+              id: group.id,
+              name: group.name,
+              projectIds: [...group.projectIds, existingProject.id],
+            }),
+          )
+        ).ok
       )
         return;
       if (await selectProject(existingProject)) setForm(null);
@@ -2435,20 +2439,22 @@ export function AgentWorkspace({
         (link) => link.projectId === project.id,
       )?.linearProjectId ?? null;
     if (
-      await execute(async () => {
-        await saveWithLatestAppearance();
-        if (linearProjectId !== currentLinearProjectId)
-          await api.setAgentProjectLinearLink(project.id, linearProjectId);
-        if (group)
-          await api.saveAgentProjectGroup({
-            id: group.id,
-            name: group.name,
-            projectIds: [
-              ...group.projectIds.filter((id) => id !== project.id),
-              project.id,
-            ],
-          });
-      })
+      (
+        await execute(async () => {
+          await saveWithLatestAppearance();
+          if (linearProjectId !== currentLinearProjectId)
+            await api.setAgentProjectLinearLink(project.id, linearProjectId);
+          if (group)
+            await api.saveAgentProjectGroup({
+              id: group.id,
+              name: group.name,
+              projectIds: [
+                ...group.projectIds.filter((id) => id !== project.id),
+                project.id,
+              ],
+            });
+        })
+      ).ok
     ) {
       rememberSshConnection(project.environment);
       if (
@@ -2482,48 +2488,50 @@ export function AgentWorkspace({
       );
     const existingIds = new Set(savedProjects.map((project) => project.id));
     if (
-      await execute(async () => {
-        const existing = projectGroups.find((item) => item.id === groupId);
-        const projectIds = selectedProjects.map((project) => project.id);
-        // An existing group keeps its members; a project grouped elsewhere moves here.
-        const members = [
-          ...(existing?.projectIds ?? []).filter(
-            (id) => !projectIds.includes(id),
-          ),
-          ...projectIds,
-        ];
-        const groupColor =
-          groupName && !existing ? newProjectColor(null) : undefined;
-        // New rows join the rail as they are colored, so each avoids the previous ones.
-        const rail = {
-          groups: groupName
-            ? [
-                ...projectGroups.filter(({ id }) => id !== groupId),
-                {
-                  ...existing,
-                  id: groupId,
-                  color: existing?.color ?? groupColor,
-                  projectIds: members,
-                },
-              ]
-            : projectGroups,
-          projects: [...railProjects],
-        };
-        for (const project of selectedProjects)
-          if (!existingIds.has(project.id)) {
-            const color = newProjectColor(groupName ? groupId : null, rail);
-            const saved = { ...project, color };
-            rail.projects.push(saved);
-            await api.saveAgentProject(saved);
-          }
-        if (groupName)
-          await api.saveAgentProjectGroup({
-            id: groupId,
-            name: groupName,
-            projectIds: members,
-            color: groupColor,
-          });
-      })
+      (
+        await execute(async () => {
+          const existing = projectGroups.find((item) => item.id === groupId);
+          const projectIds = selectedProjects.map((project) => project.id);
+          // An existing group keeps its members; a project grouped elsewhere moves here.
+          const members = [
+            ...(existing?.projectIds ?? []).filter(
+              (id) => !projectIds.includes(id),
+            ),
+            ...projectIds,
+          ];
+          const groupColor =
+            groupName && !existing ? newProjectColor(null) : undefined;
+          // New rows join the rail as they are colored, so each avoids the previous ones.
+          const rail = {
+            groups: groupName
+              ? [
+                  ...projectGroups.filter(({ id }) => id !== groupId),
+                  {
+                    ...existing,
+                    id: groupId,
+                    color: existing?.color ?? groupColor,
+                    projectIds: members,
+                  },
+                ]
+              : projectGroups,
+            projects: [...railProjects],
+          };
+          for (const project of selectedProjects)
+            if (!existingIds.has(project.id)) {
+              const color = newProjectColor(groupName ? groupId : null, rail);
+              const saved = { ...project, color };
+              rail.projects.push(saved);
+              await api.saveAgentProject(saved);
+            }
+          if (groupName)
+            await api.saveAgentProjectGroup({
+              id: groupId,
+              name: groupName,
+              projectIds: members,
+              color: groupColor,
+            });
+        })
+      ).ok
     ) {
       rememberSshConnection(selectedProjects[0].environment);
       const firstProject = selectedProjects[0];
@@ -2560,16 +2568,18 @@ export function AgentWorkspace({
   async function saveProjectGroup(group: AgentProjectGroup) {
     const { id, name, projectIds } = group;
     if (
-      await execute(() =>
-        api.saveAgentProjectGroup({
-          id,
-          name,
-          projectIds,
-          color: projectGroups.some((item) => item.id === id)
-            ? undefined
-            : newProjectColor(null),
-        }),
-      )
+      (
+        await execute(() =>
+          api.saveAgentProjectGroup({
+            id,
+            name,
+            projectIds,
+            color: projectGroups.some((item) => item.id === id)
+              ? undefined
+              : newProjectColor(null),
+          }),
+        )
+      ).ok
     ) {
       setForm(null);
       restoreProjectRailFocus({ groupId: group.id });
@@ -2636,7 +2646,7 @@ export function AgentWorkspace({
     if (groupId !== null) projectIds.push(projectId);
     // Shows the move until the save reloads the workspace, so the rail doesn't flash the old placement.
     setPendingGroupMove({ projectId, groupId });
-    return execute(async () => {
+    const run = await execute(async () => {
       const project = workspace.projects.find((item) => item.id === projectId);
       const anchor = workspace.projects.find(
         (item) =>
@@ -2670,6 +2680,7 @@ export function AgentWorkspace({
         projectIds,
       });
     }).finally(() => setPendingGroupMove(null));
+    return run.ok;
   }
   async function moveProjectToGroup(projectId: string, groupId: string | null) {
     await updateProjectGroup(projectId, groupId);
@@ -2680,11 +2691,8 @@ export function AgentWorkspace({
       (project) => project.id === group.groupProjectId,
     );
     if (existing) return existing;
-    const result: { prepared: AgentProject | null } = { prepared: null };
-    const prepared = await execute(async () => {
-      result.prepared = await api.prepareAgentGroupProject(group.id);
-    });
-    return prepared ? result.prepared : null;
+    const run = await execute(() => api.prepareAgentGroupProject(group.id));
+    return run.ok ? run.value : null;
   }
   async function openGroupOverview(group: AgentProjectGroup) {
     const project = await prepareGroupProject(group);
@@ -2704,35 +2712,30 @@ export function AgentWorkspace({
   async function cloneProject(request: GitCloneRequest) {
     if (closing.current || isBusy()) return;
     setCloneRecovery(null);
-    const result: { cloned: AgentProject | null; failure: unknown } = {
-      cloned: null,
-      failure: null,
-    };
-    const succeeded = await execute(async () => {
+    const run = await execute(async () => {
       try {
-        result.cloned = await gitApi.cloneGitRepository({
+        return await gitApi.cloneGitRepository({
           ...request,
           color: newProjectColor(null),
         });
       } catch (reason) {
-        result.failure = reason;
+        if (
+          reason &&
+          typeof reason === "object" &&
+          "path" in reason &&
+          typeof reason.path === "string"
+        )
+          setCloneRecovery({ request, path: reason.path });
         throw new Error(gitErrorMessage(reason));
       }
     });
-    if (result.cloned) {
-      rememberSshConnection(result.cloned.environment);
-      if (succeeded && (await prepareProjectNavigation(result.cloned.id)))
-        showProject(result.cloned.id);
-      setForm(null);
-      onGitPanelVisibleChange?.(true);
-    } else if (
-      result.failure &&
-      typeof result.failure === "object" &&
-      "path" in result.failure &&
-      typeof result.failure.path === "string"
-    ) {
-      setCloneRecovery({ request, path: result.failure.path });
-    }
+    if (run.outcome !== "done") return;
+    const cloned = run.value;
+    rememberSshConnection(cloned.environment);
+    if (run.ok && (await prepareProjectNavigation(cloned.id)))
+      showProject(cloned.id);
+    setForm(null);
+    onGitPanelVisibleChange?.(true);
   }
   async function openWorktree(
     project: AgentProject,
@@ -2815,10 +2818,10 @@ export function AgentWorkspace({
     }
     const view = workspaceView.current;
     preserveDisplayedProjectSelection();
-    let projectId: string | undefined;
-    const succeeded = await execute(async () => {
+    const run = await execute(async () => {
       let source = sourceProject;
       let projects = latestWorkspace.projects;
+      let projectId: string | undefined;
       // A save may have succeeded before a failed reload, or an exact SSH owner may be missing.
       if (needsRefresh || checkout?.projectIds.length) {
         projects = agentsSpaceWorkspace(
@@ -2854,9 +2857,14 @@ export function AgentWorkspace({
         head: worktree.head,
         branch: worktree.branch,
       });
+      return projectId;
     });
-    if (succeeded && projectId)
-      setWorktreeToOpen({ projectId, transferNavigationFocus, view });
+    if (run.ok && run.value)
+      setWorktreeToOpen({
+        projectId: run.value,
+        transferNavigationFocus,
+        view,
+      });
   }
   async function openPreservedClone(recovery: GitCloneRecovery) {
     if (closing.current || isBusy()) return;
@@ -2868,7 +2876,7 @@ export function AgentWorkspace({
       color: newProjectColor(null),
     };
     // shortcut: does not update the last SSH connection; call rememberSshConnection here if preserved SSH clones become common.
-    if (await execute(() => api.saveAgentProject(project))) {
+    if ((await execute(() => api.saveAgentProject(project))).ok) {
       if (await prepareProjectNavigation(project.id)) showProject(project.id);
       setForm(null);
       setCloneRecovery(null);
@@ -2878,7 +2886,7 @@ export function AgentWorkspace({
   async function saveSession(session: AgentSession): Promise<boolean> {
     if (closing.current) return false;
     const isNew = !workspace.sessions.some((item) => item.id === session.id);
-    const saved = await execute(() => api.saveAgentSession(session));
+    const { ok: saved } = await execute(() => api.saveAgentSession(session));
     if (saved) {
       setForm(null);
       if (isNew) selectSession(session, true);
@@ -3084,7 +3092,7 @@ export function AgentWorkspace({
       createdAt: new Date().toISOString(),
       favorite: true,
     };
-    return (await execute(() => api.saveAgentSession(session)))
+    return (await execute(() => api.saveAgentSession(session))).ok
       ? session.id
       : null;
   }
@@ -3097,11 +3105,13 @@ export function AgentWorkspace({
       return selectSession(target, launchOpen);
     if (
       closing.current ||
-      !(await execute(() => {
-        if (sessionLaunchBlocked(current.current.workspace, target.projectId))
-          throw new LocalizedOperationError(s.issueAgentProjectDisconnected);
-        return api.setAgentSessionClosed(sessionId, false);
-      }))
+      !(
+        await execute(() => {
+          if (sessionLaunchBlocked(current.current.workspace, target.projectId))
+            throw new LocalizedOperationError(s.issueAgentProjectDisconnected);
+          return api.setAgentSessionClosed(sessionId, false);
+        })
+      ).ok
     )
       return false;
     setHiddenSessionIds((current) => {
@@ -3182,7 +3192,10 @@ export function AgentWorkspace({
               JSON.stringify(project.environment.ssh)));
       if (affectsSelected && !(await prepareProjectNavigation(null, true)))
         return false;
-      if (await execute(() => api.setAgentProjectConnected(project.id, false)))
+      if (
+        (await execute(() => api.setAgentProjectConnected(project.id, false)))
+          .ok
+      )
         setConfirmation((current) =>
           current?.kind === "disconnect" ? null : current,
         );
@@ -3246,8 +3259,6 @@ export function AgentWorkspace({
             .get(action.session.id)
             ?.closest(".agent-session-tab-item")
             ?.contains(document.activeElement) === true));
-    let closeSucceeded = false;
-    let worktreeMutationSucceeded = false;
     if (action.kind === "close") {
       setLaunchFailed(null);
       setHiddenSessionIds((current) => new Set(current).add(action.session.id));
@@ -3257,7 +3268,7 @@ export function AgentWorkspace({
       setClosingSessionId(action.session.id);
     }
     if (action.kind === "restart") setStartingSessionId(action.session.id);
-    const succeeded = await execute(async () => {
+    const run = await execute(async () => {
       if (
         action.kind === "project" ||
         action.kind === "group" ||
@@ -3335,7 +3346,6 @@ export function AgentWorkspace({
                   action.repositoryProjectId,
                   action.worktree,
                 );
-            worktreeMutationSucceeded = true;
             forgetWorktree(action.repositoryProjectId, action.worktree.path);
             if (result.warning)
               notifyWarning(
@@ -3373,11 +3383,9 @@ export function AgentWorkspace({
             ))
         ) {
           await api.setAgentSessionClosed(action.session.id, true);
-          closeSucceeded = true;
           return;
         } else {
           await api.deleteAgentSession(action.session.id);
-          if (action.kind === "close") closeSucceeded = true;
         }
         setTerminalTitles((current) => {
           const next = { ...current };
@@ -3403,7 +3411,7 @@ export function AgentWorkspace({
     });
     if (action.kind === "restart") setStartingSessionId(null);
     if (
-      !succeeded &&
+      !run.ok &&
       (requested.kind === "close" ||
         requested.kind === "session" ||
         requested.kind === "project" ||
@@ -3412,7 +3420,7 @@ export function AgentWorkspace({
       // The original object keeps `remoteStopConfirmation` identity matching.
       setFailedDeletion(requested);
     if (action.kind === "close") {
-      if (!closeSucceeded) {
+      if (run.outcome !== "done") {
         setHiddenSessionIds((current) => {
           const next = new Set(current);
           next.delete(action.session.id);
@@ -3421,7 +3429,8 @@ export function AgentWorkspace({
       }
       setClosingSessionId(null);
     }
-    if (succeeded || worktreeMutationSucceeded) {
+    // A merged or removed worktree is gone even if the reload after it failed.
+    if (run.ok || (action.kind === "worktree" && run.outcome === "done")) {
       if (action.kind === "project")
         returnFocusRef.current = addProjectRef.current;
       if (action.kind === "group") {

@@ -107,6 +107,7 @@ export type AgentConversationDialog =
   | {
       kind: "select";
       id: string;
+      approval: boolean;
       title: string;
       /** Text above the question, such as an `ask` form's context for this field. */
       context: string;

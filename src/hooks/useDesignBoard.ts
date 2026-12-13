@@ -18,6 +18,7 @@ import {
 } from "../domain/designHistory";
 import { errorMessage } from "../domain/errors";
 import { notifyError } from "../notifications";
+import { effectSubscription } from "./effectSubscription";
 
 // Undo history lives as long as the app runs: it survives board switches and the view's unmounts.
 const histories = new Map<string, DesignHistory>();
@@ -100,15 +101,13 @@ export function useDesignBoard(
 
   useEffect(() => {
     if (!boardId) return;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
     let request = 0;
     const reload = async () => {
       const current = ++request;
       const startedAt = revision.current;
       try {
         const list = await api.loadDesignFrames(boardId);
-        if (disposed || current !== request) return;
+        if (subscription.disposed || current !== request) return;
         if (revision.current !== startedAt || pending.current > 0) {
           // The read predates the last mutation: redo it once the queue drains, or now if it already has.
           if (pending.current > 0) reloadSkipped.current = true;
@@ -117,29 +116,20 @@ export function useDesignBoard(
         }
         setLoadedFrames({ boardId, frames: list });
       } catch (reason) {
-        if (!disposed) notifyError(errorMessage(reason));
+        if (!subscription.disposed) notifyError(errorMessage(reason));
       }
     };
     reloadRef.current = reload;
     // Read only once subscribed: a frame written before registration would be missed.
-    void api
-      .listenDesignFramesChanged((changed) => {
+    const subscription = effectSubscription(
+      api.listenDesignFramesChanged((changed) => {
         if (changed === boardId) void reload();
-      })
-      .then(
-        (stop) => {
-          if (disposed) stop();
-          else unlisten = stop;
-        },
-        () => undefined,
-      )
-      .then(() => {
-        if (!disposed) void reload();
-      });
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
+      }),
+    );
+    void subscription.ready.then(() => {
+      if (!subscription.disposed) void reload();
+    });
+    return subscription.dispose;
   }, [boardId]);
 
   const mutate = useCallback(

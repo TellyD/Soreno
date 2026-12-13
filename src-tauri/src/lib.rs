@@ -313,6 +313,7 @@ pub fn run() {
             commands::project_files::project_files_search,
             commands::project_files::project_files_search_text,
             commands::project_files::project_files_read,
+            commands::project_files::project_files_linked_image,
             commands::project_files::project_files_write,
             commands::project_files::project_files_create,
             commands::project_files::project_files_rename,

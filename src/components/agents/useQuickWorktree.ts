@@ -7,7 +7,8 @@ import {
   type AgentProjectWorktree,
   type AgentWorkspace,
 } from "../../domain/agentSessions";
-import { gitErrorMessage, type GitRepository } from "../../domain/projectGit";
+import { gitErrorMessage } from "../../domain/projectGit";
+import type { Execute } from "../../hooks/useAgentSessions";
 import {
   worktreeDefaults,
   worktreeRepositoryBlocker,
@@ -37,7 +38,7 @@ export function useQuickWorktree({
     AgentWorkspace,
     "disconnectedProjectIds" | "dormantProjectIds"
   >;
-  execute: (work: () => Promise<void>) => Promise<boolean>;
+  execute: Execute;
   onCreated: (
     created: AgentProject,
     worktree: Omit<AgentProjectWorktree, "projectIds">,
@@ -67,8 +68,7 @@ export function useQuickWorktree({
       return;
     const generation = ++readGeneration.current;
     setLoadingProjectId(project.id);
-    const result: { repository: GitRepository | null } = { repository: null };
-    const succeeded = await execute(async () => {
+    const run = await execute(async () => {
       // Like a session launch, this explicit action may reach a server not contacted since launch.
       if ((connectivity.dormantProjectIds ?? []).includes(project.id))
         await setAgentProjectConnected(project.id, true);
@@ -78,14 +78,15 @@ export function useQuickWorktree({
       } catch (reason) {
         throw new Error(gitErrorMessage(reason));
       }
-      result.repository = repository;
       const blocker = worktreeRepositoryBlocker(gitStrings, repository);
       if (blocker) throw new LocalizedOperationError(blocker);
+      return repository;
     });
     if (generation !== readGeneration.current || hiddenRef.current) return;
     setLoadingProjectId(null);
-    const repository = result.repository;
-    if (!succeeded || !repository?.identity || !repository.head) return;
+    if (!run.ok) return;
+    const repository = run.value;
+    if (!repository.identity || !repository.head) return;
     setDraft({
       project,
       root: repository.identity.root,
@@ -146,10 +147,9 @@ export function useQuickWorktree({
     if (!draft || isBlocked()) return;
     const branch = draft.request.branch.name.trim();
     if (!branch) return;
-    const result: { created: AgentProject | null } = { created: null };
-    await execute(async () => {
+    const run = await execute(async () => {
       try {
-        result.created = await gitApi.createGitWorktree(draft.project.id, {
+        return await gitApi.createGitWorktree(draft.project.id, {
           id: draft.request.id,
           name: draft.request.name,
           parentPath: draft.request.parentPath.trim(),
@@ -163,8 +163,8 @@ export function useQuickWorktree({
         throw new Error(gitErrorMessage(reason));
       }
     });
-    const created = result.created;
-    if (!created) return;
+    if (run.outcome !== "done") return;
+    const created = run.value;
     setDraft(null);
     await onCreated(
       created,

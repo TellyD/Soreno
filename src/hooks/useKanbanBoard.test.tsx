@@ -101,13 +101,15 @@ let kanban: {
   updateIssue: (issue: KanbanIssue, patch: KanbanIssuePatch) => Promise<void>;
 };
 function Harness({
+  enabled = true,
   linearTeamId = null,
   visible = true,
 }: {
+  enabled?: boolean;
   linearTeamId?: string | null;
   visible?: boolean;
 }) {
-  kanban = useKanbanBoard({ linearTeamId, visible });
+  kanban = useKanbanBoard({ enabled, linearTeamId, visible });
   return null;
 }
 const issue = () => kanban.board!.issues[0];
@@ -127,6 +129,20 @@ afterEach(async () => {
   await act(async () => root.unmount());
   vi.useRealTimers();
   vi.resetAllMocks();
+});
+
+it("loads nothing until enabled", async () => {
+  vi.mocked(api.loadKanbanBoard).mockClear();
+  vi.mocked(api.listLinearWorkspaces).mockClear();
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await act(async () => root.render(<Harness enabled={false} />));
+  expect(api.loadKanbanBoard).not.toHaveBeenCalled();
+  expect(api.listLinearWorkspaces).not.toHaveBeenCalled();
+
+  await act(async () => root.render(<Harness />));
+  expect(kanban.board).toEqual(board);
+  expect(api.listLinearWorkspaces).toHaveBeenCalledTimes(1);
 });
 
 it("moves optimistically and restores the previous state when the backend refuses", async () => {

@@ -22,8 +22,6 @@ import {
   type AgentProjectWorktreeGroup,
   type AgentSession,
   type AgentSessionStatus,
-  type AgentTask,
-  type AgentTaskDeletion,
   type AgentTaskInput,
   type AgentWorkspace,
 } from "../domain/agentSessions";
@@ -71,6 +69,12 @@ export class AgentServiceError extends Error {
     super(cause === undefined ? failure : errorMessage(cause));
   }
 }
+/** `ok`: the work and the reload after it both succeeded; "done" work stays done when only the reload failed. */
+export type Execution<T> =
+  | { outcome: "done"; value: T; ok: boolean }
+  | { outcome: "failed"; ok: false }
+  | { outcome: "refused"; ok: false };
+export type Execute = <T>(work: () => Promise<T>) => Promise<Execution<T>>;
 const values = <T>(value: T | readonly T[]): readonly T[] =>
   Array.isArray(value) ? value : [value as T];
 /** Services whose port already listens on the server outside their own live session: starting them would duplicate a run. */
@@ -854,25 +858,26 @@ export function useAgentSessions(
     retainedProjectId,
   ]);
 
-  const execute = useCallback(
-    async (work: () => Promise<void>): Promise<boolean> => {
-      if (inFlight.current || !desktop) return false;
+  const execute: Execute = useCallback(
+    async <T>(work: () => Promise<T>): Promise<Execution<T>> => {
+      if (inFlight.current || !desktop)
+        return { outcome: "refused", ok: false };
       inFlight.current = true;
       mutationRevision.current += 1;
       setBusy(true);
       setError(null);
-      let succeeded = true;
+      let run: Execution<T>;
       try {
-        await work();
-      } catch (reason) {
-        succeeded = false;
-        if (mounted.current) setError(asError(reason));
+        run = { outcome: "done", value: await work(), ok: true };
+      } catch (error) {
+        run = { outcome: "failed", ok: false };
+        if (mounted.current) setError(asError(error));
       }
       // A launcher may have been saved even if starting its process failed.
       try {
         await reload();
       } catch (reason) {
-        succeeded = false;
+        run.ok = false;
         if (mounted.current) setError(asError(reason));
       } finally {
         inFlight.current = false;
@@ -883,7 +888,7 @@ export function useAgentSessions(
           wakeTopologyPoll.current?.(true);
         }
       }
-      return succeeded;
+      return run;
     },
     [desktop, reload, refreshQueued],
   );
@@ -897,7 +902,7 @@ export function useAgentSessions(
       const keys = serviceIds.map((id) => projectServiceKey(projectId, id));
       setPendingServiceKeys((current) => new Set([...current, ...keys]));
       try {
-        return await execute(work);
+        return (await execute(work)).ok;
       } finally {
         if (mounted.current)
           setPendingServiceKeys((current) => {
@@ -1081,12 +1086,9 @@ export function useAgentSessions(
 
   const createTask = useCallback(
     async (input: AgentTaskInput) => {
-      const result: { task: AgentTask | null } = { task: null };
+      const run = await execute(() => createAgentTask(input));
       // A failed reload after the creation still returns the task: it exists, so a retry would be refused.
-      await execute(async () => {
-        result.task = await createAgentTask(input);
-      });
-      return result.task;
+      return run.outcome === "done" ? run.value : null;
     },
     [execute],
   );
@@ -1099,18 +1101,11 @@ export function useAgentSessions(
       expectedHeads: Record<string, string | null> | null,
       beforeDelete?: () => Promise<void>,
     ) => {
-      const result: { deletion: AgentTaskDeletion | null } = {
-        deletion: null,
-      };
-      const deleted = await execute(async () => {
+      const run = await execute(async () => {
         await beforeDelete?.();
-        result.deletion = await deleteAgentTask(
-          taskId,
-          deleteBranches,
-          expectedHeads,
-        );
+        return deleteAgentTask(taskId, deleteBranches, expectedHeads);
       });
-      return deleted ? result.deletion : null;
+      return run.ok ? run.value : null;
     },
     [execute],
   );
