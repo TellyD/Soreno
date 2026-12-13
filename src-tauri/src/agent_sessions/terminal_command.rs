@@ -131,6 +131,15 @@ pub(super) fn local_command_with_environment(
     // The PowerShell shell starts without clearing the screen.
     #[cfg(windows)]
     let _ = keep_screen;
+    // A Soreno started from an agent terminal must not hand that agent's CLI identity on.
+    for name in [
+        "SORENO_SESSION_TOKEN",
+        "SORENO_SOCKET",
+        "SORENO_BIN",
+        "SORENO_RELAY",
+    ] {
+        command.env_remove(name);
+    }
     #[cfg(windows)]
     for (key, value) in environment {
         command.env(key, value);
