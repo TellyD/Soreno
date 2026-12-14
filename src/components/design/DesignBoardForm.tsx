@@ -241,7 +241,7 @@ export function DesignBoardForm({
 
   return createPortal(
     <FormDialog
-      title={board ? t("design.editTitle") : t("design.newBoard")}
+      title={board ? t("design.renameTitle") : t("design.newBoard")}
       submitLabel={board ? t("design.save") : t("design.create")}
       busy={pending}
       pending={pending}

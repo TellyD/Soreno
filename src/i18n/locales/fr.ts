@@ -1187,7 +1187,8 @@ export const fr = {
   "design.newBoardDescription":
     "L’agent choisi dessine en arrière-plan et répond dans la conversation du tableau.",
   "design.edit": "Modifier",
-  "design.editTitle": "Modifier le tableau",
+  "design.rename": "Renommer",
+  "design.renameTitle": "Renommer le tableau",
   "design.untitled": "Tableau sans titre",
   "design.namePlaceholder": "Nommé d’après votre première demande",
   "design.launchRestart":

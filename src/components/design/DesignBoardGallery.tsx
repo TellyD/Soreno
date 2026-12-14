@@ -280,7 +280,7 @@ export function DesignBoardGallery({
                             onEdit(board, menuTriggers.current.get(board.id))
                           }
                         >
-                          {t("design.edit")}
+                          {t("design.rename")}
                         </Menu.Item>
                         <Menu.Item
                           nativeButton

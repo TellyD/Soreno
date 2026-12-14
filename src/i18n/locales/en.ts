@@ -1168,7 +1168,8 @@ export const en = {
   "design.newBoardDescription":
     "The chosen agent draws in the background and replies in the board’s conversation.",
   "design.edit": "Edit",
-  "design.editTitle": "Edit board",
+  "design.rename": "Rename",
+  "design.renameTitle": "Rename board",
   "design.untitled": "Untitled board",
   "design.namePlaceholder": "Named after your first request",
   "design.launchRestart":

@@ -606,7 +606,7 @@ export function DesignWorkspace({
                       render={<MenuItem leading={<Pencil />} />}
                       onClick={() => openForm({ kind: "edit", board })}
                     >
-                      {t("design.edit")}
+                      {t("design.rename")}
                     </Menu.Item>
                     <Menu.Item
                       nativeButton
