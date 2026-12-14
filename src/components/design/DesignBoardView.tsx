@@ -11,6 +11,7 @@ import {
   Paperclip,
   Play,
   Redo2,
+  SquareTerminal,
   X,
   Undo2,
 } from "lucide-react";
@@ -545,6 +546,20 @@ export function DesignBoardView({
         onDuplicate={onDuplicate}
         onDelete={onDelete}
         busyFrameIds={busyFrameIds}
+        toolbarEnd={
+          session ? (
+            <IconButton
+              size="small"
+              aria-label={t("design.terminal")}
+              title={t("design.terminal")}
+              aria-pressed={terminalOpen}
+              selected={terminalOpen}
+              onClick={() => setTerminalOpen(!terminalOpen)}
+            >
+              <SquareTerminal />
+            </IconButton>
+          ) : null
+        }
         empty={
           <EmptyState
             icon={<Palette />}
@@ -917,11 +932,11 @@ export function DesignBoardView({
               title={t("design.launchRestart")}
               disabled={launchLocked}
               value={board.effort ?? ""}
-              valueLabel={`${s.conversation.thinking} : ${
+              valueLabel={
                 effortOptions.find(
                   ({ value }) => value === (board.effort ?? ""),
                 )?.label
-              }`}
+              }
               options={effortOptions}
               onValueChange={(effort) =>
                 changeLaunch({ effort: effort || null, model: board.model })

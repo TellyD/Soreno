@@ -88,13 +88,36 @@
   stroke-width: 2.75;
 }
 
+/* Docked bottom right; the top margin keeps it clear of the toolbar. */
 .design-prompt {
   position: absolute;
+  right: 16px;
   bottom: 16px;
-  left: 50%;
   z-index: 2;
-  width: min(720px, calc(100% - 32px));
-  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  width: min(420px, calc(100% - 32px));
+  max-height: calc(100% - 72px);
+}
+
+/* An open conversation takes the full height, like a side panel. */
+.design-prompt:has(.design-thread-entries) {
+  top: 72px;
+}
+
+.design-prompt:has(.design-thread-entries) .design-thread,
+.design-thread-entries {
+  flex-grow: 1;
+}
+
+/* shortcut: a composer taller than the column (many long-named attachments in a short window) clips its controls; scroll the attachments if users hit it. */
+.design-prompt > .agent-conversation-input {
+  flex-shrink: 0;
+}
+
+/* Lets the status give way so the terminal link and Send stay inside the column. */
+.design-prompt .agent-conversation-controls-end {
+  min-width: 0;
 }
 
 /* The chip keeps the height it has with its remove button, and room on the right without it. */
@@ -142,10 +165,12 @@
   outline-offset: 2px;
 }
 
-/* The conversation sits on the prompt bar, opaque over the whiteboard. */
+/* The conversation sits above the prompt bar, opaque over the whiteboard. */
 .design-thread {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 10px;
+  min-height: 0;
   margin-bottom: 8px;
   border: 1px solid var(--border-muted);
   border-radius: 16px;
@@ -184,8 +209,9 @@
 
 .design-thread-entries {
   display: grid;
+  align-content: start;
   gap: 16px;
-  max-height: min(420px, 45vh);
+  min-height: 0;
   /* The scrollbar sits in the frame's padding, clear of the text. */
   margin: 0 -10px 0 0;
   padding: 0 12px 0 0;

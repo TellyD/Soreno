@@ -108,6 +108,8 @@ type DesignCanvasEditing = {
   /** One frame at a time over the whole window, stepped through in reading order. */
   presenting?: boolean;
   onPresentingChange?: (presenting: boolean) => void;
+  /** Board controls appended to the zoom toolbar. */
+  toolbarEnd?: ReactNode;
 };
 
 const boardTarget: DesignTarget = { kind: "board" };
@@ -910,6 +912,15 @@ export function DesignCanvas(
               >
                 <Presentation />
               </IconButton>
+            ) : null}
+            {editor?.toolbarEnd ? (
+              <>
+                <span
+                  className="design-canvas-toolbar-separator"
+                  aria-hidden="true"
+                />
+                {editor.toolbarEnd}
+              </>
             ) : null}
           </>
         )}
