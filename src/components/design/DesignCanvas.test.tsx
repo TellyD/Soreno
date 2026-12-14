@@ -139,7 +139,7 @@ it("commits a nudge when focus leaves, then nudges the newly selected frame", ()
   prompt.remove();
 });
 
-it("only pans and zooms a read-only preview: a frame drag moves the view, Delete keeps the frame", () => {
+it("only pans, zooms and presents a read-only preview: a frame drag moves the view, Delete keeps the frame", () => {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
   const frame: DesignFrame = {
@@ -155,7 +155,9 @@ it("only pans and zooms a read-only preview: a frame drag moves the view, Delete
     updatedAt: "",
   };
   act(() =>
-    root.render(<DesignCanvas readOnly viewKey="read-only" frames={[frame]} />),
+    root.render(
+      <DesignCanvas readOnly visible viewKey="read-only" frames={[frame]} />,
+    ),
   );
   const element = container.querySelector<HTMLElement>(".design-canvas-frame")!;
   const world = container.querySelector<HTMLElement>(".design-canvas-world")!;
@@ -201,6 +203,41 @@ it("only pans and zooms a read-only preview: a frame drag moves the view, Delete
   expect(world.style.transform).toBe(before);
   press(viewport, { key: "=", code: "Equal", ctrlKey: true });
   expect(world.style.transform).toContain("scale(1.25)");
+
+  // The preview presents on its own; once the window is covered, its keys work from anywhere.
+  const button = (label: string) =>
+    container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+  act(() => button("design.canvas.present")!.click());
+  expect(button("design.canvas.nextFrame")!.disabled).toBe(true);
+  press(document.body, { key: "Escape" });
+  expect(button("design.canvas.stopPresenting")).toBeNull();
+  expect(world.style.transform).toContain("scale(1.25)");
+  press(document.body, { key: "f" });
+  expect(button("design.canvas.stopPresenting")).toBeNull();
+  press(viewport, { key: "f" });
+  expect(button("design.canvas.stopPresenting")).not.toBeNull();
+
+  // A hidden panel keeps its size: leaving the screen ends the presentation and frees the window's keys.
+  act(() =>
+    root.render(
+      <DesignCanvas
+        readOnly
+        visible={false}
+        viewKey="read-only"
+        frames={[frame]}
+      />,
+    ),
+  );
+  expect(button("design.canvas.stopPresenting")).toBeNull();
+  press(document.body, { key: "f" });
+  press(document.body, { key: "Escape" });
+  expect(button("design.canvas.stopPresenting")).toBeNull();
+  act(() =>
+    root.render(
+      <DesignCanvas readOnly visible viewKey="read-only" frames={[frame]} />,
+    ),
+  );
+  expect(button("design.canvas.stopPresenting")).toBeNull();
 });
 
 it("fits a board's first frames once, then keeps its view across remounts", () => {
@@ -222,7 +259,9 @@ it("fits a board's first frames once, then keeps its view across remounts", () =
   ];
   const mount = (viewKey: string, shown: readonly DesignFrame[]) =>
     act(() =>
-      root.render(<DesignCanvas readOnly viewKey={viewKey} frames={shown} />),
+      root.render(
+        <DesignCanvas readOnly visible viewKey={viewKey} frames={shown} />,
+      ),
     );
   const transform = () =>
     container.querySelector<HTMLElement>(".design-canvas-world")!.style

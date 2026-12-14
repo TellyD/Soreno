@@ -4355,6 +4355,12 @@ export function AgentWorkspace({
                     groupByProjectId.get(issuePanelSession.projectId)
                       ?.repositoryProjectId ?? issuePanelSession.projectId,
                   )}
+                  visible={
+                    !hidden &&
+                    !boardSelected &&
+                    gitPanelVisible &&
+                    projectToolsAvailable
+                  }
                   onLinkChange={() => void retry()}
                   onOpenBoard={(board) => openDesignBoard(board.sessionId)}
                   onClose={closeDesignPanel}

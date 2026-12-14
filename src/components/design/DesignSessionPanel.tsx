@@ -38,6 +38,8 @@ type DesignSessionPanelProps = {
   projects: readonly AgentProject[];
   /** The session's project when it can host a new board; undefined when missing or disconnected. */
   hostProject: AgentProject | undefined;
+  /** The panel is on screen: a preview presentation ends when it leaves. */
+  visible: boolean;
   /** The link changed: the workspace reloads its links. */
   onLinkChange: () => void;
   onOpenBoard: (board: DesignBoard) => void;
@@ -55,6 +57,7 @@ export function DesignSessionPanel({
   running,
   projects,
   hostProject,
+  visible,
   onLinkChange,
   onOpenBoard,
   onClose,
@@ -272,6 +275,7 @@ export function DesignSessionPanel({
                 {frames ? (
                   <DesignCanvas
                     readOnly
+                    visible={visible}
                     viewKey={`preview:${board.id}`}
                     frames={frames}
                     empty={

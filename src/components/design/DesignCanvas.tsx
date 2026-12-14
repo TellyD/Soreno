@@ -115,7 +115,7 @@ const ignore = () => {};
 // Views survive remounts (tab or board switches) for the app's lifetime.
 const savedViews = new Map<string, DesignView>();
 
-/** A read-only canvas only pans and zooms: no selection, edit or targeting. */
+/** A read-only canvas only pans, zooms and presents: no selection, edit or targeting. */
 export function DesignCanvas(
   props: {
     frames: readonly DesignFrame[];
@@ -123,13 +123,28 @@ export function DesignCanvas(
     viewKey: string;
     /** Shown centered when there is no frame yet. */
     empty?: ReactNode;
-  } & (DesignCanvasEditing | { readOnly: true }),
+  } & (
+    | DesignCanvasEditing
+    | {
+        readOnly: true;
+        /** The preview is on screen; its presentation ends when it leaves. */
+        visible: boolean;
+      }
+  ),
 ) {
   const { frames, empty, viewKey } = props;
   const editor = props.readOnly ? null : props;
-  const target = editor?.target ?? boardTarget;
+  // A read-only canvas presents on its own: its slide is the target only while presenting.
+  const [ownPresenting, setOwnPresenting] = useState(false);
+  const [slideTarget, setSlideTarget] = useState<DesignTarget>(boardTarget);
+  const presenting = editor ? !!editor.presenting : ownPresenting;
+  const onPresentingChange = editor
+    ? (editor.onPresentingChange ?? ignore)
+    : setOwnPresenting;
+  const canPresent = !editor || !!editor.onPresentingChange;
+  const target = editor?.target ?? (presenting ? slideTarget : boardTarget);
   const mode: DesignFrameMode = editor?.mode ?? "canvas";
-  const onTargetChange = editor?.onTargetChange ?? ignore;
+  const onTargetChange = editor?.onTargetChange ?? setSlideTarget;
   const onFrameChange = editor?.onFrameChange ?? ignore;
   const onDuplicate = editor?.onDuplicate ?? ignore;
   const onDelete = editor?.onDelete ?? ignore;
@@ -143,6 +158,9 @@ export function DesignCanvas(
     () => savedViews.get(viewKey) ?? { x: 0, y: 0, scale: 1 },
   );
   const [size, setSize] = useState({ width: 0, height: 0 });
+  // A hidden panel stays mounted with its size: only `visible` releases the window's keys.
+  if (ownPresenting && props.readOnly && !props.visible)
+    setOwnPresenting(false);
   const [spaceHeld, setSpaceHeld] = useState(false);
   // The frame being moved, resized or nudged, until the committed frames come back.
   const [live, setLive] = useState<DesignFrame | null>(null);
@@ -159,8 +177,6 @@ export function DesignCanvas(
       : frame,
   );
   const selected = shown.find((frame) => frame.id === selectedId);
-  const presenting = !!editor?.presenting;
-  const onPresentingChange = editor?.onPresentingChange ?? ignore;
   const slides = presenting ? designReadingOrder(shown) : [];
   const slide = slides.findIndex((frame) => frame.id === selectedId);
 
@@ -420,15 +436,14 @@ export function DesignCanvas(
     } else if (
       // Held mode keys toggle once; zoom keys keep repeating.
       !event.repeat &&
-      editor &&
       frames.length
     ) {
       const key = event.key.toLowerCase();
-      if (key === "t" && !presenting)
+      if (key === "t" && editor && !presenting)
         action = () => setMode(mode === "target" ? "canvas" : "target");
-      else if (key === "i")
+      else if (key === "i" && editor)
         action = () => setMode(mode === "interact" ? "canvas" : "interact");
-      else if (key === "f" && editor.onPresentingChange)
+      else if (key === "f" && canPresent)
         action = () => onPresentingChange(!presenting);
     }
     if (!action) return;
@@ -437,7 +452,9 @@ export function DesignCanvas(
   }
 
   // shortcut: keys other than Escape typed while focus is inside a frame's iframe never reach this document listener; relay more through framePicker.js if keyboard users hit it.
-  const shortcuts = !!editor?.shortcuts;
+  // A presentation covers the window: its keys work wherever focus is.
+  // shortcut: Tab can still reach the controls a read-only presentation covers (the session terminal, which keeps arrows and Escape); trap focus or make them inert if keyboard users hit it.
+  const shortcuts = !!editor?.shortcuts || presenting;
   useEffect(() => {
     if (!shortcuts) return;
     document.addEventListener("keydown", runShortcut);
@@ -598,7 +615,7 @@ export function DesignCanvas(
         if (event.key === "Tab") delete event.currentTarget.dataset.pointer;
         keyDown(event);
         // A read-only preview sits beside a terminal: its keys stay within the canvas.
-        if (!editor) runShortcut(event.nativeEvent);
+        if (!editor && !presenting) runShortcut(event.nativeEvent);
       }}
       onKeyUp={(event) => {
         if (NUDGES[event.key]) commitNudge();
@@ -883,7 +900,7 @@ export function DesignCanvas(
             >
               <Maximize />
             </IconButton>
-            {editor?.onPresentingChange ? (
+            {canPresent ? (
               <IconButton
                 size="small"
                 aria-label={t("design.canvas.present")}
