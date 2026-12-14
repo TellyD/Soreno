@@ -26,7 +26,8 @@ it("decodes truecolor codes", () => {
 });
 
 it("uses theme colors and falls back to the Tango ANSI defaults", () => {
-  expect(resolveGridColor(dark, 1)).toBe("#cc0000");
+  expect(resolveGridColor(agentGridPalette({}), 1)).toBe("#cc0000");
+  expect(resolveGridColor(dark, 1)).toBe("#e06c75");
   expect(resolveGridColor(light, 1)).toBe("#c24135");
   expect(resolveGridColor(dark, GRID_DEFAULT_FOREGROUND)).toBe("#d7dae0");
   expect(resolveGridColor(dark, GRID_DEFAULT_BACKGROUND)).toBe("#282c34");

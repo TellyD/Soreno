@@ -2,7 +2,7 @@ export const GRID_DEFAULT_FOREGROUND = 256;
 export const GRID_DEFAULT_BACKGROUND = 257;
 const TRUECOLOR = 0x1000000;
 
-// Tango defaults, which the dark theme relies on.
+// Tango defaults for colors a theme leaves out.
 const TANGO_ANSI = [
   "#2e3436",
   "#cc0000",
