@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { readForgeRequests } from "../../data/forgeApi";
 import {
   agentAutoSettleIds,
+  agentAutoSettles,
   agentExpiredSettledIds,
   emptyAgentInboxTracking,
   inboxTime,
@@ -30,6 +31,10 @@ type AgentInboxOptions = {
   ready: boolean;
   sessions: readonly AgentSession[];
   statuses: ReadonlyMap<string, AgentSessionStatus>;
+  /** Auto-settle for sessions without their own choice. */
+  autoSettleByDefault: boolean;
+  /** Until the settings load, the default is unknown: nothing is settled automatically. */
+  autoSettleReady: boolean;
   /** Working, waiting or unread: never settled automatically. */
   autoSettleBlocked: (id: string) => boolean;
   /** Where the session's pull requests are read, when its checkout is on a branch. */
@@ -205,10 +210,15 @@ export function useAgentInbox(options: AgentInboxOptions): AgentInboxControls {
   }, []);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !options.autoSettleReady) return;
     let disposed = false;
     async function autoSettle() {
-      const { sessions, autoSettleBlocked, pullRequestScope } = latest.current;
+      const {
+        sessions,
+        autoSettleByDefault,
+        autoSettleBlocked,
+        pullRequestScope,
+      } = latest.current;
       const expired = agentExpiredSettledIds(
         sessions,
         inboxRef.current.records,
@@ -223,7 +233,7 @@ export function useAgentInbox(options: AgentInboxOptions): AgentInboxControls {
           const record = inboxRef.current.records[session.id];
           const scope =
             record?.settledAt ||
-            record?.autoSettle === "never" ||
+            !agentAutoSettles(record, autoSettleByDefault) ||
             autoSettleBlocked(session.id)
               ? null
               : pullRequestScope(session);
@@ -251,6 +261,7 @@ export function useAgentInbox(options: AgentInboxOptions): AgentInboxControls {
         latest.current.sessions,
         inboxRef.current,
         at,
+        latest.current.autoSettleByDefault,
         latest.current.autoSettleBlocked,
         (session) => {
           const scope = scopes.get(session.id);
@@ -274,7 +285,7 @@ export function useAgentInbox(options: AgentInboxOptions): AgentInboxControls {
       disposed = true;
       window.clearInterval(timer);
     };
-  }, [ready]);
+  }, [ready, options.autoSettleReady, options.autoSettleByDefault]);
 
   useEffect(() => {
     // Ctrl+Z belongs to the terminal, text fields and dialogs: only the rail or an unfocused window undoes.
@@ -343,9 +354,12 @@ export function useAgentInbox(options: AgentInboxOptions): AgentInboxControls {
         }) => record,
       ),
     see,
+    // Only a choice that differs from the default is stored, so the session follows later default changes otherwise.
     setAutoSettle: (id: string, never: boolean) =>
       update([id], ({ autoSettle: _autoSettle, ...record }) =>
-        never ? { ...record, autoSettle: "never" } : record,
+        never === latest.current.autoSettleByDefault
+          ? { ...record, autoSettle: never ? "never" : "on" }
+          : record,
       ),
   };
 }

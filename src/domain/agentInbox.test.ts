@@ -417,6 +417,7 @@ describe("agentAutoSettleIds", () => {
     "working",
     "unread",
     "never",
+    "on",
     "settled",
     "merged",
     "olderPullRequest",
@@ -431,6 +432,7 @@ describe("agentAutoSettleIds", () => {
   const records: AgentInboxRecords = {
     recent: { turnEndedAt: daysAgo(2) },
     never: { autoSettle: "never" },
+    on: { autoSettle: "on" },
     settled: { settledAt: daysAgo(9) },
     reopened: { unsettledAt: daysAgo(1) },
     snoozed: { snoozedAt: daysAgo(1), snoozedUntil: daysAgo(-7) },
@@ -441,17 +443,27 @@ describe("agentAutoSettleIds", () => {
     olderPullRequest: [{ createdAt: daysAgo(2) }],
     reopened: [{ createdAt: daysAgo(2) }],
   };
-  const settle = (since: string) =>
+  const settle = (since: string, byDefault = true) =>
     agentAutoSettleIds(
       sessions,
       { since, records },
       now,
+      byDefault,
       (id) => id === "working" || id === "unread",
       ({ id }) => requests[id] ?? [],
     );
 
   it("settles after 7 inactive days or a pull request closed since the session started, never a busy or snoozed one", () => {
-    expect(settle(daysAgo(30))).toEqual(["idle", "merged", "snoozeExpired"]);
+    expect(settle(daysAgo(30))).toEqual([
+      "idle",
+      "on",
+      "merged",
+      "snoozeExpired",
+    ]);
+  });
+
+  it("settles only sessions switched on when the default is off", () => {
+    expect(settle(daysAgo(30), false)).toEqual(["on"]);
   });
 
   it("counts inactivity from the start of tracking at the earliest", () => {

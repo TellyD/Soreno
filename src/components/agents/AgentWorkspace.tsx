@@ -56,7 +56,7 @@ import {
   nextAgentAttentionSession,
   type AgentSessionAttention,
 } from "../../domain/agentAttention";
-import { agentSnoozed } from "../../domain/agentInbox";
+import { agentAutoSettles, agentSnoozed } from "../../domain/agentInbox";
 import {
   agentLaunchProjects,
   agentsSpaceWorkspace,
@@ -1264,6 +1264,9 @@ export function AgentWorkspace({
     ready: desktop && hasLoaded,
     sessions: inboxSessions,
     statuses: statusById,
+    // The same default as the session menu, so a choice is stored against what the user sees.
+    autoSettleByDefault: settings.autoSettleSessions,
+    autoSettleReady: settingsLoaded,
     autoSettleBlocked: inboxBlocked,
     pullRequestScope: (session) => {
       const branch = branches[session.projectId];
@@ -3505,7 +3508,9 @@ export function AgentWorkspace({
         <AgentInboxActions
           settled={!snoozed && !!record?.settledAt}
           snoozed={snoozed}
-          autoSettleNever={record?.autoSettle === "never"}
+          autoSettleNever={
+            !agentAutoSettles(record, settings.autoSettleSessions)
+          }
           onSettle={() => inbox.settle([session.id], s.sessionsSettled(1))}
           onUnsettle={() => inbox.unsettle([session.id])}
           onSnooze={(until) =>

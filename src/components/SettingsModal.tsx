@@ -613,6 +613,7 @@ export function SettingsModal({
                   settledSessionRetentionDays={
                     settings.settledSessionRetentionDays
                   }
+                  autoSettleSessions={settings.autoSettleSessions}
                   onUpdateSettings={handleSettingsPatch}
                 />
               ) : null}

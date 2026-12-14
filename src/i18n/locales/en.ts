@@ -909,6 +909,9 @@ export const en = {
   "settings.agents.settled.title": "Settled sessions",
   "settings.agents.settled.subtitle":
     "Permanently removes from Soreno the sessions left in the inbox’s Settled section longer than this. Idle agents are stopped first. The conversation stays in the agent’s own history (Claude, Codex…) and can be resumed from its CLI. Favorites, pinned sessions, sessions linked to an issue or an automation, and terminals still running are kept.",
+  "settings.agents.settled.auto": "Auto-settle sessions",
+  "settings.agents.settled.autoHint":
+    "After 7 days idle, or a merged or closed PR/MR. Each session can override this from its menu.",
   "settings.agents.settled.delay": "Delete after",
   "settings.agents.settled.days": "{count} days",
   "settings.agents.settled.never": "Never",

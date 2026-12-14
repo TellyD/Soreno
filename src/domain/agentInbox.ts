@@ -39,7 +39,8 @@ export type AgentInboxRecord = {
   snoozedUntil?: string;
   turnStartedAt?: string;
   turnEndedAt?: string;
-  autoSettle?: "never";
+  /** Overrides the global auto-settle default for this session. */
+  autoSettle?: "never" | "on";
   /** A snooze that ended early; a scheduled one reads from `snoozedUntil` once past. */
   wokeAt?: string;
 };
@@ -78,6 +79,11 @@ const knownTurnStart = (record: AgentInboxRecord | undefined) => {
 };
 
 const AUTO_SETTLE_INACTIVE_MS = 7 * 24 * 60 * 60_000;
+
+export const agentAutoSettles = (
+  record: AgentInboxRecord | undefined,
+  byDefault: boolean,
+) => (record?.autoSettle ? record.autoSettle === "on" : byDefault);
 export const SETTLED_INITIAL_COUNT = 10;
 export const SETTLED_PAGE_COUNT = 25;
 /** A wake so far out it never comes; the session stays snoozed until woken. */
@@ -244,6 +250,7 @@ export function agentAutoSettleIds(
   sessions: readonly AgentSession[],
   { since, records }: AgentInbox,
   now: number,
+  byDefault: boolean,
   blocked: (id: string) => boolean,
   closedRequests: (session: AgentSession) => readonly { createdAt: string }[],
 ): string[] {
@@ -251,7 +258,7 @@ export function agentAutoSettleIds(
     const record = records[session.id];
     if (
       record?.settledAt ||
-      record?.autoSettle === "never" ||
+      !agentAutoSettles(record, byDefault) ||
       agentSnoozed(record, now) ||
       blocked(session.id)
     )

@@ -24,12 +24,14 @@ export function AgentSettingsSection({
   agentPresetArgs,
   hiddenChatCommands,
   settledSessionRetentionDays,
+  autoSettleSessions,
   onUpdateSettings,
 }: {
   hiddenAgentPresets: AppSettings["hiddenAgentPresets"];
   agentPresetArgs: AppSettings["agentPresetArgs"];
   hiddenChatCommands: AppSettings["hiddenChatCommands"];
   settledSessionRetentionDays: SettledSessionRetentionDays;
+  autoSettleSessions: boolean;
   onUpdateSettings: (patch: AppSettingsPatch) => void;
 }) {
   const { t } = useI18n();
@@ -130,6 +132,22 @@ export function AgentSettingsSection({
           <p>{t("settings.agents.settled.subtitle")}</p>
         </div>
         <div className="settings-agent-list">
+          <label className="settings-agent-row">
+            <span className="settings-agent-badge">
+              <Timer size={16} aria-hidden="true" />
+            </span>
+            <span className="settings-agent-title">
+              <strong>{t("settings.agents.settled.auto")}</strong>
+              <span>{t("settings.agents.settled.autoHint")}</span>
+            </span>
+            <Switch
+              aria-label={t("settings.agents.settled.auto")}
+              checked={autoSettleSessions}
+              onCheckedChange={(checked) =>
+                onUpdateSettings({ autoSettleSessions: checked })
+              }
+            />
+          </label>
           <label className="settings-agent-row">
             <span className="settings-agent-badge">
               <Timer size={16} aria-hidden="true" />

@@ -187,8 +187,9 @@ export function readAgentInbox(now = new Date()): AgentInbox {
                       validStoredDate(stored[key]) ? [[key, stored[key]]] : [],
                     ),
                   ),
-                  ...(stored.autoSettle === "never"
-                    ? { autoSettle: "never" as const }
+                  ...(stored.autoSettle === "never" ||
+                  stored.autoSettle === "on"
+                    ? { autoSettle: stored.autoSettle }
                     : {}),
                 },
               ];

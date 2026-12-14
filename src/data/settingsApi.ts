@@ -51,6 +51,7 @@ export type AppSettings = {
   noteLockMinutes: NoteLockMinutes;
   agentTextSize: AgentTextSize;
   settledSessionRetentionDays: SettledSessionRetentionDays;
+  autoSettleSessions: boolean;
 };
 
 export const defaultAppSettings: AppSettings = {
@@ -73,6 +74,7 @@ export const defaultAppSettings: AppSettings = {
   noteLockMinutes: 10,
   agentTextSize: 100,
   settledSessionRetentionDays: 14,
+  autoSettleSessions: true,
 };
 
 export async function resetWindowSizes(): Promise<void> {
@@ -171,5 +173,6 @@ export function normalizeSettings(settings: Partial<AppSettings>): AppSettings {
     )
       ? (settings.settledSessionRetentionDays as SettledSessionRetentionDays)
       : defaultAppSettings.settledSessionRetentionDays,
+    autoSettleSessions: settings.autoSettleSessions !== false,
   };
 }

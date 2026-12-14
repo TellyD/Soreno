@@ -40,6 +40,7 @@ const runtime = vi.hoisted(() => ({
     projectInitialIconsEnabled: false,
     // Off by default: on, sessions settled in a test's records could be deleted.
     settledSessionRetentionDays: 0,
+    autoSettleSessions: true,
   },
   settingsLoaded: true,
   showWorkspace: vi.fn(),

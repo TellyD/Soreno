@@ -102,6 +102,8 @@ pub struct AppSettings {
     /// Days a session stays settled before its automatic deletion; 0 never deletes.
     #[serde(default = "default_settled_session_retention_days")]
     pub settled_session_retention_days: u32,
+    #[serde(default = "enabled")]
+    pub auto_settle_sessions: bool,
 }
 
 fn enabled() -> bool {
@@ -149,6 +151,7 @@ impl Default for AppSettings {
             note_lock_minutes: default_note_lock_minutes(),
             agent_text_size: default_agent_text_size(),
             settled_session_retention_days: default_settled_session_retention_days(),
+            auto_settle_sessions: true,
         }
     }
 }
@@ -319,6 +322,7 @@ mod tests {
             note_lock_minutes: 30,
             agent_text_size: 125,
             settled_session_retention_days: 0,
+            auto_settle_sessions: false,
         };
 
         write_settings(&dir, settings).expect("write settings");

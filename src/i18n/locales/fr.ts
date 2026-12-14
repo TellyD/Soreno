@@ -925,6 +925,9 @@ export const fr = {
   "settings.agents.settled.title": "Sessions terminées",
   "settings.agents.settled.subtitle":
     "Supprime définitivement de Soreno les sessions restées plus longtemps dans la section Terminées de la boîte de réception. Les agents inactifs sont d’abord arrêtés. La conversation reste dans l’historique de l’agent (Claude, Codex…) et peut être reprise depuis sa CLI. Les favoris, les sessions épinglées, liées à une issue ou à une automatisation, et les terminaux encore lancés sont conservés.",
+  "settings.agents.settled.auto": "Terminer automatiquement les sessions",
+  "settings.agents.settled.autoHint":
+    "Après 7 jours d’inactivité, ou PR/MR fusionnée ou fermée. Chaque session peut s’en écarter depuis son menu.",
   "settings.agents.settled.delay": "Supprimer après",
   "settings.agents.settled.days": "{count} jours",
   "settings.agents.settled.never": "Jamais",
