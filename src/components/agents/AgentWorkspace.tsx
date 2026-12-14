@@ -119,11 +119,12 @@ import {
   AgentProjectForm,
   AgentProjectGroupForm,
   AgentSessionForm,
+  AgentSnoozeForm,
   type AgentProjectGroup,
 } from "./AgentForms";
 import { GitCloneForm, type GitCloneRecovery } from "./GitCloneForm";
 import { AgentProjectRail } from "./AgentProjectRail";
-import { AgentSessionActions } from "./AgentSessionActions";
+import { AgentInboxActions, AgentSessionActions } from "./AgentSessionActions";
 import { AgentSessionTabs } from "./AgentSessionTabs";
 import { AgentServiceTrustDialog } from "./AgentServiceTrustDialog";
 import { AgentConversation } from "./AgentConversation";
@@ -280,6 +281,7 @@ type Form = (
   | { kind: "clone" }
   | { kind: "group"; group?: AgentProjectGroup }
   | { kind: "session"; session: AgentSession }
+  | { kind: "snooze"; session: AgentSession }
 ) & { fromMenu?: boolean };
 
 export function AgentWorkspace({
@@ -3495,23 +3497,44 @@ export function AgentWorkspace({
     setError(null);
     setConfirmation(null);
   }
-  const sessionActions = (session: AgentSession) => (
-    <AgentSessionActions
-      session={session}
-      pinnedSessionIds={pinnedSessionIds}
-      running={statusOf(session.id)?.state === "running"}
-      ssh={
-        orderedProjects.find((project) => project.id === session.projectId)
-          ?.environment.kind === "ssh"
-      }
-      onRename={(item) =>
-        openForm({ kind: "session", session: item, fromMenu: true })
-      }
-      onTogglePin={toggleSessionPin}
-      onToggleFavorite={toggleSessionFavorite}
-      onAsk={ask}
-    />
-  );
+  const sessionActions = (session: AgentSession) => {
+    const record = inbox.records[session.id];
+    const snoozed = agentSnoozed(record, inbox.now);
+    return (
+      <>
+        <AgentInboxActions
+          settled={!snoozed && !!record?.settledAt}
+          snoozed={snoozed}
+          autoSettleNever={record?.autoSettle === "never"}
+          onSettle={() => inbox.settle([session.id], s.sessionsSettled(1))}
+          onUnsettle={() => inbox.unsettle([session.id])}
+          onSnooze={(until) =>
+            inbox.snooze(session.id, until, s.sessionSnoozed)
+          }
+          onCustomSnooze={() =>
+            openForm({ kind: "snooze", session, fromMenu: true })
+          }
+          onWake={() => inbox.wake([session.id])}
+          onAutoSettleChange={(never) => inbox.setAutoSettle(session.id, never)}
+        />
+        <AgentSessionActions
+          session={session}
+          pinnedSessionIds={pinnedSessionIds}
+          running={statusOf(session.id)?.state === "running"}
+          ssh={
+            orderedProjects.find((project) => project.id === session.projectId)
+              ?.environment.kind === "ssh"
+          }
+          onRename={(item) =>
+            openForm({ kind: "session", session: item, fromMenu: true })
+          }
+          onTogglePin={toggleSessionPin}
+          onToggleFavorite={toggleSessionFavorite}
+          onAsk={ask}
+        />
+      </>
+    );
+  };
   const navigation = (
     <AgentProjectRail
       hidden={hidden}
@@ -4468,6 +4491,16 @@ export function AgentWorkspace({
                 onSave={(customName) =>
                   void renameSession(form.session.id, customName)
                 }
+              />
+            ) : form.kind === "snooze" ? (
+              <AgentSnoozeForm
+                returnFocusRef={returnFocusRef}
+                busy={false}
+                onCancel={() => setForm(null)}
+                onSnooze={(until) => {
+                  inbox.snooze(form.session.id, until, s.sessionSnoozed);
+                  setForm(null);
+                }}
               />
             ) : (
               <GitCloneForm

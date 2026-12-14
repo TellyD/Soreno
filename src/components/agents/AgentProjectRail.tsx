@@ -74,8 +74,8 @@ import { projectNameWithoutBranch } from "../../domain/projectGit";
 import { NavItem } from "../SidebarNav";
 import { IconButton } from "../ui/IconButton";
 import { MenuItem, MenuSurface } from "../ui/Menu";
-import { AgentSnoozeForm, type AgentProjectGroup } from "./AgentForms";
-import { AgentInboxActions, AgentSnoozeItems } from "./AgentSessionActions";
+import type { AgentProjectGroup } from "./AgentForms";
+import { AgentSnoozeItems } from "./AgentSessionActions";
 import {
   agentRailLayout,
   AgentProjectList,
@@ -133,6 +133,7 @@ type AgentProjectRailForm = (
   | { kind: "project"; project?: AgentProject }
   | { kind: "clone" }
   | { kind: "group"; group?: AgentProjectGroup }
+  | { kind: "snooze"; session: AgentSession }
 ) & { fromMenu?: boolean };
 
 type AgentProjectRailProps = {
@@ -370,7 +371,6 @@ export function AgentProjectRail({
   const [expandedShelves, setExpandedShelves] = useState(
     readExpandedPriorityShelves,
   );
-  const [snoozeTarget, setSnoozeTarget] = useState<AgentSession | null>(null);
   const [dragged, setDragged] = useState<string | null>(null);
   const draggedRef = useRef<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{
@@ -1326,7 +1326,9 @@ export function AgentProjectRail({
                       onSnooze={(until) =>
                         inbox.snooze(session.id, until, s.sessionSnoozed)
                       }
-                      onCustomSnooze={() => setSnoozeTarget(session)}
+                      onCustomSnooze={() =>
+                        openForm({ kind: "snooze", session, fromMenu: true })
+                      }
                     />
                   </Menu.Popup>
                 </Menu.Positioner>
@@ -1457,23 +1459,6 @@ export function AgentProjectRail({
             returnFocusRef={returnFocusRef}
             actions={() => (
               <>
-                <AgentInboxActions
-                  settled={section === "settled"}
-                  snoozed={section === "snoozed"}
-                  autoSettleNever={record?.autoSettle === "never"}
-                  onSettle={() =>
-                    inbox.settle([session.id], s.sessionsSettled(1))
-                  }
-                  onUnsettle={() => inbox.unsettle([session.id])}
-                  onSnooze={(until) =>
-                    inbox.snooze(session.id, until, s.sessionSnoozed)
-                  }
-                  onCustomSnooze={() => setSnoozeTarget(session)}
-                  onWake={() => inbox.wake([session.id])}
-                  onAutoSettleChange={(never) =>
-                    inbox.setAutoSettle(session.id, never)
-                  }
-                />
                 {sessionActions(session)}
                 {checkoutActions(session.projectId, task)}
               </>
@@ -1921,17 +1906,6 @@ export function AgentProjectRail({
           onClose={() => {
             setAppearanceTarget(null);
             returnFocusRef.current?.focus();
-          }}
-        />
-      ) : null}
-      {snoozeTarget && !hidden ? (
-        <AgentSnoozeForm
-          busy={false}
-          returnFocusRef={returnFocusRef}
-          onCancel={() => setSnoozeTarget(null)}
-          onSnooze={(until) => {
-            inbox.snooze(snoozeTarget.id, until, s.sessionSnoozed);
-            setSnoozeTarget(null);
           }}
         />
       ) : null}
