@@ -1893,6 +1893,44 @@ it("lists forge requests, explains a blocked merge and merges with the chosen me
   await act(async () => comeback.resolve(requests[1]));
   await vi.waitFor(() => expect(merge().disabled).toBe(false));
 
+  // Marking a draft ready hides its button at once; Merge still waits for the re-read.
+  const draft: ForgeRequestDetail = {
+    ...requests[1],
+    draft: true,
+    mergeBlockers: ["draft"],
+  };
+  vi.mocked(forgeApi.readForgeRequest).mockResolvedValueOnce(draft);
+  await act(async () => button("Actualiser", container).click());
+  const ready = () =>
+    [...container.querySelectorAll("button")].find(
+      (item) => item.textContent === "Marquer comme prête",
+    );
+  await vi.waitFor(() => expect(ready()).toBeDefined());
+  // A refresh read landing before the mutation resolves keeps its newer blockers.
+  const refreshed = deferred<ForgeRequestDetail>();
+  vi.mocked(forgeApi.readForgeRequest).mockReturnValueOnce(refreshed.promise);
+  await act(async () => button("Actualiser", container).click());
+  const updated = deferred<null>();
+  vi.mocked(forgeApi.updateForgeRequest).mockReturnValueOnce(updated.promise);
+  const afterReady = deferred<ForgeRequestDetail>();
+  vi.mocked(forgeApi.readForgeRequest).mockReturnValueOnce(afterReady.promise);
+  await act(async () => ready()!.click());
+  expect(forgeApi.updateForgeRequest).toHaveBeenLastCalledWith(
+    "p1",
+    "github.com/o/r",
+    1,
+    "ready",
+  );
+  await act(async () =>
+    refreshed.resolve({ ...draft, mergeBlockers: ["draft", "conflicts"] }),
+  );
+  await act(async () => updated.resolve(null));
+  expect(ready()).toBeUndefined();
+  expect(merge().disabled).toBe(true);
+  expect(merge().getAttribute("aria-description")).toContain("conflits");
+  await act(async () => afterReady.resolve(requests[1]));
+  await vi.waitFor(() => expect(merge().disabled).toBe(false));
+
   // The search opens from its toolbar button; emptying the field, as its clear button does,
   // lists without the search again.
   await act(async () => button("Rechercher", container).click());

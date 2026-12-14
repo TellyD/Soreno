@@ -746,14 +746,35 @@ export function GitForgeView({
   function update(request: ForgeRequestDetail, action: ForgeUpdateAction) {
     const projectId = selectedProjectId;
     if (projectId === null) return;
-    void runAction(() =>
-      forgeApi.updateForgeRequest(
+    void runAction(async () => {
+      await forgeApi.updateForgeRequest(
         projectId,
         request.repository,
         request.number,
         action,
-      ),
-    );
+      );
+      // Show the outcome now; the refresh re-read replaces it and keeps Merge disabled until then.
+      setDetail((current) =>
+        current?.scope === scope &&
+        current.projectId === projectId &&
+        current.value.number === request.number
+          ? {
+              ...current,
+              value: {
+                ...current.value,
+                ...(action === "ready"
+                  ? {
+                      draft: false,
+                      mergeBlockers: current.value.mergeBlockers.filter(
+                        (blocker) => blocker !== "draft",
+                      ),
+                    }
+                  : { state: action === "close" ? "closed" : "open" }),
+              },
+            }
+          : current,
+      );
+    });
   }
 
   async function checkout(
