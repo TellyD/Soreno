@@ -42,7 +42,6 @@ import {
 import {
   kanbanIssueAgents,
   kanbanIssueAssignment,
-  kanbanIssueRelease,
   type KanbanIssueAgentRequest,
   type KanbanIssueAgentTarget,
 } from "../domain/kanbanAgent";
@@ -604,28 +603,6 @@ export function useKanbanController({
     [formatError, onLinkSessionIssue, t, updateBoardIssue],
   );
 
-  // The issue keeps its state; the agent is told the link is gone.
-  const detachSessionIssue = useCallback(
-    async (sessionId: string, identifier: string) => {
-      await onUnlinkSessionIssue(sessionId);
-      try {
-        await sendAgentSessionMessage(
-          sessionId,
-          crypto.randomUUID(),
-          kanbanIssueRelease(identifier),
-        );
-      } catch (error) {
-        notifyError(
-          t("kanban.error.agentRelease", {
-            identifier,
-            detail: formatError(error),
-          }),
-        );
-      }
-    },
-    [formatError, onUnlinkSessionIssue, t],
-  );
-
   const issueContentSaved = useCallback(
     (issue: KanbanIssueSelection) => {
       // Linear cards take pull requests from attachments, not from the text.
@@ -699,7 +676,8 @@ export function useKanbanController({
     formatError,
     isCreating,
     attachSessionIssue,
-    detachSessionIssue,
+    // The issue keeps its state and the agent is not told: the CLI reads the link on each call.
+    detachSessionIssue: onUnlinkSessionIssue,
     createBoardIssue,
     issueAgents,
     issueSessions,

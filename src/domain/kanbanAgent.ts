@@ -180,11 +180,6 @@ export function kanbanIssueAssignment(issue: {
   return `Soreno: this session is now linked to issue ${issue.identifier} (${issue.title}), context for your current work: do not start on it unless the user asks; read it with \`soreno issue show ${issue.identifier}\` when you need it.`;
 }
 
-/** Agent-facing line sent once a session is unlinked from its issue. */
-export function kanbanIssueRelease(identifier: string): string {
-  return `Soreno: this session is no longer linked to issue ${identifier}.`;
-}
-
 // Comments have no author, so the posting agent is named in the body itself.
 const AGENT_SIGNATURE_PATTERN = /\n\s*— ([^\n]+) via Soreno\s*$/;
 

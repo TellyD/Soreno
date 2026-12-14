@@ -230,8 +230,6 @@ export const en = {
   "kanban.created": "Created {date}",
   "kanban.error.agentAssign":
     "{identifier} is linked, but its agent could not be told: {detail}",
-  "kanban.error.agentRelease":
-    "{identifier} is unlinked, but its agent could not be told: {detail}",
   "backendError.Automation.lingerRequired":
     "Timers can’t keep running after logout: ask an administrator to run `sudo loginctl enable-linger $USER` on the server.",
   "backendError.Automation.missingOnServer":
@@ -484,7 +482,7 @@ export const en = {
   "kanban.panel.unlink": "Unlink from this session",
   "kanban.panel.unlinkDialog.confirm": "Unlink",
   "kanban.panel.unlinkDialog.description":
-    "{identifier} will no longer be linked to {session}. The issue and its comments are kept, and the agent is told.",
+    "{identifier} will no longer be linked to {session}. The issue and its comments are kept.",
   "kanban.panel.unlinkDialog.title": "Unlink {identifier}?",
   "kanban.priority.high": "High priority",
   "kanban.priority.low": "Low priority",

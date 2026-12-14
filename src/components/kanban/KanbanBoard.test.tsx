@@ -1905,7 +1905,7 @@ it("links the issue created from the panel to the session it was opened for", as
   );
 });
 
-it("unlinks the session's issue from the panel after confirmation and tells its agent", async () => {
+it("unlinks the session's issue from the panel after confirmation", async () => {
   const onUnlinkSessionIssue = vi.fn(async () => {});
   await renderBoard({
     panelIssue: { id: "i1", identifier: "ACM-1", source: "local" },
@@ -1926,13 +1926,6 @@ it("unlinks the session's issue from the panel after confirmation and tells its 
   expect(onUnlinkSessionIssue).toHaveBeenCalledExactlyOnceWith("s1");
   expect(api.updateKanbanIssue).not.toHaveBeenCalled();
   expect(document.querySelector('[role="alertdialog"]')).toBeNull();
-  await vi.waitFor(() =>
-    expect(agentApi.sendAgentSessionMessage).toHaveBeenCalledWith(
-      "s1",
-      expect.any(String),
-      expect.stringContaining("no longer linked to issue ACM-1"),
-    ),
-  );
 });
 
 it("drops the panel's pending unlink confirmation when it shows another issue", async () => {

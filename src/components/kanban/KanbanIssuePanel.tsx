@@ -106,9 +106,7 @@ export function KanbanIssuePanel({
             onExpandedChange,
             onOpenKanban: () => onOpenInKanban(shown),
             onUnlink: () =>
-              switchIssue(() =>
-                kanban.detachSessionIssue(sessionId, shown.identifier),
-              ),
+              switchIssue(() => kanban.detachSessionIssue(sessionId)),
           }}
           selection={shown}
         />

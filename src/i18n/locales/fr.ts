@@ -233,8 +233,6 @@ export const fr = {
   "kanban.created": "Créée le {date}",
   "kanban.error.agentAssign":
     "{identifier} est liée, mais son agent n’a pas pu être prévenu : {detail}",
-  "kanban.error.agentRelease":
-    "{identifier} est déliée, mais son agent n’a pas pu être prévenu : {detail}",
   "backendError.Automation.lingerRequired":
     "Impossible de maintenir les minuteurs après déconnexion : faites lancer `sudo loginctl enable-linger $USER` sur le serveur par un administrateur.",
   "backendError.Automation.missingOnServer":
@@ -492,7 +490,7 @@ export const fr = {
   "kanban.panel.unlink": "Délier de cette session",
   "kanban.panel.unlinkDialog.confirm": "Délier",
   "kanban.panel.unlinkDialog.description":
-    "{identifier} ne sera plus liée à {session}. L’issue et ses commentaires sont conservés, et l’agent est prévenu.",
+    "{identifier} ne sera plus liée à {session}. L’issue et ses commentaires sont conservés.",
   "kanban.panel.unlinkDialog.title": "Délier {identifier} ?",
   "kanban.priority.high": "Priorité haute",
   "kanban.priority.low": "Priorité basse",
