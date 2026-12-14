@@ -14,7 +14,8 @@ repository = "https://github.com/TellyD/Soreno"
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "soreno_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Desktop only: the mobile template's staticlib/cdylib would link a second huge artifact.
+crate-type = ["rlib"]
 
 [workspace]
 members = ["crates/soreno-terminal-grid", "crates/soreno-host", "crates/soreno-cli"]
@@ -80,6 +81,13 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Full debug info overflows the MSVC PDB limits (LNK1140, exit code 1140).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
 
 # Terminal emulation parses multi-megabyte redraws: keep `tauri dev` representative.
 [profile.dev.package.soreno-terminal-grid]
