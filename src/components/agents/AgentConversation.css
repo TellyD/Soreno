@@ -7,6 +7,12 @@
   min-height: 0;
 }
 
+/* A pane shorter than the composer (services dock open) scrolls instead of painting over its neighbours. */
+.agent-conversation-body {
+  container-type: size;
+  overflow-y: auto;
+}
+
 .agent-conversation {
   position: relative;
   color: var(--text);
@@ -234,9 +240,7 @@
 
 /* Anchor the composer at the bottom and allow upward scrolling even past the history for menus. */
 .agent-conversation-body.has-goal {
-  container-type: size;
   flex-direction: column-reverse;
-  overflow-y: auto;
 }
 
 .agent-conversation-body.has-goal .agent-conversation-history {

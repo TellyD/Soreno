@@ -30,7 +30,7 @@
 }
 
 /* Leave at least one row; 100% is the whole composer, including attachments. */
-.agent-conversation-body.has-goal .agent-conversation-mentions {
+.agent-conversation-body .agent-conversation-mentions {
   max-height: clamp(
     42px,
     100cqh - 100% - var(--dock-bottom) - var(--suggestion-gap),

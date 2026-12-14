@@ -295,6 +295,7 @@ export function AgentConversationComposer({
 
   const suggestionsOpen = suggestions > 0;
   const hasGoal = !!conversation.goal;
+  // shortcut: without a goal, closing completions in a chat squeezed below the composer (Services dock) leaves a tall draft's caret scrolled out of view; drop the hasGoal gate if users hit it.
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
     if (!hasGoal || suggestionsOpen || !textarea) return;
