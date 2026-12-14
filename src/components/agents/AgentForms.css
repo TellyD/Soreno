@@ -27,9 +27,10 @@
   overscroll-behavior: contain;
 }
 .agent-form-dialog .agent-group-projects label {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
+  column-gap: 12px;
   min-width: 0;
   margin: 0;
   border-radius: var(--control-radius);
@@ -42,9 +43,16 @@
 .agent-group-projects label[data-selected] {
   background: var(--surface-selected);
 }
+.agent-group-projects label > small {
+  grid-column: 2;
+  overflow: hidden;
+  color: var(--text-meta);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .agent-group-project-label {
   display: flex;
-  flex: 1;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -53,8 +61,7 @@
   flex: none;
   color: var(--text-muted);
 }
-.agent-group-project-label > strong {
-  flex: 1;
+.agent-group-projects strong {
   min-width: 0;
   overflow: hidden;
   color: var(--text-heading);

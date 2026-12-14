@@ -233,6 +233,31 @@ export function AgentSnoozeForm({
   );
 }
 
+export function FormCheckboxRow({
+  checked,
+  onCheckedChange,
+  disabled,
+  title,
+  children,
+}: {
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  disabled?: boolean;
+  title?: string;
+  children: ReactNode;
+}) {
+  return (
+    <label title={title} data-selected={checked || undefined}>
+      <Checkbox
+        checked={checked}
+        disabled={disabled}
+        onCheckedChange={onCheckedChange}
+      />
+      {children}
+    </label>
+  );
+}
+
 export function AgentProjectGroupForm({
   group,
   projects,
@@ -370,28 +395,25 @@ export function AgentProjectGroupForm({
         aria-labelledby={`${id}-projects`}
       >
         {machineProjects.map((project) => (
-          <label
+          <FormCheckboxRow
             key={project.id}
             title={project.path}
-            data-selected={projectIds.has(project.id) || undefined}
+            checked={projectIds.has(project.id)}
+            disabled={shared.busy}
+            onCheckedChange={(checked) =>
+              setProjectIds((current) => {
+                const next = new Set(current);
+                if (checked) next.add(project.id);
+                else next.delete(project.id);
+                return next;
+              })
+            }
           >
-            <Checkbox
-              checked={projectIds.has(project.id)}
-              disabled={shared.busy}
-              onCheckedChange={(checked) =>
-                setProjectIds((current) => {
-                  const next = new Set(current);
-                  if (checked) next.add(project.id);
-                  else next.delete(project.id);
-                  return next;
-                })
-              }
-            />
             <span className="agent-group-project-label">
               <AgentProjectIcon project={project} size={15} />
               <strong>{project.name}</strong>
             </span>
-          </label>
+          </FormCheckboxRow>
         ))}
       </div>
       <p className="agent-form-hint">{s.groupProjectsHint}</p>
