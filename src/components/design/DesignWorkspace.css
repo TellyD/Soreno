@@ -115,6 +115,11 @@
   flex-shrink: 0;
 }
 
+/* One row in the narrow column: the model and effort labels truncate instead of wrapping. */
+.design-prompt .agent-conversation-controls {
+  flex-wrap: nowrap;
+}
+
 /* Lets the status give way so the terminal link and Send stay inside the column. */
 .design-prompt .agent-conversation-controls-end {
   min-width: 0;
