@@ -13,9 +13,11 @@ export default function (api) {
 /**
  * One `soreno design frame` command, optionally redirected (`>` once, last) to an absolute path accepted by `inside`.
  * Tokenizes like the shell but refuses anything it could chain, expand or redirect elsewhere.
+ * Pi runs it with the user's `shellPath`, so quoting must also mean the same in PowerShell (curly quotes) and fish (`\'`).
+ * shortcut: cmd.exe as `shellPath` is not covered (it ignores `'`, so a quoted `&` would chain), revisit if Soreno supports it or Pi launches cmd.
  */
 function frameCommand(command, inside) {
-  if (typeof command !== "string" || /[\r\n]/.test(command)) return false;
+  if (typeof command !== "string" || /[\r\n\u2018-\u201F]/.test(command)) return false;
   const words = [];
   let word;
   let redirectAt;
@@ -37,7 +39,7 @@ function frameCommand(command, inside) {
         const close = command.indexOf(c, i + 1);
         if (close < 0) return false;
         const text = command.slice(i + 1, close);
-        if (c === '"' && /[$`\\]/.test(text)) return false;
+        if (c === '"' ? /[$`\\]/.test(text) : text.endsWith("\\")) return false;
         word.value += text;
         i = close;
       } else if (/[;&|<()$`\\]/.test(c)) {
