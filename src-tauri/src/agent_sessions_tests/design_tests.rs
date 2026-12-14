@@ -695,9 +695,9 @@ fn a_design_agent_launches_with_the_design_instruction() {
         .any(|pair| pair == ["--permission-mode", "dontAsk"]));
     assert!(argv.contains(
         &format!(
-        "--allowedTools=Read,Glob,Grep,Edit(/{0}/**),Write(/{0}/**),Bash(soreno design frame *)",
-        private.to_str().unwrap()
-    )
+            "--allowedTools=Read,Glob,Grep,Edit(/{0}/**),Bash(soreno design frame *)",
+            private.to_str().unwrap()
+        )
         .as_str()
     ));
     state.stop(&board.session_id).unwrap();
@@ -882,13 +882,13 @@ fn a_design_agent_launches_confined_to_its_private_directory() {
         [
             "--permission-mode",
             "dontAsk",
-            "--allowedTools=Read,Glob,Grep,Edit(//tmp/soreno/private/**),Write(//tmp/soreno/private/**),Bash(soreno design frame *)",
+            "--allowedTools=Read,Glob,Grep,Edit(//tmp/soreno/private/**),Bash(soreno design frame *)",
         ]
     );
     let windows = launch(Provider::Claude, r"C:\Users\Ann[work]\private", true, true).unwrap();
     assert_eq!(
         windows[2],
-        r"--allowedTools=Read,Glob,Grep,Edit(//c/Users/Ann\[work\]/private/**),Write(//c/Users/Ann\[work\]/private/**),Bash(soreno design frame *)"
+        r"--allowedTools=Read,Glob,Grep,Edit(//c/Users/Ann\[work\]/private/**),Bash(soreno design frame *)"
     );
     let posix = launch(Provider::Claude, r"/tmp/!a/b*?\c", true, false).unwrap();
     assert!(

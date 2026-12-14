@@ -152,7 +152,9 @@ pub(in crate::agent_sessions) fn restrict_launch(
                 // permissions without dropping their auth and env if users need a stricter designer.
                 "--permission-mode".into(),
                 "dontAsk".into(),
-                format!("--allowedTools=Read,Glob,Grep,Edit(//{path}/**),Write(//{path}/**),Bash(soreno design frame *)"),
+                format!(
+                    "--allowedTools=Read,Glob,Grep,Edit(//{path}/**),Bash(soreno design frame *)"
+                ),
             ]
         }
         Provider::Codex => {
