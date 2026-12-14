@@ -386,8 +386,12 @@ fn a_duplicate_takes_the_next_free_copy_id_on_top() {
     let (state, directory) = board_state();
     let board = create_board(&state, Some("project"), &directory);
     ingest(&state, &board, "home", "<title>Home</title>").unwrap();
-    let first = state.duplicate_design_frame(&board.id, "home").unwrap();
-    let second = state.duplicate_design_frame(&board.id, "home").unwrap();
+    let first = state
+        .duplicate_design_frame(&board.id, &board.id, "home", None)
+        .unwrap();
+    let second = state
+        .duplicate_design_frame(&board.id, &board.id, "home", None)
+        .unwrap();
     assert_eq!(
         (first.id.as_str(), first.title.as_str(), geometry(&first)),
         ("home-copy", "Home", (40.0, 40.0, 1280.0, 800.0, 2))
@@ -398,10 +402,14 @@ fn a_duplicate_takes_the_next_free_copy_id_on_top() {
     );
     let long = "a".repeat(100);
     ingest(&state, &board, &long, "<p>").unwrap();
-    let copy = state.duplicate_design_frame(&board.id, &long).unwrap();
+    let copy = state
+        .duplicate_design_frame(&board.id, &board.id, &long, None)
+        .unwrap();
     assert_eq!(copy.id, format!("{}-copy", "a".repeat(95)));
     state.delete_design_frame(&board.id, "home", None).unwrap();
-    assert!(state.duplicate_design_frame(&board.id, "home").is_err());
+    assert!(state
+        .duplicate_design_frame(&board.id, &board.id, "home", None)
+        .is_err());
     let count = || state.design_frames(&board.id).unwrap().len() as i64;
     let missing = design::FRAME_CAPACITY - count();
     lock(&state.store)
@@ -415,8 +423,40 @@ fn a_duplicate_takes_the_next_free_copy_id_on_top() {
         )
         .unwrap();
     assert_eq!(count(), design::FRAME_CAPACITY);
-    assert!(state.duplicate_design_frame(&board.id, &long).is_err());
+    assert!(state
+        .duplicate_design_frame(&board.id, &board.id, &long, None)
+        .is_err());
     assert_eq!(count(), design::FRAME_CAPACITY);
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn a_frame_pasted_on_another_board_keeps_its_id_when_free() {
+    let (state, directory) = board_state();
+    let source = create_board(&state, Some("project"), &directory);
+    let target = create_board(&state, Some("project"), &directory);
+    ingest(&state, &source, "home", "<title>Home</title>").unwrap();
+    let pasted = state
+        .duplicate_design_frame(&target.id, &source.id, "home", Some((500.0, -20.0)))
+        .unwrap();
+    assert_eq!(
+        (
+            pasted.board_id.as_str(),
+            pasted.id.as_str(),
+            pasted.title.as_str()
+        ),
+        (target.id.as_str(), "home", "Home")
+    );
+    assert_eq!(geometry(&pasted), (500.0, -20.0, 1280.0, 800.0, 1));
+    let again = state
+        .duplicate_design_frame(&target.id, &source.id, "home", Some((0.0, 0.0)))
+        .unwrap();
+    assert_eq!((again.id.as_str(), again.z), ("home-copy", 2));
+    assert!(state
+        .duplicate_design_frame(&target.id, &source.id, "home", Some((f64::NAN, 0.0)))
+        .is_err());
+    assert_eq!(state.design_frames(&target.id).unwrap().len(), 2);
+    assert_eq!(state.design_frames(&source.id).unwrap().len(), 1);
     std::fs::remove_dir_all(&directory).unwrap();
 }
 

@@ -5,6 +5,7 @@ import {
   designBringToFront,
   designEscapeTarget,
   designFitView,
+  designPasteAt,
   designReadingOrder,
   designTidy,
   designResize,
@@ -63,6 +64,21 @@ describe("design canvas", () => {
     const fitted = designFitView(wide, 280, 168, 12, 0);
     expect(fitted.x).toBeCloseTo(12);
     expect(6720 * fitted.scale + fitted.x).toBeCloseTo(268);
+  });
+
+  it("pastes frames centred in the view, keeping their layout", () => {
+    const frames = [frame("a", 0, 0, 200, 100), frame("b", 300, 100, 100, 100)];
+    // At 2× from (100, 50), the 1000 × 600 canvas's centre is board point (200, 125).
+    const pasted = designPasteAt(
+      frames,
+      { x: 100, y: 50, scale: 2 },
+      1000,
+      600,
+    );
+    expect(pasted.map(({ id, x, y }) => [id, x, y])).toEqual([
+      ["a", 0, 25],
+      ["b", 300, 125],
+    ]);
   });
 
   it("resizes from any edge within the frame size bounds", () => {

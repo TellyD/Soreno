@@ -36,6 +36,35 @@ export function designZoomAt(
 export const designWheelScale = (scale: number, deltaY: number) =>
   scale * Math.exp(-deltaY / 300);
 
+function designBounds(frames: readonly DesignRect[]) {
+  return {
+    left: Math.min(...frames.map((frame) => frame.x)),
+    top: Math.min(...frames.map((frame) => frame.y)),
+    right: Math.max(...frames.map((frame) => frame.x + frame.width)),
+    bottom: Math.max(...frames.map((frame) => frame.y + frame.height)),
+  };
+}
+
+/** `frames` moved together so their bounds are centered in a `width` × `height` canvas showing `view`. */
+export function designPasteAt<T extends DesignRect>(
+  frames: readonly T[],
+  view: DesignView,
+  width: number,
+  height: number,
+): T[] {
+  if (!frames.length) return [];
+  const { left, top, right, bottom } = designBounds(frames);
+  const dx = Math.round((width / 2 - view.x) / view.scale - (left + right) / 2);
+  const dy = Math.round(
+    (height / 2 - view.y) / view.scale - (top + bottom) / 2,
+  );
+  return frames.map((frame) => ({
+    ...frame,
+    x: frame.x + dx,
+    y: frame.y + dy,
+  }));
+}
+
 /** The view showing every frame in a `width` × `height` canvas, never above 100% nor below `minScale`. */
 export function designFitView(
   frames: readonly DesignRect[],
@@ -45,10 +74,7 @@ export function designFitView(
   minScale = DESIGN_ZOOM_MIN,
 ): DesignView {
   if (!frames.length) return { x: width / 2, y: height / 2, scale: 1 };
-  const left = Math.min(...frames.map((frame) => frame.x));
-  const top = Math.min(...frames.map((frame) => frame.y));
-  const right = Math.max(...frames.map((frame) => frame.x + frame.width));
-  const bottom = Math.max(...frames.map((frame) => frame.y + frame.height));
+  const { left, top, right, bottom } = designBounds(frames);
   const scale = Math.min(
     DESIGN_ZOOM_MAX,
     Math.max(

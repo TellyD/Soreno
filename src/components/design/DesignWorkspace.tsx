@@ -453,6 +453,10 @@ export function DesignWorkspace({
           onFrameChange={(frames) => void design.updateFrames(frames)}
           onTidy={() => void design.tidyFrames()}
           onDuplicate={(frameId) => void design.duplicateFrame(frameId)}
+          onPasteFrames={(frames) => {
+            for (const frame of frames)
+              void design.duplicateFrame(frame.id, frame);
+          }}
           onDelete={(frameId) => void design.deleteFrame(frameId)}
           history={{
             canUndo: design.canUndo,

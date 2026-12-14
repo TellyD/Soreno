@@ -959,6 +959,9 @@ export const fr = {
   "settings.shortcuts.design.undo": "Annuler une modification du tableau",
   "settings.shortcuts.design.redo": "Rétablir une modification du tableau",
   "settings.shortcuts.design.duplicate": "Dupliquer le cadre sélectionné",
+  "settings.shortcuts.design.copy": "Copier les cadres sélectionnés",
+  "settings.shortcuts.design.paste":
+    "Coller les cadres copiés, sur ce tableau ou un autre",
   "settings.shortcuts.design.delete": "Supprimer le cadre sélectionné",
   "settings.shortcuts.design.zoomIn": "Zoomer",
   "settings.shortcuts.design.zoomOut": "Dézoomer",

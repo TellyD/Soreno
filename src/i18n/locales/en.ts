@@ -943,6 +943,9 @@ export const en = {
   "settings.shortcuts.design.undo": "Undo a board change",
   "settings.shortcuts.design.redo": "Redo a board change",
   "settings.shortcuts.design.duplicate": "Duplicate the selected frame",
+  "settings.shortcuts.design.copy": "Copy the selected frames",
+  "settings.shortcuts.design.paste":
+    "Paste the copied frames, on this board or another",
   "settings.shortcuts.design.delete": "Delete the selected frame",
   "settings.shortcuts.design.zoomIn": "Zoom in",
   "settings.shortcuts.design.zoomOut": "Zoom out",

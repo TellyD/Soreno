@@ -332,12 +332,16 @@ export function useDesignBoard(
   function tidyFrames() {
     return updateFrames(designTidy(framesRef.current));
   }
-  async function duplicateFrame(frameId: string) {
+  /** `paste`: the copied frame's board and where it lands on this one. */
+  async function duplicateFrame(
+    frameId: string,
+    paste?: Pick<DesignFrame, "boardId" | "x" | "y">,
+  ) {
     if (!boardId) return;
     const id = boardId;
     let copy: DesignFrame | undefined;
     const done = await mutate(`${frameId}\ncopy`, async () => {
-      const created = await api.duplicateDesignFrame(id, frameId);
+      const created = await api.duplicateDesignFrame(id, frameId, paste);
       copy = created;
       setFrames(id, (list) =>
         list.some((item) => item.id === created.id) ? list : [...list, created],

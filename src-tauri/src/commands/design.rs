@@ -108,9 +108,12 @@ pub(crate) async fn design_duplicate_frame(
     app: AppHandle,
     board_id: String,
     frame_id: String,
+    source_board_id: Option<String>,
+    position: Option<(f64, f64)>,
 ) -> Result<DesignFrame, String> {
     blocking(app, move |state| {
-        state.duplicate_design_frame(&board_id, &frame_id)
+        let source = source_board_id.as_deref().unwrap_or(&board_id);
+        state.duplicate_design_frame(&board_id, source, &frame_id, position)
     })
     .await
 }

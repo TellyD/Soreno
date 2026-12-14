@@ -58,8 +58,18 @@ export const updateDesignFrame = ({
   });
 export const restoreDesignFrame = (frame: DesignFrame) =>
   invoke<DesignFrame>("design_restore_frame", { frame });
-export const duplicateDesignFrame = (boardId: string, frameId: string) =>
-  invoke<DesignFrame>("design_duplicate_frame", { boardId, frameId });
+/** `paste`: copies the frame from its board, maybe another one, to this position instead of offsetting it. */
+export const duplicateDesignFrame = (
+  boardId: string,
+  frameId: string,
+  paste?: Pick<DesignFrame, "boardId" | "x" | "y">,
+) =>
+  invoke<DesignFrame>("design_duplicate_frame", {
+    boardId,
+    frameId,
+    sourceBoardId: paste?.boardId,
+    position: paste && [paste.x, paste.y],
+  });
 /** Returns the frame as it was deleted, for undo. */
 export const deleteDesignFrame = (boardId: string, frameId: string) =>
   invoke<DesignFrame>("design_delete_frame", { boardId, frameId });

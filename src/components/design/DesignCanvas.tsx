@@ -37,6 +37,7 @@ import {
   designBringToFront,
   designEscapeTarget,
   designFitView,
+  designPasteAt,
   designReadingOrder,
   designResize,
   designSnap,
@@ -105,6 +106,8 @@ type DesignCanvasEditing = {
   /** Geometry/z/title committed once per gesture (drag end, resize end, bring to front). */
   onFrameChange: (frames: DesignFrame[]) => void;
   onDuplicate: (frameId: string) => void;
+  /** Copied frames, maybe of another board, each at the position it lands on this one. */
+  onPasteFrames: (frames: DesignFrame[]) => void;
   onDelete: (frameId: string) => void;
   /** `target`: clicks pick an element; `interact`: clicks drive the frame's UI; `canvas`: pan/drag/resize. */
   mode: DesignFrameMode;
@@ -124,6 +127,9 @@ const boardTarget: DesignTarget = { kind: "board" };
 const ignore = () => {};
 // Views survive remounts (tab or board switches) for the app's lifetime.
 const savedViews = new Map<string, DesignView>();
+// Shared by every board: a copy pastes onto another one.
+// shortcut: only ids are pasted, the backend copies the source's current HTML and size, so a source resized since the copy lands off-centre and a deleted one fails; send the copied snapshot if users hit it.
+let copiedFrames: readonly DesignFrame[] = [];
 
 /** A read-only canvas only pans, zooms and presents: no selection, edit or targeting. */
 export function DesignCanvas(
@@ -157,6 +163,7 @@ export function DesignCanvas(
   const onTargetChange = editor?.onTargetChange ?? setSlideTarget;
   const onFrameChange = editor?.onFrameChange ?? ignore;
   const onDuplicate = editor?.onDuplicate ?? ignore;
+  const onPasteFrames = editor?.onPasteFrames ?? ignore;
   const onDelete = editor?.onDelete ?? ignore;
   const setMode = editor?.onModeChange ?? ignore;
   const frameInteractive = mode !== "canvas";
@@ -439,8 +446,36 @@ export function DesignCanvas(
       action = () =>
         mode === "canvas" ? onPresentingChange(false) : setMode("canvas");
     else if (command) {
-      // Shift is allowed: "+" needs it on most layouts.
+      const key = event.key.toLowerCase();
+      // Selected text, such as a reply in the thread, keeps the native copy.
       if (
+        key === "c" &&
+        editor &&
+        !presenting &&
+        selection.length &&
+        getSelection()?.isCollapsed !== false
+      )
+        action = () => {
+          copiedFrames = selection;
+        };
+      else if (
+        key === "v" &&
+        editor &&
+        !presenting &&
+        !event.repeat &&
+        copiedFrames.length
+      )
+        action = () => {
+          // The paste is placed in this view: a first fit on the first frame to arrive would move it.
+          // shortcut: kept even when every copy fails, so the board's first agent frame is not fitted; report paste success here if users hit it.
+          fitted.current = true;
+          savedViews.set(viewKey, view);
+          onPasteFrames(
+            designPasteAt(copiedFrames, view, size.width, size.height),
+          );
+        };
+      // Shift is allowed: "+" needs it on most layouts.
+      else if (
         event.key === "=" ||
         event.key === "+" ||
         event.code === "Equal" ||

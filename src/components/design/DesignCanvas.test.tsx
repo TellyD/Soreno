@@ -67,6 +67,7 @@ it("commits a frame drag once, at its end, in board units", () => {
         onModeChange={vi.fn()}
         onFrameChange={onFrameChange}
         onDuplicate={vi.fn()}
+        onPasteFrames={vi.fn()}
         onDelete={vi.fn()}
       />,
     ),
@@ -113,6 +114,7 @@ it("adds and removes frames with Shift+click, and drags the selection as one", (
         onModeChange={vi.fn()}
         onFrameChange={onFrameChange}
         onDuplicate={vi.fn()}
+        onPasteFrames={vi.fn()}
         onDelete={vi.fn()}
       />,
     );
@@ -171,6 +173,73 @@ it("adds and removes frames with Shift+click, and drags the selection as one", (
   expect(target).toEqual({ kind: "frame", frameIds: ["b"] });
 });
 
+it("pastes frames copied on one board onto an empty one, at the view centre, and keeps that view as they arrive", () => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
+  const frame = (boardId: string, id: string, x = 500): DesignFrame => ({
+    boardId,
+    id,
+    title: id,
+    html: "",
+    x,
+    y: 500,
+    width: 200,
+    height: 100,
+    z: 1,
+    updatedAt: "",
+  });
+  const onPasteFrames = vi.fn();
+  const render = (
+    boardId: string,
+    frames: DesignFrame[],
+    target: DesignTarget,
+  ) =>
+    act(() =>
+      root.render(
+        <DesignCanvas
+          key={boardId}
+          frames={frames}
+          viewKey={`paste-${boardId}`}
+          target={target}
+          onTargetChange={vi.fn()}
+          mode="canvas"
+          onModeChange={vi.fn()}
+          onFrameChange={vi.fn()}
+          onDuplicate={vi.fn()}
+          onPasteFrames={onPasteFrames}
+          onDelete={vi.fn()}
+          shortcuts
+        />,
+      ),
+    );
+  const press = (target: Element, key: string) =>
+    act(() => {
+      target.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, key, ctrlKey: true }),
+      );
+    });
+  render("one", [frame("one", "home"), frame("one", "about", 900)], {
+    kind: "frame",
+    frameIds: ["home", "about"],
+  });
+  press(container.querySelector(".design-canvas-frame")!, "c");
+  render("two", [], { kind: "board" });
+  const world = container.querySelector<HTMLElement>(".design-canvas-world")!;
+  const before = world.style.transform;
+  // Focus outside the canvas, as after switching boards.
+  press(document.body, "v");
+  // The 1000 × 800 canvas at 100% is centred on board point (500, 400).
+  expect(onPasteFrames).toHaveBeenCalledExactlyOnceWith([
+    { ...frame("one", "home"), x: 200, y: 350 },
+    { ...frame("one", "about"), x: 600, y: 350 },
+  ]);
+  // The first pasted frame arriving alone does not refit the never-fitted board onto it.
+  render("two", [{ ...frame("two", "home"), x: 200, y: 350 }], {
+    kind: "board",
+  });
+  expect(world.style.transform).toBe(before);
+});
+
 it("commits a nudge when focus leaves, then nudges the newly selected frame", () => {
   const frame = (id: string, x: number): DesignFrame => ({
     boardId: "b",
@@ -198,6 +267,7 @@ it("commits a nudge when focus leaves, then nudges the newly selected frame", ()
           onModeChange={vi.fn()}
           onFrameChange={onFrameChange}
           onDuplicate={vi.fn()}
+          onPasteFrames={vi.fn()}
           onDelete={vi.fn()}
         />,
       ),
@@ -410,6 +480,7 @@ it("zooms, fits and toggles target/interact modes from board-wide keys, not whil
         onModeChange={onModeChange}
         onFrameChange={vi.fn()}
         onDuplicate={vi.fn()}
+        onPasteFrames={vi.fn()}
         onDelete={vi.fn()}
         shortcuts
       />,
@@ -474,6 +545,7 @@ it("presents frames in reading order: arrows step through them without moving an
           onModeChange={vi.fn()}
           onFrameChange={onFrameChange}
           onDuplicate={vi.fn()}
+          onPasteFrames={vi.fn()}
           onDelete={vi.fn()}
           shortcuts
           presenting={presenting}
@@ -539,6 +611,7 @@ it("switches between interact and target without reloading srcDoc, ignoring pick
           onModeChange={onModeChange}
           onFrameChange={vi.fn()}
           onDuplicate={vi.fn()}
+          onPasteFrames={vi.fn()}
           onDelete={vi.fn()}
         />,
       ),
@@ -627,6 +700,7 @@ it("marks only the frames the agent is reworking as busy", () => {
         onModeChange={vi.fn()}
         onFrameChange={vi.fn()}
         onDuplicate={vi.fn()}
+        onPasteFrames={vi.fn()}
         onDelete={vi.fn()}
         busyFrameIds={new Set(["b"])}
       />,

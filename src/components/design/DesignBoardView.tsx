@@ -112,6 +112,7 @@ type DesignBoardViewProps = {
   /** Re-lays each row of frames in its order, one gap apart. */
   onTidy: () => void;
   onDuplicate: (frameId: string) => void;
+  onPasteFrames: (frames: DesignFrame[]) => void;
   onDelete: (frameId: string) => void;
   history: {
     canUndo: boolean;
@@ -154,6 +155,7 @@ export function DesignBoardView({
   onFrameChange,
   onTidy,
   onDuplicate,
+  onPasteFrames,
   onDelete,
   history,
   draft,
@@ -544,6 +546,7 @@ export function DesignBoardView({
         onPresentingChange={setPresenting}
         onFrameChange={onFrameChange}
         onDuplicate={onDuplicate}
+        onPasteFrames={onPasteFrames}
         onDelete={onDelete}
         busyFrameIds={busyFrameIds}
         toolbarEnd={

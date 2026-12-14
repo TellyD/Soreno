@@ -721,19 +721,31 @@ impl AgentSessions {
         Ok(restored)
     }
 
-    /// The copy is named `<id>-copy`, then `<id>-copy-2`…, offset and put on top.
-    pub fn duplicate_design_frame(&self, board_id: &str, frame_id: &str) -> Result<DesignFrame> {
+    /// Copies a frame of `source_board_id` onto `board_id`, on top, at `position` or offset from
+    /// the source. The copy keeps the frame's ID when free there, else takes `<id>-copy`, `<id>-copy-2`…
+    pub fn duplicate_design_frame(
+        &self,
+        board_id: &str,
+        source_board_id: &str,
+        frame_id: &str,
+        position: Option<(f64, f64)>,
+    ) -> Result<DesignFrame> {
         id(board_id)?;
+        id(source_board_id)?;
         require_frame_id(frame_id)?;
         let copy = self.kanban(|db, _| {
-            let source = frame(db, board_id, frame_id)?;
+            let source = frame(db, source_board_id, frame_id)?;
+            board(db, board_id)?;
             ensure_frame_capacity(db, board_id)?;
-            let copy_id = (1..)
+            let (x, y) = position
+                .unwrap_or((source.x + DUPLICATE_OFFSET, source.y + DUPLICATE_OFFSET));
+            validate_geometry(x, y, source.width, source.height)?;
+            let copy_id = (0..)
                 .map(|index| {
-                    let suffix = if index == 1 {
-                        "-copy".to_owned()
-                    } else {
-                        format!("-copy-{index}")
+                    let suffix = match index {
+                        0 => String::new(),
+                        1 => "-copy".to_owned(),
+                        _ => format!("-copy-{index}"),
                     };
                     let base = &frame_id[..frame_id.len().min(FRAME_ID_LIMIT - suffix.len())];
                     format!("{base}{suffix}")
@@ -744,15 +756,15 @@ impl AgentSessions {
                 .expect("unbounded candidates");
             db.execute(
                 "INSERT INTO design_frames(board_id,id,title,html,x,y,width,height,z,updated_at)
-                SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, MAX(z)+1, strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, COALESCE(MAX(z), 0)+1, strftime('%Y-%m-%dT%H:%M:%fZ','now')
                 FROM design_frames WHERE board_id=?1",
                 params![
                     board_id,
                     copy_id,
                     source.title,
                     source.html,
-                    source.x + DUPLICATE_OFFSET,
-                    source.y + DUPLICATE_OFFSET,
+                    x,
+                    y,
                     source.width,
                     source.height
                 ],
