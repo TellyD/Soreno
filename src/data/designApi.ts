@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { AgentSessionMessage } from "../domain/agentSessions";
+import type { SkillSummary } from "../domain/skills";
 import type {
   DesignBoard,
   DesignConversationEntry,
@@ -10,28 +11,27 @@ import type {
 } from "../domain/design";
 
 export const loadDesignBoards = () => invoke<DesignBoard[]>("design_boards");
+export const listDesignOmpSkills = (projectId: string | null) =>
+  invoke<SkillSummary[]>("design_omp_skills", { projectId });
 export const createDesignBoard = (
   name: string,
   autoNamed: boolean,
   projectId: string | null,
   executable: string,
-  { effort, model }: DesignLaunch,
+  launch: DesignLaunch,
 ) =>
   invoke<DesignBoard>("design_create_board", {
     name,
     autoNamed,
     projectId,
     executable,
-    effort,
-    model,
+    ...launch,
   });
 export const renameDesignBoard = (boardId: string, name: string) =>
   invoke<DesignBoard>("design_rename_board", { boardId, name });
 /** Refused while the board's agent runs. */
-export const setDesignBoardLaunch = (
-  boardId: string,
-  { effort, model }: DesignLaunch,
-) => invoke<DesignBoard>("design_set_board_launch", { boardId, effort, model });
+export const setDesignBoardLaunch = (boardId: string, launch: DesignLaunch) =>
+  invoke<DesignBoard>("design_set_board_launch", { boardId, ...launch });
 export const deleteDesignBoard = (boardId: string) =>
   invoke<void>("design_delete_board", { boardId });
 export const loadDesignConversation = (boardId: string) =>

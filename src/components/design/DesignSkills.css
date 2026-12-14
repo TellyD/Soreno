@@ -1,0 +1,8 @@
+.design-skills-summary {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-group-projects small[data-missing] {
+  color: var(--danger-text);
+}

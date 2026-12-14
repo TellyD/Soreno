@@ -2,32 +2,41 @@ import { useEffect, useId, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
   readPreference,
-  writePreference,
+  writeStoredJson,
 } from "../../data/localStoragePreference";
-import { listCodexModels, type CodexModel } from "../../data/codexApi";
+import { ompModels } from "../../data/agentConversationApi";
+import { listCodexModels } from "../../data/codexApi";
+import { agentConversationModels } from "../../domain/agentConversation";
 import {
   agentLaunchPresets,
   agentProviderOf,
+  designProjectId,
   type AgentProject,
 } from "../../domain/agentSessions";
 import {
   designEfforts,
   designModelOptions,
   type DesignBoard,
+  type DesignLaunch,
+  type DesignModelOption,
 } from "../../domain/design";
+import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
 import { useI18n } from "../../i18n";
 import { useAppSettings } from "../../settings";
 import { FormDialog } from "../agents/AgentForms";
 import { AgentProjectIcon } from "../agents/AgentProjectIcon";
+import { modelSelectOptions } from "../agents/AgentConversationComposer";
 import { AgentProviderIcon } from "../agents/AgentProviderIcon";
 import { useAgentStrings } from "../agents/agentStrings";
 import { kanbanProjectOptions } from "../kanban/KanbanIssueFieldControls";
+import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/Select";
+import { DesignSkills } from "./DesignSkills";
 
 // The CLIs that resume their conversation with a changed reasoning level or model.
 const designPresets = agentLaunchPresets.filter(({ executable }) =>
-  ["claude", "codex"].includes(executable),
+  ["claude", "codex", "omp"].includes(executable),
 );
 
 // The last new board's project, agent, model and reasoning, preselected for the next one.
@@ -37,6 +46,7 @@ type DesignBoardDefaults = {
   executable?: unknown;
   model?: unknown;
   effort?: unknown;
+  ompSkills?: unknown;
 };
 
 function readDefaults(): DesignBoardDefaults {
@@ -47,33 +57,96 @@ function readDefaults(): DesignBoardDefaults {
   }
 }
 
+export function rememberDesignSkills(ompSkills: string[]) {
+  writeStoredJson(DEFAULTS_KEY, { ...readDefaults(), ompSkills });
+}
+
 export type DesignBoardFormValues = {
   name: string;
   /** No name typed: the first prompt names the board. */
   autoNamed: boolean;
   projectId: string | null;
   executable: string;
-  /** Null keeps the agent's configured reasoning level. */
-  effort: string | null;
-  /** Null keeps the agent's configured model. */
-  model: string | null;
+  launch: DesignLaunch;
 };
 
 /** A design agent's reasoning and model choices, `""` keeping the CLI's own; no models for other agents. */
 export function useDesignLaunchOptions(
   executable: string,
   model: string | null,
+  /** Where OMP lists its models, with that project's configuration. */
+  projectId: string,
+  /** An SSH project not reached yet: OMP lists its models once it connects. */
+  dormant: boolean,
 ) {
   const { t } = useI18n();
-  const { thinkingLevels } = useAgentStrings().conversation;
-  const codex = agentProviderOf(executable) === "codex";
-  const [codexModels, setCodexModels] = useState<CodexModel[]>([]);
-  // shortcut: the local Codex cache only, so a Codex board on an SSH or WSL project without one offers only the default model; list models in the board's environment if users hit it.
+  const formatError = useBackendErrorFormatter();
+  const { thinkingLevels, modelSearch, noModel } =
+    useAgentStrings().conversation;
+  const provider = agentProviderOf(executable);
+  const notConnected = provider === "omp" && dormant;
+  const ompProject = provider === "omp" && !dormant ? projectId : null;
+  const source = provider === "codex" ? "codex" : ompProject;
+  const [listed, setListed] = useState<
+    | { source: string; models: DesignModelOption[] }
+    | { source: string; error: unknown }
+    | null
+  >(null);
   useEffect(() => {
-    if (codex) void listCodexModels().then(setCodexModels);
-  }, [codex]);
-  const models = designModelOptions(executable, codexModels, model);
+    // shortcut: the local Codex cache only, so a Codex board on an SSH or WSL project without one offers only the default model; list models in the board's environment if users hit it.
+    const request =
+      provider === "codex"
+        ? listCodexModels().then((models) =>
+            models.map(({ id, displayName }) => ({
+              value: id,
+              label: displayName,
+            })),
+          )
+        : ompProject
+          ? ompModels(ompProject).then((value) =>
+              modelSelectOptions(agentConversationModels(value)),
+            )
+          : null;
+    if (!request || !source) return;
+    let current = true;
+    request.then(
+      (models) => {
+        if (current) setListed({ source, models });
+      },
+      (error: unknown) => {
+        if (current) setListed({ source, error });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [provider, ompProject, source]);
+  const loaded = listed && listed.source === source ? listed : null;
+  const models = designModelOptions(
+    executable,
+    loaded && "models" in loaded ? loaded.models : [],
+    model,
+  );
+  // `omp models` takes seconds: say it is loading, or why it failed, rather than offering only the default.
+  const status = notConnected
+    ? { label: t("design.modelsNotConnected") }
+    : !source
+      ? null
+      : !loaded
+        ? { label: t("design.modelsLoading") }
+        : "error" in loaded
+          ? {
+              label: t("design.modelsUnavailable"),
+              description: formatError(loaded.error),
+            }
+          : null;
   return {
+    notConnected,
+    // Codex and OMP list every model their providers serve.
+    modelSearch:
+      provider === "claude"
+        ? undefined
+        : { placeholder: modelSearch, empty: noModel },
     effortOptions: [
       { value: "", label: t("design.effortDefault") },
       ...designEfforts.map((level) => ({
@@ -84,6 +157,8 @@ export function useDesignLaunchOptions(
     modelOptions: models && [
       { value: "", label: t("design.modelDefault") },
       ...models,
+      // No model name holds a NUL: this value never matches one.
+      ...(status ? [{ value: "\0status", disabled: true, ...status }] : []),
     ],
   };
 }
@@ -96,6 +171,8 @@ export function DesignBoardForm({
   overviewProjectIds = new Set<string>(),
   pending,
   returnFocusRef,
+  dormantProjectIds = [],
+  onConnectProject,
   onCancel,
   onSubmit,
 }: {
@@ -109,11 +186,15 @@ export function DesignBoardForm({
   fixedProject?: AgentProject;
   pending: boolean;
   returnFocusRef?: RefObject<HTMLElement | null>;
+  /** SSH projects not reached yet; the form offers to connect one. */
+  dormantProjectIds?: readonly string[];
+  onConnectProject?: (projectId: string) => Promise<void>;
   onCancel: () => void;
   onSubmit: (values: DesignBoardFormValues) => void;
 }) {
   const { t } = useI18n();
-  const { thinking, model: modelLabel } = useAgentStrings().conversation;
+  const s = useAgentStrings();
+  const { thinking, model: modelLabel } = s.conversation;
   const { settings } = useAppSettings();
   const id = useId();
   const shown = designPresets.filter(
@@ -141,10 +222,22 @@ export function DesignBoardForm({
   const [effort, setEffort] = useState(
     () => designEfforts.find((level) => level === defaults.effort) ?? "",
   );
-  const { effortOptions, modelOptions } = useDesignLaunchOptions(
-    executable,
-    model || null,
+  const [ompSkills, setOmpSkills] = useState<string[]>(() =>
+    Array.isArray(defaults.ompSkills)
+      ? defaults.ompSkills.filter((name) => typeof name === "string")
+      : [],
   );
+  const targetProject = fixedProject?.id ?? (projectId || null);
+  // shortcut: a new board without a project lists OMP models from the Design project, missing until a first such board exists; list them locally if users hit it.
+  const launchProjectId = targetProject ?? designProjectId;
+  const { notConnected, modelSearch, effortOptions, modelOptions } =
+    useDesignLaunchOptions(
+      executable,
+      model || null,
+      launchProjectId,
+      dormantProjectIds.includes(launchProjectId),
+    );
+  const [connecting, setConnecting] = useState(false);
 
   return createPortal(
     <FormDialog
@@ -158,22 +251,23 @@ export function DesignBoardForm({
       onSubmit={() => {
         const typed = name.trim();
         if (!board)
-          writePreference(
-            DEFAULTS_KEY,
-            JSON.stringify({
-              projectId: fixedProject?.id ?? projectId,
-              executable,
-              model,
-              effort,
-            }),
-          );
+          writeStoredJson(DEFAULTS_KEY, {
+            projectId: targetProject,
+            executable,
+            model,
+            effort,
+            ompSkills: executable === "omp" ? ompSkills : defaults.ompSkills,
+          });
         onSubmit({
           name: typed || t("design.untitled"),
           autoNamed: !board && !typed,
-          projectId: fixedProject?.id ?? (projectId || null),
+          projectId: targetProject,
           executable,
-          effort: effort || null,
-          model: model || null,
+          launch: {
+            effort: effort || null,
+            model: model || null,
+            skills: executable === "omp" ? ompSkills : [],
+          },
         });
       }}
     >
@@ -248,7 +342,26 @@ export function DesignBoardForm({
                 value={model}
                 options={modelOptions}
                 onValueChange={setModel}
+                search={modelSearch}
               />
+              {notConnected && onConnectProject ? (
+                <p className="agent-form-hint design-dialog-connect">
+                  {t("design.modelsConnectHint")}
+                  <Button
+                    size="small"
+                    disabled={connecting}
+                    aria-busy={connecting || undefined}
+                    onClick={() => {
+                      setConnecting(true);
+                      void onConnectProject(launchProjectId).finally(() =>
+                        setConnecting(false),
+                      );
+                    }}
+                  >
+                    {connecting ? s.connecting : s.connect}
+                  </Button>
+                </p>
+              ) : null}
             </>
           ) : null}
           <label htmlFor={`${id}-effort`}>{thinking}</label>
@@ -258,6 +371,14 @@ export function DesignBoardForm({
             options={effortOptions}
             onValueChange={setEffort}
           />
+          {executable === "omp" ? (
+            <DesignSkills
+              projectId={targetProject}
+              value={ompSkills}
+              onChange={setOmpSkills}
+              disabled={pending || notConnected}
+            />
+          ) : null}
         </>
       )}
     </FormDialog>,

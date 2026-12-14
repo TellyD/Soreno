@@ -37,8 +37,10 @@ import {
   renumberAgentConversationImageMarkers,
 } from "../../domain/agentConversationAttachments";
 import {
+  agentProviderOf,
   agentSessionActivity,
   AGENT_ATTACHMENT_MAX_BYTES,
+  designProjectId,
   type AgentSession,
   type AgentSessionMessage,
   type AgentSessionStatus,
@@ -79,6 +81,7 @@ import { Select } from "../ui/Select";
 import { DesignCanvas } from "./DesignCanvas";
 import { DesignImplement, type DesignImplementOptions } from "./DesignAgents";
 import { useDesignLaunchOptions } from "./DesignBoardForm";
+import { DesignSkills } from "./DesignSkills";
 import "../agents/AgentConversationTranscript.css";
 
 const boardTarget: DesignTarget = { kind: "board" };
@@ -103,6 +106,8 @@ type DesignBoardViewProps = {
   status: AgentSessionStatus | undefined;
   starting: boolean;
   unavailable: boolean;
+  /** The board's SSH project is not reached yet: starting its agent connects it. */
+  dormant: boolean;
   /** The board is being deleted: its agent, stopped for it, must not restart. */
   deleting: boolean;
   visible: boolean;
@@ -148,6 +153,7 @@ export function DesignBoardView({
   status,
   starting: launching,
   unavailable,
+  dormant,
   deleting,
   visible,
   onClose,
@@ -448,9 +454,11 @@ export function DesignBoardView({
           ? s.running
           : s.stopped;
 
-  const { effortOptions, modelOptions } = useDesignLaunchOptions(
+  const { modelSearch, effortOptions, modelOptions } = useDesignLaunchOptions(
     session?.executable ?? "",
     board.model,
+    session?.projectId ?? designProjectId,
+    dormant || unavailable,
   );
   // A change restarts a running agent: never mid-turn (awaiting a permission or answer is mid-turn).
   // Nor while the project is unreachable: an SSH run left on the server would be reattached with its old options.
@@ -463,10 +471,11 @@ export function DesignBoardView({
     !!queued ||
     activity === "working" ||
     activity === "awaiting";
-  function changeLaunch(launch: DesignLaunch) {
+  function changeLaunch(change: Partial<DesignLaunch>) {
     setChangingLaunch(true);
     setRestarting(running);
-    void onLaunchChange(launch).finally(() => {
+    const { model, effort, skills } = board;
+    void onLaunchChange({ model, effort, skills, ...change }).finally(() => {
       setChangingLaunch(false);
       setRestarting(false);
     });
@@ -924,6 +933,15 @@ export function DesignBoardView({
                 event.target.value = "";
               }}
             />
+            {session && agentProviderOf(session.executable) === "omp" ? (
+              <DesignSkills
+                compact
+                projectId={board.projectId}
+                value={board.skills}
+                onChange={(skills) => changeLaunch({ skills })}
+                disabled={launchLocked}
+              />
+            ) : null}
             {modelOptions ? (
               <Select
                 size="small"
@@ -945,8 +963,9 @@ export function DesignBoardView({
                     : option,
                 )}
                 onValueChange={(model) =>
-                  changeLaunch({ effort: board.effort, model: model || null })
+                  changeLaunch({ model: model || null })
                 }
+                search={modelSearch}
               />
             ) : null}
             <Select
@@ -963,7 +982,7 @@ export function DesignBoardView({
               }
               options={effortOptions}
               onValueChange={(effort) =>
-                changeLaunch({ effort: effort || null, model: board.model })
+                changeLaunch({ effort: effort || null })
               }
             />
             <div className="agent-conversation-controls-end">

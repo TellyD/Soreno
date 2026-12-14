@@ -80,7 +80,8 @@ The profile is stored in `%APPDATA%\com.soreno.notes` (Windows),
   linked conversation. A **Chat (OMP)** session shows OMP without a terminal.
 - **Design**: whiteboard where Claude Code, Codex or OMP draws HTML/CSS screens
   in the background from a prompt; frames can be moved, duplicated and targeted
-  for a revision.
+  for a revision. OMP loads only the skills selected for the board, or none
+  if the selection is empty. New OMP boards reuse the last selection by name.
 - **Codex updates**: **Settings → AI** checks the Codex installation and offers
   **Update to** the latest version for a recognized npm or Homebrew install;
   otherwise, use its original package manager.

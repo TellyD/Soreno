@@ -3903,6 +3903,8 @@ export function AgentWorkspace({
                     overviewProjectIds={groupProjectIds}
                     boardProject={availableDesignProject}
                     onStartAgent={startDesignAgent}
+                    dormantProjectIds={workspace.dormantProjectIds ?? []}
+                    onConnectProject={connectProject}
                     registerTransitionGuard={registerTransitionGuard}
                     renderTerminal={(session, visible) => {
                       const environment = fullWorkspace.projects.find(

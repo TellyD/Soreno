@@ -27,6 +27,7 @@ import {
   setGitPanelContainer,
   enableProjectServices,
   servicesToggle,
+  sshStatusHost,
   toggleServices,
   type AgentProjectWorktreeGroup,
   type WorkspaceData,
@@ -1839,6 +1840,7 @@ it("opens a Design board whose hidden session stays out of the agents space and 
       updatedAt: "2026-01-01T00:00:00Z",
       effort: null,
       model: null,
+      skills: [],
       autoNamed: true,
     },
   ]);
@@ -1913,6 +1915,7 @@ function designBoardSetup() {
       updatedAt: "2026-01-01T00:00:00Z",
       effort: null,
       model: null,
+      skills: [],
       autoNamed: false,
     },
   ]);
@@ -2156,7 +2159,9 @@ it("shows the model a Design board's agent runs, and restarts it on the chosen o
   const launch = vi.mocked(designApi.setDesignBoardLaunch).mock;
   const start = vi.mocked(api.startAgentSession).mock;
   expect(stop.calls).toEqual([["design-1"]]);
-  expect(launch.calls).toEqual([["board-1", { effort: null, model: "opus" }]]);
+  expect(launch.calls).toEqual([
+    ["board-1", { effort: null, model: "opus", skills: [] }],
+  ]);
   expect(start.calls.map(([id]) => id)).toEqual(["design-1"]);
   expect(stop.invocationCallOrder[0]).toBeLessThan(
     launch.invocationCallOrder[0],
@@ -2182,6 +2187,35 @@ it("keeps a Design board's model and reasoning locked while its SSH project is d
       container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
         .disabled,
     ).toBe(true);
+});
+
+it("lists an OMP Design board's models once its disconnected SSH project reconnects", async () => {
+  const host = sshStatusHost();
+  designBoardSetup();
+  data.sessions = data.sessions.map((item) =>
+    item.id === "design-1" ? { ...item, executable: "omp" } : item,
+  );
+  data.disconnectedProjectIds = [project.id];
+  await render();
+  await requestDesign();
+  await click("Accueil");
+
+  // The project serves models only once reached: a list read before would be kept.
+  runtime.ompModels = [
+    { provider: "anthropic", id: "claude-fable-5", name: "Claude Fable 5" },
+  ];
+  await click(`Connecter · ${project.name}`, host);
+  const model = () =>
+    container.querySelector<HTMLButtonElement>('[aria-label="Modèle"]')!;
+  await vi.waitFor(() => expect(model().disabled).toBe(false));
+  await act(async () => model().click());
+  await vi.waitFor(() =>
+    expect(
+      [...document.querySelectorAll('[role="option"]')].some((option) =>
+        option.textContent?.includes("Claude Fable 5"),
+      ),
+    ).toBe(true),
+  );
 });
 
 it("hands a Design board to a coding agent: saved, linked, started with the frames attached", async () => {
@@ -2272,6 +2306,9 @@ it("links a session to a Design board from its side panel, sends it the board an
 
 it("creates a Design board in the session's project from its side panel, links the session and sends it the board", async () => {
   designBoardSetup();
+  vi.mocked(designApi.listDesignOmpSkills).mockResolvedValue([
+    { name: "frontend-design", description: null },
+  ]);
   vi.mocked(designApi.createDesignBoard).mockResolvedValue({
     id: "board-2",
     name: "Tableau de bord",
@@ -2281,6 +2318,7 @@ it("creates a Design board in the session's project from its side panel, links t
     updatedAt: "",
     effort: null,
     model: null,
+    skills: ["frontend-design"],
     autoNamed: false,
   });
   vi.mocked(designApi.linkDesignSession).mockResolvedValue();
@@ -2303,14 +2341,22 @@ it("creates a Design board in the session's project from its side panel, links t
   await click("design.panel.create");
   const name = dialog().querySelector<HTMLInputElement>("input")!;
   await act(async () => setInputValue(name, "Tableau de bord"));
+  await click("design.skills.choose");
+  await act(async () =>
+    document
+      .querySelector<HTMLElement>('[role="dialog"] [role="checkbox"]')!
+      .click(),
+  );
+  await click("design.skills.apply");
+  expect(designApi.createDesignBoard).not.toHaveBeenCalled();
   await click("design.create");
 
   expect(designApi.createDesignBoard).toHaveBeenCalledExactlyOnceWith(
     "Tableau de bord",
     false,
     project.id,
-    expect.any(String),
-    { effort: null, model: null },
+    "omp",
+    { effort: null, model: null, skills: ["frontend-design"] },
   );
   expect(designApi.linkDesignSession).toHaveBeenCalledExactlyOnceWith(
     "s1",

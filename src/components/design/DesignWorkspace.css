@@ -298,6 +298,13 @@
   font-size: 12px;
 }
 
+.design-dialog-connect {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .design-dialog-value {
   display: flex;
   align-items: center;

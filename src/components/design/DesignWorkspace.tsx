@@ -43,7 +43,11 @@ import { ConfirmationDialog } from "../ui/ConfirmationDialog";
 import { MenuItem, MenuSurface } from "../ui/Menu";
 import { DesignBoardGallery } from "./DesignBoardGallery";
 import { DesignBoardView, type DesignDraft } from "./DesignBoardView";
-import { DesignBoardForm, type DesignBoardFormValues } from "./DesignBoardForm";
+import {
+  DesignBoardForm,
+  rememberDesignSkills,
+  type DesignBoardFormValues,
+} from "./DesignBoardForm";
 import { DesignLinkedAgents } from "./DesignAgents";
 import "../agents/AgentConversation.css";
 import "../agents/AgentConversationComposer.css";
@@ -77,6 +81,9 @@ type DesignWorkspaceProps = {
   overviewProjectIds: ReadonlySet<string>;
   boardProject: (projectId: string) => AgentProject | undefined;
   onStartAgent: (request: DesignAgentRequest) => Promise<void>;
+  /** SSH projects not reached since launch. */
+  dormantProjectIds: readonly string[];
+  onConnectProject: (projectId: string) => Promise<void>;
   /** Closing Soreno waits for the board's pending frame writes. */
   registerTransitionGuard?: (guard: AgentTransitionGuard) => () => void;
 };
@@ -145,6 +152,8 @@ export function DesignWorkspace({
   overviewProjectIds,
   boardProject,
   onStartAgent,
+  dormantProjectIds,
+  onConnectProject,
   registerTransitionGuard,
 }: DesignWorkspaceProps) {
   const { t } = useI18n();
@@ -364,7 +373,7 @@ export function DesignWorkspace({
           values.autoNamed,
           values.projectId,
           values.executable,
-          { effort: values.effort, model: values.model },
+          values.launch,
         );
         void onSessionsChange();
       } else if (values.name !== form.board.name)
@@ -385,6 +394,7 @@ export function DesignWorkspace({
       const running = statusOf(edited.sessionId)?.state === "running";
       if (running) await onStop(edited.sessionId);
       await design.setBoardLaunch(edited.id, launch);
+      if (launch.skills !== edited.skills) rememberDesignSkills(launch.skills);
       // The reload holds the launch lock: restarting before it settles is dropped.
       // shortcut: a reload already in flight makes this one return at once, so the agent stays stopped until Start; wait on the queued reload if users hit it.
       await onSessionsChange();
@@ -447,6 +457,7 @@ export function DesignWorkspace({
           unavailable={
             !!session && unavailableProjectIds.has(session.projectId)
           }
+          dormant={!!session && dormantProjectIds.includes(session.projectId)}
           visible={visible}
           onClose={() => design.selectBoard(null)}
           onStart={onStart}
@@ -632,6 +643,8 @@ export function DesignWorkspace({
           overviewProjectIds={overviewProjectIds}
           pending={pending}
           returnFocusRef={dialogReturnRef}
+          dormantProjectIds={dormantProjectIds}
+          onConnectProject={onConnectProject}
           onCancel={() => setForm(null)}
           onSubmit={(values) => void submitForm(values)}
         />

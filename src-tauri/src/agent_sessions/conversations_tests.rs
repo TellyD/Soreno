@@ -665,6 +665,7 @@ fn design_launch_arguments_pass_launch_validation_on_resume() {
         assert!(launch_args(provider, DesignLaunch::default())
             .unwrap()
             .is_empty());
+        let skills = ["frontend-design".to_owned(), "acme/layout".to_owned()];
         for effort in ["low", "medium", "high", "xhigh", "max"] {
             for model in [None, Some("claude-fable-5-2"), Some("opus[1m]")] {
                 let args = launch_args(
@@ -672,6 +673,11 @@ fn design_launch_arguments_pass_launch_validation_on_resume() {
                     DesignLaunch {
                         effort: Some(effort),
                         model,
+                        skills: if provider == Provider::Omp {
+                            &skills
+                        } else {
+                            &[]
+                        },
                     },
                 )
                 .unwrap();
@@ -682,14 +688,17 @@ fn design_launch_arguments_pass_launch_validation_on_resume() {
             DesignLaunch {
                 effort: Some("ultra"),
                 model: None,
+                skills: &[],
             },
             DesignLaunch {
                 effort: Some("high --dangerously-skip-permissions"),
                 model: None,
+                skills: &[],
             },
             DesignLaunch {
                 effort: None,
                 model: Some("opus --dangerously-skip-permissions"),
+                skills: &[],
             },
         ] {
             assert!(launch_args(provider, launch).is_err());

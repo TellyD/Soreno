@@ -18,6 +18,7 @@ pub(crate) async fn design_create_board(
     executable: String,
     effort: Option<String>,
     model: Option<String>,
+    skills: Vec<String>,
 ) -> Result<DesignBoard, String> {
     blocking(app, move |state| {
         state.create_design_board(
@@ -28,6 +29,7 @@ pub(crate) async fn design_create_board(
             DesignLaunch {
                 effort: effort.as_deref(),
                 model: model.as_deref(),
+                skills: &skills,
             },
         )
     })
@@ -52,6 +54,7 @@ pub(crate) async fn design_set_board_launch(
     board_id: String,
     effort: Option<String>,
     model: Option<String>,
+    skills: Vec<String>,
 ) -> Result<DesignBoard, String> {
     blocking(app, move |state| {
         state.set_design_board_launch(
@@ -59,6 +62,7 @@ pub(crate) async fn design_set_board_launch(
             DesignLaunch {
                 effort: effort.as_deref(),
                 model: model.as_deref(),
+                skills: &skills,
             },
         )
     })
@@ -172,4 +176,15 @@ pub(crate) async fn design_send_to_session(
     .await?;
     notify_reply(&worker_app, &worker_session, true, start_worker);
     Ok(message)
+}
+
+#[tauri::command]
+pub(crate) async fn design_omp_skills(
+    app: AppHandle,
+    project_id: Option<String>,
+) -> Result<Vec<crate::agent_sessions::DesignSkill>, String> {
+    blocking(app, move |state| {
+        state.design_omp_skills(project_id.as_deref())
+    })
+    .await
 }

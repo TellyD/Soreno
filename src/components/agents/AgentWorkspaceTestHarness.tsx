@@ -44,8 +44,13 @@ const runtime = vi.hoisted(() => ({
   },
   settingsLoaded: true,
   showWorkspace: vi.fn(),
+  ompModels: [] as unknown[],
 }));
-vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => runtime.desktop }));
+vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: () => runtime.desktop,
+  invoke: async (command: string) =>
+    command === "agent_omp_models" ? runtime.ompModels : [],
+}));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("../../data/agentAttentionApi", () => ({
   showAgentNotification: vi.fn(async () => {}),
@@ -127,6 +132,7 @@ vi.mock("../../data/agentSessionsApi", () => ({
 }));
 vi.mock("../../data/designApi", () => ({
   loadDesignBoards: vi.fn(),
+  listDesignOmpSkills: vi.fn(),
   createDesignBoard: vi.fn(),
   renameDesignBoard: vi.fn(),
   setDesignBoardLaunch: vi.fn(),
@@ -392,6 +398,7 @@ beforeEach(() => {
   runtime.desktop = true;
   runtime.titles.clear();
   runtime.worktreeRemovalRestore = null;
+  runtime.ompModels = [];
   vi.mocked(designApi.loadDesignBoards).mockResolvedValue([]);
   vi.mocked(forgeApi.readForgeRemote).mockReturnValue(new Promise(() => {}));
   vi.mocked(forgeApi.readForgeRequests).mockResolvedValue([]);

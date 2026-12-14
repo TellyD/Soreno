@@ -110,6 +110,8 @@ export function FormDialog({
         <form
           onSubmit={(event) => {
             event.preventDefault();
+            // A portalled child dialog must not submit its parent form.
+            event.stopPropagation();
             if (!locked() && !submitDisabled) onSubmit();
           }}
         >

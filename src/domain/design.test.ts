@@ -36,7 +36,7 @@ const frame = (id: string, html = `<p>${id}</p>`): DesignFrame => ({
 const frames = [frame("home"), frame("--help")];
 
 it("offers each design CLI's models, keeping a saved one the CLI no longer lists", () => {
-  const codex = [{ id: "gpt-5.5", displayName: "GPT-5.5" }];
+  const codex = [{ value: "gpt-5.5", label: "GPT-5.5" }];
   const claude = designModelOptions("/usr/bin/claude", codex, "opus");
   expect(claude?.filter(({ value }) => value === "opus")).toHaveLength(1);
   expect(claude?.some(({ value }) => value === "gpt-5.5")).toBe(false);
@@ -45,7 +45,7 @@ it("offers each design CLI's models, keeping a saved one the CLI no longer lists
     { value: "o3", label: "o3" },
   ]);
   expect(designModelOptions("codex", codex, "gpt-5.5")).toHaveLength(1);
-  expect(designModelOptions("omp", codex, null)).toBeNull();
+  expect(designModelOptions("pi", codex, null)).toBeNull();
 });
 
 it("leaves the frame list to the CLI and targets the whole board on one line", () => {
@@ -220,6 +220,7 @@ it("sorts boards newest first or by natural name, reversed on demand", () => {
       updatedAt,
       effort: null,
       model: null,
+      skills: [],
       autoNamed: false,
     }) satisfies DesignBoard;
   const boards = [

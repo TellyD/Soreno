@@ -28,6 +28,7 @@ const board: DesignBoard = {
   updatedAt: "",
   effort: null,
   model: null,
+  skills: [],
   autoNamed: false,
 };
 const frame = (id: string, extra: Partial<DesignFrame> = {}): DesignFrame => ({

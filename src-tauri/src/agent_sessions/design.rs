@@ -51,6 +51,7 @@ pub struct DesignBoard {
     pub effort: Option<String>,
     /// The CLI's model the hidden session launches with; none keeps the CLI's own.
     pub model: Option<String>,
+    pub skills: Vec<String>,
     /// Named by Soreno: the first prompt renames the board.
     pub auto_named: bool,
 }
@@ -60,6 +61,7 @@ pub struct DesignBoard {
 pub struct DesignLaunch<'a> {
     pub effort: Option<&'a str>,
     pub model: Option<&'a str>,
+    pub skills: &'a [String],
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -377,7 +379,7 @@ fn query_boards(db: &Connection, board_id: Option<&str>) -> Result<Vec<DesignBoa
         .query_map(params![board_id, PROJECT_ID], |row| {
             let executable: String = row.get(7)?;
             let args: String = row.get(8)?;
-            let (effort, model) = serde_json::from_str::<Vec<String>>(&args)
+            let (effort, model, skills) = serde_json::from_str::<Vec<String>>(&args)
                 .map(|args| launch_policy::launch_options_of(&executable, &args))
                 .unwrap_or_default();
             Ok(DesignBoard {
@@ -390,6 +392,7 @@ fn query_boards(db: &Connection, board_id: Option<&str>) -> Result<Vec<DesignBoa
                 auto_named: row.get(6)?,
                 effort,
                 model,
+                skills,
             })
         })
         .map_err(|error| error.to_string())?;
@@ -441,7 +444,7 @@ fn frame(db: &Connection, board_id: &str, frame_id: &str) -> Result<DesignFrame>
 }
 
 /// `~/.soreno/design`, created when missing.
-fn design_directory() -> Result<String> {
+pub(super) fn design_directory() -> Result<String> {
     let path = std::env::home_dir()
         .ok_or("Home folder not found.")?
         .join(".soreno")
@@ -451,6 +454,22 @@ fn design_directory() -> Result<String> {
     path.into_os_string()
         .into_string()
         .map_err(|_| "Invalid Design folder path.".into())
+}
+
+pub(super) fn local_project(path: String) -> AgentProject {
+    AgentProject {
+        id: PROJECT_ID.into(),
+        name: "Design".into(),
+        path,
+        environment: AgentEnvironment {
+            kind: "local".into(),
+            distribution: None,
+            ssh: None,
+        },
+        icon_data_url: None,
+        icon: None,
+        color: None,
+    }
 }
 
 impl AgentSessions {
@@ -487,11 +506,11 @@ impl AgentSessions {
         directory: impl FnOnce() -> Result<String>,
     ) -> Result<DesignBoard> {
         let name = board_name(name)?;
-        // Existing OMP and Pi boards still launch; new ones take the CLIs that resume with a new effort or model.
-        let Some(provider @ (Provider::Claude | Provider::Codex)) =
+        // Existing Pi boards still launch; new ones take the CLIs that resume with a new effort or model.
+        let Some(provider @ (Provider::Claude | Provider::Codex | Provider::Omp)) =
             conversations::provider(executable)
         else {
-            return Err("Choose Claude Code or Codex.".into());
+            return Err("Choose Claude Code, Codex or OMP.".into());
         };
         let args = launch_policy::launch_args(provider, launch)?;
         let project_id = match project_id {
@@ -501,19 +520,7 @@ impl AgentSessions {
                 require_project(&*lock(&self.store)?, project_id)?.id
             }
             None => {
-                let project = AgentProject {
-                    id: PROJECT_ID.into(),
-                    name: "Design".into(),
-                    path: directory()?,
-                    environment: AgentEnvironment {
-                        kind: "local".into(),
-                        distribution: None,
-                        ssh: None,
-                    },
-                    icon_data_url: None,
-                    icon: None,
-                    color: None,
-                };
+                let project = local_project(directory()?);
                 validate_project(&project)?;
                 // Rewritten each time: the home directory may have moved since.
                 put(
@@ -540,8 +547,7 @@ impl AgentSessions {
             service_id: None,
             working_directory: None,
             executable: executable.into(),
-            // Only the chosen effort and model, not the user's default agent arguments: they could undo
-            // `restrict_launch` (e.g. bypass permissions).
+            // Default agent arguments could undo `restrict_launch` (e.g. bypass permissions).
             args,
             created_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             favorite: false,

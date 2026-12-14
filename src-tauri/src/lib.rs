@@ -372,6 +372,7 @@ pub fn run() {
             commands::codex::update_codex_cli,
             commands::codex::list_codex_models,
             commands::design::design_boards,
+            commands::design::design_omp_skills,
             commands::design::design_create_board,
             commands::design::design_rename_board,
             commands::design::design_set_board_launch,

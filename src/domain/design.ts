@@ -12,14 +12,16 @@ export type DesignBoard = {
   effort: string | null;
   /** The hidden agent's model; null keeps the CLI's own. */
   model: string | null;
+  /** Only OMP designers use this allowlist; an empty selection disables skills. */
+  skills: string[];
   /** Named by Soreno: the first prompt renames the board. */
   autoNamed: boolean;
 };
 
 /** What a board's hidden agent launches with; null keeps the CLI's own. */
-export type DesignLaunch = Pick<DesignBoard, "effort" | "model">;
+export type DesignLaunch = Pick<DesignBoard, "effort" | "model" | "skills">;
 
-// Reasoning levels both design CLIs accept; the backend maps each to its CLI's option.
+// Reasoning levels every design CLI accepts; the backend maps each to its CLI's option.
 export const designEfforts = ["low", "medium", "high", "xhigh", "max"];
 
 // Claude Code aliases, each following its family's newest version.
@@ -30,21 +32,25 @@ const CLAUDE_MODELS = [
   { value: "haiku", label: "Haiku" },
 ];
 
+export type DesignModelOption = {
+  value: string;
+  label: string;
+  description?: string;
+};
+
 /** Models a design agent launches with, the current one kept when the CLI no longer lists it; null for other agents. */
 export function designModelOptions(
   executable: string,
-  codexModels: readonly { id: string; displayName: string }[],
+  /** The models Codex or OMP lists. */
+  listed: readonly DesignModelOption[],
   current: string | null,
 ) {
   const provider = agentProviderOf(executable);
   const models =
     provider === "claude"
       ? CLAUDE_MODELS
-      : provider === "codex"
-        ? codexModels.map(({ id, displayName }) => ({
-            value: id,
-            label: displayName,
-          }))
+      : provider === "codex" || provider === "omp"
+        ? listed
         : null;
   if (!models) return null;
   return current && !models.some(({ value }) => value === current)

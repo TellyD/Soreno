@@ -1,4 +1,4 @@
-//! Runs the `omp` of a project's conversations in its environment: updates, model list.
+//! Runs the `omp` of a project's conversations in its environment: updates, model and skill lists.
 use super::{AgentProject, Result};
 use crate::codex_cli::process::{run_command_output, CommandFailure};
 use std::time::Duration;
@@ -37,18 +37,84 @@ pub(super) fn models(project: &AgentProject) -> Result<serde_json::Value> {
     )?)
 }
 
-/// The JSON line holding `models`; a shell profile's banner may precede it.
 fn parse_models(output: &str) -> Result<serde_json::Value> {
-    output
-        .lines()
-        .rev()
-        .find_map(|line| {
-            serde_json::from_str::<serde_json::Value>(line.trim())
-                .ok()?
-                .get_mut("models")
-                .map(serde_json::Value::take)
+    json_field(output, "models").ok_or_else(|| "Unreadable OMP model list.".into())
+}
+
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub(crate) struct DesignSkill {
+    pub name: String,
+    pub description: Option<String>,
+}
+
+/// The skills `omp skill list --json` finds in the project, for a designer to pick.
+pub(super) fn design_skills(project: &AgentProject) -> Result<Vec<DesignSkill>> {
+    parse_skills(&run(
+        project,
+        &["skill", "list", "--json"],
+        Some(project.path.as_str()),
+        CHECK_TIMEOUT,
+    )?)
+}
+
+/// Visible skills whose name `--skills=` takes literally; the first of a repeated name wins.
+fn parse_skills(output: &str) -> Result<Vec<DesignSkill>> {
+    let serde_json::Value::Array(entries) =
+        json_field(output, "skills").ok_or("Unreadable OMP skill list.")?
+    else {
+        return Err("Unreadable OMP skill list.".into());
+    };
+    let mut skills: Vec<DesignSkill> = Vec::new();
+    for entry in entries {
+        let Some(name) = entry.get("name").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if entry.get("hide").and_then(serde_json::Value::as_bool) == Some(true)
+            || !design_skill_name(name)
+            || skills.iter().any(|skill| skill.name == name)
+        {
+            continue;
+        }
+        skills.push(DesignSkill {
+            name: name.into(),
+            description: entry
+                .get("description")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|description| !description.is_empty())
+                .map(Into::into),
+        });
+    }
+    Ok(skills)
+}
+
+/// A skill name usable as an exact `--skills=` glob: no wildcard, separator or shell character.
+pub(crate) fn design_skill_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 256
+        && name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(byte, b'.' | b'_' | b'-' | b'/' | b'@' | b'~' | b':' | b'+')
         })
-        .ok_or_else(|| "Unreadable OMP model list.".into())
+}
+
+/// `field` of the first JSON object starting a line, possibly spanning several; a shell
+/// profile's banner may precede it.
+fn json_field(output: &str, field: &str) -> Option<serde_json::Value> {
+    let mut start = 0;
+    output.split_inclusive('\n').find_map(|line| {
+        let offset = start + line.len() - line.trim_start().len();
+        start += line.len();
+        if !line.trim_start().starts_with('{') {
+            return None;
+        }
+        serde_json::Deserializer::from_str(&output[offset..])
+            .into_iter::<serde_json::Value>()
+            .next()?
+            .ok()?
+            .get_mut(field)
+            .map(serde_json::Value::take)
+    })
 }
 
 /// `omp`'s stdout, or its error output when it fails; `directory` is entered first.
@@ -148,7 +214,7 @@ fn newer_version(output: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{newer_version, parse_models};
+    use super::{design_skill_name, newer_version, parse_models, parse_skills, DesignSkill};
 
     #[test]
     fn reads_the_newer_version_omp_reports() {
@@ -174,5 +240,35 @@ mod tests {
         );
         assert!(parse_models("Welcome\n").is_err());
         assert!(parse_models("Welcome\n{\"other\":1}\n").is_err());
+    }
+
+    #[test]
+    fn reads_pickable_skills_from_multiline_json_after_a_banner() {
+        let output = "Welcome {user}\n{\n  \"skills\": [\n    {\"name\": \"frontend-design\", \"description\": \"Design.\\n\", \"hide\": false},\n    {\"name\": \"hidden\", \"description\": \"x\", \"hide\": true},\n    {\"name\": \"bad*glob\", \"description\": \"x\"},\n    {\"name\": \"frontend-design\", \"description\": \"duplicate\"},\n    {\"name\": \"@scope/pkg:skill\", \"description\": \"  \"}\n  ],\n  \"warnings\": []\n}\n";
+        assert_eq!(
+            parse_skills(output).unwrap(),
+            vec![
+                DesignSkill {
+                    name: "frontend-design".into(),
+                    description: Some("Design.".into()),
+                },
+                DesignSkill {
+                    name: "@scope/pkg:skill".into(),
+                    description: None,
+                },
+            ]
+        );
+        assert!(parse_skills("Welcome\n{\"skills\":{}}\n").is_err());
+        assert!(parse_skills("Welcome\n").is_err());
+    }
+
+    #[test]
+    fn accepts_only_literal_skill_names() {
+        assert!(design_skill_name("a.b_c-d/e@f~g:h+1"));
+        assert!(design_skill_name(&"a".repeat(256)));
+        assert!(!design_skill_name(&"a".repeat(257)));
+        for name in ["", "a*", "a?", "a b", "a,b", "[a]", "{a}", "a;b", "é"] {
+            assert!(!design_skill_name(name), "{name}");
+        }
     }
 }

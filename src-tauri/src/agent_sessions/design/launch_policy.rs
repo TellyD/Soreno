@@ -1,4 +1,6 @@
-use super::super::{codex_overrides, conversations::Provider, Result};
+use super::super::{
+    codex_overrides, conversations::Provider, omp_update::design_skill_name, Result,
+};
 use super::DesignLaunch;
 
 /// Reasoning levels all four design CLIs accept.
@@ -11,6 +13,13 @@ pub(in crate::agent_sessions) fn launch_args(
 ) -> Result<Vec<String>> {
     let mut args = effort_args(provider, launch.effort)?;
     args.extend(model_args(provider, launch.model)?);
+    if !launch.skills.is_empty() {
+        // OMP treats commas and globs as patterns, not literal skill names.
+        if provider != Provider::Omp || !launch.skills.iter().all(|name| design_skill_name(name)) {
+            return Err("Invalid OMP Design skill selection.".into());
+        }
+        args.push(format!("--skills={}", launch.skills.join(",")));
+    }
     Ok(args)
 }
 
@@ -50,15 +59,25 @@ fn model_args(provider: Provider, model: Option<&str>) -> Result<Vec<String>> {
     })
 }
 
-/// The reasoning level and model `launch_args` gave these arguments; none for arguments it cannot give.
+pub(in crate::agent_sessions) fn skill_filter(args: &[String]) -> Option<&str> {
+    args.iter().find_map(|arg| arg.strip_prefix("--skills="))
+}
+
 pub(in crate::agent_sessions) fn launch_options_of(
     executable: &str,
     args: &[String],
-) -> (Option<String>, Option<String>) {
+) -> (Option<String>, Option<String>, Vec<String>) {
     let Some(provider) = super::super::conversations::provider(executable) else {
-        return (None, None);
+        return Default::default();
     };
-    std::iter::once(None)
+    let (args, skills) = match args.split_last() {
+        Some((last, rest)) if provider == Provider::Omp => match last.strip_prefix("--skills=") {
+            Some(names) => (rest, names.split(',').map(str::to_owned).collect()),
+            None => (args, Vec::new()),
+        },
+        _ => (args, Vec::new()),
+    };
+    let (effort, model) = std::iter::once(None)
         .chain(EFFORTS.map(Some))
         .find_map(|effort| {
             let rest = args.strip_prefix(effort_args(provider, effort).ok()?.as_slice())?;
@@ -77,14 +96,16 @@ pub(in crate::agent_sessions) fn launch_options_of(
             };
             Some((effort.map(Into::into), model))
         })
-        .unwrap_or_default()
+        .unwrap_or_default();
+    (effort, model, skills)
 }
 
 const RESTRICTION_FAILED: &str = "Could not restrict the Design agent to its private folder: the folder path contains an unsupported character.";
 
 /// Confines a design agent: it reads anything, writes only in its private `directory`, runs no
 /// command but `soreno design frame` (and read-only ones for Codex, which reads through its shell),
-/// and is never stopped by a permission prompt.
+/// and is never stopped by a permission prompt. OMP and Pi get their tool list here; the Pi/OMP
+/// bridge blocks their writes and commands outside it.
 pub(in crate::agent_sessions) fn restrict_launch(
     args: &mut Vec<String>,
     provider: Provider,
@@ -157,11 +178,17 @@ pub(in crate::agent_sessions) fn restrict_launch(
                 "permissions.soreno_design.network.enabled=true".into(),
             ]
         }
-        // shortcut: OMP and Pi have no command allowlist, so their bash tool runs any command beyond the soreno CLI; drop these legacy designers or confine bash once they offer an allowlist.
-        Provider::Omp => vec![
-            "--tools=read,grep,glob,edit,write,bash".into(),
-            "--approval-mode=yolo".into(),
-        ],
+        Provider::Omp => {
+            let mut options = vec![
+                "--tools=read,grep,glob,write,bash".into(),
+                "--approval-mode=yolo".into(),
+            ];
+            // An empty allowlist would enable every skill, including on older boards.
+            if skill_filter(args).is_none() {
+                options.push("--no-skills".into());
+            }
+            options
+        }
         Provider::Pi => vec!["--tools".into(), "read,grep,find,ls,edit,write,bash".into()],
     };
     args.splice(0..0, restrictions);

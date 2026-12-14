@@ -72,7 +72,7 @@ fn a_design_session_is_never_a_service_and_keeps_its_design_flag() {
 #[test]
 fn a_board_owns_its_hidden_session_and_frames_until_deleted() {
     let (state, directory) = board_state();
-    for executable in ["bash", "omp", "pi"] {
+    for executable in ["bash", "pi"] {
         assert!(state
             .create_design_board_with(
                 "Shell",
@@ -106,6 +106,7 @@ fn a_board_owns_its_hidden_session_and_frames_until_deleted() {
             DesignLaunch {
                 effort: Some("max"),
                 model: Some("gpt-5.5"),
+                skills: &[],
             },
             || Ok(directory.to_str().unwrap().into()),
         )
@@ -136,6 +137,7 @@ fn a_board_owns_its_hidden_session_and_frames_until_deleted() {
             DesignLaunch {
                 effort: Some("low"),
                 model: Some("gpt-5.5"),
+                skills: &[],
             },
         )
         .unwrap();
@@ -149,6 +151,7 @@ fn a_board_owns_its_hidden_session_and_frames_until_deleted() {
             DesignLaunch {
                 effort: None,
                 model: Some("o4-mini"),
+                skills: &[],
             },
         )
         .unwrap();
@@ -160,14 +163,17 @@ fn a_board_owns_its_hidden_session_and_frames_until_deleted() {
         DesignLaunch {
             effort: Some("ultra"),
             model: None,
+            skills: &[],
         },
         DesignLaunch {
             effort: None,
             model: Some("gpt' -c x='y"),
+            skills: &[],
         },
         DesignLaunch {
             effort: None,
             model: Some("--dangerously-bypass-approvals-and-sandbox"),
+            skills: &[],
         },
     ] {
         assert!(state.set_design_board_launch(&wide.id, launch).is_err());
@@ -210,6 +216,64 @@ fn a_board_owns_its_hidden_session_and_frames_until_deleted() {
     state.delete_project("project").unwrap();
     assert!(state.design_boards().unwrap().is_empty());
     std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn an_omp_board_remembers_only_the_selected_skills_and_can_clear_them() {
+    let (state, directory) = board_state();
+    let skills = ["frontend-design".into(), "acme/layout".into()];
+    let launch = DesignLaunch {
+        effort: Some("high"),
+        model: Some("opus"),
+        skills: &skills,
+    };
+    let board = state
+        .create_design_board("Design", false, Some("project"), "omp", launch)
+        .unwrap();
+    assert_eq!(board.skills, skills);
+    assert_eq!(board.model.as_deref(), launch.model);
+    assert_eq!(board.effort.as_deref(), launch.effort);
+    let args = || {
+        let mut args = require_session(&lock(&state.store).unwrap(), &board.session_id)
+            .unwrap()
+            .args;
+        issue_requests::add_instruction(
+            &mut args,
+            conversations::Provider::Omp,
+            "/tmp/p",
+            true,
+            false,
+        )
+        .unwrap();
+        args
+    };
+    let selected = args();
+    assert!(selected
+        .iter()
+        .any(|arg| arg == "--skills=frontend-design,acme/layout"));
+    assert!(!selected.iter().any(|arg| arg == "--no-skills"));
+    for name in ["*", "layout,other", "x?", ""] {
+        assert!(state
+            .set_design_board_launch(
+                &board.id,
+                DesignLaunch {
+                    skills: &[name.into()],
+                    ..launch
+                }
+            )
+            .is_err());
+    }
+    for agent in ["claude", "codex"] {
+        assert!(state
+            .create_design_board("Design", false, Some("project"), agent, launch)
+            .is_err());
+    }
+    let cleared = state
+        .set_design_board_launch(&board.id, DesignLaunch::default())
+        .unwrap();
+    assert!(cleared.skills.is_empty());
+    assert!(args().iter().any(|arg| arg == "--no-skills"));
+    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
@@ -602,6 +666,7 @@ fn a_design_agent_launches_with_the_design_instruction() {
             DesignLaunch {
                 effort: None,
                 model: Some("fable"),
+                skills: &[],
             },
             || unreachable!(),
         )
@@ -869,8 +934,9 @@ fn a_design_agent_launches_confined_to_its_private_directory() {
     assert_eq!(
         launch(Provider::Omp, "/tmp/p", true, false).unwrap(),
         [
-            "--tools=read,grep,glob,edit,write,bash",
+            "--tools=read,grep,glob,write,bash",
             "--approval-mode=yolo",
+            "--no-skills",
             "--model",
             "m"
         ]
@@ -899,6 +965,7 @@ fn a_design_agent_launches_confined_to_its_private_directory() {
                 || arg.starts_with("--ask-for-approval")
                 || arg.starts_with("default_permissions")
                 || arg.starts_with("--tools")
+                || arg == "--no-skills"
                 || arg.starts_with("--approval-mode")),
             "{args:?}"
         );

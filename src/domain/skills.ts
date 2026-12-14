@@ -7,10 +7,13 @@ type SkillSource = {
   sourceUrl: string | null;
 };
 
-export type InstalledSkill = {
+export type SkillSummary = {
   name: string;
-  title: string;
   description: string | null;
+};
+
+export type InstalledSkill = SkillSummary & {
+  title: string;
   source: SkillSource | null;
 };
 
@@ -18,10 +21,10 @@ export type SkillInventory = {
   skills: InstalledSkill[];
 };
 
-export function filterSkills(
-  skills: InstalledSkill[],
+export function filterSkills<T extends SkillSummary & Partial<InstalledSkill>>(
+  skills: T[],
   query: string,
-): InstalledSkill[] {
+): T[] {
   const needle = query.trim().toLocaleLowerCase();
   if (!needle) return skills;
   return skills.filter((skill) =>

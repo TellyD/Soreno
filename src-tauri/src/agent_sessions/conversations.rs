@@ -704,6 +704,16 @@ pub(super) fn prepare_launch(
             None
         };
     if !provider.uses_hooks() {
+        let system_append = private_directory.map(|directory| {
+            let mut text = issue_requests::agent_instruction(session.design, directory);
+            if session.design && provider == Provider::Omp {
+                if let Some(skills) = super::design::launch_policy::skill_filter(&session.args) {
+                    text.push_str(" Before designing, read each selected skill using skill://<name> and apply it within the board constraints. Report any that are unavailable. Selected skills: ");
+                    text.push_str(skills);
+                }
+            }
+            text
+        });
         let descriptor = serde_json::json!({
             "version": 1,
             "runId": run_id,
@@ -712,7 +722,7 @@ pub(super) fn prepare_launch(
             "expectedSessionId": fields.conversation.as_ref().map(|conversation| &conversation.session_id),
             "remote": remote,
             // Pi/OMP ignore APPEND_SYSTEM.md once the flag is given: their bridge appends the text.
-            "systemAppend": private_directory.map(|directory| issue_requests::agent_instruction(session.design, directory)),
+            "systemAppend": system_append,
             "designDirectory": private_directory.filter(|_| session.design),
         });
         let bridge = format!("const soreno = {};\n{BRIDGE}", descriptor);

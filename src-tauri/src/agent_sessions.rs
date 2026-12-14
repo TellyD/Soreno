@@ -35,6 +35,7 @@ mod linear_links;
 mod listening_ports;
 mod messages;
 mod omp_update;
+pub(crate) use omp_update::DesignSkill;
 mod output;
 mod program_status;
 mod remote_host;
@@ -1203,6 +1204,14 @@ impl AgentSessions {
     }
     pub(crate) fn omp_models(&self, project_id: &str) -> Result<serde_json::Value> {
         omp_update::models(&self.project(project_id)?)
+    }
+    /// Skills a Design OMP session may load: the project's, or the local Design folder's.
+    pub(crate) fn design_omp_skills(&self, project_id: Option<&str>) -> Result<Vec<DesignSkill>> {
+        let project = match project_id {
+            Some(project_id) => self.project(project_id)?,
+            None => design::local_project(design::design_directory()?),
+        };
+        omp_update::design_skills(&project)
     }
     pub(crate) fn set_conversation_launch_model(
         &self,

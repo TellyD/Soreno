@@ -29,8 +29,10 @@ import {
   type WorkspaceData,
   retryFromNotification,
   requestAutomations,
+  requestDesign,
 } from "./AgentWorkspaceTestHarness";
 import { localTestProject as project } from "./testProject";
+import { setInputValue } from "../ui/testInput";
 import * as api from "../../data/agentSessionsApi";
 import * as gitApi from "../../data/projectGitApi";
 import * as automationsApi from "../../data/automationsApi";
@@ -873,6 +875,53 @@ it("keeps a dormant SSH project passive until launching a session connects it", 
     expect(gitPanel()?.hasAttribute("data-disconnected")).toBe(false),
   );
   expect(button("Déconnecter · Soreno", host)).not.toBeNull();
+});
+
+it("connects a dormant SSH project from the new Design board form to list its OMP models", async () => {
+  sshStatusHost();
+  data.disconnectedProjectIds = ["p1"];
+  data.dormantProjectIds = ["p1"];
+  runtime.ompModels = [
+    { provider: "anthropic", id: "claude-fable-5", name: "Claude Fable 5" },
+    { provider: "amazon-bedrock", id: "nova-lite", name: "Nova Lite" },
+  ];
+  await render();
+  await requestDesign();
+  await click("design.newBoard");
+  const choose = async (select: string, option: string) => {
+    await act(async () => button(select, dialog()).click());
+    const item = [
+      ...document.querySelectorAll<HTMLElement>('[role="option"]'),
+    ].find((element) => element.textContent?.includes(option))!;
+    await act(async () => {
+      item.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      item.click();
+    });
+  };
+  await choose("design.noProject", project.name);
+  const connectButtons = () =>
+    [...dialog().querySelectorAll("button")].filter(
+      (item) => item.textContent === "Connecter",
+    );
+  // OMP is the first design agent.
+  await act(async () => connectButtons()[0].click());
+
+  expect(api.setAgentProjectConnected).toHaveBeenCalledExactlyOnceWith(
+    "p1",
+    true,
+  );
+  await vi.waitFor(() => expect(connectButtons()).toEqual([]));
+  await act(async () => button("design.modelDefault", dialog()).click());
+  const search =
+    document.querySelector<HTMLInputElement>(".app-select-search")!;
+  await act(async () => setInputValue(search, "anthropic"));
+  await vi.waitFor(() =>
+    expect(
+      [...document.querySelectorAll('[role="option"]')]
+        .map((option) => option.textContent)
+        .filter((text) => text?.match(/Fable|Nova/)),
+    ).toEqual(["Claude Fable 5anthropic"]),
+  );
 });
 
 it("connects a dormant SSH project before reading it for a quick worktree", async () => {
