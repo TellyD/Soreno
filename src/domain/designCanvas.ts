@@ -198,7 +198,7 @@ export function designSnap(
 /** The target Escape leaves for: element → its frame → the board. */
 export function designEscapeTarget(target: DesignTarget): DesignTarget {
   return target.kind === "element"
-    ? { kind: "frame", frameId: target.frameId }
+    ? { kind: "frame", frameIds: [target.frameId] }
     : { kind: "board" };
 }
 

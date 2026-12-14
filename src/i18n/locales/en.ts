@@ -57,7 +57,7 @@ export const en = {
   "design.canvas.target": "Target an element in a frame",
   "design.canvas.interact": "Interact with a frame",
   "design.canvas.frameHint":
-    "Arrow keys to move, Delete to delete, Ctrl+D to duplicate, double-click to target an element.",
+    "Arrow keys to move, Delete to delete, Ctrl+D to duplicate, Shift+click to add to the selection, double-click to target an element.",
   "design.canvas.duplicate": "Duplicate",
   "design.canvas.delete": "Delete",
   "editor.ariaLabel": "Editor",
@@ -1205,6 +1205,7 @@ export const en = {
   "design.target.label": "Target",
   "design.target.board": "Whole board",
   "design.target.frame": "Frame: {title}",
+  "design.target.frames": "{count} frames",
   "design.target.element": "Element: {selector}",
   "design.target.remove": "Target the whole board",
   "design.imageUnsupported":
@@ -1243,6 +1244,7 @@ export const en = {
   "design.implement.scope": "Scope",
   "design.implement.scopeBoard": "Whole board",
   "design.implement.scopeFrame": "Selected frame: {title}",
+  "design.implement.scopeFrames": "Selected frames: {count}",
   "design.implement.scopeFrameNone": "Selected frame (none)",
   "design.implement.noProject": "No connected project.",
   "design.implement.instructions": "Instructions (optional)",

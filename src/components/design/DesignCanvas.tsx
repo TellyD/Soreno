@@ -22,7 +22,11 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
-import type { DesignFrame, DesignTarget } from "../../domain/design";
+import {
+  designTargetFrames,
+  type DesignFrame,
+  type DesignTarget,
+} from "../../domain/design";
 import {
   designFrameDocument,
   designFramePick,
@@ -44,6 +48,7 @@ import {
 } from "../../domain/designCanvas";
 import {
   isImeComposing,
+  isMacOS,
   isModalOpen,
   isTextFieldTarget,
 } from "../../domain/keyboard";
@@ -84,9 +89,12 @@ type Gesture = { pointerX: number; pointerY: number; moved: boolean } & (
   | {
       kind: "frame";
       handle: DesignHandle | null;
-      start: DesignFrame;
+      /** The pressed frame first, then the rest of the selection moving with it. */
+      starts: DesignFrame[];
       raised: boolean;
-      current: DesignFrame;
+      current: DesignFrame[];
+      /** A plain click on a frame of a multiple selection selects it alone, unless it drags. */
+      collapse: boolean;
     }
 );
 
@@ -95,7 +103,7 @@ type DesignCanvasEditing = {
   target: DesignTarget;
   onTargetChange: (target: DesignTarget) => void;
   /** Geometry/z/title committed once per gesture (drag end, resize end, bring to front). */
-  onFrameChange: (frame: DesignFrame) => void;
+  onFrameChange: (frames: DesignFrame[]) => void;
   onDuplicate: (frameId: string) => void;
   onDelete: (frameId: string) => void;
   /** `target`: clicks pick an element; `interact`: clicks drive the frame's UI; `canvas`: pan/drag/resize. */
@@ -164,23 +172,24 @@ export function DesignCanvas(
   if (ownPresenting && props.readOnly && !props.visible)
     setOwnPresenting(false);
   const [spaceHeld, setSpaceHeld] = useState(false);
-  // The frame being moved, resized or nudged, until the committed frames come back.
-  const [live, setLive] = useState<DesignFrame | null>(null);
+  // The frames being moved, resized or nudged, until the committed frames come back.
+  const [live, setLive] = useState<DesignFrame[] | null>(null);
   const gesture = useRef<Gesture | null>(null);
-  const nudged = useRef<DesignFrame | null>(null);
+  const nudged = useRef<DesignFrame[] | null>(null);
+  // The frame a press already selected: the focus that follows must not select it again.
+  const pressed = useRef<string | null>(null);
   const [guides, setGuides] = useState<DesignGuide[]>([]);
   const fitted = useRef(savedViews.has(viewKey));
   const iframes = useRef(new Map<string, HTMLIFrameElement>());
   const frameElements = useRef(new Map<string, HTMLElement>());
-  const selectedId = target.kind === "board" ? null : target.frameId;
-  const shown = frames.map((frame) =>
-    frame.id === live?.id
-      ? { ...live, html: frame.html, title: frame.title }
-      : frame,
-  );
-  const selected = shown.find((frame) => frame.id === selectedId);
+  const shown = frames.map((frame) => {
+    const moved = live?.find((item) => item.id === frame.id);
+    return moved ? { ...moved, html: frame.html, title: frame.title } : frame;
+  });
+  const selection = designTargetFrames(shown, target);
+  const selected = selection.length === 1 ? selection[0] : undefined;
   const slides = presenting ? designReadingOrder(shown) : [];
-  const slide = slides.findIndex((frame) => frame.id === selectedId);
+  const slide = slides.findIndex((frame) => frame.id === selected?.id);
 
   useEffect(() => setLive(null), [frames]);
   useLayoutEffect(() => {
@@ -211,7 +220,8 @@ export function DesignCanvas(
   // The presented frame is the selection: the first one by default, and none left ends it.
   useEffect(() => {
     if (!presenting || selected) return;
-    if (slides.length) onTargetChange({ kind: "frame", frameId: slides[0].id });
+    if (slides.length)
+      onTargetChange({ kind: "frame", frameIds: [slides[0].id] });
     else onPresentingChange(false);
   });
   // Leaving brings back the board view the presentation started from.
@@ -354,7 +364,7 @@ export function DesignCanvas(
       onTargetChange(
         pick.target
           ? { kind: "element", frameId, ...pick.target }
-          : { kind: "frame", frameId },
+          : { kind: "frame", frameIds: [frameId] },
       );
     }
     addEventListener("message", listen);
@@ -378,14 +388,28 @@ export function DesignCanvas(
         iframe.contentWindow?.postMessage("soreno-frame-clear", "*");
   }, [targetFrame]);
 
+  const isSelected = (frame: DesignFrame) =>
+    selection.some(({ id }) => id === frame.id);
+
+  /** Keeps a selection the frame is already part of. */
   function select(frame: DesignFrame) {
-    if (selectedId !== frame.id)
-      onTargetChange({ kind: "frame", frameId: frame.id });
+    if (!isSelected(frame))
+      onTargetChange({ kind: "frame", frameIds: [frame.id] });
+  }
+
+  function toggle(frame: DesignFrame) {
+    const ids = selection.map(({ id }) => id);
+    const next = isSelected(frame)
+      ? ids.filter((id) => id !== frame.id)
+      : [...ids, frame.id];
+    onTargetChange(
+      next.length ? { kind: "frame", frameIds: next } : boardTarget,
+    );
   }
 
   function showSlide(index: number) {
     const frame = slides[index];
-    if (frame) onTargetChange({ kind: "frame", frameId: frame.id });
+    if (frame) onTargetChange({ kind: "frame", frameIds: [frame.id] });
   }
 
   function zoomTo(scale: number) {
@@ -433,8 +457,7 @@ export function DesignCanvas(
       // Physical digits: Shift+1 is "!" on QWERTY and "1" on AZERTY.
       if (event.code === "Digit1") action = () => fit(shown);
       else if (event.code === "Digit0") action = () => zoomTo(1);
-      else if (event.code === "Digit2" && editor)
-        action = () => fit(selected ? [selected] : []);
+      else if (event.code === "Digit2" && editor) action = () => fit(selection);
     } else if (
       // Held mode keys toggle once; zoom keys keep repeating.
       !event.repeat &&
@@ -485,23 +508,36 @@ export function DesignCanvas(
     event.stopPropagation();
     if (event.button === 1 || spaceHeld || !editor || presenting)
       return startPan(event, false);
-    select(frame);
+    pressed.current = frame.id;
+    const additive =
+      event.button === 0 &&
+      (event.shiftKey || (isMacOS ? event.metaKey : event.ctrlKey));
+    const member = isSelected(frame);
+    if (additive) toggle(frame);
+    else select(frame);
     if (event.button !== 0) return;
+    // On the frame, not the viewport: a viewport capture retargets the dblclick away from the frame.
+    // Captured moves and ups still bubble to the viewport's handlers.
+    // Even a deselecting press: its release outside the canvas must still clear `pressed`.
+    // shortcut: a modifier press on a resize handle unmounts the handle and loses this capture, so a release outside the canvas leaves `pressed` set until the next press; capture on the frame element if keyboard selection misses after it.
+    event.currentTarget.setPointerCapture(event.pointerId);
+    if (additive && member) return;
     const start = designBringToFront(shown, frame);
+    const others =
+      additive || member ? selection.filter(({ id }) => id !== frame.id) : [];
+    const starts = [start, ...others];
     gesture.current = {
       kind: "frame",
       pointerX: event.clientX,
       pointerY: event.clientY,
       moved: false,
       handle,
-      start,
+      starts,
       raised: start.z !== frame.z,
-      current: start,
+      current: starts,
+      collapse: !additive && others.length > 0,
     };
-    setLive(start);
-    // On the frame, not the viewport: a viewport capture retargets the dblclick away from the frame.
-    // Captured moves and ups still bubble to the viewport's handlers.
-    event.currentTarget.setPointerCapture(event.pointerId);
+    setLive(starts);
   }
 
   function pointerMove(event: PointerEvent) {
@@ -519,7 +555,8 @@ export function DesignCanvas(
       });
       return;
     }
-    const { start, handle } = current;
+    const { starts, handle } = current;
+    const [start] = starts;
     const bx = dx / view.scale;
     const by = dy / view.scale;
     const moved = {
@@ -533,11 +570,20 @@ export function DesignCanvas(
       ? { rect: moved, guides: [] }
       : designSnap(
           moved,
-          frames.filter((frame) => frame.id !== start.id),
+          frames.filter((frame) => !starts.some(({ id }) => id === frame.id)),
           SNAP_DISTANCE / view.scale,
           handle,
         );
-    current.current = { ...moved, ...snap.rect };
+    const rect = { ...moved, ...snap.rect };
+    // The rest of the selection follows the pressed frame's snapped move.
+    current.current = [
+      rect,
+      ...starts.slice(1).map((frame) => ({
+        ...frame,
+        x: frame.x + rect.x - start.x,
+        y: frame.y + rect.y - start.y,
+      })),
+    ];
     setLive(current.current);
     setGuides(snap.guides);
   }
@@ -545,11 +591,16 @@ export function DesignCanvas(
   function pointerUp() {
     const current = gesture.current;
     gesture.current = null;
+    pressed.current = null;
     setGuides([]);
     if (current?.kind === "pan" && !current.moved && current.background)
       onTargetChange({ kind: "board" });
-    if (current?.kind === "frame" && (current.moved || current.raised))
-      onFrameChange(current.current);
+    if (current?.kind !== "frame") return;
+    const [start] = current.starts;
+    if (current.moved) onFrameChange(current.current);
+    else if (current.raised) onFrameChange([start]);
+    if (!current.moved && current.collapse)
+      onTargetChange({ kind: "frame", frameIds: [start.id] });
   }
 
   function keyDown(event: KeyboardEvent) {
@@ -572,27 +623,33 @@ export function DesignCanvas(
       onTargetChange(designEscapeTarget(target));
       return;
     }
-    if (!selected) return;
+    if (!selection.length) return;
     const command = event.ctrlKey || event.metaKey;
     if ((event.key === "Delete" || event.key === "Backspace") && !command) {
       event.preventDefault();
       onTargetChange({ kind: "board" });
-      onDelete(selected.id);
+      // shortcut: each frame deleted or duplicated is its own undo step; record one history entry for the batch if users find it tedious.
+      for (const frame of selection) onDelete(frame.id);
     } else if (command && !event.altKey && event.key.toLowerCase() === "d") {
       event.preventDefault();
-      onDuplicate(selected.id);
+      for (const frame of selection) onDuplicate(frame.id);
     } else if (NUDGES[event.key] && !command && !event.altKey) {
       event.preventDefault();
       const [dx, dy] = NUDGES[event.key];
       const step = event.shiftKey ? 10 : 1;
-      // Another frame's pending nudge is saved first, never used as this frame's base.
-      if (nudged.current?.id !== selected.id) commitNudge();
-      const base = nudged.current ?? selected;
-      nudged.current = {
-        ...base,
-        x: base.x + dx * step,
-        y: base.y + dy * step,
-      };
+      const pending = nudged.current;
+      // Another selection's pending nudge is saved first, never used as this one's base.
+      if (
+        pending &&
+        (pending.length !== selection.length ||
+          pending.some((frame, index) => frame.id !== selection[index].id))
+      )
+        commitNudge();
+      nudged.current = (nudged.current ?? selection).map((frame) => ({
+        ...frame,
+        x: frame.x + dx * step,
+        y: frame.y + dy * step,
+      }));
       setLive(nudged.current);
     }
   }
@@ -664,7 +721,7 @@ export function DesignCanvas(
           }
         >
           {shown.map((frame) => {
-            const isSelected = frame.id === selectedId;
+            const frameSelected = isSelected(frame);
             const busy = !!editor?.busyFrameIds?.has(frame.id);
             return (
               <ContextMenu.Root
@@ -679,7 +736,7 @@ export function DesignCanvas(
                     if (element) frameElements.current.set(frame.id, element);
                     else frameElements.current.delete(frame.id);
                   }}
-                  className={`design-canvas-frame${isSelected ? " is-selected" : ""}${busy ? " is-busy" : ""}`}
+                  className={`design-canvas-frame${frameSelected ? " is-selected" : ""}${busy ? " is-busy" : ""}`}
                   style={{
                     left: frame.x,
                     top: frame.y,
@@ -694,7 +751,9 @@ export function DesignCanvas(
                   aria-busy={busy || undefined}
                   onPointerDown={(event) => frameDown(event, frame, null)}
                   onDoubleClick={() => presenting || setMode("target")}
-                  onFocus={() => select(frame)}
+                  onFocus={() => {
+                    if (pressed.current !== frame.id) select(frame);
+                  }}
                   onKeyDown={(event) => {
                     if (isContextMenuKey(event))
                       openContextMenuFromKeyboard(event, event.currentTarget);
@@ -741,7 +800,7 @@ export function DesignCanvas(
                         frameInteractive && !spaceHeld ? undefined : "none",
                     }}
                   />
-                  {isSelected && !presenting
+                  {frameSelected && selection.length === 1 && !presenting
                     ? HANDLES.map((handle) => (
                         <span
                           key={handle}
@@ -765,7 +824,13 @@ export function DesignCanvas(
                       <ContextMenu.Item
                         nativeButton
                         render={<MenuItem leading={<Copy />} />}
-                        onClick={() => onDuplicate(frame.id)}
+                        // The whole selection when the frame is part of it.
+                        onClick={() => {
+                          for (const item of frameSelected
+                            ? selection
+                            : [frame])
+                            onDuplicate(item.id);
+                        }}
                       >
                         {t("design.canvas.duplicate")}
                       </ContextMenu.Item>
@@ -773,8 +838,9 @@ export function DesignCanvas(
                         nativeButton
                         render={<MenuItem danger leading={<Trash2 />} />}
                         onClick={() => {
+                          const deleted = frameSelected ? selection : [frame];
                           onTargetChange({ kind: "board" });
-                          onDelete(frame.id);
+                          for (const item of deleted) onDelete(item.id);
                         }}
                       >
                         {t("design.canvas.delete")}

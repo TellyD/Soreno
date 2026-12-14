@@ -64,12 +64,24 @@ it("leaves the frame list to the CLI and targets the whole board on one line", (
 it("points a frame target at the CLI instead of sending its HTML", () => {
   const body = designPrompt("Plus sombre", frames, {
     kind: "frame",
-    frameId: "--help",
+    frameIds: ["--help"],
   });
 
   expect(body).toContain("Target: frame --help");
   expect(body).toContain("soreno design frame show -- --help");
   expect(body).not.toContain("<p>--help</p>");
+});
+
+it("lists every targeted frame that still exists", () => {
+  const body = designPrompt("Plus sombre", frames, {
+    kind: "frame",
+    frameIds: ["home", "deleted", "--help"],
+  });
+
+  expect(body).toContain("Target: frames ");
+  expect(body).toContain("soreno design frame show -- home");
+  expect(body).toContain("soreno design frame show -- --help");
+  expect(body).not.toContain("deleted");
 });
 
 it("sends an element's selector and outerHTML, its frame through the CLI", () => {
@@ -88,7 +100,7 @@ it("sends an element's selector and outerHTML, its frame through the CLI", () =>
 
 it("falls back to the board when the targeted frame is gone", () => {
   expect(
-    designPrompt("x", frames, { kind: "frame", frameId: "deleted" }),
+    designPrompt("x", frames, { kind: "frame", frameIds: ["deleted"] }),
   ).toContain("the whole board");
 });
 

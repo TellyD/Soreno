@@ -172,9 +172,9 @@ describe("design canvas", () => {
     } as const;
     expect(designEscapeTarget(element)).toEqual({
       kind: "frame",
-      frameId: "f",
+      frameIds: ["f"],
     });
-    expect(designEscapeTarget({ kind: "frame", frameId: "f" })).toEqual({
+    expect(designEscapeTarget({ kind: "frame", frameIds: ["f"] })).toEqual({
       kind: "board",
     });
   });

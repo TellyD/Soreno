@@ -53,7 +53,7 @@ export const fr = {
   "design.canvas.target": "Cibler un élément d’un cadre",
   "design.canvas.interact": "Interagir avec un cadre",
   "design.canvas.frameHint":
-    "Flèches pour déplacer, Suppr pour supprimer, Ctrl+D pour dupliquer, double-clic pour cibler un élément.",
+    "Flèches pour déplacer, Suppr pour supprimer, Ctrl+D pour dupliquer, Maj+clic pour ajouter à la sélection, double-clic pour cibler un élément.",
   "design.canvas.duplicate": "Dupliquer",
   "design.canvas.delete": "Supprimer",
   "editor.ariaLabel": "Éditeur",
@@ -1224,6 +1224,7 @@ export const fr = {
   "design.target.label": "Cible",
   "design.target.board": "Tout le tableau",
   "design.target.frame": "Cadre : {title}",
+  "design.target.frames": "{count} cadres",
   "design.target.element": "Élément : {selector}",
   "design.target.remove": "Cibler tout le tableau",
   "design.imageUnsupported":
@@ -1262,6 +1263,7 @@ export const fr = {
   "design.implement.scope": "Portée",
   "design.implement.scopeBoard": "Tout le tableau",
   "design.implement.scopeFrame": "Cadre sélectionné : {title}",
+  "design.implement.scopeFrames": "Cadres sélectionnés : {count}",
   "design.implement.scopeFrameNone": "Cadre sélectionné (aucun)",
   "design.implement.noProject": "Aucun projet connecté.",
   "design.implement.instructions": "Instructions (facultatif)",

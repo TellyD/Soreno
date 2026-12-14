@@ -13,6 +13,7 @@ import {
 import {
   designBranchName,
   designInstructionsAccepted,
+  designTargetFrames,
   type DesignAgentRequest,
   type DesignBoard,
   type DesignFrame,
@@ -60,10 +61,7 @@ export function DesignImplement({
   const { settings } = useAppSettings();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const id = useId();
-  const targetFrame =
-    target.kind === "board"
-      ? undefined
-      : frames.find((frame) => frame.id === target.frameId);
+  const targetFrames = designTargetFrames(frames, target);
   const [form, setForm] = useState<{
     scope: "board" | "frame";
     projectId: string;
@@ -83,10 +81,9 @@ export function DesignImplement({
     ? boardProject(board.projectId)
     : projects.find(({ id }) => id === form?.projectId);
   const overview = !!project && overviewProjectIds.has(project.id);
-  const shown =
-    form?.scope === "frame" && targetFrame
-      ? [targetFrame]
-      : designReadingOrder(frames);
+  const shown = designReadingOrder(
+    form?.scope === "frame" && targetFrames.length ? targetFrames : frames,
+  );
   const instructionsAccepted =
     !form || designInstructionsAccepted(form.instructions);
   async function start() {
@@ -123,7 +120,7 @@ export function DesignImplement({
         title={frames.length ? undefined : t("design.implement.noFrames")}
         onClick={() =>
           setForm({
-            scope: targetFrame ? "frame" : "board",
+            scope: targetFrames.length ? "frame" : "board",
             // shortcut: boards without a project default to the first project by name, not the top of the rail; pass the rail order if users expect it.
             projectId: board.projectId ?? projects[0]?.id ?? "",
             executable: null,
@@ -163,12 +160,17 @@ export function DesignImplement({
                   { value: "board", label: t("design.implement.scopeBoard") },
                   {
                     value: "frame",
-                    label: targetFrame
-                      ? t("design.implement.scopeFrame", {
-                          title: targetFrame.title,
-                        })
-                      : t("design.implement.scopeFrameNone"),
-                    disabled: !targetFrame,
+                    label:
+                      targetFrames.length > 1
+                        ? t("design.implement.scopeFrames", {
+                            count: targetFrames.length,
+                          })
+                        : targetFrames.length
+                          ? t("design.implement.scopeFrame", {
+                              title: targetFrames[0].title,
+                            })
+                          : t("design.implement.scopeFrameNone"),
+                    disabled: !targetFrames.length,
                   },
                 ]}
                 onValueChange={(scope) =>

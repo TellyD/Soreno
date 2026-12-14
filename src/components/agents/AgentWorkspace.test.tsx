@@ -56,7 +56,7 @@ vi.mock("../design/DesignCanvas", () => ({
   }: {
     frames: readonly { id: string; title: string }[];
     busyFrameIds?: ReadonlySet<string>;
-    onTargetChange?: (target: { kind: "frame"; frameId: string }) => void;
+    onTargetChange?: (target: { kind: "frame"; frameIds: string[] }) => void;
   }) => (
     <div
       data-testid="design-canvas"
@@ -68,7 +68,9 @@ vi.mock("../design/DesignCanvas", () => ({
           key={frame.id}
           type="button"
           aria-label={`select ${frame.id}`}
-          onClick={() => onTargetChange?.({ kind: "frame", frameId: frame.id })}
+          onClick={() =>
+            onTargetChange?.({ kind: "frame", frameIds: [frame.id] })
+          }
         />
       ))}
     </div>

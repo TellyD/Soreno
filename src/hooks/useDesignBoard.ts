@@ -310,35 +310,27 @@ export function useDesignBoard(
     });
   }
 
-  async function updateFrame(gesture: DesignFrameGeometry) {
+  // shortcut: each frame saves on its own, so a failed save leaves the others moved; save them in one transaction if users hit it.
+  async function updateFrames(gestures: readonly DesignFrameGeometry[]) {
     // shortcut: `before` is the optimistic geometry, so if an earlier overlapping save fails, undoing this move lands on that unsaved position; take it from the last confirmed frame if users hit it.
     // shortcut: moves save and undo whole geometry, so a drag spanning an agent's soreno-frame resize, or undoing a move made before it, restores the old size; save only the changed fields if users hit it.
-    const previous = framesRef.current.find((item) => item.id === gesture.id);
-    if (!previous) return;
-    const entry: DesignHistoryEntry = {
-      kind: "update",
-      before: [frameGeometry(previous)],
-      after: [frameGeometry(gesture)],
-    };
-    if (await saveGeometry(gesture, true)) record(gesture.boardId, entry);
-  }
-  // shortcut: each frame saves on its own, so a failed save leaves the others tidied; save them in one transaction if users hit it.
-  async function tidyFrames() {
-    if (!boardId) return;
-    const id = boardId;
-    const moved = designTidy(framesRef.current);
+    const moved = gestures.flatMap((gesture) => {
+      const previous = framesRef.current.find((item) => item.id === gesture.id);
+      return previous ? [{ gesture, previous }] : [];
+    });
     if (!moved.length) return;
     const entry: DesignHistoryEntry = {
       kind: "update",
-      before: moved.map((frame) =>
-        frameGeometry(framesRef.current.find((item) => item.id === frame.id)!),
-      ),
-      after: moved.map(frameGeometry),
+      before: moved.map(({ previous }) => frameGeometry(previous)),
+      after: moved.map(({ gesture }) => frameGeometry(gesture)),
     };
     const saved = await Promise.all(
-      moved.map((frame) => saveGeometry(frame, true)),
+      moved.map(({ gesture }) => saveGeometry(gesture, true)),
     );
-    if (saved.some(Boolean)) record(id, entry);
+    if (saved.some(Boolean)) record(moved[0].gesture.boardId, entry);
+  }
+  function tidyFrames() {
+    return updateFrames(designTidy(framesRef.current));
   }
   async function duplicateFrame(frameId: string) {
     if (!boardId) return;
@@ -415,7 +407,7 @@ export function useDesignBoard(
     renameBoard,
     setBoardLaunch,
     deleteBoard,
-    updateFrame,
+    updateFrames,
     tidyFrames,
     duplicateFrame,
     deleteFrame,

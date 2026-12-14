@@ -127,7 +127,7 @@ it("moves the frame and keeps the title and HTML the agent rewrote during the ge
     x,
   }));
 
-  await act(async () => hook.updateFrame(gesture));
+  await act(async () => hook.updateFrames([gesture]));
 
   expect(hook.frames[0]).toMatchObject({
     title: "New",
@@ -144,7 +144,7 @@ it("redoes a read that a save outdated after the save queue has drained", async 
     ...frame(sent.id),
     x: sent.x,
   }));
-  await act(async () => hook.updateFrame({ ...hook.frames[0], x: 30 }));
+  await act(async () => hook.updateFrames([{ ...hook.frames[0], x: 30 }]));
 
   vi.mocked(api.loadDesignFrames).mockResolvedValue([
     frame("a", { x: 30 }),
@@ -166,8 +166,8 @@ it("keeps the newer move when an older save of the same frame fails", async () =
   let saves: Promise<void>[] = [];
   await act(async () => {
     saves = [
-      hook.updateFrame({ ...start, x: 50 }),
-      hook.updateFrame({ ...start, x: 90 }),
+      hook.updateFrames([{ ...start, x: 50 }]),
+      hook.updateFrames([{ ...start, x: 90 }]),
     ];
   });
   await act(async () => {
@@ -183,8 +183,8 @@ it("returns to the saved position when overlapping saves of a frame all fail", a
   const start = hook.frames[0];
   await act(async () => {
     await Promise.all([
-      hook.updateFrame({ ...start, x: 50 }),
-      hook.updateFrame({ ...start, x: 90 }),
+      hook.updateFrames([{ ...start, x: 50 }]),
+      hook.updateFrames([{ ...start, x: 90 }]),
     ]);
   });
 
@@ -281,8 +281,8 @@ it("lets Soreno close only once every queued frame write has reached the backend
     .mockReturnValueOnce(second.promise);
   const start = hook.frames[0];
   await act(async () => {
-    void hook.updateFrame({ ...start, x: 50 });
-    void hook.updateFrame({ ...start, x: 90 });
+    void hook.updateFrames([{ ...start, x: 50 }]);
+    void hook.updateFrames([{ ...start, x: 90 }]);
   });
   expect(guard.hasPendingWork()).toBe(true);
 

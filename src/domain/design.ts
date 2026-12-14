@@ -108,8 +108,18 @@ export type DesignFrameGeometry = Pick<
 
 export type DesignTarget =
   | { kind: "board" }
-  | { kind: "frame"; frameId: string }
+  | { kind: "frame"; frameIds: readonly string[] }
   | { kind: "element"; frameId: string; selector: string; outerHTML: string };
+
+/** The frames a target covers, in board order; deleted ones drop out. */
+export function designTargetFrames(
+  frames: readonly DesignFrame[],
+  target: DesignTarget,
+): DesignFrame[] {
+  if (target.kind === "board") return [];
+  const ids = target.kind === "frame" ? target.frameIds : [target.frameId];
+  return frames.filter((frame) => ids.includes(frame.id));
+}
 
 /** The agent message channel's limit, checked in bytes before sending. */
 const DESIGN_PROMPT_MAX_BYTES = 64 * 1024;
@@ -135,19 +145,21 @@ export function designPrompt(
   target: DesignTarget,
 ): string {
   const request = text.trim();
-  const frame =
-    target.kind === "board"
-      ? undefined
-      : frames.find((item) => item.id === target.frameId);
+  const targeted = designTargetFrames(frames, target);
   const parts = [`Soreno design request: ${request}`];
-  if (!frame) parts.push("Target: the whole board.");
+  if (!targeted.length) parts.push("Target: the whole board.");
   else if (target.kind === "element")
     parts.push(
-      `Target: the element \`${target.selector}\` in frame ${frame.id} (current HTML: \`soreno design frame show -- ${frame.id}\`). Its outerHTML:\n\`\`\`html\n${target.outerHTML}\n\`\`\``,
+      `Target: the element \`${target.selector}\` in frame ${target.frameId} (current HTML: \`soreno design frame show -- ${target.frameId}\`). Its outerHTML:\n\`\`\`html\n${target.outerHTML}\n\`\`\``,
     );
   else
     parts.push(
-      `Target: frame ${frame.id} (current HTML: \`soreno design frame show -- ${frame.id}\`).`,
+      `Target: ${targeted.length > 1 ? "frames" : "frame"} ${targeted
+        .map(
+          ({ id }) =>
+            `${id} (current HTML: \`soreno design frame show -- ${id}\`)`,
+        )
+        .join(", ")}.`,
     );
   const body = parts.join(
     request.includes("\n") || target.kind === "element" ? "\n\n" : " ",

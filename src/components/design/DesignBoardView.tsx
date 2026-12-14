@@ -48,6 +48,7 @@ import {
   designDraftText,
   designPrompt,
   DesignPromptTooLargeError,
+  designTargetFrames,
   type DesignBoard,
   type DesignFrame,
   type DesignLaunch,
@@ -107,7 +108,7 @@ type DesignBoardViewProps = {
   visible: boolean;
   onClose: () => void;
   onStart: (session: AgentSession) => void;
-  onFrameChange: (frame: DesignFrame) => void;
+  onFrameChange: (frames: DesignFrame[]) => void;
   /** Re-lays each row of frames in its order, one gap apart. */
   onTidy: () => void;
   onDuplicate: (frameId: string) => void;
@@ -126,11 +127,11 @@ type DesignBoardViewProps = {
   busyFrameIds: ReadonlySet<string>;
   /** Saves the board's reasoning level and model, restarting a running agent. */
   onLaunchChange: (launch: DesignLaunch) => Promise<void>;
-  /** `frameId`: the frame the prompt targeted, null for the whole board. */
+  /** `frameIds`: the frames the prompt targeted, empty for the whole board. */
   onSent: (
     sent: AgentSessionMessage,
     draft: DesignDraft,
-    frameId: string | null,
+    frameIds: string[],
   ) => void;
   renderTerminal: (session: AgentSession, visible: boolean) => ReactNode;
   switcher: ReactNode;
@@ -205,12 +206,9 @@ export function DesignBoardView({
   const mounted = useRef(false);
   const running = status?.state === "running";
   const activity = agentSessionActivity(status);
-  // A deleted frame no longer holds the target.
-  const targetFrame =
-    target.kind === "board"
-      ? undefined
-      : frames.find((frame) => frame.id === target.frameId);
-  const shownTarget = targetFrame ? target : boardTarget;
+  // Deleted frames no longer hold the target.
+  const targetFrames = designTargetFrames(frames, target);
+  const shownTarget = targetFrames.length ? target : boardTarget;
 
   // Started once per opening: an agent already running, failed, stopped or ended while detached later waits for the Start button.
   const started = useRef(false);
@@ -514,7 +512,7 @@ export function DesignBoardView({
       onSent(
         message,
         draft,
-        shownTarget.kind === "board" ? null : shownTarget.frameId,
+        targetFrames.map(({ id }) => id),
       );
     } catch (reason) {
       notifyError(formatError(reason));
@@ -526,9 +524,11 @@ export function DesignBoardView({
   const targetLabel =
     shownTarget.kind === "element"
       ? t("design.target.element", { selector: shownTarget.selector })
-      : targetFrame
-        ? t("design.target.frame", { title: targetFrame.title })
-        : t("design.target.board");
+      : targetFrames.length > 1
+        ? t("design.target.frames", { count: targetFrames.length })
+        : targetFrames.length
+          ? t("design.target.frame", { title: targetFrames[0].title })
+          : t("design.target.board");
 
   return (
     <>
@@ -723,7 +723,7 @@ export function DesignBoardView({
                                 onClick={() =>
                                   setTarget({
                                     kind: "frame",
-                                    frameId: frame.id,
+                                    frameIds: [frame.id],
                                   })
                                 }
                               >

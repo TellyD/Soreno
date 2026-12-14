@@ -450,7 +450,7 @@ export function DesignWorkspace({
           visible={visible}
           onClose={() => design.selectBoard(null)}
           onStart={onStart}
-          onFrameChange={(frame) => void design.updateFrame(frame)}
+          onFrameChange={(frames) => void design.updateFrames(frames)}
           onTidy={() => void design.tidyFrames()}
           onDuplicate={(frameId) => void design.duplicateFrame(frameId)}
           onDelete={(frameId) => void design.deleteFrame(frameId)}
@@ -467,7 +467,7 @@ export function DesignWorkspace({
           queued={queuedPrompt ?? null}
           busyFrameIds={busyFrameIds}
           onLaunchChange={(launch) => changeLaunch(board, launch)}
-          onSent={(sent, draft, frameId) => {
+          onSent={(sent, draft, frameIds) => {
             const boardId = board.id;
             // A late answer: the board may be gone, or its draft retyped meanwhile.
             if (!liveBoardIds.current.has(boardId)) return;
@@ -486,23 +486,24 @@ export function DesignWorkspace({
                 ? { ...current, [boardId]: emptyDraft }
                 : current,
             );
-            const frame = frameId
-              ? design.frames.find((item) => item.id === frameId)
-              : undefined;
-            if (frame && frame.boardId === boardId)
+            const targeted = design.frames.filter(
+              (item) => item.boardId === boardId && frameIds.includes(item.id),
+            );
+            if (targeted.length)
               setBusyFrames((list) => [
                 ...list.filter(
                   (item) =>
-                    item.boardId !== boardId || item.frameId !== frame.id,
+                    item.boardId !== boardId ||
+                    !frameIds.includes(item.frameId),
                 ),
-                {
+                ...targeted.map((frame) => ({
                   boardId,
                   frameId: frame.id,
                   updatedAt: frame.updatedAt,
                   baselineKnown: true,
                   sentId: sent.id,
                   sawWorking: false,
-                },
+                })),
               ]);
           }}
           renderTerminal={renderTerminal}

@@ -61,7 +61,7 @@ it("commits a frame drag once, at its end, in board units", () => {
       <DesignCanvas
         frames={[frame]}
         viewKey="drag"
-        target={{ kind: "frame", frameId: "home" }}
+        target={{ kind: "frame", frameIds: ["home"] }}
         onTargetChange={vi.fn()}
         mode="canvas"
         onModeChange={vi.fn()}
@@ -79,7 +79,96 @@ it("commits a frame drag once, at its end, in board units", () => {
   expect(onFrameChange).not.toHaveBeenCalled();
   pointer("pointerup", viewport, 150, 140);
   expect(onFrameChange).toHaveBeenCalledOnce();
-  expect(onFrameChange).toHaveBeenCalledWith({ ...frame, x: 60, y: 60 });
+  expect(onFrameChange).toHaveBeenCalledWith([{ ...frame, x: 60, y: 60 }]);
+});
+
+it("adds and removes frames with Shift+click, and drags the selection as one", () => {
+  const frame = (id: string, x: number): DesignFrame => ({
+    boardId: "b",
+    id,
+    title: id,
+    html: "",
+    x,
+    y: 0,
+    width: 200,
+    height: 200,
+    z: 1,
+    updatedAt: "",
+  });
+  const frames = [frame("a", 0), frame("b", 400), frame("c", 800)];
+  let target: DesignTarget = { kind: "frame", frameIds: ["a"] };
+  const onTargetChange = vi.fn((next: DesignTarget) => {
+    target = next;
+    render();
+  });
+  const onFrameChange = vi.fn();
+  const render = () =>
+    root.render(
+      <DesignCanvas
+        frames={frames}
+        viewKey="multi"
+        target={target}
+        onTargetChange={onTargetChange}
+        mode="canvas"
+        onModeChange={vi.fn()}
+        onFrameChange={onFrameChange}
+        onDuplicate={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+  act(render);
+  const label = (id: string) =>
+    container.querySelector(`[aria-label="${id}"] .design-canvas-frame-label`)!;
+  const viewport = container.querySelector('[role="region"]')!;
+  const press = (id: string, shiftKey: boolean) =>
+    act(() => {
+      label(id).dispatchEvent(
+        new MouseEvent("pointerdown", {
+          bubbles: true,
+          button: 0,
+          shiftKey,
+          clientX: 10,
+          clientY: 10,
+        }),
+      );
+    });
+  press("c", true);
+  pointer("pointerup", viewport, 10, 10);
+  press("b", true);
+  pointer("pointerup", viewport, 10, 10);
+  expect(target).toEqual({ kind: "frame", frameIds: ["a", "c", "b"] });
+  press("c", true);
+  pointer("pointerup", viewport, 10, 10);
+  expect(target).toEqual({ kind: "frame", frameIds: ["a", "b"] });
+  onFrameChange.mockClear();
+
+  press("b", false);
+  pointer("pointermove", viewport, 30, 50);
+  pointer("pointerup", viewport, 30, 50);
+  expect(onFrameChange).toHaveBeenCalledOnce();
+  const moved = onFrameChange.mock.calls[0][0] as DesignFrame[];
+  expect(moved.map(({ id, x, y }) => ({ id, x, y }))).toEqual([
+    { id: "b", x: 420, y: 40 },
+    { id: "a", x: 20, y: 40 },
+  ]);
+  expect(target).toEqual({ kind: "frame", frameIds: ["a", "b"] });
+
+  // A plain click without a drag keeps only the clicked frame.
+  press("a", false);
+  pointer("pointerup", viewport, 10, 10);
+  expect(target).toEqual({ kind: "frame", frameIds: ["a"] });
+
+  // A deselecting press's release, even outside the canvas, still lets a later focus select the frame.
+  press("b", true);
+  pointer("pointerup", viewport, 10, 10);
+  const capture = vi.mocked(HTMLElement.prototype.setPointerCapture);
+  capture.mockClear();
+  press("b", true);
+  expect(target).toEqual({ kind: "frame", frameIds: ["a"] });
+  const captor = capture.mock.contexts[0] as Element | undefined;
+  pointer("pointerup", captor ?? document.body, 10, 10);
+  act(() => container.querySelector<HTMLElement>('[aria-label="b"]')!.focus());
+  expect(target).toEqual({ kind: "frame", frameIds: ["b"] });
 });
 
 it("commits a nudge when focus leaves, then nudges the newly selected frame", () => {
@@ -103,7 +192,7 @@ it("commits a nudge when focus leaves, then nudges the newly selected frame", ()
         <DesignCanvas
           frames={frames}
           viewKey="nudge"
-          target={{ kind: "frame", frameId }}
+          target={{ kind: "frame", frameIds: [frameId] }}
           onTargetChange={vi.fn()}
           mode="canvas"
           onModeChange={vi.fn()}
@@ -126,15 +215,15 @@ it("commits a nudge when focus leaves, then nudges the newly selected frame", ()
   const prompt = document.createElement("textarea");
   document.body.append(prompt);
   act(() => prompt.focus());
-  expect(onFrameChange).toHaveBeenCalledWith({ ...frames[0], y: 1 });
+  expect(onFrameChange).toHaveBeenCalledWith([{ ...frames[0], y: 1 }]);
   render("b");
   key("keydown", b, "ArrowRight");
   // Selecting A while B's arrow is still held saves B before A moves.
   render("a");
   key("keydown", a, "ArrowUp");
-  expect(onFrameChange).toHaveBeenLastCalledWith({ ...frames[1], x: 401 });
+  expect(onFrameChange).toHaveBeenLastCalledWith([{ ...frames[1], x: 401 }]);
   key("keyup", a, "ArrowUp");
-  expect(onFrameChange).toHaveBeenLastCalledWith({ ...frames[0], y: -1 });
+  expect(onFrameChange).toHaveBeenLastCalledWith([{ ...frames[0], y: -1 }]);
   expect(onFrameChange).toHaveBeenCalledTimes(3);
   prompt.remove();
 });
@@ -393,19 +482,19 @@ it("presents frames in reading order: arrows step through them without moving an
       ),
     );
   // A click without a move on the topmost frame leaves a live copy that once looped the slide fit.
-  render({ kind: "frame", frameId: "first" }, false);
+  render({ kind: "frame", frameIds: ["first"] }, false);
   const label = container.querySelector(
     '[aria-label="first"] .design-canvas-frame-label',
   )!;
   pointer("pointerdown", label, 100, 100);
   pointer("pointerup", label, 100, 100);
-  render({ kind: "frame", frameId: "first" });
+  render({ kind: "frame", frameIds: ["first"] });
   render({ kind: "board" });
   expect(onTargetChange).toHaveBeenLastCalledWith({
     kind: "frame",
-    frameId: "first",
+    frameIds: ["first"],
   });
-  render({ kind: "frame", frameId: "first" });
+  render({ kind: "frame", frameIds: ["first"] });
   const shown = container.querySelector('[aria-label="first"]')!;
   const press = (type: string, key: string) =>
     act(() => {
@@ -415,7 +504,7 @@ it("presents frames in reading order: arrows step through them without moving an
   press("keyup", "ArrowRight");
   expect(onTargetChange).toHaveBeenLastCalledWith({
     kind: "frame",
-    frameId: "second",
+    frameIds: ["second"],
   });
   press("keydown", "f");
   press("keydown", "Escape");
