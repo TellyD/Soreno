@@ -17,7 +17,15 @@ const options = [
   { value: "sol", label: "GPT-5.6-Sol" },
 ];
 
-function Harness({ disabled = false }: { disabled?: boolean }) {
+const search = { placeholder: "Search", empty: "No match" };
+
+function Harness({
+  disabled = false,
+  searchable = false,
+}: {
+  disabled?: boolean;
+  searchable?: boolean;
+}) {
   const [value, setValue] = useState("astra");
   const ref = useDismissibleLayer<HTMLElement>(true, onDismiss);
   return (
@@ -30,6 +38,7 @@ function Harness({ disabled = false }: { disabled?: boolean }) {
           value={value}
           options={options}
           disabled={disabled}
+          search={searchable ? search : undefined}
           onValueChange={(next) => {
             onChange(next);
             setValue(next);
@@ -169,6 +178,24 @@ it.each([
       shift ? trigger() : container.querySelector("#before"),
     );
     expect(onDismiss).not.toHaveBeenCalled();
+  },
+);
+
+it.each([false, true])(
+  "labels the trigger and ignores typeahead on disabled options (searchable: %s)",
+  async (searchable) => {
+    await act(async () => root.render(<Harness searchable={searchable} />));
+    expect(trigger().labels?.[0]?.textContent).toBe("Model");
+    // Opening once registers the option labels used by closed-trigger typeahead.
+    await act(async () => {
+      trigger().dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      trigger().click();
+    });
+    await key(trigger(), "Escape");
+    expect(trigger().getAttribute("aria-expanded")).toBe("false");
+    await act(async () => trigger().focus());
+    await key(trigger(), "u");
+    expect(onChange).not.toHaveBeenCalledWith("disabled");
   },
 );
 

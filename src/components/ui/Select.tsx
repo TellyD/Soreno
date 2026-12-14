@@ -133,7 +133,8 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
           items={options}
           value={selected ?? null}
           onValueChange={(option) => {
-            if (option) onValueChange(option.value);
+            // Closed-trigger typeahead in Base UI Combobox can match disabled items.
+            if (option && !option.disabled) onValueChange(option.value);
           }}
           itemToStringLabel={(option) => option.label}
           itemToStringValue={(option) => option.value}
@@ -150,6 +151,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
         >
           <Combobox.Trigger
             {...props}
+            id={id}
             ref={triggerRef}
             onKeyDown={onKeyDown}
             className={triggerClassName}
