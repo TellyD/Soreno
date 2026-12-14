@@ -474,7 +474,14 @@ it("confines a designer's writes and commands to its folder and the frame CLI", 
     ["read", { path: "/etc/hosts" }, false],
   ];
   expect(cases.map(([tool, input]) => call(tool, input))).toEqual(cases.map(([, , blocked]) => blocked));
-  expect(call("edit", { path: draft, edits: [] }, omp)).toBe(true);
+  const ompEdits = [
+    [{ path: draft, old_string: "a", new_string: "b", replace_all: null, i: "Edit" }, false],
+    [{ path: "src/App.tsx", old_string: "a", new_string: "b" }, true],
+    [{ path: draft, edits: [{ rename: "/tmp/escaped.html" }] }, true],
+    [{ path: draft, input: "@@:open /etc/hosts" }, true],
+    [{ input: `@@:open ${draft}` }, true],
+  ];
+  expect(ompEdits.map(([input]) => call("edit", input, omp))).toEqual(ompEdits.map(([, blocked]) => blocked));
   // OMP materializes omitted service fields.
   const ompBash = [
     [{ name: "web" }, true],

@@ -180,7 +180,7 @@ pub(in crate::agent_sessions) fn restrict_launch(
         }
         Provider::Omp => {
             let mut options = vec![
-                "--tools=read,grep,glob,write,bash".into(),
+                "--tools=read,grep,glob,edit,write,bash".into(),
                 "--approval-mode=yolo".into(),
             ];
             // An empty allowlist would enable every skill, including on older boards.

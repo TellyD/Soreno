@@ -934,7 +934,7 @@ fn a_design_agent_launches_confined_to_its_private_directory() {
     assert_eq!(
         launch(Provider::Omp, "/tmp/p", true, false).unwrap(),
         [
-            "--tools=read,grep,glob,write,bash",
+            "--tools=read,grep,glob,edit,write,bash",
             "--approval-mode=yolo",
             "--no-skills",
             "--model",

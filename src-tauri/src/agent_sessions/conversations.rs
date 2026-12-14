@@ -812,6 +812,9 @@ pub(super) fn prepare_launch(
         // Soreno reads every report: Pi then needs no reply to its probe, which ConPTY may drop.
         let mut environment = match provider {
             Provider::Pi => vec![("PI_PROGRAM_STATUS".into(), "1".into())],
+            // The bridge can only check the `replace` edit variant's files.
+            // shortcut: a user `edit.modelVariants` entry outranks this variable and its edits stay blocked, override it through `--config` if users hit it.
+            Provider::Omp if session.design => vec![("PI_EDIT_VARIANT".into(), "replace".into())],
             _ => Vec::new(),
         };
         // Names the run's terminal, which the bridge writes its private frames to.

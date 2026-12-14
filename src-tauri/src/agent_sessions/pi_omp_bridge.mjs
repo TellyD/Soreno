@@ -96,8 +96,8 @@ export function confineDesigner(api, directory, provider) {
         allowed = draft(input.path, cwd);
         break;
       case "edit":
-        // Pi's edit has a single `path` and no rename; OMP's variants name files in ways too many to check.
-        allowed = provider === "pi" && draft(input.path, cwd);
+        // Pi's edit has a single `path` and no rename; Soreno pins OMP's to `replace` (single `path`), other variants name files in `edits` or `input`.
+        allowed = draft(input.path, cwd) && (provider === "pi" || (input.edits == null && input.input == null));
         break;
       default:
         // Any other tool, extension ones and subagents included, escapes these checks.
