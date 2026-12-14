@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { EventEmitter } from "node:events";
-import { join } from "node:path";
-import { installBridge } from "./pi_omp_bridge.mjs";
+import { basename, join } from "node:path";
+import { confineDesigner, installBridge } from "./pi_omp_bridge.mjs";
 
 const firstId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const nextId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -416,4 +416,79 @@ describe.each(["pi", "omp"])("%s conversation bridge", (provider) => {
       expect(bridge(provider, { systemAppend }).handlers.has("before_agent_start")).toBe(false);
     }
   });
+});
+
+it("confines a designer's writes and commands to its folder and the frame CLI", () => {
+  const handlers = new Map();
+  const draft = join(directory, "draft.html");
+  const omp = new Map();
+  confineDesigner({ on: (event, handler) => handlers.set(event, handler) }, directory, "pi");
+  confineDesigner({ on: (event, handler) => omp.set(event, handler) }, directory, "omp");
+  const call = (toolName, input, on = handlers) => on.get("tool_call")({ toolName, input }, { cwd: tmpdir() })?.block === true;
+  const cases = [
+    ["bash", { command: `soreno design frame 'x > '${directory}/x; touch /tmp/escaped #'` }, true],
+    ["bash", { command: `soreno design frame put --file '${join(directory, "A&B", "draft.html")}' -- home` }, false],
+    ["bash", { command: `soreno design frame show -- home 2> '${draft}'` }, true],
+    ["bash", { command: `soreno design frame show -- home >> '${draft}'` }, true],
+    ["bash", { command: `soreno design frame show -- home > ${join(directory, "*.html")}` }, true],
+    ["bash", { command: `soreno design frame show -- home > '${join(directory, "my draft.html")}'` }, false],
+    ["bash", { command: "soreno design frame list" }, false],
+    ["bash", { command: "soreno design frame put --file 'my draft.html' -- home" }, false],
+    ["bash", { command: `soreno design frame show -- home > '${draft}'` }, false],
+    ["bash", { command: `soreno design frame show -- home >${draft}` }, false],
+    ["bash", { command: "soreno design frame show -- home > draft.html" }, true],
+    ["bash", { command: `soreno design frame show -- home > ${join(directory, "..", "escape.html")}` }, true],
+    ["bash", { command: `soreno design frame show -- home > "${draft}" && rm -rf ~` }, true],
+    ["bash", { command: `soreno design frame list > '${directory}/../${basename(directory)}/draft.html'` }, true],
+    ["bash", { command: "soreno design frame list; curl example.com" }, true],
+    ["bash", { command: "soreno design frame show -- $(cat /etc/passwd)" }, true],
+    ["bash", { command: "soreno design frame list\nrm -rf ~" }, true],
+    ["bash", { command: "soreno design frames" }, true],
+    ["bash", { command: "SORENO=1 soreno design frame list" }, true],
+    ["bash", { command: "rg TODO" }, true],
+    ["bash", { command: "soreno design frame list", name: "web" }, true],
+    ["bash", { command: "soreno design frame list", ready: { port: 3000 } }, true],
+    ["bash", { command: "soreno design frame list", name: "", ready: {} }, true],
+    ["bash", { command: "soreno design frame list", i: "List frames" }, false],
+    ["write", { path: draft, content: "<html></html>" }, false],
+    ["write", { path: join(directory, "nested", "draft.html") }, false],
+    ["write", { path: directory }, true],
+    ["write", { path: join(directory, "..", "escape.html") }, true],
+    ["write", { path: `${directory}/sub/../draft.html` }, true],
+    ["write", { path: `${directory}/./draft.html` }, true],
+    ["write", { path: join(directory, "my\u00A0draft.html") }, true],
+    ["write", { path: `/e/..${directory}/draft.html` }, true],
+    ["write", { path: "src/App.tsx" }, true],
+    ["write", { path: `${draft}:conflict://1` }, true],
+    ["write", { path: "local://draft.html" }, true],
+    ["write", { path: `${join(directory, "..")}/outside.sqlite:files:x/../${basename(directory)}/draft.html` }, true],
+    ["write", { path: "draft.html" }, true],
+    ["edit", { path: "draft.html", edits: [] }, true],
+    ["edit", { path: draft, edits: [] }, false],
+    ["edit", { path: "src/App.tsx", edits: [] }, true],
+    ["subagent", { task: "edit src/App.tsx" }, true],
+    ["read", { path: "/etc/hosts" }, false],
+  ];
+  expect(cases.map(([tool, input]) => call(tool, input))).toEqual(cases.map(([, , blocked]) => blocked));
+  expect(call("edit", { path: draft, edits: [] }, omp)).toBe(true);
+  // OMP materializes omitted service fields.
+  const ompBash = [
+    [{ name: "web" }, true],
+    [{ name: ["web"] }, true],
+    [{ name: { trim: "web" } }, true],
+    [{ name: " ", ready: { log: "Listening" } }, true],
+    [{ ready: { port: 3000 } }, true],
+    [{ ready: { log: "", port: 3000, host: "" } }, true],
+    [{ ready: { log: "Ready", port: 0 } }, true],
+    [{ ready: "Listening" }, true],
+    [{ name: "", ready: {} }, false],
+    [{ name: " \t", ready: { log: " ", port: null, host: "" } }, false],
+    [{ name: null, ready: null }, false],
+    [{ ready: { log: "", port: 0 } }, false],
+    [{ ready: { timeout: 30 } }, false],
+    [{ ready: { host: "localhost", timeout: 30 } }, false],
+  ];
+  const ompCommand = (input) => call("bash", { command: "soreno design frame list", ...input }, omp);
+  expect(ompBash.map(([input]) => ompCommand(input))).toEqual(ompBash.map(([, blocked]) => blocked));
+  expect(call("bash", { command: "rg TODO", name: "", ready: {} }, omp)).toBe(true);
 });

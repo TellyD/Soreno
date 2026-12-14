@@ -1888,10 +1888,9 @@ impl AgentSessions {
         .then(|| conversations::provider(&prepared_session.executable))
         .flatten();
         // Every agent may ask for Kanban issues through files in this directory.
-        let private_directory = agent_provider
-            .is_some()
-            .then(
-                || match (&staged_attachment_directory.0, &remote_clipboard) {
+        let private_directory =
+            agent_provider.map(
+                |_| match (&staged_attachment_directory.0, &remote_clipboard) {
                     (Some(directory), _) => directory
                         .to_str()
                         .ok_or_else(|| "Local temporary path is not UTF-8.".to_string())
@@ -1901,8 +1900,12 @@ impl AgentSessions {
                     (None, Some(remote)) => remote.ensure_directory(),
                     (None, None) => Err("Messages folder unavailable.".into()),
                 },
-            )
-            .and_then(|directory| directory.ok());
+            );
+        // A designer without its folder would run unconfined.
+        let private_directory = match private_directory {
+            Some(Err(error)) if prepared_session.design => return Err(error),
+            directory => directory.and_then(Result::ok),
+        };
         let cli_environment = match agent_provider {
             Some(_) => {
                 cli_install::environment(&prepared_project, session_id, remote_binary.as_deref())?

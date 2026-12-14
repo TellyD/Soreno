@@ -1,12 +1,111 @@
 // Loaded only by Soreno's Pi/OMP launch; Rust prepends the run-specific `soreno` config.
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 
 export default function (api) {
   // A Chat conversation (`omp --mode rpc-ui`) has no `runId` and reports through RPC: it only takes the instruction.
   if (soreno.runId) installBridge(api, soreno);
   else appendSystemPrompt(api, soreno.systemAppend);
+  if (soreno.designDirectory) confineDesigner(api, soreno.designDirectory, soreno.provider);
+}
+
+/**
+ * One `soreno design frame` command, optionally redirected (`>` once, last) to an absolute path accepted by `inside`.
+ * Tokenizes like the shell but refuses anything it could chain, expand or redirect elsewhere.
+ */
+function frameCommand(command, inside) {
+  if (typeof command !== "string" || /[\r\n]/.test(command)) return false;
+  const words = [];
+  let word;
+  let redirectAt;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (c === " " || c === "\t") {
+      word = undefined;
+    } else if (c === ">") {
+      // Its own token after whitespace: `2>`, `>>`, `>|`, `>&` are refused.
+      if (redirectAt !== undefined || !/[ \t]/.test(command[i - 1] ?? "")) return false;
+      redirectAt = words.length;
+    } else {
+      if (!word) {
+        if (c === "#") return false;
+        word = { value: "", glob: false };
+        words.push(word);
+      }
+      if (c === "'" || c === '"') {
+        const close = command.indexOf(c, i + 1);
+        if (close < 0) return false;
+        const text = command.slice(i + 1, close);
+        if (c === '"' && /[$`\\]/.test(text)) return false;
+        word.value += text;
+        i = close;
+      } else if (/[;&|<()$`\\]/.test(c)) {
+        return false;
+      } else {
+        if (/[~*?[\]{}]/.test(c)) word.glob = true;
+        word.value += c;
+      }
+    }
+  }
+  const length = redirectAt ?? words.length;
+  if (length < 3 || words[0].value !== "soreno" || words[1].value !== "design" || words[2].value !== "frame") return false;
+  if (redirectAt === undefined) return true;
+  const target = words[redirectAt];
+  return words.length === redirectAt + 1 && !target.glob && isAbsolute(target.value) && inside(target.value);
+}
+
+/** Pi and OMP have no command allowlist: a designer writes only in `directory` and runs only `soreno design frame`. */
+export function confineDesigner(api, directory, provider) {
+  // `.`/`..` resolve physically through links (and `/e/..` maps to a drive on Windows); OMP turns Unicode spaces into ASCII ones before writing.
+  // shortcut: lexical check only, a symlink or junction already inside `directory` would redirect writes; resolve real paths if a designer can ever create links.
+  const inside = (path, cwd) => {
+    if (typeof path !== "string" || !path) return false;
+    if (path.split(/[\\/]/).some((part) => part === "." || part === "..")) return false;
+    if (/[\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]/.test(path)) return false;
+    const rest = relative(directory, resolve(cwd, path));
+    return rest !== "" && rest !== ".." && !rest.startsWith(`..${sep}`) && !isAbsolute(rest);
+  };
+  // OMP's write also takes URIs and `:`-selectors (SQLite rows, conflicts) resolved outside the path.
+  // shortcut: a private folder whose path holds a `:` (e.g. XDG_DATA_HOME=/a:b) blocks every draft; parse provider selectors instead if users hit it.
+  const draft = (path, cwd) => typeof path === "string" && isAbsolute(path) && !path.replace(/^[A-Za-z]:/, "").includes(":") && inside(path, cwd);
+  // OMP materializes unset fields as null, blank strings or a zero port, and ignores a `ready` without a `log` or `port` condition.
+  const blank = (value) => value == null || (typeof value === "string" && !value.trim());
+  const noService = (input) => provider === "omp"
+    ? blank(input.name) && (input.ready == null || (typeof input.ready === "object" && blank(input.ready.log) && (input.ready.port == null || input.ready.port === 0)))
+    : input.name === undefined && input.ready === undefined;
+  api.on("tool_call", (event, context) => {
+    const input = event?.input ?? {};
+    const cwd = typeof context?.cwd === "string" ? context.cwd : process.cwd();
+    let allowed;
+    switch (event?.toolName) {
+      case "read":
+      case "grep":
+      case "glob":
+      case "find":
+      case "ls":
+        return undefined;
+      case "bash":
+        // The shell may run elsewhere than the session: a redirection names its draft absolutely.
+        // OMP's named-service mode replaces any service with that name, another agent's included.
+        allowed = noService(input) && frameCommand(input.command, (path) => inside(path, cwd));
+        break;
+      case "write":
+        allowed = draft(input.path, cwd);
+        break;
+      case "edit":
+        // Pi's edit has a single `path` and no rename; OMP's variants name files in ways too many to check.
+        allowed = provider === "pi" && draft(input.path, cwd);
+        break;
+      default:
+        // Any other tool, extension ones and subagents included, escapes these checks.
+        allowed = false;
+    }
+    return allowed ? undefined : {
+      block: true,
+      reason: `Soreno design board: use only file reading and search tools, write only in ${directory} and run only soreno design frame commands, without chaining or expansions; redirect output only to an absolute path in that folder.`,
+    };
+  });
 }
 
 export function installBridge(api, config) {

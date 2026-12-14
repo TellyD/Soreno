@@ -713,6 +713,7 @@ pub(super) fn prepare_launch(
             "remote": remote,
             // Pi/OMP ignore APPEND_SYSTEM.md once the flag is given: their bridge appends the text.
             "systemAppend": private_directory.map(|directory| issue_requests::agent_instruction(session.design, directory)),
+            "designDirectory": private_directory.filter(|_| session.design),
         });
         let bridge = format!("const soreno = {};\n{BRIDGE}", descriptor);
         if remote {
