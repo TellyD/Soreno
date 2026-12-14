@@ -83,7 +83,8 @@
   white-space: nowrap;
 }
 
-.design-agent .app-loading-spinner {
+.design-agent .app-loading-spinner,
+.design-prompt-status .app-loading-spinner {
   color: var(--primary-hover);
   stroke-width: 2.75;
 }
@@ -120,9 +121,25 @@
   flex-wrap: nowrap;
 }
 
-/* Lets the status give way so the terminal link and Send stay inside the column. */
-.design-prompt .agent-conversation-controls-end {
+/* The status wraps under a long target rather than squeezing it. */
+.design-prompt-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
   min-width: 0;
+}
+
+.design-prompt-header > .agent-conversation-attachments {
+  min-width: 0;
+}
+
+.design-prompt-activity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-left: auto;
 }
 
 /* The chip keeps the height it has with its remove button, and room on the right without it. */
@@ -140,15 +157,13 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
+  margin-right: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.design-prompt-status:empty {
-  margin: 0;
-}
-
 .design-prompt-terminal {
+  flex: none;
   margin-left: auto;
   padding: 0;
   border: 0;

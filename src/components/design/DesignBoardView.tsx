@@ -761,25 +761,46 @@ export function DesignBoardView({
             textareaRef.current?.focus();
           }}
         >
-          <ul
-            className="agent-conversation-attachments"
-            aria-label={t("design.target.label")}
-          >
-            <li className="design-prompt-target">
-              <Palette size={14} aria-hidden="true" />
-              <span title={targetLabel}>{targetLabel}</span>
-              {shownTarget.kind !== "board" ? (
-                <IconButton
-                  size="small"
-                  aria-label={t("design.target.remove")}
-                  title={t("design.target.remove")}
-                  onClick={() => setTarget(boardTarget)}
-                >
-                  <X />
-                </IconButton>
-              ) : null}
-            </li>
-          </ul>
+          {/* The turn status sits beside the target, near the field, leaving the controls row to the model and effort. */}
+          <div className="design-prompt-header">
+            <ul
+              className="agent-conversation-attachments"
+              aria-label={t("design.target.label")}
+            >
+              <li className="design-prompt-target">
+                <Palette size={14} aria-hidden="true" />
+                <span title={targetLabel}>{targetLabel}</span>
+                {shownTarget.kind !== "board" ? (
+                  <IconButton
+                    size="small"
+                    aria-label={t("design.target.remove")}
+                    title={t("design.target.remove")}
+                    onClick={() => setTarget(boardTarget)}
+                  >
+                    <X />
+                  </IconButton>
+                ) : null}
+              </li>
+            </ul>
+            <div className="design-prompt-activity">
+              {/* Always mounted: a live region announces changes only once it exists. */}
+              <span
+                className="agent-conversation-context design-prompt-status"
+                role="status"
+                title={(!sending && queued?.error) || undefined}
+              >
+                {working ? (
+                  <LoaderCircle
+                    size={12}
+                    className="app-loading-spinner"
+                    aria-hidden="true"
+                  />
+                ) : null}
+                {promptStatus}
+              </span>
+              {queued && running && !notice ? terminalButton : null}
+            </div>
+          </div>
           {draft.images.length > 0 || draft.files.length > 0 ? (
             <ul
               className="agent-conversation-attachments"
@@ -946,22 +967,6 @@ export function DesignBoardView({
               }
             />
             <div className="agent-conversation-controls-end">
-              {/* Always mounted: a live region announces changes only once it exists. */}
-              <span
-                className="agent-conversation-context design-prompt-status"
-                role="status"
-                title={(!sending && queued?.error) || undefined}
-              >
-                {working ? (
-                  <LoaderCircle
-                    size={12}
-                    className="app-loading-spinner"
-                    aria-hidden="true"
-                  />
-                ) : null}
-                {promptStatus}
-              </span>
-              {queued && running && !notice ? terminalButton : null}
               <IconButton
                 className="agent-conversation-send"
                 aria-label={t("design.send")}
