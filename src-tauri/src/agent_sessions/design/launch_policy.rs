@@ -83,7 +83,8 @@ pub(in crate::agent_sessions) fn launch_options_of(
 const RESTRICTION_FAILED: &str = "Could not restrict the Design agent to its private folder: the folder path contains an unsupported character.";
 
 /// Confines a design agent: it reads anything, writes only in its private `directory`, runs no
-/// command but `soreno design frame`, and is never stopped by a permission prompt.
+/// command but `soreno design frame` (and read-only ones for Codex, which reads through its shell),
+/// and is never stopped by a permission prompt.
 pub(in crate::agent_sessions) fn restrict_launch(
     args: &mut Vec<String>,
     provider: Provider,

@@ -96,7 +96,7 @@ pub(super) fn instruction(directory: Option<&str>) -> String {
     let (draft, confined) = match directory {
         Some(directory) => (
             format!("a draft file in {directory}"),
-            " Run no command but soreno design frame, and do not modify project files.",
+            " Read any project file you need to match the existing code, but do not modify project files. Run no command but soreno design frame and, when you have no file-reading tool, read-only commands such as rg, cat or ls.",
         ),
         None => ("a temporary draft file".to_owned(), ""),
     };
