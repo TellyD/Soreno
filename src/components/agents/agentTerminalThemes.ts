@@ -1,29 +1,29 @@
 import type { AppTheme } from "../../domain/theme";
 import type { AgentTerminalTheme } from "./agentGridPalette";
 
-// background/foreground mirror --terminal-bg/--terminal-text in App.css.
+// background/foreground mirror --terminal-bg/--terminal-text in App.css; ANSI colors reuse the theme's own tokens.
 export const agentTerminalThemes: Record<AppTheme, AgentTerminalTheme> = {
   // shortcut: ANSI colors are tuned as text, so default text on blue or brightBlack backgrounds is low contrast, add a minimum-contrast pass if agents use those backgrounds.
   dark: {
     background: "#282c34",
     foreground: "#d7dae0",
     cursor: "#d7dae0",
-    black: "#3f4451",
+    black: "#3e4451",
     red: "#e06c75",
-    green: "#98c379",
-    yellow: "#e5c07b",
+    green: "#a3c78c",
+    yellow: "#d19a66",
     blue: "#61afef",
-    magenta: "#c678dd",
-    cyan: "#56b6c2",
-    white: "#d7dae0",
-    brightBlack: "#7f848e",
-    brightRed: "#ef8891",
-    brightGreen: "#a9d18b",
-    brightYellow: "#f0d197",
-    brightBlue: "#7cc0f5",
-    brightMagenta: "#d595e6",
-    brightCyan: "#6ccad5",
-    brightWhite: "#ffffff",
+    magenta: "#c7a0df",
+    cyan: "#8ec6c9",
+    white: "#abb2bf",
+    brightBlack: "#8d96a8",
+    brightRed: "#e2727b",
+    brightGreen: "#57c878",
+    brightYellow: "#e5b77a",
+    brightBlue: "#7bc0ff",
+    brightMagenta: "#c7a0df",
+    brightCyan: "#8ec6c9",
+    brightWhite: "#e6efff",
   },
   light: {
     background: "#ffffff",
