@@ -1020,6 +1020,13 @@ impl ConversationProcess {
         self.state.lock().map_or(true, |state| state.exited)
     }
 
+    /// Whether input written now reaches OMP rather than waiting for the run to open.
+    pub(super) fn takes_input(&self) -> bool {
+        self.state
+            .lock()
+            .map_or(true, |state| state.exited || state.gate == Gate::Open)
+    }
+
     /// Writes `bytes` where OMP can read them and returns the path to give it.
     pub(super) fn attach_file(
         &self,

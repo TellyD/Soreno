@@ -389,7 +389,8 @@ impl AgentSessions {
     /// Delivers the oldest queued messages that fit one file when the agent is neither working
     /// nor waiting for a reply: typed into a permission prompt, a message would answer it.
     /// Messages also stay queued until Claude Code or Codex reports its first state, and while
-    /// the user's text is in the prompt: the line and its Enter would send it along.
+    /// the user's text is in the prompt: the line and its Enter would send it along. A new OMP run
+    /// holds input until it opens: a message unlinked meanwhile would still be sent.
     pub fn deliver_messages(&self, session_id: &str) -> Result<MessageDelivery> {
         let batch = match self.ready_batch(session_id)? {
             ControlFlow::Continue(batch) => batch,
@@ -475,14 +476,19 @@ impl AgentSessions {
             .message_deliveries
             .get(session_id)
             .is_some_and(|delivered| delivered.elapsed() < DELIVERY_SETTLE);
-        if status.working == Some(true) || status.awaiting || starting || settling || drafting {
+        let omp = store.omp_conversations.get(session_id);
+        if status.working == Some(true)
+            || status.awaiting
+            || starting
+            || settling
+            || drafting
+            || omp.is_some_and(|process| !process.takes_input())
+        {
             return Ok(ControlFlow::Break(MessageDelivery::Waiting));
         }
         let ready = require_project_connected(&store, &session.project_id)
             .and_then(|project| validate_project(&project).map(|()| project.environment));
-        let omp = store
-            .omp_conversations
-            .get(session_id)
+        let omp = omp
             .cloned()
             .map(|omp| ready.clone().map(|environment| (omp, environment)));
         let limit = if omp.is_some() {

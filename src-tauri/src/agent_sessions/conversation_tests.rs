@@ -923,6 +923,156 @@ read line"#,
         );
     }
 
+    #[test]
+    fn delivery_waits_for_open_and_preserves_a_failure_before_ack() {
+        use crate::agent_sessions::{tests, AgentSession, MessageDelivery};
+        use std::{
+            io::{BufRead, BufReader},
+            net::Shutdown,
+            os::unix::net::UnixStream,
+        };
+        /// On panic, frees a delivery held at the gate or on OMP's answer so its scope can join it.
+        struct Release<'a>(&'a ConversationProcess);
+        impl Drop for Release<'_> {
+            fn drop(&mut self) {
+                if thread::panicking() {
+                    let mut state = self
+                        .0
+                        .state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    state.exited = true;
+                    state.acknowledgements.clear();
+                }
+            }
+        }
+        let state = tests::memory_state();
+        tests::insert_project(
+            &state,
+            &crate::project_git::test_fixtures::local_project(
+                "project",
+                "Projet",
+                &std::env::temp_dir(),
+            ),
+        );
+        state
+            .save_session(AgentSession {
+                id: "session".into(),
+                project_id: "project".into(),
+                name: "OMP".into(),
+                custom_name: None,
+                kind: KIND.into(),
+                service_id: None,
+                working_directory: None,
+                executable: EXECUTABLE.into(),
+                args: Vec::new(),
+                created_at: "2026-01-01T00:00:00Z".into(),
+                favorite: false,
+                design: false,
+                env: Default::default(),
+            })
+            .unwrap();
+        let process = bare(Gate::Ready);
+        lock(&state.store)
+            .unwrap()
+            .omp_conversations
+            .insert("session".into(), Arc::clone(&process));
+        let queue = |id: &str| {
+            let mut store = lock(&state.store).unwrap();
+            // Each batch is the first to go: no settling delay after the previous one.
+            store.message_deliveries.clear();
+            store
+                .db
+                .execute(
+                    "INSERT INTO agent_session_messages(id, session_id, body, status, created_at)
+                    VALUES (?1, 'session', ?1, 'queued', strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+                    [id],
+                )
+                .unwrap();
+        };
+        let message = |id: &str| {
+            let message = state
+                .session_messages("session")
+                .unwrap()
+                .into_iter()
+                .find(|message| message.id == id)
+                .unwrap();
+            (message.status, message.error)
+        };
+
+        queue("before-open");
+        for gate in [Gate::Ready, Gate::Opening] {
+            process.state.lock().unwrap().gate = gate;
+            let (sender, receiver) = mpsc::channel();
+            thread::scope(|scope| {
+                let _release = Release(&process);
+                let _ = scope.spawn(|| sender.send(state.deliver_messages("session")));
+                // A delivery let through would wait in `wait_gate` without deadline.
+                let delivery = receiver
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("delivery held at the gate");
+                assert_eq!(delivery.unwrap(), MessageDelivery::Waiting);
+            });
+            assert_eq!(message("before-open"), ("queued".to_string(), None));
+        }
+        process.state.lock().unwrap().gate = Gate::Open;
+
+        // The link goes away once OMP has the prompt and before it answers, accepting or refusing.
+        for (id, answer) in [
+            ("before-open", Ok(())),
+            ("refused", Err("refused".to_string())),
+        ] {
+            if id != "before-open" {
+                queue(id);
+            }
+            let (input, output) = UnixStream::pair().unwrap();
+            output
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let writer = input.try_clone().unwrap();
+            *process.stdin.lock().unwrap() = Some(Box::new(input));
+            thread::scope(|scope| {
+                let _release = Release(&process);
+                let delivery = scope.spawn(|| {
+                    let delivery = state.deliver_messages("session");
+                    // Ends the read below when no prompt went out.
+                    writer.shutdown(Shutdown::Write).unwrap();
+                    delivery
+                });
+                let line = BufReader::new(&output)
+                    .lines()
+                    .next()
+                    .expect("prompt sent")
+                    .unwrap();
+                let prompt: Value = serde_json::from_str(&line).unwrap();
+                let prompt_id = prompt["id"].as_str().expect("prompt id");
+                // The guard drops with this statement: a missing answer panics outside the lock.
+                let acknowledgement = process
+                    .state
+                    .lock()
+                    .unwrap()
+                    .acknowledgements
+                    .remove(prompt_id);
+                let acknowledgement = acknowledgement.expect("acknowledgement awaited");
+                lock(&state.store)
+                    .unwrap()
+                    .db
+                    .execute(
+                        "UPDATE agent_session_messages SET status='failed', error='unlinked' WHERE id=?1",
+                        [id],
+                    )
+                    .unwrap();
+                acknowledgement.send(answer).unwrap();
+                assert_eq!(delivery.join().unwrap().unwrap(), MessageDelivery::Changed);
+                assert_eq!(prompt["message"], id);
+            });
+            assert_eq!(
+                message(id),
+                ("failed".to_string(), Some("unlinked".to_string()))
+            );
+        }
+    }
+
     const RUN: &str = "0123456789abcdef0123456789abcdef";
 
     fn bare(gate: Gate) -> Arc<ConversationProcess> {
