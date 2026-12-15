@@ -39,7 +39,7 @@ pub struct CodexModel {
 
 #[derive(Deserialize)]
 struct CodexModelsCache {
-    #[serde(default)]
+    // Required: a cache without a model list must not read as an empty catalogue.
     models: Vec<CachedCodexModel>,
 }
 
@@ -69,11 +69,15 @@ pub fn check_cli() -> CodexStatus {
 }
 
 // Ordered like Codex, whose own default is the first listed model.
-pub fn list_models() -> Vec<CodexModel> {
-    codex_models_cache_path()
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .and_then(|contents| models_from_cache(&contents).ok())
-        .unwrap_or_default()
+pub fn list_models() -> Result<Vec<CodexModel>, String> {
+    models_from_cache_file(codex_models_cache_path().as_deref())
+}
+
+fn models_from_cache_file(path: Option<&Path>) -> Result<Vec<CodexModel>, String> {
+    let path = path.ok_or("Codex models cache location is unavailable")?;
+    let contents = std::fs::read_to_string(path)
+        .map_err(|_| "Codex models cache could not be read".to_string())?;
+    models_from_cache(&contents).map_err(|_| "Codex models cache is invalid".to_string())
 }
 
 fn codex_models_cache_path() -> Option<PathBuf> {

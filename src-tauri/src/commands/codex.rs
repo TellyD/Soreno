@@ -18,6 +18,6 @@ pub(crate) async fn update_codex_cli() -> Result<codex_cli::CodexStatus, String>
 }
 
 #[tauri::command]
-pub(crate) fn list_codex_models() -> Vec<codex_cli::CodexModel> {
+pub(crate) fn list_codex_models() -> Result<Vec<codex_cli::CodexModel>, String> {
     codex_cli::list_models()
 }

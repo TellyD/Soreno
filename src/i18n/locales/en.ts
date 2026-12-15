@@ -1273,7 +1273,7 @@ export const en = {
   "design.tidy": "Tidy up frames",
   "design.queued": "Waiting for the agent…",
   "design.sending": "Sending…",
-  "design.drawing": "The agent is drawing…",
+  "design.drawing": "Drawing…",
   "design.awaitingAnswer": "The agent awaits an answer",
   "design.openTerminal": "Open the terminal",
   "design.queuedReason": "Waiting: {reason}",

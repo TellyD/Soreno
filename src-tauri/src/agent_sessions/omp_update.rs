@@ -38,7 +38,9 @@ pub(super) fn models(project: &AgentProject) -> Result<serde_json::Value> {
 }
 
 fn parse_models(output: &str) -> Result<serde_json::Value> {
-    json_field(output, "models").ok_or_else(|| "Unreadable OMP model list.".into())
+    json_field(output, "models")
+        .filter(serde_json::Value::is_array)
+        .ok_or_else(|| "Unreadable OMP model list.".into())
 }
 
 /// Names of the model presets the project's OMP config defines, global and project layers merged.
@@ -262,6 +264,12 @@ mod tests {
         );
         assert!(parse_models("Welcome\n").is_err());
         assert!(parse_models("Welcome\n{\"other\":1}\n").is_err());
+        assert!(parse_models("{\"models\":null}").is_err());
+        assert!(parse_models("{\"models\":{}}").is_err());
+        assert_eq!(
+            parse_models("{\"models\":[]}").unwrap(),
+            serde_json::json!([])
+        );
     }
 
     #[test]

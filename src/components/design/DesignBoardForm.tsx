@@ -1,7 +1,8 @@
-import { useEffect, useId, useState, type RefObject } from "react";
+import { useEffect, useId, useMemo, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
   readPreference,
+  writePreference,
   writeStoredJson,
 } from "../../data/localStoragePreference";
 import { ompModels } from "../../data/agentConversationApi";
@@ -122,11 +123,49 @@ export function useDesignLaunchOptions(
     };
   }, [provider, ompProject, source]);
   const loaded = listed && listed.source === source ? listed : null;
-  const models = designModelOptions(
-    executable,
-    loaded && "models" in loaded ? loaded.models : [],
-    model,
+  // Per project even while it is unreachable, so a disconnection keeps the name.
+  const cacheSource =
+    provider === "codex" ? "codex" : provider === "omp" ? projectId : null;
+  const labelKey =
+    cacheSource && model
+      ? `soreno.design.modelLabel:${provider}:${cacheSource}:${model}`
+      : null;
+  const catalog = loaded && "models" in loaded ? loaded.models : null;
+  const listedLabel = catalog?.find(({ value }) => value === model)?.label;
+  // Codex names a model by its id when it has none: not a name to keep.
+  const listedName = listedLabel !== model ? listedLabel : undefined;
+  // A valid catalog without the model: its remembered name may be stale.
+  const missing = !!catalog && listedLabel === undefined;
+  useEffect(() => {
+    if (labelKey && (listedName || missing))
+      writePreference(labelKey, listedName ?? null);
+  }, [labelKey, listedName, missing]);
+
+  // Keep the selected name across board openings, never a stale list of available models.
+  const cachedLabel = useMemo(
+    () =>
+      listedName || missing || !labelKey ? null : readPreference(labelKey),
+    [listedName, missing, labelKey],
   );
+  // Still loading, with no name to show: the picker shows only the status, so the form must not send it.
+  const modelHidden = !!(source && !loaded && model && !cachedLabel);
+  const models = catalog
+    ? designModelOptions(
+        executable,
+        cachedLabel && listedLabel === model
+          ? catalog.map((option) =>
+              option.value === model
+                ? { ...option, label: cachedLabel }
+                : option,
+            )
+          : catalog,
+        model,
+      )
+    : model && cachedLabel
+      ? [{ value: model, label: cachedLabel }]
+      : modelHidden
+        ? []
+        : designModelOptions(executable, [], model);
   // `omp models` takes seconds: say it is loading, or why it failed, rather than offering only the default.
   const status = notConnected
     ? { label: t("design.modelsNotConnected") }
@@ -140,8 +179,11 @@ export function useDesignLaunchOptions(
               description: formatError(loaded.error),
             }
           : null;
+  // No model name holds a NUL: this value never matches one.
+  const statusValue = modelHidden && model ? model : "\0status";
   return {
     notConnected,
+    modelHidden,
     // Codex and OMP list every model their providers serve.
     modelSearch:
       provider === "claude"
@@ -157,8 +199,7 @@ export function useDesignLaunchOptions(
     modelOptions: models && [
       { value: "", label: t("design.modelDefault") },
       ...models,
-      // No model name holds a NUL: this value never matches one.
-      ...(status ? [{ value: "\0status", disabled: true, ...status }] : []),
+      ...(status ? [{ value: statusValue, disabled: true, ...status }] : []),
     ],
   };
 }
@@ -230,14 +271,19 @@ export function DesignBoardForm({
   const targetProject = fixedProject?.id ?? (projectId || null);
   // shortcut: a new board without a project lists OMP models from the Design project, missing until a first such board exists; list them locally if users hit it.
   const launchProjectId = targetProject ?? designProjectId;
-  const { notConnected, modelSearch, effortOptions, modelOptions } =
-    useDesignLaunchOptions(
-      // Renaming shows no launch options: no `omp models` run for it.
-      board ? "" : executable,
-      model || null,
-      launchProjectId,
-      dormantProjectIds.includes(launchProjectId),
-    );
+  const {
+    notConnected,
+    modelHidden,
+    modelSearch,
+    effortOptions,
+    modelOptions,
+  } = useDesignLaunchOptions(
+    // Renaming shows no launch options: no `omp models` run for it.
+    board ? "" : executable,
+    model || null,
+    launchProjectId,
+    dormantProjectIds.includes(launchProjectId),
+  );
   const [connecting, setConnecting] = useState(false);
 
   return createPortal(
@@ -246,7 +292,7 @@ export function DesignBoardForm({
       submitLabel={board ? t("design.save") : t("design.create")}
       busy={pending}
       pending={pending}
-      submitDisabled={!!board && !name.trim()}
+      submitDisabled={(!!board && !name.trim()) || modelHidden}
       returnFocusRef={returnFocusRef}
       onCancel={onCancel}
       onSubmit={() => {

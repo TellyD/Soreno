@@ -204,10 +204,10 @@ export function CodexSettingsSection({
     try {
       setCodexStatus(await updateCodexCli());
       setCodexUpdateSuccess(true);
-      // Model discovery is optional; it must not turn a successful update into an error.
+      // Discovery is optional, but the old list may not match the updated CLI.
       void listCodexModels()
         .then(setCodexModels)
-        .catch(() => undefined);
+        .catch(() => setCodexModels([]));
     } catch (error) {
       notifyError(formatCodexError(error, t, "settings.codex.updateError"));
     } finally {

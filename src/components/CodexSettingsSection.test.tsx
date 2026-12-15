@@ -162,8 +162,15 @@ it("explains unsupported installations instead of offering an update", async () 
   expect(button("Mettre à jour vers 2.0.0")).toBeUndefined();
 });
 
+const gitModelSelect = () => container.querySelector("#codex-git-model-select");
+
 it("disables updates while running, shows the verified version and rechecks freshness", async () => {
+  vi.mocked(listCodexModels).mockResolvedValueOnce([
+    { id: "gpt-old", displayName: "GPT old" },
+  ]);
   await renderSettings();
+  expect(gitModelSelect()?.textContent).toContain("gpt-old");
+  vi.mocked(listCodexModels).mockRejectedValueOnce("CODEX_MODELS_UNREADABLE");
   const finish = deferred<CodexStatus>();
   vi.mocked(updateCodexCli).mockReturnValue(finish.promise);
   await act(async () => button("Mettre à jour vers 2.0.0").click());
@@ -185,6 +192,8 @@ it("disables updates while running, shows the verified version and rechecks fres
   expect(button("Mettre à jour vers 2.0.0")).toBeUndefined();
   expect(checkCodexUpdate).toHaveBeenCalledTimes(2);
   expect(listCodexModels).toHaveBeenCalledTimes(2);
+  expect(gitModelSelect()?.textContent).toContain("Codex");
+  expect(gitModelSelect()?.textContent).not.toContain("gpt-old");
 });
 
 it("names Codex's first model as the Git default until one is chosen, and keeps a chosen model missing from the list", async () => {
@@ -192,8 +201,6 @@ it("names Codex's first model as the Git default until one is chosen, and keeps 
     { id: "gpt-6", displayName: "GPT-6" },
     { id: "gpt-5.4-mini", displayName: "GPT-5.4 mini" },
   ]);
-  const gitModelSelect = () =>
-    container.querySelector("#codex-git-model-select");
   await renderSettings();
   expect(gitModelSelect()?.textContent).toBe("Par défaut (gpt-6)");
   await renderSettings({ codexGitModel: "gpt-retired" });

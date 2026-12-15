@@ -280,6 +280,40 @@ fn model_cache_uses_slug_when_display_name_is_missing() {
 }
 
 #[test]
+fn model_cache_file_distinguishes_errors_from_a_valid_empty_catalogue() {
+    let dir = crate::agent_sessions::tests::unique_temp_path("soreno-codex-models");
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let file = |name: &str, contents: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, contents).expect("write cache");
+        path
+    };
+
+    let empty = file("empty.json", r#"{"models":[]}"#);
+    let hidden_only = file(
+        "hidden.json",
+        r#"{"models":[{"slug":"x","visibility":"hide"}]}"#,
+    );
+    let no_list = file("no-list.json", r#"{"etag":"abc"}"#);
+    let invalid = file("invalid.json", "{not json");
+
+    assert_eq!(models_from_cache_file(Some(&empty)), Ok(vec![]));
+    assert_eq!(models_from_cache_file(Some(&hidden_only)), Ok(vec![]));
+    for failing in [
+        models_from_cache_file(Some(&no_list)),
+        models_from_cache_file(Some(&invalid)),
+        models_from_cache_file(Some(&dir.join("missing.json"))),
+        models_from_cache_file(Some(&dir)),
+        models_from_cache_file(None),
+    ] {
+        let error = failing.expect_err("cache failure must reject");
+        assert!(!error.contains(&*dir.to_string_lossy()));
+    }
+
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
+}
+
+#[test]
 fn windows_path_lookup_preserves_path_order_for_supported_commands() {
     let dir = std::env::temp_dir().join(format!("soreno-codex-path-test-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);

@@ -157,6 +157,16 @@ type DesignBoardViewProps = {
   agents: ReactNode;
 };
 
+// A startup prompt (trust, hooks) can hold a message silently. Normal deliveries can settle for five seconds.
+function QueuedTerminalHint({ children }: { children: ReactNode }) {
+  const [stalled, setStalled] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setStalled(true), 6000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return stalled ? children : null;
+}
+
 /** Keyed by board: the terminal resets on switch, drafts and their targets live outside. */
 export function DesignBoardView({
   board,
@@ -451,7 +461,6 @@ export function DesignBoardView({
     const thread = threadRef.current;
     if (thread && nearBottom.current) thread.scrollTop = thread.scrollHeight;
   }, [conversation.length, threadOpen, visible]);
-  // The startup screen (trust, hooks) holds a queued prompt without a notice: the terminal answers it.
   const terminalButton = (
     <button
       type="button"
@@ -463,6 +472,17 @@ export function DesignBoardView({
       {t("design.openTerminal")}
     </button>
   );
+  let queuedTerminal = null;
+  if (queued && running && !sending && !notice) {
+    if (queued.error || status?.outdatedCli) queuedTerminal = terminalButton;
+    // A ready agent (waiting) takes its prompt at the next poll: only an unknown state can hide a startup screen.
+    else if (activity === "running")
+      queuedTerminal = (
+        <QueuedTerminalHint key={queued.id}>
+          {terminalButton}
+        </QueuedTerminalHint>
+      );
+  }
   const statusLabel = starting
     ? s.starting
     : activity === "working"
@@ -830,7 +850,7 @@ export function DesignBoardView({
                 ) : null}
                 {promptStatus}
               </span>
-              {queued && running && !notice ? terminalButton : null}
+              {queuedTerminal}
             </div>
           </div>
           {draft.images.length > 0 || draft.files.length > 0 ? (

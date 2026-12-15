@@ -2099,6 +2099,46 @@ it("keeps a frame marked through the earlier turn's end, until the agent works o
   expect(busy()).toBe("");
 });
 
+it("offers the terminal for a queued Design prompt only once a stateless agent holds it, or at once when blocked", async () => {
+  vi.useFakeTimers();
+  designBoardSetup();
+  const poll = async (patch: { working?: boolean; awaiting?: boolean }) => {
+    data.statuses = data.statuses.map((item) =>
+      item.sessionId === "design-1"
+        ? { ...item, working: undefined, awaiting: undefined, ...patch }
+        : item,
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+  };
+  const terminalOffered = () =>
+    [...container.querySelectorAll("button")].some(
+      (button) => button.textContent === "design.openTerminal",
+    );
+  await render();
+  await requestDesign();
+  await click("Accueil");
+  vi.mocked(api.listAgentSessionMessages).mockResolvedValue([
+    queuedMessage("m1"),
+  ]);
+  await sendDesign("m1", "Plus sombre");
+
+  // A normal delivery: the agent turns ready before the stall delay and is never offered the terminal.
+  await poll({});
+  await poll({ working: false });
+  await act(async () => vi.advanceTimersByTimeAsync(10000));
+  expect(terminalOffered()).toBe(false);
+
+  // A question blocks it: the terminal is offered with no delay.
+  await poll({ awaiting: true });
+  expect(terminalOffered()).toBe(true);
+
+  // An agent left without a state may hide a startup screen: the terminal comes after a while.
+  await poll({});
+  expect(terminalOffered()).toBe(false);
+  await act(async () => vi.advanceTimersByTimeAsync(10000));
+  expect(terminalOffered()).toBe(true);
+});
+
 const designPrompt = () =>
   container.querySelector<HTMLTextAreaElement>(
     'textarea[aria-label="design.placeholder"]',
