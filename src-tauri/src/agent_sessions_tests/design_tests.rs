@@ -1201,6 +1201,8 @@ fn a_design_agent_launches_confined_to_its_private_directory() {
         windows[2],
         r"--allowedTools=Read,Glob,Grep,Edit(//c/Users/Ann\[work\]/private/**),Bash(soreno design frame *)"
     );
+    // The instruction reaches `claude.ps1` shims too.
+    assert!(legacy_powershell_args_safe(&windows));
     let posix = launch(Provider::Claude, r"/tmp/!a/b*?\c", true, false).unwrap();
     assert!(
         posix[2].contains(r"Edit(//tmp/\!a/b\*\?\\c/**)"),
