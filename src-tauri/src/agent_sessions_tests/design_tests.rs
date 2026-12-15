@@ -54,28 +54,26 @@ fn moved(
 }
 
 #[test]
-fn a_group_move_rolls_back_if_the_agent_deleted_one_screen() {
+fn a_group_move_skips_a_screen_the_agent_deleted() {
     let (state, directory) = board_state();
     let board = create_board(&state, Some("project"), &directory);
     ingest(&state, &board, "home", "Home").unwrap();
     let edits = || {
         vec![
-            moved(&board, "home", 40.0, 0.0, 800.0, 600.0, 1),
             moved(&board, "gone", 900.0, 0.0, 800.0, 600.0, 2),
+            moved(&board, "home", 40.0, 0.0, 800.0, 600.0, 1),
         ]
     };
-    assert!(state.update_design_frames(edits()).is_err());
-    let mut resize = edits().remove(0);
-    resize.x = None;
-    resize.width = Some(900.0);
-    state.update_design_frames(vec![resize]).unwrap();
-    let saved = &state.design_frames(&board.id).unwrap()[0];
-    assert_eq!((saved.x, saved.width), (0.0, 900.0));
-    ingest(&state, &board, "gone", "New").unwrap();
     let before = state.update_design_frames(edits()).unwrap();
-    assert_eq!((before[0].x, before[1].x), (0.0, 980.0));
+    assert_eq!(before.len(), 1);
+    assert_eq!((before[0].id.as_str(), before[0].x), ("home", 0.0));
     let after = state.design_frames(&board.id).unwrap();
-    assert_eq!((after[0].x, after[1].x), (40.0, 900.0));
+    assert_eq!((after.len(), after[0].x), (1, 40.0));
+    state.delete_design_board(&board.id).unwrap();
+    assert_eq!(
+        state.update_design_frames(edits()).err().as_deref(),
+        Some("Board not found.")
+    );
     std::fs::remove_dir_all(&directory).unwrap();
 }
 

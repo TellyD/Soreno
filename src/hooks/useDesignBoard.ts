@@ -57,14 +57,6 @@ async function runEach<T>(steps: readonly (() => Promise<T>)[]) {
   return batch;
 }
 
-/** A geometry change drawn before its write settles, with what its fields showed before it. */
-type ShownMove = {
-  boardId: string;
-  patches: api.DesignFramePatch[];
-  before: Map<string, api.DesignFramePatch>;
-  nudge: boolean;
-};
-
 /** The app's close guard registration, as `AgentWorkspace` receives it. */
 type RegisterTransitionGuard = (guard: {
   prepare: () => Promise<boolean>;
@@ -106,10 +98,6 @@ export function useDesignBoard(
   const listed = useRef(false);
   // Read since Design was last shown, opening a board needs no read: the gallery reads it again on return.
   const listFresh = useRef(false);
-  // Drawn geometry changes, in queue order, until their write settles.
-  const shownMoves = useRef(new Set<ShownMove>());
-  // Frames hidden by a deletion until it settles: a refused one puts back its copy, rebased by refused moves.
-  const shownRemovals = useRef(new Set<DesignFrame>());
   // Mounted on `loaded`, the gallery waits for queued writes however it is reached, the open board's deletion included: its previews read once at mount.
   const [shownGallery, setShownGallery] = useState(inGallery);
   if (shownGallery !== inGallery) {
@@ -332,119 +320,40 @@ export function useDesignBoard(
     [changeBoards],
   );
 
-  function showMove(
-    boardId: string,
-    patches: api.DesignFramePatch[],
-    nudge: boolean,
-  ) {
-    const before = new Map<string, api.DesignFramePatch>();
+  function showMove(boardId: string, patches: api.DesignFramePatch[]) {
     const next = new Map(patches.map((item) => [item.id, item]));
     setFrames(boardId, (list) =>
       list.map((item) => {
         const patch = next.get(item.id);
-        if (!patch) return item;
-        const previous: api.DesignFramePatch = { boardId, id: item.id };
-        for (const key of GESTURE_FIELDS)
-          if (key in patch) previous[key] = item[key];
-        before.set(item.id, previous);
-        return { ...item, ...patch };
-      }),
-    );
-    const move = { boardId, patches, before, nudge };
-    shownMoves.current.add(move);
-    return move;
-  }
-
-  // Rebase later gestures on the refused move's starting position, including their own rollback.
-  function rollback(move: ShownMove) {
-    const restored = move.before;
-    for (const later of shownMoves.current) {
-      if (later === move || later.boardId !== move.boardId) continue;
-      for (const patch of later.patches) {
-        const values = restored.get(patch.id);
-        const previous = later.before.get(patch.id);
-        if (!values || !previous) continue;
-        for (const key of GESTURE_FIELDS) {
-          const base = values[key];
-          const from = previous[key];
-          const to = patch[key];
-          if (base === undefined || from === undefined || to === undefined)
-            continue;
-          previous[key] = base;
-          if (later.nudge) patch[key] = base + (to - from);
-          values[key] = patch[key];
-        }
-      }
-    }
-    for (const frame of shownRemovals.current) {
-      const patch = frame.boardId === move.boardId && restored.get(frame.id);
-      if (patch) Object.assign(frame, patch);
-    }
-    setFrames(move.boardId, (list) =>
-      list.map((item) => {
-        const patch = restored.get(item.id);
         return patch ? { ...item, ...patch } : item;
       }),
     );
   }
-  /** Each frame's geometry from before the write. */
-  async function writeMove(move: ShownMove) {
+  // A failed write keeps the drawn board: later queued writes still run as drawn, then the board is read again once the queue drains.
+  async function written<T>(write: Promise<T>) {
     try {
-      return await api.updateDesignFrames(move.patches);
+      return await write;
     } catch (reason) {
-      rollback(move);
-      // A later queued move may still succeed. Recover the committed board after all writes.
       reloadSkipped.current = true;
       throw reason;
-    } finally {
-      shownMoves.current.delete(move);
     }
   }
   /** Hides the frame; the returned step deletes it and resolves with the frame as the server deleted it. */
   function removeFrame(id: string, frameId: string) {
-    const shown = framesOf(id).find((item) => item.id === frameId);
-    // A copy: a refused earlier move rebases it in place.
-    const previous = shown && { ...shown };
-    if (previous) shownRemovals.current.add(previous);
     setFrames(id, (list) => list.filter((item) => item.id !== frameId));
-    return async () => {
-      try {
-        return await api.deleteDesignFrame(id, frameId);
-      } catch (reason) {
-        if (previous)
-          setFrames(id, (list) =>
-            list.some((item) => item.id === frameId)
-              ? list
-              : [...list, previous].sort((left, right) => left.z - right.z),
-          );
-        throw reason;
-      } finally {
-        if (previous) shownRemovals.current.delete(previous);
-      }
-    };
+    return () => written(api.deleteDesignFrame(id, frameId));
   }
   // Changes requested meanwhile draw after it: they cannot be covered by its answer.
   async function restoreFrame(frame: DesignFrame) {
-    const inserted = !framesOf(frame.boardId).some(
-      (item) => item.id === frame.id,
-    );
-    if (inserted)
+    if (!framesOf(frame.boardId).some((item) => item.id === frame.id))
       setFrames(frame.boardId, (list) =>
         [...list, frame].sort((left, right) => left.z - right.z),
       );
-    try {
-      const saved = await api.restoreDesignFrame(frame);
-      setFrames(frame.boardId, (list) =>
-        list.map((item) => (item.id === saved.id ? saved : item)),
-      );
-      return saved;
-    } catch (reason) {
-      if (inserted)
-        setFrames(frame.boardId, (list) =>
-          list.filter((item) => item.id !== frame.id),
-        );
-      throw reason;
-    }
+    const saved = await written(api.restoreDesignFrame(frame));
+    setFrames(frame.boardId, (list) =>
+      list.map((item) => (item.id === saved.id ? saved : item)),
+    );
+    return saved;
   }
 
   /** `nudge`: the frames move by this offset from where they stand at the change's turn, a queued undo's result included. */
@@ -475,19 +384,19 @@ export function useDesignBoard(
     };
     let patches = nudge ? [] : patchesNow();
     if (!nudge && !patches.length) return Promise.resolve();
-    let move: ShownMove | undefined;
     return scheduleChange(
       () => {
         if (nudge) patches = patchesNow();
-        if (patches.length) move = showMove(id, patches, !!nudge);
+        if (patches.length) showMove(id, patches);
       },
       async () => {
-        if (!move) return;
-        // A refused earlier move may have shifted this nudge's patches.
-        const before = await writeMove(move);
+        if (!patches.length) return;
+        // Frames the agent deleted meanwhile are missing from `before`.
+        const before = await written(api.updateDesignFrames(patches));
+        const byId = new Map(patches.map((patch) => [patch.id, patch]));
         // The server's geometry may already be the gesture's, after an earlier failed move say.
-        const changes = before.flatMap((frame, index) => {
-          const after = { ...frame, ...patches[index] };
+        const changes = before.flatMap((frame) => {
+          const after = { ...frame, ...byId.get(frame.id) };
           return GESTURE_FIELDS.some((key) => frame[key] !== after[key])
             ? [{ before: frame, after }]
             : [];
@@ -566,20 +475,26 @@ export function useDesignBoard(
         const patches = changes.map(({ before, after }) =>
           forward ? patchOf(before, after) : patchOf(after, before),
         );
+        showMove(id, patches);
+        let updated: Set<string>;
         try {
-          await writeMove(showMove(id, patches, false));
+          const before = await written(api.updateDesignFrames(patches));
+          updated = new Set(before.map((frame) => frame.id));
         } catch (reason) {
           // A failed update keeps its entry: the reload that follows drops the frames an agent deleted meanwhile.
           putBack(entry);
           throw reason;
         }
-        writeHistory(
-          id,
-          settleDesignHistory(historyOf(id), direction, {
-            kind: "update",
-            changes,
-          }),
-        );
+        // A frame the backend skipped is gone: a later frame reusing its id must not follow the history.
+        const kept = changes.filter(({ before }) => updated.has(before.id));
+        if (kept.length)
+          writeHistory(
+            id,
+            settleDesignHistory(historyOf(id), direction, {
+              kind: "update",
+              changes: kept,
+            }),
+          );
         return;
       }
       const { kind, frames } = entry;

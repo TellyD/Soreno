@@ -764,6 +764,7 @@ impl AgentSessions {
     }
 
     /// One gesture is one transaction. Undo starts at the last committed positions, not a pending drag.
+    /// A frame the agent deleted meanwhile is skipped: `before` lists the updated frames, in input order.
     pub fn update_design_frames(
         &self,
         frames: Vec<DesignFrameEdit>,
@@ -778,6 +779,7 @@ impl AgentSessions {
             }
         }
         self.kanban(|db, _| {
+            require_board(db, board_id)?;
             let mut read = db.prepare_cached(
                 "SELECT x,y,width,height,z FROM design_frames WHERE board_id=?1 AND id=?2",
             ).map_err(|error| error.to_string())?;
@@ -786,7 +788,7 @@ impl AgentSessions {
             ).map_err(|error| error.to_string())?;
             let mut before = Vec::with_capacity(frames.len());
             for frame in &frames {
-                let previous = read.query_row(params![board_id, frame.id], |row| {
+                let Some(previous) = read.query_row(params![board_id, frame.id], |row| {
                     Ok(DesignFrameGeometry {
                         board_id: board_id.clone(),
                         id: frame.id.clone(),
@@ -796,7 +798,9 @@ impl AgentSessions {
                         height: row.get(3)?,
                         z: row.get(4)?,
                     })
-                }).optional().map_err(|error| error.to_string())?.ok_or(FRAME_NOT_FOUND)?;
+                }).optional().map_err(|error| error.to_string())? else {
+                    continue;
+                };
                 let x = frame.x.unwrap_or(previous.x);
                 let y = frame.y.unwrap_or(previous.y);
                 let width = frame.width.unwrap_or(previous.width);
@@ -812,7 +816,9 @@ impl AgentSessions {
                     ..previous
                 });
             }
-            touch_board(db, board_id)?;
+            if !before.is_empty() {
+                touch_board(db, board_id)?;
+            }
             Ok(before)
         })
     }

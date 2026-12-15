@@ -189,19 +189,6 @@ it("keeps the newer move when an older save of the same frame fails", async () =
   expect(hook.frames[0].x).toBe(0);
 });
 
-it("returns to the saved position when overlapping saves of a frame all fail", async () => {
-  vi.mocked(api.updateDesignFrames).mockRejectedValue(new Error("refused"));
-  const start = hook.frames[0];
-  await act(async () => {
-    await Promise.all([
-      hook.updateFrames([{ ...start, x: 50 }]),
-      hook.updateFrames([{ ...start, x: 90 }]),
-    ]);
-  });
-
-  expect(hook.frames[0].x).toBe(0);
-});
-
 it("undoes and redoes a tidy only for frames surviving an agent deletion", async () => {
   const a = frame("a", { y: 30 });
   const c = frame("c", { x: 100 });
@@ -330,29 +317,34 @@ it("keeps an undone move over the restore answer when undoing a move and its del
   expect(hook.frames.find(({ id }) => id === "a")?.x).toBe(0);
 });
 
-it("keeps a tidy's undo that failed on an agent deletion and retries it on the surviving frames", async () => {
+it("undoes a tidy whose frame the agent deleted before the screen read it", async () => {
   const a = frame("a", { y: 30 });
   const c = frame("c", { x: 100 });
   vi.mocked(api.loadDesignFrames).mockResolvedValue([a, c]);
   await act(async () => framesChanged("b"));
   vi.mocked(api.updateDesignFrames)
     .mockResolvedValueOnce([a, c])
-    .mockRejectedValueOnce(new Error("frame c is gone"))
+    // The backend skips the deleted frame.
     .mockResolvedValueOnce([{ ...a, y: 0 }]);
   await act(async () => hook.tidyFrames());
-
-  vi.mocked(api.loadDesignFrames).mockResolvedValue([{ ...a, y: 0 }]);
-  await act(async () => hook.undo());
-  expect(ids()).toEqual(["a"]);
-  expect(hook.canUndo).toBe(true);
 
   await act(async () => hook.undo());
   expect(api.updateDesignFrames).toHaveBeenLastCalledWith([
     { boardId: "b", id: "a", y: 30 },
+    { boardId: "b", id: "c", x: 100 },
   ]);
-  expect(hook.frames).toEqual([a]);
-  expect(hook.canUndo).toBe(false);
-  expect(hook.canRedo).toBe(true);
+  expect(hook.frames[0]).toEqual(a);
+  expect(notifyError).not.toHaveBeenCalled();
+  expect([hook.canUndo, hook.canRedo]).toEqual([false, true]);
+
+  // The agent recreates a frame under the deleted id: the redo leaves it alone.
+  vi.mocked(api.loadDesignFrames).mockResolvedValue([a, frame("c")]);
+  await act(async () => framesChanged("b"));
+  vi.mocked(api.updateDesignFrames).mockResolvedValueOnce([a]);
+  await act(async () => hook.redo());
+  expect(api.updateDesignFrames).toHaveBeenLastCalledWith([
+    { boardId: "b", id: "a", y: 0 },
+  ]);
 });
 
 it("keeps the most recent group move on top when two quick undos fail", async () => {
@@ -366,12 +358,12 @@ it("keeps the most recent group move on top when two quick undos fail", async ()
   const failure = deferred<DesignFrame[]>();
   update
     .mockReturnValueOnce(failure.promise)
-    .mockRejectedValueOnce(new Error("gone"));
+    .mockRejectedValueOnce(new Error("database is locked"));
   vi.mocked(api.loadDesignFrames).mockResolvedValue([frame("a", { x: 40 })]);
   await act(async () => {
     const undos = [hook.undo(), hook.undo()];
     await Promise.resolve();
-    failure.reject(new Error("gone"));
+    failure.reject(new Error("database is locked"));
     await Promise.all(undos);
   });
   update.mockResolvedValueOnce([frame("a", { x: 40 })]);
@@ -400,7 +392,7 @@ it("undoes a resize without persisting a concurrent move that fails", async () =
   });
   vi.mocked(api.loadDesignFrames).mockResolvedValue([frame("a")]);
   await act(async () => {
-    move.reject(new Error("frame c is gone"));
+    move.reject(new Error("database is locked"));
     await undo;
   });
 
@@ -548,44 +540,14 @@ it("undoes a move, its frame's deletion and another move in a row", async () => 
   expect(hook.canUndo).toBe(false);
 });
 
-it("nudges from where a refused undo puts the frames back, before any read", async () => {
-  const update = vi.mocked(api.updateDesignFrames);
-  update.mockResolvedValueOnce([frame("a"), frame("c")]);
-  await act(async () =>
-    hook.updateFrames(hook.frames.map((item) => ({ ...item, x: 50 }))),
-  );
-  const undo = deferred<DesignFrame[]>();
-  update
-    .mockReturnValueOnce(undo.promise)
-    .mockResolvedValueOnce([frame("a", { x: 50 })]);
-  // Never answers: only the rollback can put the frames back.
-  vi.mocked(api.loadDesignFrames).mockReturnValue(new Promise(() => {}));
-  let done: Promise<unknown> = Promise.resolve();
-  await act(async () => {
-    done = Promise.all([
-      hook.undo(),
-      hook.updateFrames([hook.frames[0]], { dx: 1, dy: 0 }),
-    ]);
-  });
-  expect(hook.frames.map(({ x }) => x)).toEqual([0, 0]);
-  await act(async () => {
-    undo.reject(new Error("frame c is gone"));
-    await done;
-  });
-
-  expect(update).toHaveBeenLastCalledWith([{ boardId: "b", id: "a", x: 51 }]);
-  expect(hook.frames.map(({ x }) => x)).toEqual([51, 50]);
-  expect(hook.canUndo).toBe(true);
-});
-
-it("moves later nudges back with a refused move and keeps a later resize, even when the read fails", async () => {
+it("sends the changes queued behind a refused write as drawn, then shows the backend's frames", async () => {
   const update = vi.mocked(api.updateDesignFrames);
   const refused = deferred<DesignFrame[]>();
   update
     .mockReturnValueOnce(refused.promise)
     .mockResolvedValueOnce([frame("a")])
-    .mockResolvedValueOnce([frame("a", { x: 1 })]);
-  vi.mocked(api.loadDesignFrames).mockRejectedValue(new Error("offline"));
+    .mockResolvedValueOnce([frame("a", { x: 51 })]);
+  vi.mocked(api.deleteDesignFrame).mockRejectedValue(new Error("refused"));
   const saves: Promise<void>[] = [];
   await act(async () => {
     saves.push(hook.updateFrames([{ ...hook.frames[0], x: 50 }]));
@@ -596,8 +558,13 @@ it("moves later nudges back with a refused move and keeps a later resize, even w
   await act(async () => {
     saves.push(hook.updateFrames([{ ...hook.frames[0], width: 500 }]));
   });
-  expect(hook.frames[0]).toMatchObject({ x: 51, width: 500 });
+  await act(async () => {
+    saves.push(hook.deleteFrames(["c"]));
+  });
+  expect(ids()).toEqual(["a"]);
 
+  const saved = [frame("a", { x: 51, width: 500 }), frame("c", { y: 80 })];
+  vi.mocked(api.loadDesignFrames).mockResolvedValue(saved);
   await act(async () => {
     refused.reject(new Error("refused"));
     await Promise.all(saves);
@@ -605,83 +572,11 @@ it("moves later nudges back with a refused move and keeps a later resize, even w
 
   expect(update.mock.calls).toEqual([
     [[{ boardId: "b", id: "a", x: 50 }]],
-    [[{ boardId: "b", id: "a", x: 1 }]],
+    [[{ boardId: "b", id: "a", x: 51 }]],
     [[{ boardId: "b", id: "a", width: 500 }]],
   ]);
-  expect(hook.frames[0]).toMatchObject({ x: 1, width: 500 });
-});
-
-it("puts a frame back from a refused deletion where refused moves left it", async () => {
-  const update = vi.mocked(api.updateDesignFrames);
-  const refused = deferred<DesignFrame[]>();
-  update
-    .mockReturnValueOnce(refused.promise)
-    .mockResolvedValueOnce([frame("a")])
-    .mockResolvedValueOnce([frame("a", { x: 1 })]);
-  const deletion = deferred<DesignFrame>();
-  vi.mocked(api.deleteDesignFrame).mockReturnValue(deletion.promise);
-  // Never answers: only the rollbacks can put the frame back.
-  vi.mocked(api.loadDesignFrames).mockReturnValue(new Promise(() => {}));
-  const saves: Promise<void>[] = [];
-  await act(async () => {
-    saves.push(hook.updateFrames([{ ...hook.frames[0], x: 50 }]));
-  });
-  await act(async () => {
-    saves.push(hook.updateFrames([hook.frames[0]], { dx: 1, dy: 0 }));
-  });
-  await act(async () => {
-    saves.push(hook.deleteFrames(["a"]));
-  });
-  expect(ids()).toEqual(["c"]);
-
-  await act(async () => {
-    refused.reject(new Error("refused"));
-    deletion.reject(new Error("refused"));
-    await Promise.all(saves);
-  });
-  const a = () => hook.frames.find(({ id }) => id === "a");
-  expect(a()).toMatchObject({ x: 1 });
-  await act(async () => hook.updateFrames([a()!], { dx: 1, dy: 0 }));
-
-  expect(update).toHaveBeenLastCalledWith([{ boardId: "b", id: "a", x: 2 }]);
-  expect(a()).toMatchObject({ x: 2 });
-});
-
-it("puts a frame back through several refused moves without moving a later return to its origin", async () => {
-  const update = vi.mocked(api.updateDesignFrames);
-  const refused = deferred<DesignFrame[]>();
-  update
-    .mockReturnValueOnce(refused.promise)
-    .mockRejectedValueOnce(new Error("refused"))
-    .mockResolvedValueOnce([frame("a")])
-    .mockResolvedValueOnce([frame("a")]);
-  vi.mocked(api.loadDesignFrames).mockReturnValue(new Promise(() => {}));
-  const saves: Promise<void>[] = [];
-  await act(async () => {
-    saves.push(hook.updateFrames([{ ...hook.frames[0], x: 50 }]));
-  });
-  await act(async () => {
-    saves.push(hook.updateFrames([hook.frames[0]], { dx: 1, dy: 0 }));
-  });
-  await act(async () => {
-    saves.push(hook.updateFrames([{ ...hook.frames[0], x: 0 }]));
-  });
-  await act(async () => {
-    saves.push(hook.updateFrames([hook.frames[0]], { dx: 0, dy: 1 }));
-  });
-
-  await act(async () => {
-    refused.reject(new Error("refused"));
-    await Promise.all(saves);
-  });
-
-  expect(update.mock.calls).toEqual([
-    [[{ boardId: "b", id: "a", x: 50 }]],
-    [[{ boardId: "b", id: "a", x: 1 }]],
-    [[{ boardId: "b", id: "a", x: 0 }]],
-    [[{ boardId: "b", id: "a", y: 1 }]],
-  ]);
-  expect(hook.frames[0]).toMatchObject({ x: 0, y: 1 });
+  expect(api.deleteDesignFrame).toHaveBeenCalledExactlyOnceWith("b", "c");
+  expect(hook.frames).toEqual(saved);
 });
 
 it("records no undo for a move that puts back a failed one and keeps the redo", async () => {
@@ -715,6 +610,9 @@ it("keeps an undo refused by a full board and drops one whose frame id is taken"
   );
   await act(async () => hook.deleteFrames(["a"]));
   await act(async () => hook.deleteFrames(["c"]));
+  // The agent's frame holds the id "c".
+  const taken = frame("c", { title: "agent" });
+  vi.mocked(api.loadDesignFrames).mockResolvedValue([taken]);
   vi.mocked(api.restoreDesignFrame)
     .mockRejectedValueOnce("A frame already has this ID.")
     .mockRejectedValueOnce(
@@ -723,14 +621,14 @@ it("keeps an undo refused by a full board and drops one whose frame id is taken"
     .mockImplementationOnce(async (sent) => sent);
 
   await act(async () => hook.undo());
-  expect(ids()).toEqual([]);
+  expect(hook.frames).toEqual([taken]);
   expect(hook.canUndo).toBe(true);
   await act(async () => hook.undo());
-  expect(ids()).toEqual([]);
+  expect(hook.frames).toEqual([taken]);
   expect(hook.canUndo).toBe(true);
   await act(async () => hook.undo());
   expect(api.restoreDesignFrame).toHaveBeenLastCalledWith(frame("a"));
-  expect(ids()).toEqual(["a"]);
+  expect(ids()).toEqual(["c", "a"]);
   expect(hook.canUndo).toBe(false);
 });
 
@@ -769,6 +667,7 @@ it("keeps a deletion's successes undoable when one of its frames is refused", as
     return frame(id);
   });
   vi.mocked(api.restoreDesignFrame).mockImplementation(async (sent) => sent);
+  vi.mocked(api.loadDesignFrames).mockResolvedValue([frame("a")]);
 
   await act(async () => hook.deleteFrames(["a", "c"]));
   expect(notifyError).toHaveBeenCalledWith("frame a is locked");
@@ -791,6 +690,9 @@ it("splits a partly refused undo: restored frames redo, full-board ones stay und
     frame(id),
   );
   await act(async () => hook.deleteFrames(["a", "c", "e"]));
+  // The agent's frame holds the id "a".
+  const taken = frame("a", { title: "agent" });
+  vi.mocked(api.loadDesignFrames).mockResolvedValue([taken, frame("e")]);
   vi.mocked(api.restoreDesignFrame)
     .mockRejectedValueOnce("A frame already has this ID.")
     .mockRejectedValueOnce(
@@ -799,19 +701,19 @@ it("splits a partly refused undo: restored frames redo, full-board ones stay und
     .mockImplementation(async (sent) => sent);
 
   await act(async () => hook.undo());
-  expect(ids()).toEqual(["e"]);
+  expect(hook.frames).toEqual([taken, frame("e")]);
   expect([hook.canUndo, hook.canRedo]).toEqual([true, true]);
 
   // The redo deletes only what the undo restored, never the frame that holds the taken id.
   vi.mocked(api.deleteDesignFrame).mockClear();
   await act(async () => hook.redo());
   expect(api.deleteDesignFrame).toHaveBeenCalledExactlyOnceWith("b", "e");
-  expect(ids()).toEqual([]);
+  expect(hook.frames).toEqual([taken]);
 
   await act(async () => hook.undo());
   await act(async () => hook.undo());
   expect(api.restoreDesignFrame).toHaveBeenLastCalledWith(frame("c"));
-  expect(ids().sort()).toEqual(["c", "e"]);
+  expect(ids().sort()).toEqual(["a", "c", "e"]);
   expect(hook.canUndo).toBe(false);
 });
 
@@ -826,6 +728,7 @@ it("keeps restores failed by a temporary error undoable, never a deleted board's
     frame(id),
   );
   await act(async () => hook.deleteFrames(["a", "c", "e"]));
+  vi.mocked(api.loadDesignFrames).mockResolvedValue([frame("a")]);
   const diskFull = deferred<DesignFrame>();
   vi.mocked(api.restoreDesignFrame)
     .mockImplementationOnce(async (sent) => sent)
