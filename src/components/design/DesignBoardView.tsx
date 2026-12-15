@@ -79,7 +79,7 @@ import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
 import { IconButton } from "../ui/IconButton";
 import { Select } from "../ui/Select";
-import { DesignCanvas } from "./DesignCanvas";
+import { DesignCanvas, type CopiedFrame } from "./DesignCanvas";
 import { DesignImplement, type DesignImplementOptions } from "./DesignAgents";
 import { useDesignLaunchOptions } from "./DesignBoardForm";
 import { DesignSkills } from "./DesignSkills";
@@ -121,7 +121,7 @@ type DesignBoardViewProps = {
   /** Re-lays each row of frames in its order, one gap apart. */
   onTidy: () => void;
   onDuplicate: (frameId: string) => void;
-  onPasteFrames: (frames: DesignFrame[]) => void;
+  onPasteFrames: (frames: readonly CopiedFrame[]) => void;
   /** One gesture, one call: the frames leave the board as one undoable action. */
   onDelete: (frameIds: readonly string[]) => void;
   history: {

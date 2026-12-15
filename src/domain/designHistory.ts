@@ -3,11 +3,12 @@ import type { DesignFrame, DesignFrameGeometry } from "./design";
 export type DesignHistoryEntry =
   | {
       kind: "update";
-      before: readonly DesignFrameGeometry[];
-      after: readonly DesignFrameGeometry[];
+      changes: readonly {
+        before: DesignFrameGeometry;
+        after: DesignFrameGeometry;
+      }[];
     }
-  | { kind: "duplicate"; frame: DesignFrame }
-  | { kind: "delete"; frames: readonly DesignFrame[] };
+  | { kind: "duplicate" | "delete"; frames: readonly DesignFrame[] };
 
 export type DesignHistory = {
   undo: readonly DesignHistoryEntry[];
@@ -27,12 +28,7 @@ function capped(entries: readonly DesignHistoryEntry[]) {
   let frames = 0;
   for (let index = entries.length - 1; index >= start; index -= 1) {
     const entry = entries[index];
-    frames +=
-      entry.kind === "delete"
-        ? entry.frames.length
-        : entry.kind === "duplicate"
-          ? 1
-          : 0;
+    if (entry.kind !== "update") frames += entry.frames.length;
     if (frames > DESIGN_HISTORY_FRAME_LIMIT && index < entries.length - 1) {
       start = index + 1;
       break;

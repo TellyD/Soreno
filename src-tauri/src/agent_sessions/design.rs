@@ -465,44 +465,67 @@ fn board(db: &Connection, board_id: &str) -> Result<DesignBoard> {
         .ok_or_else(|| BOARD_NOT_FOUND.into())
 }
 
-fn query_frames(
-    db: &Connection,
-    board_id: &str,
-    frame_id: Option<&str>,
-) -> Result<Vec<DesignFrame>> {
-    let sql = if frame_id.is_some() {
-        "SELECT board_id, id, title, html, x, y, width, height, z, updated_at FROM design_frames
-         WHERE board_id=?1 AND id=?2"
-    } else {
-        "SELECT board_id, id, title, html, x, y, width, height, z, updated_at FROM design_frames
-         WHERE board_id=?1 ORDER BY z, rowid"
-    };
-    let mut statement = db.prepare_cached(sql).map_err(|error| error.to_string())?;
-    let ids = std::iter::once(board_id).chain(frame_id);
+fn board_session(db: &Connection, board_id: &str) -> Result<Option<String>> {
+    db.prepare_cached(
+        "SELECT b.session_id FROM design_boards b JOIN agent_sessions s ON s.id=b.session_id WHERE b.id=?1",
+    )
+    .and_then(|mut statement| statement.query_row([board_id], |row| row.get(0)).optional())
+    .map_err(|error| error.to_string())
+}
+
+fn require_board(db: &Connection, board_id: &str) -> Result<String> {
+    board_session(db, board_id)?.ok_or_else(|| BOARD_NOT_FOUND.into())
+}
+
+fn board_title(db: &Connection, board_id: &str) -> Result<String> {
+    db.query_row(
+        "SELECT b.name FROM design_boards b JOIN agent_sessions s ON s.id=b.session_id WHERE b.id=?1",
+        [board_id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(|error| error.to_string())?
+    .ok_or_else(|| BOARD_NOT_FOUND.into())
+}
+
+fn frame_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DesignFrame> {
+    Ok(DesignFrame {
+        board_id: row.get("board_id")?,
+        id: row.get("id")?,
+        title: row.get("title")?,
+        html: row.get("html")?,
+        x: row.get("x")?,
+        y: row.get("y")?,
+        width: row.get("width")?,
+        height: row.get("height")?,
+        z: row.get("z")?,
+        updated_at: row.get("updated_at")?,
+    })
+}
+
+fn query_frames(db: &Connection, board_id: &str) -> Result<Vec<DesignFrame>> {
+    let mut statement = db
+        .prepare_cached("SELECT * FROM design_frames WHERE board_id=?1 ORDER BY z, rowid")
+        .map_err(|error| error.to_string())?;
     let rows = statement
-        .query_map(rusqlite::params_from_iter(ids), |row| {
-            Ok(DesignFrame {
-                board_id: row.get(0)?,
-                id: row.get(1)?,
-                title: row.get(2)?,
-                html: row.get(3)?,
-                x: row.get(4)?,
-                y: row.get(5)?,
-                width: row.get(6)?,
-                height: row.get(7)?,
-                z: row.get(8)?,
-                updated_at: row.get(9)?,
-            })
-        })
+        .query_map([board_id], frame_row)
         .map_err(|error| error.to_string())?;
     rows.collect::<rusqlite::Result<_>>()
         .map_err(|error| error.to_string())
 }
 
+fn find_frame(db: &Connection, board_id: &str, frame_id: &str) -> Result<Option<DesignFrame>> {
+    db.prepare_cached("SELECT * FROM design_frames WHERE board_id=?1 AND id=?2")
+        .and_then(|mut statement| {
+            statement
+                .query_row([board_id, frame_id], frame_row)
+                .optional()
+        })
+        .map_err(|error| error.to_string())
+}
+
 fn frame(db: &Connection, board_id: &str, frame_id: &str) -> Result<DesignFrame> {
-    query_frames(db, board_id, Some(frame_id))?
-        .pop()
-        .ok_or_else(|| FRAME_NOT_FOUND.into())
+    find_frame(db, board_id, frame_id)?.ok_or_else(|| FRAME_NOT_FOUND.into())
 }
 
 /// `~/.soreno/design`, created when missing.
@@ -644,7 +667,7 @@ impl AgentSessions {
         id(board_id)?;
         let name = board_name(name)?;
         let store = lock(&self.store)?;
-        board(&store.db, board_id)?;
+        require_board(&store.db, board_id)?;
         store
             .db
             .execute(
@@ -664,7 +687,7 @@ impl AgentSessions {
         id(board_id)?;
         let session = {
             let store = lock(&self.store)?;
-            require_session(&store, &board(&store.db, board_id)?.session_id)?
+            require_session(&store, &require_board(&store.db, board_id)?)?
         };
         let provider =
             conversations::provider(&session.executable).ok_or("Unsupported board agent.")?;
@@ -677,7 +700,7 @@ impl AgentSessions {
     /// refused while the session runs.
     pub fn delete_design_board(&self, board_id: &str) -> Result<()> {
         id(board_id)?;
-        let session_id = board(&lock(&self.store)?.db, board_id)?.session_id;
+        let session_id = require_board(&lock(&self.store)?.db, board_id)?;
         self.delete_session(&session_id)
     }
 
@@ -688,8 +711,8 @@ impl AgentSessions {
     pub fn design_frames(&self, board_id: &str) -> Result<Vec<DesignFrame>> {
         id(board_id)?;
         let store = lock(&self.store)?;
-        board(&store.db, board_id)?;
-        query_frames(&store.db, board_id, None)
+        require_board(&store.db, board_id)?;
+        query_frames(&store.db, board_id)
     }
 
     pub(crate) fn design_preview(&self, board_id: &str) -> Result<Vec<DesignFrame>> {
@@ -707,7 +730,7 @@ impl AgentSessions {
     pub fn design_conversation(&self, board_id: &str) -> Result<Vec<DesignConversationEntry>> {
         id(board_id)?;
         let store = lock(&self.store)?;
-        let session_id = board(&store.db, board_id)?.session_id;
+        let session_id = require_board(&store.db, board_id)?;
         let mut statement = store
             .db
             .prepare(
@@ -806,16 +829,17 @@ impl AgentSessions {
             return Err("Frame title empty or too long (255 characters max).".into());
         }
         parse_frame(frame.html.as_bytes())?;
-        let restored = self.kanban(|db, _| {
-            board(db, &frame.board_id)?;
+        self.kanban(|db, _| {
+            require_board(db, &frame.board_id)?;
             if frame_exists(db, &frame.board_id, &frame.id)? {
                 return Err("A frame already has this ID.".into());
             }
             ensure_frame_capacity(db, &frame.board_id)?;
             assets::owned(db, &frame.board_id, &frame.html)?;
-            db.execute(
+            let restored = db.query_row(
                 "INSERT INTO design_frames(board_id,id,title,html,x,y,width,height,z,updated_at)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                RETURNING *",
                 params![
                     frame.board_id,
                     frame.id,
@@ -827,12 +851,12 @@ impl AgentSessions {
                     frame.height,
                     frame.z
                 ],
+                frame_row,
             )
             .map_err(|error| error.to_string())?;
             touch_board(db, &frame.board_id)?;
-            self::frame(db, &frame.board_id, &frame.id)
-        })?;
-        Ok(restored)
+            Ok(restored)
+        })
     }
 
     /// Copies a frame of `source_board_id` onto `board_id`, on top, at `position` or offset from
@@ -847,9 +871,9 @@ impl AgentSessions {
         id(board_id)?;
         id(source_board_id)?;
         require_frame_id(frame_id)?;
-        let copy = self.kanban(|db, _| {
+        self.kanban(|db, _| {
             let source = frame(db, source_board_id, frame_id)?;
-            board(db, board_id)?;
+            require_board(db, board_id)?;
             ensure_frame_capacity(db, board_id)?;
             let (x, y) = position.unwrap_or((
                 within_limit(source.x + DUPLICATE_OFFSET),
@@ -875,10 +899,11 @@ impl AgentSessions {
                         .transpose()
                 })
                 .expect("unbounded candidates")?;
-            db.execute(
+            let copy = db.query_row(
                 "INSERT INTO design_frames(board_id,id,title,html,x,y,width,height,z,updated_at)
                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, COALESCE(MAX(z), 0)+1, strftime('%Y-%m-%dT%H:%M:%fZ','now')
-                FROM design_frames WHERE board_id=?1",
+                FROM design_frames WHERE board_id=?1
+                RETURNING *",
                 params![
                     board_id,
                     copy_id,
@@ -889,12 +914,12 @@ impl AgentSessions {
                     source.width,
                     source.height
                 ],
+                frame_row,
             )
             .map_err(|error| error.to_string())?;
             touch_board(db, board_id)?;
-            frame(db, board_id, &copy_id)
-        })?;
-        Ok(copy)
+            Ok(copy)
+        })
     }
 
     /// Returns the frame as it was deleted, for undo.
@@ -910,12 +935,15 @@ impl AgentSessions {
             if let Some(session_id) = session_id {
                 require_session_board(db, session_id, board_id)?;
             }
-            let deleted = frame(db, board_id, frame_id)?;
-            db.execute(
-                "DELETE FROM design_frames WHERE board_id=?1 AND id=?2",
-                params![board_id, frame_id],
-            )
-            .map_err(|error| error.to_string())?;
+            let deleted = db
+                .query_row(
+                    "DELETE FROM design_frames WHERE board_id=?1 AND id=?2 RETURNING *",
+                    params![board_id, frame_id],
+                    frame_row,
+                )
+                .optional()
+                .map_err(|error| error.to_string())?
+                .ok_or(FRAME_NOT_FOUND)?;
             touch_board(db, board_id)?;
             Ok(deleted)
         })
@@ -948,7 +976,7 @@ impl AgentSessions {
             let session: AgentSession =
                 get(db, "agent_sessions", session_id)?.ok_or("Session not found.")?;
             require_coding_agent(&session)?;
-            board(db, board_id)?;
+            require_board(db, board_id)?;
             db.execute(
                 "DELETE FROM design_board_sessions WHERE session_id=?1",
                 [session_id],
@@ -993,7 +1021,7 @@ impl AgentSessions {
         }
         id(&selection.board_id)?;
         let store = lock(&self.store)?;
-        let found = board(&store.db, &selection.board_id)?;
+        let name = board_title(&store.db, &selection.board_id)?;
         if selection.frame_ids.is_empty() {
             return Err("This board has no frames.".into());
         }
@@ -1015,8 +1043,7 @@ impl AgentSessions {
             format!("\n## User instructions\n\n{instructions}\n")
         });
         let text = format!(
-            "# Design board \"{}\"\n\nThe user picked these screens of the design board linked to this session. {MOCKUPS} Read one with `soreno design frame show -- <id>`; `soreno design frame list` lists every screen of the board.\n\n{screens}{instructions}\n## Changing the board\n\nOnly when the user asks to create or change screens, and after reading `soreno design guide`.\n",
-            found.name,
+            "# Design board \"{name}\"\n\nThe user picked these screens of the design board linked to this session. {MOCKUPS} Read one with `soreno design frame show -- <id>`; `soreno design frame list` lists every screen of the board.\n\n{screens}{instructions}\n## Changing the board\n\nOnly when the user asks to create or change screens, and after reading `soreno design guide`.\n",
         );
         Ok(vec![PromptAttachment {
             filename: INSTRUCTIONS_FILENAME.into(),
@@ -1037,11 +1064,10 @@ impl AgentSessions {
         let session = require_session(&store, session_id)?;
         require_coding_agent(&session)?;
         require_session_board(&store.db, session_id, board_id)?;
-        let found = board(&store.db, board_id)?;
+        let name = board_title(&store.db, board_id)?;
         let message_id = new_id(&store.db)?;
         let body = format!(
-            "Soreno: this session is now linked to design board \"{}\", context for your current work: do not implement it until the user asks; read its screens with `soreno design frame list` and `soreno design frame show -- <id>` when you need them.",
-            found.name
+            "Soreno: this session is now linked to design board \"{name}\", context for your current work: do not implement it until the user asks; read its screens with `soreno design frame list` and `soreno design frame show -- <id>` when you need them."
         );
         queue_message(
             &mut store,

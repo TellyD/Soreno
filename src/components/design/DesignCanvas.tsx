@@ -114,6 +114,11 @@ type Gesture = { pointerX: number; pointerY: number; moved: boolean } & (
     }
 );
 
+export type CopiedFrame = Pick<
+  DesignFrame,
+  "id" | "boardId" | "x" | "y" | "width" | "height"
+>;
+
 type DesignCanvasEditing = {
   readOnly?: false;
   target: DesignTarget;
@@ -125,7 +130,7 @@ type DesignCanvasEditing = {
   ) => void;
   onDuplicate: (frameId: string) => void;
   /** Copied frames, maybe of another board, each at the position it lands on this one. */
-  onPasteFrames: (frames: DesignFrame[]) => void;
+  onPasteFrames: (frames: readonly CopiedFrame[]) => void;
   /** Once per gesture, for every frame it deletes. */
   onDelete: (frameIds: readonly string[]) => void;
   /** `target`: clicks pick an element; `interact`: clicks drive the frame's UI; `canvas`: pan/drag/resize. */
@@ -148,7 +153,7 @@ const ignore = () => {};
 const savedViews = new Map<string, DesignView>();
 // Shared by every board: a copy pastes onto another one.
 // shortcut: only ids are pasted, the backend copies the source's current HTML and size, so a source resized since the copy lands off-centre and a deleted one fails; send the copied snapshot if users hit it.
-let copiedFrames: readonly DesignFrame[] = [];
+let copiedFrames: readonly CopiedFrame[] = [];
 
 /** A read-only canvas only pans, zooms and presents: no selection, edit or targeting. */
 export function DesignCanvas(
@@ -524,7 +529,17 @@ export function DesignCanvas(
         getSelection()?.isCollapsed !== false
       )
         action = () => {
-          copiedFrames = selection;
+          // Not the frames themselves: their HTML would outlive the board.
+          copiedFrames = selection.map(
+            ({ id, boardId, x, y, width, height }) => ({
+              id,
+              boardId,
+              x,
+              y,
+              width,
+              height,
+            }),
+          );
         };
       else if (
         key === "v" &&

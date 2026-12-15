@@ -1967,30 +1967,10 @@ it("marks a frame busy after a prompt targets it, with the agent's work in the p
       return () => {};
     },
   );
-  vi.mocked(api.sendAgentSessionMessage).mockResolvedValue({
-    id: "m1",
-    sessionId: "design-1",
-    body: "",
-    status: "delivered",
-    error: null,
-    createdAt: "",
-    deliveredAt: "",
-  });
   await render();
   await requestDesign();
   await click("Accueil");
   await click("select home");
-  const prompt = container.querySelector<HTMLTextAreaElement>(
-    'textarea[aria-label="design.placeholder"]',
-  )!;
-  const send = async (text: string) => {
-    await act(async () => setInputValue(prompt, text));
-    await act(async () => {
-      prompt.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-      );
-    });
-  };
   const rewrite = async (updatedAt: string) => {
     const [home] = await vi.mocked(designApi.loadDesignFrames)("board-1");
     vi.mocked(designApi.loadDesignFrames).mockResolvedValue([
@@ -1998,7 +1978,11 @@ it("marks a frame busy after a prompt targets it, with the agent's work in the p
     ]);
     await act(async () => framesChanged("board-1"));
   };
-  await send("Plus sombre");
+  // Delivery can precede the subscription; its first read must catch it.
+  vi.mocked(api.listAgentSessionMessages).mockResolvedValue([
+    deliveredMessage("m1"),
+  ]);
+  await sendDesign("m1", "Plus sombre");
   const canvas = () =>
     container.querySelector<HTMLElement>('[data-testid="design-canvas"]')!;
 
@@ -2012,16 +1996,7 @@ it("marks a frame busy after a prompt targets it, with the agent's work in the p
   expect(canvas().dataset.busy).toBe("");
 
   // A prompt still queued keeps its mark through a rewrite by the earlier turn.
-  vi.mocked(api.sendAgentSessionMessage).mockResolvedValue({
-    id: "m2",
-    sessionId: "design-1",
-    body: "",
-    status: "queued",
-    error: null,
-    createdAt: "",
-    deliveredAt: null,
-  });
-  await send("Plus clair");
+  await sendDesign("m2", "Plus clair");
   expect(canvas().dataset.busy).toBe("home");
   await rewrite("2026-01-03T00:00:00Z");
   expect(canvas().dataset.busy).toBe("home");
@@ -2031,16 +2006,11 @@ it("marks a frame busy after a prompt targets it, with the agent's work in the p
     item.sessionId === "design-1" ? { ...item, working: false } : item,
   );
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  vi.mocked(api.sendAgentSessionMessage).mockResolvedValue({
-    id: "m3",
-    sessionId: "design-1",
-    body: "",
-    status: "delivered",
-    error: null,
-    createdAt: "",
-    deliveredAt: "",
-  });
-  await send("Bordure");
+  vi.mocked(api.listAgentSessionMessages).mockResolvedValue([
+    deliveredMessage("m2"),
+    deliveredMessage("m3"),
+  ]);
+  await sendDesign("m3", "Bordure");
   expect(canvas().dataset.busy).toBe("home");
   setStatus("design-1", "exited");
   await act(async () => vi.advanceTimersByTimeAsync(1000));
@@ -2068,36 +2038,18 @@ it("keeps a frame marked through the earlier turn's end, until the agent works o
       return () => {};
     },
   );
-  const message = {
-    id: "m1",
-    sessionId: "design-1",
-    body: "",
-    status: "queued" as const,
-    error: null,
-    createdAt: "",
-    deliveredAt: null,
-  };
-  vi.mocked(api.sendAgentSessionMessage).mockResolvedValue(message);
   await render();
   await requestDesign();
   await click("Accueil");
   await click("select home");
-  const prompt = container.querySelector<HTMLTextAreaElement>(
-    'textarea[aria-label="design.placeholder"]',
-  )!;
-  await act(async () => setInputValue(prompt, "Plus sombre"));
-  await act(async () => {
-    prompt.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-    );
-  });
+  await sendDesign("m1", "Plus sombre");
   const busy = () =>
     container.querySelector<HTMLElement>('[data-testid="design-canvas"]')!
       .dataset.busy;
 
   // Read while the status still shows the earlier turn at work.
   vi.mocked(api.listAgentSessionMessages).mockResolvedValue([
-    { ...message, status: "delivered", deliveredAt: "" },
+    deliveredMessage("m1"),
   ]);
   await act(async () => messagesChanged("design-1"));
   await working(false);
@@ -2109,40 +2061,39 @@ it("keeps a frame marked through the earlier turn's end, until the agent works o
   expect(busy()).toBe("");
 
   // A turn blocked on a question, then interrupted without a rewrite, clears it too.
-  vi.mocked(api.sendAgentSessionMessage).mockResolvedValue({
-    ...message,
-    id: "m-await",
-    status: "delivered",
-    deliveredAt: "",
-  });
-  await act(async () => setInputValue(prompt, "Bordure"));
-  await act(async () => {
-    prompt.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-    );
-  });
+  vi.mocked(api.listAgentSessionMessages).mockResolvedValue([
+    deliveredMessage("m-await"),
+  ]);
+  await sendDesign("m-await", "Bordure");
   await working(true, true);
   expect(busy()).toBe("home");
   await working(false);
   expect(busy()).toBe("");
 
   // An exit polled while the prompt was queued clears it once read.
-  vi.mocked(api.sendAgentSessionMessage).mockResolvedValue({
-    ...message,
-    id: "m2",
-  });
-  await act(async () => setInputValue(prompt, "Plus clair"));
-  await act(async () => {
-    prompt.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-    );
-  });
+  await sendDesign("m2", "Plus clair");
+  expect(busy()).toBe("home");
+  // Still queued, the same prompt shows each new hold reason, then none.
+  const status = () =>
+    container.querySelector<HTMLElement>(".design-prompt-status")!;
+  const hold = async (error: string | null) => {
+    vi.mocked(api.listAgentSessionMessages).mockResolvedValue([
+      { ...queuedMessage("m2"), error },
+    ]);
+    await act(async () => messagesChanged("design-1"));
+  };
+  await hold("session busy");
+  expect(status().title).toBe("session busy");
+  await hold("startup screen");
+  expect(status().title).toBe("startup screen");
+  await hold(null);
+  expect(status().title).toBe("");
   expect(busy()).toBe("home");
   setStatus("design-1", "exited");
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(busy()).toBe("home");
   vi.mocked(api.listAgentSessionMessages).mockResolvedValue([
-    { ...message, id: "m2", status: "delivered", deliveredAt: "" },
+    deliveredMessage("m2"),
   ]);
   await act(async () => messagesChanged("design-1"));
   expect(busy()).toBe("");
@@ -2176,6 +2127,11 @@ const queuedMessage = (id: string) => ({
   error: null,
   createdAt: "",
   deliveredAt: null,
+});
+const deliveredMessage = (id: string) => ({
+  ...queuedMessage(id),
+  status: "delivered" as const,
+  deliveredAt: "",
 });
 /** Follows the Design session's prompts: the returned function reports one refused. */
 function designDeliveries() {
@@ -2269,37 +2225,51 @@ it("holds a Design prompt refused while another draft is typed, then brings it b
   await act(async () => setInputValue(designPrompt(), "Plus sombre"));
   await pasteDesignFile(new File(["png"], "shot.png", { type: "image/png" }));
   await pressEnter();
-  vi.mocked(api.sendAgentSessionMessage).mockResolvedValue(queuedMessage("m2"));
-  await act(async () => setInputValue(designPrompt(), "Plus clair"));
-  await pressEnter();
+  await sendDesign("m2", "Plus clair");
+  await sendDesign("m3", "Ombre");
   await act(async () => setInputValue(designPrompt(), "Bordure"));
 
-  // Two prompts waiting on one session: a change reads its messages once.
+  // The latest prompt stays queued; the two refusals must return in send order, not read order.
   const reads = vi.mocked(api.listAgentSessionMessages).mock.calls.length;
   vi.mocked(api.listAgentSessionMessages).mockResolvedValue([
+    queuedMessage("m3"),
+    { ...queuedMessage("m2"), status: "failed" },
     { ...queuedMessage("m1"), status: "failed" },
-    queuedMessage("m2"),
   ]);
   await act(async () => listeners.forEach((notify) => notify("design-1")));
   expect(vi.mocked(api.listAgentSessionMessages).mock.calls.length).toBe(
     reads + 1,
   );
-  expect(getNotifications().map((item) => item.message)).toContain(
-    "design.deliveryFailedHeld",
-  );
+  expect(
+    getNotifications().find(
+      (item) => item.message === "design.deliveryFailedHeld",
+    )?.occurrences,
+  ).toBe(2);
   expect(designPrompt().value).toBe("Bordure");
 
-  vi.mocked(api.sendAgentSessionMessage).mockResolvedValue(queuedMessage("m3"));
-  await pressEnter();
+  await sendDesign("m4");
   expect(designPrompt().value).toContain("Plus sombre");
   expect(URL.revokeObjectURL).not.toHaveBeenCalled();
-  vi.mocked(api.sendAgentSessionMessage).mockResolvedValue(queuedMessage("m4"));
-  await pressEnter();
+  await sendDesign("m5");
+  expect(designPrompt().value).toBe("Plus clair");
+  await sendDesign("m6");
+  expect(designPrompt().value).toBe("");
   expect(
     vi
       .mocked(api.sendAgentSessionMessage)
       .mock.calls.map((call) => call[2].includes("/tmp/shot.png")),
-  ).toEqual([true, false, false, true]);
+  ).toEqual([true, false, false, false, true, false]);
+
+  // Refused by the send itself: the draft stays in the bar, never followed.
+  vi.mocked(api.sendAgentSessionMessage).mockRejectedValueOnce(
+    new Error("session exited"),
+  );
+  await act(async () => setInputValue(designPrompt(), "Coins"));
+  await pressEnter();
+  expect(designPrompt().value).toBe("Coins");
+  expect(getNotifications().map((item) => item.message)).toContain(
+    "session exited",
+  );
 });
 
 it("brings a refused Design prompt back on the frames it was sent to, even after reopening its board, without retargeting the typed draft nor widening a deleted frame", async () => {

@@ -100,9 +100,8 @@ type SentPrompt = {
   boardId: string;
   draft: DesignDraft;
   target: DesignTarget;
-  /** What the send returned; the watcher follows it. */
-  sent: AgentSessionMessage;
-  delivery: AgentSessionMessage;
+  /** The queued prompt as last seen: what the send returned, then each session read while it stays queued. */
+  message: AgentSessionMessage;
 };
 
 /** A frame a targeted prompt asked to rework, until its HTML changes or the agent's turn ends. */
@@ -296,24 +295,29 @@ export function DesignWorkspace({
   }, [boards, design.loaded]);
   function followDeliveries(messages: readonly AgentSessionMessage[]) {
     const byId = new Map(messages.map((message) => [message.id, message]));
+    const next: SentPrompt[] = [];
+    const settled: [SentPrompt, AgentSessionMessage][] = [];
+    let changed = false;
     for (const prompt of sentNow.current) {
-      const delivery = byId.get(prompt.sent.id);
-      if (delivery) followPrompt(prompt, delivery);
+      const delivery = byId.get(prompt.message.id);
+      // IPC returns fresh objects; only the hold reason can change while queued.
+      if (
+        !delivery ||
+        (delivery.status === "queued" &&
+          delivery.error === prompt.message.error)
+      )
+        next.push(prompt);
+      else {
+        changed = true;
+        if (delivery.status === "queued")
+          next.push({ ...prompt, message: delivery });
+        else settled.push([prompt, delivery]);
+      }
     }
+    if (changed) commitSentPrompts(next);
+    for (const [prompt, delivery] of settled) settlePrompt(prompt, delivery);
   }
-  /** `prompt` must still be in `sentNow`: callers iterate it or have just added it. */
-  function followPrompt(prompt: SentPrompt, delivery: AgentSessionMessage) {
-    if (delivery.status === "queued") {
-      commitSentPrompts(
-        sentNow.current.map((item) =>
-          item.sent.id === delivery.id ? { ...item, delivery } : item,
-        ),
-      );
-      return;
-    }
-    commitSentPrompts(
-      sentNow.current.filter((item) => item.sent.id !== delivery.id),
-    );
+  function settlePrompt(prompt: SentPrompt, delivery: AgentSessionMessage) {
     if (delivery.status !== "failed") return revokeDraftImages(prompt.draft);
     setBusyFrames((list) => list.filter((item) => item.sentId !== delivery.id));
     // A free bar takes the prompt back; otherwise it waits for the bar to free, never overwriting a draft nor a paste in flight.
@@ -328,15 +332,14 @@ export function DesignWorkspace({
         : t(key),
     );
   }
-  const boardQueued = sentPrompts.filter(
-    (item) => item.boardId === board?.id && item.delivery.status === "queued",
-  );
-  const queuedPrompt = boardQueued[boardQueued.length - 1]?.delivery;
-  const queuedIds = new Set(
-    sentPrompts
-      .filter((prompt) => prompt.delivery.status === "queued")
-      .map((prompt) => prompt.sent.id),
-  );
+  const queuedIds = new Set<string>();
+  const latestBySession = new Map<string, string>();
+  let queuedPrompt: AgentSessionMessage | null = null;
+  for (const { boardId, message } of sentPrompts) {
+    queuedIds.add(message.id);
+    latestBySession.set(message.sessionId, message.id);
+    if (boardId === board?.id) queuedPrompt = message;
+  }
   const shownFrame = (item: BusyFrame) =>
     item.boardId === board?.id
       ? design.frames.find(
@@ -535,11 +538,7 @@ export function DesignWorkspace({
 
   return (
     <section className="design-workspace" aria-label={t("views.design")}>
-      {[
-        ...new Map(
-          sentPrompts.map(({ sent }) => [sent.sessionId, sent.id]),
-        ).entries(),
-      ].map(([sessionId, latestId]) => (
+      {[...latestBySession].map(([sessionId, latestId]) => (
         <SessionDeliveries
           key={sessionId}
           sessionId={sessionId}
@@ -584,7 +583,7 @@ export function DesignWorkspace({
           sending={sendingBoards.has(board.id)}
           onSendingChange={(sending) => markSending(board.id, sending)}
           onReadingChange={(reading) => markReading(board.id, reading)}
-          queued={queuedPrompt ?? null}
+          queued={queuedPrompt}
           busyFrameIds={busyFrameIds}
           onLaunchChange={(launch) => changeLaunch(board, launch)}
           target={targets[board.id]}
@@ -601,8 +600,11 @@ export function DesignWorkspace({
               design
                 .renameBoard(boardId, title)
                 .catch((reason) => notifyError(formatError(reason)));
-            const prompt = { boardId, draft, target, sent, delivery: sent };
-            commitSentPrompts([...sentNow.current, prompt]);
+            // The send only queues (or throws): reads settle it.
+            commitSentPrompts([
+              ...sentNow.current,
+              { boardId, draft, target, message: sent },
+            ]);
             if (draftsNow.current[boardId] === draft) {
               // The bar frees: the oldest prompt refused meanwhile comes back, else a closed board forgets its target.
               commitDrafts({ ...draftsNow.current, [boardId]: emptyDraft });
@@ -630,8 +632,6 @@ export function DesignWorkspace({
                   sawWorking: false,
                 })),
               ]);
-            // Already read or refused by the send itself.
-            if (sent.status !== "queued") followPrompt(prompt, sent);
           }}
           renderTerminal={renderTerminal}
           implement={{

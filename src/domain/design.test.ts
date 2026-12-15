@@ -216,10 +216,12 @@ it("bounds the frame snapshots each stack keeps, always keeping the latest actio
   });
   const move: DesignHistoryEntry = {
     kind: "update",
-    before: [frame("a")],
-    after: [{ ...frame("a"), x: 10 }],
+    changes: [{ before: frame("a"), after: { ...frame("a"), x: 10 } }],
   };
-  const copy: DesignHistoryEntry = { kind: "duplicate", frame: frame("copy") };
+  const copy: DesignHistoryEntry = {
+    kind: "duplicate",
+    frames: [frame("copy")],
+  };
 
   // A whole board's deletion stays undoable, and geometry changes hold no snapshot.
   let history = recordDesignAction(

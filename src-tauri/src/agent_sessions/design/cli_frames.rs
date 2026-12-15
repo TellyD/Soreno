@@ -5,9 +5,9 @@ use super::super::{
     Result,
 };
 use super::{
-    assets, frame_file::parse_frame, frame_layout::FrameSummary, ingest_frame, instruction,
-    ordered_frames, query_frames, require_session_board, session_board, valid_frame_id,
-    DesignFrame,
+    assets, board_session, find_frame, frame_file::parse_frame, frame_layout::FrameSummary,
+    ingest_frame, instruction, ordered_frames, require_session_board, session_board,
+    valid_frame_id, DesignFrame,
 };
 use crate::cli_bridge::Caller;
 use crate::kanban::KanbanSource;
@@ -41,6 +41,11 @@ impl AgentSessions {
         }))
     }
 
+    /// Any ID, even an invalid one, is looked up: a missing board is not a malformed request.
+    pub(crate) fn cli_board_exists(&self, board_id: &str) -> Result<bool> {
+        Ok(board_session(&lock(&self.store)?.db, board_id)?.is_some())
+    }
+
     /// The board's frames in reading order.
     pub(crate) fn cli_frames(&self, board_id: &str) -> Result<Vec<FrameSummary>> {
         ordered_frames(&lock(&self.store)?.db, board_id)
@@ -61,8 +66,7 @@ impl AgentSessions {
     }
 
     pub(crate) fn cli_frame(&self, board_id: &str, frame_id: &str) -> Result<Option<DesignFrame>> {
-        let store = lock(&self.store)?;
-        Ok(query_frames(&store.db, board_id, Some(frame_id))?.pop())
+        find_frame(&lock(&self.store)?.db, board_id, frame_id)
     }
 
     /// The MIME type and bytes of asset `hash`, only when frame `frame_id` of the board
@@ -74,7 +78,7 @@ impl AgentSessions {
         hash: &str,
     ) -> Result<Option<(String, Vec<u8>)>> {
         let store = lock(&self.store)?;
-        let Some(frame) = query_frames(&store.db, board_id, Some(frame_id))?.pop() else {
+        let Some(frame) = find_frame(&store.db, board_id, frame_id)? else {
             return Ok(None);
         };
         if !assets::hashes(&frame.html).contains(hash) {

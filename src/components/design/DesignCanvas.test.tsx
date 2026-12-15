@@ -535,7 +535,7 @@ it("pastes frames copied on one board onto an empty one, at the view centre, and
     boardId,
     id,
     title: id,
-    html: "",
+    html: `<p>${id}</p>`,
     x,
     y: 500,
     width: 200,
@@ -584,9 +584,10 @@ it("pastes frames copied on one board onto an empty one, at the view centre, and
   // Focus outside the canvas, as after switching boards.
   press(document.body, "v");
   // The 1000 × 800 canvas at 100% is centred on board point (500, 400).
+  // Only the layout is copied: each frame's HTML is read again when pasted.
   expect(onPasteFrames).toHaveBeenCalledExactlyOnceWith([
-    { ...frame("one", "home"), x: 200, y: 350 },
-    { ...frame("one", "about"), x: 600, y: 350 },
+    { id: "home", boardId: "one", x: 200, y: 350, width: 200, height: 100 },
+    { id: "about", boardId: "one", x: 600, y: 350, width: 200, height: 100 },
   ]);
   // The first pasted frame arriving alone does not refit the never-fitted board onto it.
   render("two", [{ ...frame("two", "home"), x: 200, y: 350 }], {

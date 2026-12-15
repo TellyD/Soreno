@@ -342,11 +342,7 @@ fn read_board(
             "A design session only reads its own board.",
         ));
     }
-    if !sessions
-        .design_boards()?
-        .iter()
-        .any(|found| found.id == board_id)
-    {
+    if !sessions.cli_board_exists(board_id)? {
         return Err(Failure::new(
             Status::NotFound,
             format!("No design board {board_id}: `soreno design board list` names them."),

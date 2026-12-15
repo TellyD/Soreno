@@ -432,11 +432,12 @@ fn an_agent_reads_any_board_but_a_designer_only_its_own() {
             token,
             json!({ "name": "frame-list", "board": board }),
         )
-        .text
     };
     // Only a coding agent is told how to implement the mockups.
+    let agent = session_token("session");
+    let designer = session_token("designer-a");
     let note = AgentSessions::cli_mockups_note();
-    let listed = list(&session_token("session"), "board-b");
+    let listed = list(&agent, "board-b").text;
     assert!(listed.contains(note));
     let example = listed
         .split('`')
@@ -446,18 +447,24 @@ fn an_agent_reads_any_board_but_a_designer_only_its_own() {
         parse_command(&example.replace("<id>", "--help")),
         Command::FrameShow { id, board: Some(board) } if id == "--help" && board == "board-b"
     ));
-    assert!(!list(&session_token("designer-a"), "board-a").contains(note));
-    assert_eq!(
-        show(&session_token("session"), "missing", "list").status,
-        Status::NotFound
-    );
-    let designer = session_token("designer-a");
+    assert!(!list(&designer, "board-a").text.contains(note));
+    assert_eq!(show(&agent, "missing", "list").status, Status::NotFound);
     assert_eq!(show(&designer, "board-a", "home").status, Status::Ok);
     assert_eq!(show(&designer, "board-b", "list").status, Status::Denied);
     assert_eq!(
         call(&fixture, &designer, json!({ "name": "board-list" })).status,
         Status::Denied
     );
+    // Even for `--board=`, a designer must not learn whether another board exists.
+    for board in ["missing", ""] {
+        assert_eq!(list(&agent, board).status, Status::NotFound);
+        assert_eq!(list(&designer, board).status, Status::Denied);
+    }
+    fixture
+        .sessions
+        .delete_design_frame("board-b", "list", None)
+        .unwrap();
+    assert_eq!(list(&agent, "board-b").status, Status::Ok);
 }
 
 #[test]

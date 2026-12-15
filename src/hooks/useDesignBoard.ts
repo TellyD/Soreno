@@ -486,18 +486,13 @@ export function useDesignBoard(
         // A refused earlier move may have shifted this nudge's patches.
         const before = await writeMove(move);
         // The server's geometry may already be the gesture's, after an earlier failed move say.
-        const changed = before.flatMap((frame, index) => {
+        const changes = before.flatMap((frame, index) => {
           const after = { ...frame, ...patches[index] };
           return GESTURE_FIELDS.some((key) => frame[key] !== after[key])
             ? [{ before: frame, after }]
             : [];
         });
-        if (changed.length)
-          record(id, {
-            kind: "update",
-            before: changed.map((pair) => pair.before),
-            after: changed.map((pair) => pair.after),
-          });
+        if (changes.length) record(id, { kind: "update", changes });
       },
     );
   }
@@ -518,7 +513,7 @@ export function useDesignBoard(
       setFrames(id, (list) =>
         list.some((item) => item.id === created.id) ? list : [...list, created],
       );
-      record(id, { kind: "duplicate", frame: created });
+      record(id, { kind: "duplicate", frames: [created] });
     });
   }
   /** One gesture, one undoable action. The server's copies, not the screen's: the agent may have rewritten a frame while the queue was busy. */
@@ -563,15 +558,13 @@ export function useDesignBoard(
       if (entry.kind === "update") {
         // Check at replay time: undoing a local deletion can restore a frame first.
         const present = new Set(loaded.frames.map((frame) => frame.id));
-        const before = entry.before.filter((frame) => present.has(frame.id));
-        if (!before.length) return;
-        const after =
-          before.length === entry.before.length
-            ? entry.after
-            : entry.after.filter((frame) => present.has(frame.id));
+        const changes = entry.changes.filter(({ before }) =>
+          present.has(before.id),
+        );
+        if (!changes.length) return;
         // Only the gesture's fields: undoing a move must not undo an agent's later resize, nor persist a pending move.
-        const patches = before.map((frame, index) =>
-          forward ? patchOf(frame, after[index]) : patchOf(after[index], frame),
+        const patches = changes.map(({ before, after }) =>
+          forward ? patchOf(before, after) : patchOf(after, before),
         );
         try {
           await writeMove(showMove(id, patches, false));
@@ -584,18 +577,13 @@ export function useDesignBoard(
           id,
           settleDesignHistory(historyOf(id), direction, {
             kind: "update",
-            before,
-            after,
+            changes,
           }),
         );
         return;
       }
-      const frames = entry.kind === "delete" ? entry.frames : [entry.frame];
-      const withFrames = (list: readonly DesignFrame[]): DesignHistoryEntry =>
-        entry.kind === "delete"
-          ? { kind: "delete", frames: list }
-          : { kind: "duplicate", frame: list[0] };
-      const restoring = (entry.kind === "delete") !== forward;
+      const { kind, frames } = entry;
+      const restoring = (kind === "delete") !== forward;
       // The inverse restores the frames as the server deleted them, agent edits included.
       const batch = await runEach(
         restoring
@@ -604,11 +592,14 @@ export function useDesignBoard(
       );
       // A full board or a failed write may pass later; a deleted board or an id taken leaves the entry, so its replay never touches another frame.
       if (restoring && batch.retry.length)
-        putBack(withFrames(batch.retry.map((index) => frames[index])));
+        putBack({ kind, frames: batch.retry.map((index) => frames[index]) });
       if (batch.done.length)
         writeHistory(
           id,
-          settleDesignHistory(historyOf(id), direction, withFrames(batch.done)),
+          settleDesignHistory(historyOf(id), direction, {
+            kind,
+            frames: batch.done,
+          }),
         );
       if (batch.error) throw batch.error.reason;
     });
