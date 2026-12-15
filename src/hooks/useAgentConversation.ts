@@ -345,6 +345,16 @@ export function useAgentConversation(
     [send],
   );
 
+  // Thinking levels and the context window depend on the model.
+  const modelChanged = useCallback(
+    () =>
+      Promise.all([
+        request({ type: "get_available_thinking_levels" }),
+        request({ type: "get_session_stats" }),
+      ]),
+    [request],
+  );
+
   const setModel = useCallback(
     async ({ provider, id }: AgentConversationModel) => {
       const response = await request({
@@ -352,14 +362,21 @@ export function useAgentConversation(
         provider,
         modelId: id,
       });
-      // Thinking levels and the context window depend on the model.
-      if (response?.success === true)
-        await Promise.all([
-          request({ type: "get_available_thinking_levels" }),
-          request({ type: "get_session_stats" }),
-        ]);
+      if (response?.success === true) await modelChanged();
     },
-    [request],
+    [modelChanged, request],
+  );
+
+  /** `null` leaves the preset for the configured role models. OMP has no RPC command for presets. */
+  const setModelPreset = useCallback(
+    async (name: string | null) => {
+      const response = await request({
+        type: "prompt",
+        message: name ? `/modelpreset switch ${name}` : "/modelpreset clear",
+      });
+      if (response?.success === true) await modelChanged();
+    },
+    [modelChanged, request],
   );
 
   const setThinkingLevel = useCallback(
@@ -406,6 +423,7 @@ export function useAgentConversation(
     removeQueued,
     answer,
     setModel,
+    setModelPreset,
     setThinkingLevel,
     newConversation,
     switchConversation,

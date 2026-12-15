@@ -41,6 +41,25 @@ fn parse_models(output: &str) -> Result<serde_json::Value> {
     json_field(output, "models").ok_or_else(|| "Unreadable OMP model list.".into())
 }
 
+/// Names of the model presets the project's OMP config defines, global and project layers merged.
+pub(super) fn model_presets(project: &AgentProject) -> Result<Vec<String>> {
+    parse_model_presets(&run(
+        project,
+        &["config", "get", "modelPresets", "--json"],
+        Some(project.path.as_str()),
+        CHECK_TIMEOUT,
+    )?)
+}
+
+fn parse_model_presets(output: &str) -> Result<Vec<String>> {
+    match json_field(output, "value") {
+        Some(serde_json::Value::Object(presets)) => {
+            Ok(presets.into_iter().map(|(name, _)| name).collect())
+        }
+        _ => Err("Unreadable OMP model preset list.".into()),
+    }
+}
+
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub(crate) struct DesignSkill {
     pub name: String,
@@ -214,7 +233,10 @@ fn newer_version(output: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{design_skill_name, newer_version, parse_models, parse_skills, DesignSkill};
+    use super::{
+        design_skill_name, newer_version, parse_model_presets, parse_models, parse_skills,
+        DesignSkill,
+    };
 
     #[test]
     fn reads_the_newer_version_omp_reports() {
@@ -240,6 +262,19 @@ mod tests {
         );
         assert!(parse_models("Welcome\n").is_err());
         assert!(parse_models("Welcome\n{\"other\":1}\n").is_err());
+    }
+
+    #[test]
+    fn reads_the_model_preset_names() {
+        assert_eq!(
+            parse_model_presets("Welcome\n{\n  \"key\": \"modelPresets\",\n  \"value\": {\"Opus\": {\"modelRoles\": {}}, \"fast\": {}}\n}\n").unwrap(),
+            ["Opus", "fast"]
+        );
+        assert_eq!(
+            parse_model_presets("{\"key\":\"modelPresets\",\"value\":{}}").unwrap(),
+            Vec::<String>::new()
+        );
+        assert!(parse_model_presets("Unknown setting: modelPresets\n").is_err());
     }
 
     #[test]

@@ -220,6 +220,7 @@ pub fn run() {
             commands::agents::agent_omp_update_available,
             commands::agents::agent_update_omp,
             commands::agents::agent_omp_models,
+            commands::agents::agent_omp_model_presets,
             commands::agents::agent_conversation_launch_model,
             commands::agents::agent_ssh_pick_identity,
             commands::agents::agent_pick_project_directory,

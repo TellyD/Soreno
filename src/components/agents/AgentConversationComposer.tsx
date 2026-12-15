@@ -102,6 +102,7 @@ type AgentConversationComposerProps = {
     | "thinkingLevel"
     | "thinkingLevels"
     | "thinkingAuto"
+    | "modelPreset"
     | "stats"
   >;
   running: boolean;
@@ -111,7 +112,9 @@ type AgentConversationComposerProps = {
   locked: boolean;
   onSubmit: () => void;
   onAbort: () => void;
+  presets: readonly string[];
   onModelChange: (modelKey: string) => void;
+  onPresetChange: (name: string | null) => void;
   onThinkingLevelChange: (level: string) => void;
   onNewConversation: () => void;
   onResumeConversation: () => void;
@@ -119,6 +122,9 @@ type AgentConversationComposerProps = {
   onToolsHiddenChange: (hidden: boolean) => void;
   s: Strings;
 };
+
+// OMP preset names hold no parentheses.
+const NO_PRESET = "(none)";
 
 /** `provider/id`: two providers may serve the same model id. */
 export const modelKey = (model: { provider: string; id: string }) =>
@@ -182,7 +188,9 @@ export function AgentConversationComposer({
   locked,
   onSubmit,
   onAbort,
+  presets,
   onModelChange,
+  onPresetChange,
   onThinkingLevelChange,
   onNewConversation,
   onResumeConversation,
@@ -748,6 +756,33 @@ export function AgentConversationComposer({
               event.target.value = "";
             }}
           />
+          {presets.length > 0 ? (
+            <Select
+              size="small"
+              popupClassName="agent-conversation-select-popup"
+              aria-label={s.preset}
+              disabled={!idle}
+              value={
+                conversation.modelPreset === null
+                  ? NO_PRESET
+                  : (conversation.modelPreset ?? "")
+              }
+              valueLabel={
+                conversation.modelPreset === null
+                  ? s.noPreset
+                  : conversation.modelPreset
+                    ? `${s.preset} : ${conversation.modelPreset}`
+                    : s.preset
+              }
+              options={[
+                ...presets.map((name) => ({ value: name, label: name })),
+                { value: NO_PRESET, label: s.noPreset, separated: true },
+              ]}
+              onValueChange={(value) =>
+                onPresetChange(value === NO_PRESET ? null : value)
+              }
+            />
+          ) : null}
           {currentModel ? (
             <Select
               size="small"

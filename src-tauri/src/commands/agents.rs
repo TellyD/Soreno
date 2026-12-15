@@ -136,6 +136,13 @@ pub(crate) async fn agent_omp_models(
     blocking(app, move |state| state.omp_models(&project_id)).await
 }
 #[tauri::command]
+pub(crate) async fn agent_omp_model_presets(
+    app: AppHandle,
+    project_id: String,
+) -> Result<Vec<String>, String> {
+    blocking(app, move |state| state.omp_model_presets(&project_id)).await
+}
+#[tauri::command]
 pub(crate) async fn agent_conversation_launch_model(
     app: AppHandle,
     session_id: String,

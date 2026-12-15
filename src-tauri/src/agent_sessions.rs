@@ -1205,6 +1205,9 @@ impl AgentSessions {
     pub(crate) fn omp_models(&self, project_id: &str) -> Result<serde_json::Value> {
         omp_update::models(&self.project(project_id)?)
     }
+    pub(crate) fn omp_model_presets(&self, project_id: &str) -> Result<Vec<String>> {
+        omp_update::model_presets(&self.project(project_id)?)
+    }
     /// Skills a Design OMP session may load: the project's, or the local Design folder's.
     pub(crate) fn design_omp_skills(&self, project_id: Option<&str>) -> Result<Vec<DesignSkill>> {
         let project = match project_id {

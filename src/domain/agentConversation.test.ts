@@ -498,6 +498,37 @@ describe("OMP conversation transcript", () => {
     });
     expect(state.thinkingLevel).toBe("high");
 
+    // OMP reports the model preset only in `/modelpreset`'s output.
+    const presets = [
+      [{ text: 'Switched to preset "Opus" (anthropic/opus · high)' }, "Opus"],
+      [{ text: 'Preset "Astra" not applied: no credentials' }, "Opus"],
+      [
+        {
+          text: 'Session is on preset "Astra", but the model was not switched',
+        },
+        "Astra",
+      ],
+      [{ command: "new_session" }, "Astra"],
+      [{ text: "Left model preset; on config roles (anthropic/opus)" }, null],
+      [{ text: 'Switched to preset "Opus" (anthropic/opus)' }, "Opus"],
+      [{ command: "switch_session" }, undefined],
+    ] as const;
+    let presetState = initialAgentConversationState;
+    for (const [step, preset] of presets) {
+      presetState = applyAgentConversationRecord(
+        presetState,
+        "text" in step
+          ? { type: "command_output", text: step.text }
+          : {
+              type: "response",
+              command: step.command,
+              success: true,
+              data: {},
+            },
+      );
+      expect(presetState.modelPreset).toBe(preset);
+    }
+
     // OMP 19.1.0 resolves `auto` per turn: the chosen level is the one to show and offer.
     const auto = apply(
       [

@@ -22,6 +22,7 @@ vi.mock("../../data/agentConversationApi", () => ({
   subscribeAgentConversation: vi.fn(),
   sendAgentConversationCommand: vi.fn(),
   ompModels: vi.fn(),
+  ompModelPresets: vi.fn(),
   setAgentConversationLaunchModel: vi.fn(),
 }));
 // The searchable Select's popup never opens under jsdom: a native select stands in.
@@ -69,6 +70,7 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
+  vi.mocked(api.ompModelPresets).mockResolvedValue([]);
 });
 
 afterEach(async () => {
@@ -1863,6 +1865,43 @@ it("offers another model when OMP can no longer resume with the conversation's",
     "anthropic/claude-opus-5-5",
   );
   expect(onStart).toHaveBeenCalledOnce();
+});
+
+it("switches the model preset with OMP's command, which RPC lacks", async () => {
+  vi.mocked(api.ompModelPresets).mockResolvedValue(["Opus"]);
+  const { emit, sent } = await openDialogConversation();
+  await act(async () => {
+    for (const record of sent())
+      emit({
+        type: "response",
+        id: record.id,
+        command: record.type,
+        success: true,
+        data:
+          record.type === "get_state"
+            ? { model: { provider: "anthropic", id: "claude-opus-5-5" } }
+            : {},
+      });
+  });
+  expect(api.ompModelPresets).toHaveBeenCalledWith("p1");
+  const picker = container.querySelector<HTMLSelectElement>(
+    `select[aria-label="${s.preset}"]`,
+  )!;
+  for (const [label, message] of [
+    ["Opus", "/modelpreset switch Opus"],
+    [s.noPreset, "/modelpreset clear"],
+  ]) {
+    await act(async () => {
+      picker.value = [...picker.options].find(
+        (option) => option.text === label,
+      )!.value;
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(api.sendAgentConversationCommand).toHaveBeenLastCalledWith(
+      "s1",
+      expect.objectContaining({ type: "prompt", message }),
+    );
+  }
 });
 
 it("asks nothing of a run that exited before the view subscribed", async () => {

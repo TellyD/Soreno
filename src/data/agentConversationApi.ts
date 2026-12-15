@@ -96,6 +96,10 @@ export async function updateOmp(projectId: string): Promise<void> {
 export const ompModels = (projectId: string) =>
   invoke<unknown>("agent_omp_models", { projectId });
 
+/** Names of the model presets the project's OMP config defines. */
+export const ompModelPresets = (projectId: string) =>
+  invoke<string[]>("agent_omp_model_presets", { projectId });
+
 /** The model, as `provider/id`, that the conversation's next start passes to OMP. */
 export const setAgentConversationLaunchModel = (
   sessionId: string,

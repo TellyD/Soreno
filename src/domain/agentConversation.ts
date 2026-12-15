@@ -222,6 +222,8 @@ export type AgentConversationState = {
   thinkingLevels: string[];
   /** OMP 19.1.0 offers per-turn `auto` effort on top of the model's levels. */
   thinkingAuto: boolean;
+  /** The preset `/modelpreset` reported: null once left, undefined until a switch, as OMP reports no other way. */
+  modelPreset: string | null | undefined;
   exit: {
     exitCode: number | null;
     stderr: string;
@@ -286,6 +288,7 @@ export const initialAgentConversationState: AgentConversationState = {
   thinkingLevel: null,
   thinkingLevels: [],
   thinkingAuto: false,
+  modelPreset: undefined,
   exit: null,
   aborting: false,
   historyLoaded: false,
@@ -776,7 +779,15 @@ function response(
     case "switch_session":
       return data.cancelled === true
         ? state
-        : { ...state, subagents: [], btw: [], btwView: null };
+        : {
+            ...state,
+            subagents: [],
+            btw: [],
+            btwView: null,
+            // A new session starts on the preset last switched to, a resumed one on its own.
+            modelPreset:
+              record.command === "new_session" ? state.modelPreset : undefined,
+          };
     default:
       return state;
   }
@@ -975,9 +986,14 @@ export function applyAgentConversationRecord(
           tokensAfter: compacted[2] ? Number(compacted[2]) : null,
         });
       if (!output) return state;
+      const preset =
+        /^(?:Switched to|Session is on) preset "([^"]+)"/.exec(output)?.[1] ??
+        (/^(?:Left|Session left its) model preset/.test(output)
+          ? null
+          : state.modelPreset);
       // `/changelog` prints OMP's CHANGELOG.md sections, each opening on its version heading.
       return noticeBeforeStream(
-        state,
+        { ...state, modelPreset: preset },
         /^## \[?\d+\.\d+\.\d+/.test(output)
           ? { kind: "changelog", markdown: output }
           : { kind: "output", message: output },

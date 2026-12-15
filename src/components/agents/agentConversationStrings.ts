@@ -227,6 +227,8 @@ export const agentConversationStringsEn = {
   model: "Model",
   modelSearch: "Search models",
   noModel: "No matching model",
+  preset: "Preset",
+  noPreset: "No preset",
   thinking: "Reasoning",
   thinkingLevels: {
     off: "Off",
@@ -495,6 +497,8 @@ export const agentConversationStringsFr: typeof agentConversationStringsEn = {
   model: "Modèle",
   modelSearch: "Rechercher un modèle",
   noModel: "Aucun modèle correspondant",
+  preset: "Preset",
+  noPreset: "Sans preset",
   thinking: "Raisonnement",
   thinkingLevels: {
     off: "Désactivé",

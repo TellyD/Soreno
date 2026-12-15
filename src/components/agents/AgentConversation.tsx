@@ -19,6 +19,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
+  ompModelPresets,
   ompModels,
   setAgentConversationLaunchModel,
 } from "../../data/agentConversationApi";
@@ -744,6 +745,25 @@ export function AgentConversation({
       current = false;
     };
   }, [modelRestore, projectId, reportError]);
+  const [presets, setPresets] = useState<string[]>([]);
+  useEffect(() => {
+    if (!ready) return;
+    let current = true;
+    // shortcut: presets saved during the run show at its next start, refetch after `/modelpreset save` if missed.
+    // shortcut: restarting an exited run fetches twice, `loaded` lagging one render; tie to the run if the extra omp call matters.
+    ompModelPresets(projectId).then(
+      (names) => {
+        if (current) setPresets(names);
+      },
+      // An OMP without model presets refuses the setting: nothing to offer.
+      () => {
+        if (current) setPresets([]);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [projectId, ready]);
   async function startWithModel(model: string) {
     try {
       await setAgentConversationLaunchModel(sessionId, model);
@@ -937,6 +957,9 @@ export function AgentConversation({
           locked={switching}
           onSubmit={submit}
           onAbort={() => void stop()}
+          presets={presets}
+          // shortcut: like a model pick, a pending switch leaves Send open, so an image sent at once can meet a text-only preset; lock if reported.
+          onPresetChange={(name) => void conversation.setModelPreset(name)}
           onModelChange={(key) => {
             const model = state.models.find(
               (candidate) => modelKey(candidate) === key,
