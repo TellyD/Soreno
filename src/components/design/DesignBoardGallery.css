@@ -35,6 +35,8 @@
 .design-gallery-card {
   position: relative;
   display: grid;
+  /* An auto column would grow to the unwrapped title and push its menu out. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   border: 1px solid var(--border);
   border-radius: 7px;
