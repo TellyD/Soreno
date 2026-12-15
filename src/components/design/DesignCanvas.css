@@ -21,9 +21,15 @@
   user-select: none;
 }
 
-.design-canvas:not([data-pointer]) .design-canvas-viewport:focus-visible {
+.design-canvas-viewport:focus {
+  outline: none;
+}
+
+.design-canvas:not([data-pointer])
+  .design-canvas-viewport:focus-visible
+  ~ .design-canvas-toolbar:not(.design-canvas-selection) {
   outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
+  outline-offset: 1px;
 }
 
 .design-canvas-viewport.is-grabbing {
@@ -175,6 +181,33 @@
   background: var(--surface);
 }
 
+.design-canvas-selection {
+  position: relative;
+  inset: auto;
+  grid-area: 1 / 2;
+  justify-self: start;
+  margin-left: 8px;
+  color: var(--text-muted);
+  font-size: var(--control-font-size);
+}
+
+.design-canvas-selection:not(:has(.app-input))
+  > :is(:nth-child(4), :nth-child(7)) {
+  margin-left: 8px;
+}
+
+.design-canvas-selection .app-input {
+  --app-input-height: 24px;
+  --app-input-padding-x: 4px;
+
+  width: 48px;
+}
+
+.design-canvas-selection .app-input-element {
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
 .design-canvas-toolbar > .app-button {
   --app-button-height: 24px;
   --app-button-min-width: 48px;
@@ -241,11 +274,20 @@
 }
 
 /* Over every frame, whatever its z; screen-thin at any zoom. */
+.design-canvas-marquee,
 .design-canvas-guide {
   position: absolute;
   z-index: 2147483647;
-  background: var(--primary);
   pointer-events: none;
+}
+
+.design-canvas-marquee {
+  outline: calc(1px * var(--design-inverse)) solid var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+}
+
+.design-canvas-guide {
+  background: var(--primary);
 }
 
 .design-canvas-guide.is-x {

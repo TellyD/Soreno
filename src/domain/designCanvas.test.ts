@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { DesignFrame } from "./design";
 import {
   DESIGN_ZOOM_MAX,
+  designArrange,
   designBringToFront,
   designEscapeTarget,
   designFitView,
@@ -239,6 +240,39 @@ describe("design canvas", () => {
       "below",
       "below-right",
     ]);
+  });
+
+  it("aligns differently sized frames to their combined bounds without rounding centers", () => {
+    const a = frame("a", -20, 40, 201, 140);
+    const b = frame("b", 300, -60, 300, 180);
+    const frames = [a, b];
+    expect(designArrange(frames, "left")).toEqual([{ ...b, x: -20 }]);
+    expect(designArrange(frames, "right")).toEqual([{ ...a, x: 399 }]);
+    expect(designArrange(frames, "top")).toEqual([{ ...a, y: -60 }]);
+    expect(designArrange(frames, "bottom")).toEqual([{ ...b, y: 0 }]);
+    expect(designArrange(frames, "centerX")).toEqual([
+      { ...a, x: 189.5 },
+      { ...b, x: 140 },
+    ]);
+    expect(designArrange(frames, "centerY")).toEqual([
+      { ...a, y: -10 },
+      { ...b, y: -30 },
+    ]);
+  });
+
+  it("forms a row or column in spatial order, keeping the top left and clearing overlaps", () => {
+    const a = frame("a", 100, 400, 200, 300);
+    const b = frame("b", 200, 50, 300, 150);
+    const c = frame("c", 100, 50, 400, 200);
+    expect(designArrange([b, a, c], "row")).toEqual([
+      { ...a, x: 580, y: 50 },
+      { ...b, x: 860, y: 50 },
+    ]);
+    expect(designArrange([a, b, c], "column")).toEqual([
+      { ...b, x: 100, y: 330 },
+      { ...a, x: 100, y: 560 },
+    ]);
+    expect(designArrange([a, c], "left")).toEqual([]);
   });
 
   it("tidies each row in its order, closing gaps and overlaps", () => {

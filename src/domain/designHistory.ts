@@ -7,7 +7,7 @@ export type DesignHistoryEntry =
       after: readonly DesignFrameGeometry[];
     }
   | { kind: "duplicate"; frame: DesignFrame }
-  | { kind: "delete"; frame: DesignFrame };
+  | { kind: "delete"; frames: readonly DesignFrame[] };
 
 export type DesignHistory = {
   undo: readonly DesignHistoryEntry[];
@@ -17,10 +17,29 @@ export type DesignHistory = {
 export type DesignHistoryDirection = "undo" | "redo";
 
 export const DESIGN_HISTORY_LIMIT = 100;
+/** Frame snapshots, HTML included, a stack keeps: a board's capacity, so a whole-board deletion stays undoable. */
+export const DESIGN_HISTORY_FRAME_LIMIT = 500;
 export const emptyDesignHistory: DesignHistory = { undo: [], redo: [] };
 
-const capped = (entries: readonly DesignHistoryEntry[]) =>
-  entries.slice(-DESIGN_HISTORY_LIMIT);
+/** The latest entries within both limits; the newest one always stays. */
+function capped(entries: readonly DesignHistoryEntry[]) {
+  let start = Math.max(entries.length - DESIGN_HISTORY_LIMIT, 0);
+  let frames = 0;
+  for (let index = entries.length - 1; index >= start; index -= 1) {
+    const entry = entries[index];
+    frames +=
+      entry.kind === "delete"
+        ? entry.frames.length
+        : entry.kind === "duplicate"
+          ? 1
+          : 0;
+    if (frames > DESIGN_HISTORY_FRAME_LIMIT && index < entries.length - 1) {
+      start = index + 1;
+      break;
+    }
+  }
+  return entries.slice(start);
+}
 
 /** A new user action: it becomes the next undo and makes the redone ones unreachable. */
 export function recordDesignAction(

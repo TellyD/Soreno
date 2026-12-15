@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DesignFrame, DesignTarget } from "../../domain/design";
+import { setInputValue } from "../ui/testInput";
 import { DesignCanvas } from "./DesignCanvas";
 
 vi.mock("../../i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }));
@@ -30,15 +31,20 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// jsdom has no PointerEvent: its pointer fields are set on a mouse event.
 const pointer = (
   type: string,
   target: Element,
   clientX: number,
   clientY: number,
+  { pointerId, pointerType, ...options }: PointerEventInit = {},
 ) =>
   act(() => {
     target.dispatchEvent(
-      new MouseEvent(type, { bubbles: true, button: 0, clientX, clientY }),
+      Object.assign(
+        new MouseEvent(type, { bubbles: true, clientX, clientY, ...options }),
+        { pointerId, pointerType },
+      ),
     );
   });
 
@@ -109,6 +115,62 @@ it("commits a frame drag once, at its end, in board units", () => {
   expect(shown.style.left).toBe("60px");
 });
 
+it("edits one dimension without moving the frame, and lets Escape discard the edit", () => {
+  const frame: DesignFrame = {
+    boardId: "b",
+    id: "home",
+    title: "Home",
+    html: "",
+    x: 10.5,
+    y: -30,
+    width: 400,
+    height: 300,
+    z: 1,
+    updatedAt: "",
+  };
+  const onFrameChange = vi.fn();
+  const onTargetChange = vi.fn();
+  act(() =>
+    root.render(
+      <DesignCanvas
+        frames={[frame]}
+        viewKey="dimensions"
+        target={{ kind: "frame", frameIds: ["home"] }}
+        onTargetChange={onTargetChange}
+        mode="canvas"
+        onModeChange={vi.fn()}
+        onFrameChange={onFrameChange}
+        onDuplicate={vi.fn()}
+        onPasteFrames={vi.fn()}
+        onDelete={vi.fn()}
+        shortcuts
+      />,
+    ),
+  );
+  const width = container.querySelector<HTMLInputElement>(
+    '[aria-label="design.canvas.width"]',
+  )!;
+  const edit = (value: string, key: string) =>
+    act(() => {
+      width.focus();
+      setInputValue(width, value);
+      width.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    });
+  edit("800", "Escape");
+  expect(width.value).toBe("400");
+  edit("", "Enter");
+  edit("300px", "Enter");
+  expect(onFrameChange).not.toHaveBeenCalled();
+  expect(onTargetChange).not.toHaveBeenCalled();
+  edit("5000", "Enter");
+  expect(onFrameChange).toHaveBeenCalledExactlyOnceWith([
+    { ...frame, width: 4096 },
+  ]);
+  expect(document.activeElement).toBe(
+    container.querySelector('[role="region"]'),
+  );
+});
+
 it("adds and removes frames with Shift+click, and drags the selection as one", () => {
   const frame = (id: string, x: number): DesignFrame => ({
     boardId: "b",
@@ -150,17 +212,7 @@ it("adds and removes frames with Shift+click, and drags the selection as one", (
     container.querySelector(`[aria-label="${id}"] .design-canvas-frame-label`)!;
   const viewport = container.querySelector('[role="region"]')!;
   const press = (id: string, shiftKey: boolean) =>
-    act(() => {
-      label(id).dispatchEvent(
-        new MouseEvent("pointerdown", {
-          bubbles: true,
-          button: 0,
-          shiftKey,
-          clientX: 10,
-          clientY: 10,
-        }),
-      );
-    });
+    pointer("pointerdown", label(id), 10, 10, { button: 0, shiftKey });
   press("c", true);
   pointer("pointerup", viewport, 10, 10);
   press("b", true);
@@ -182,10 +234,39 @@ it("adds and removes frames with Shift+click, and drags the selection as one", (
   ]);
   expect(target).toEqual({ kind: "frame", frameIds: ["a", "b"] });
 
+  // One action for the selection, without moving c.
+  onFrameChange.mockClear();
+  act(() =>
+    container
+      .querySelector<HTMLButtonElement>('[aria-label="design.canvas.column"]')!
+      .click(),
+  );
+  expect(onFrameChange).toHaveBeenCalledExactlyOnceWith([
+    { ...frames[1], x: 0, y: 280 },
+  ]);
+
   // A plain click without a drag keeps only the clicked frame.
   press("a", false);
   pointer("pointerup", viewport, 10, 10);
   expect(target).toEqual({ kind: "frame", frameIds: ["a"] });
+
+  // A width typed on a, then a press on b: a's width is validated once, before its field goes.
+  onFrameChange.mockClear();
+  const width = container.querySelector<HTMLInputElement>(
+    '[aria-label="design.canvas.width"]',
+  )!;
+  act(() => {
+    width.focus();
+    setInputValue(width, "800");
+  });
+  press("b", false);
+  expect(onFrameChange).toHaveBeenCalledExactlyOnceWith([
+    { ...frames[0], width: 800 },
+  ]);
+  expect(target).toEqual({ kind: "frame", frameIds: ["b"] });
+  pointer("pointerup", viewport, 10, 10);
+  press("a", false);
+  pointer("pointerup", viewport, 10, 10);
 
   // A deselecting press's release, even outside the canvas, still lets a later focus select the frame.
   press("b", true);
@@ -208,8 +289,243 @@ it("adds and removes frames with Shift+click, and drags the selection as one", (
         new KeyboardEvent("keydown", { bubbles: true, key: "Delete" }),
       );
   });
-  expect(onDelete).toHaveBeenCalledExactlyOnceWith("b");
+  expect(onDelete).toHaveBeenCalledExactlyOnceWith(["b"]);
   expect(onTargetChange).not.toHaveBeenCalled();
+
+  // Select all then Delete: one call, one undo step, however many frames.
+  onDelete.mockClear();
+  for (const key of ["a", "Delete"])
+    act(() => {
+      viewport.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          bubbles: true,
+          key,
+          ctrlKey: key === "a",
+        }),
+      );
+    });
+  expect(target).toEqual({ kind: "frame", frameIds: ["a", "b", "c"] });
+  expect(onDelete).toHaveBeenCalledExactlyOnceWith(["a", "b", "c"]);
+});
+
+it("selects intersecting frames in either direction after zooming and panning, without moving them", () => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(596);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(396);
+  const frames = ["a", "b", "c"].map((id, i) => ({
+    boardId: "b",
+    id,
+    title: id,
+    html: "",
+    x: i * 400,
+    y: 0,
+    width: 200,
+    height: 200,
+    z: i,
+    updatedAt: "",
+  }));
+  const onFrameChange = vi.fn();
+  const onTargetChange = vi.fn();
+  const render = (target: DesignTarget) =>
+    act(() =>
+      root.render(
+        <DesignCanvas
+          frames={frames}
+          viewKey="marquee"
+          target={target}
+          onTargetChange={onTargetChange}
+          mode="canvas"
+          onModeChange={vi.fn()}
+          onFrameChange={onFrameChange}
+          onDuplicate={vi.fn()}
+          onPasteFrames={vi.fn()}
+          onDelete={vi.fn()}
+        />,
+      ),
+    );
+  const selectedC: DesignTarget = { kind: "frame", frameIds: ["c"] };
+  render(selectedC);
+  const viewport = container.querySelector('[role="region"]')!;
+  vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(50, 25, 596, 396),
+  );
+  pointer("pointerdown", viewport, 100, 100, { button: 1 });
+  pointer("pointermove", viewport, 150, 110);
+  pointer("pointerup", viewport, 150, 110);
+  // At 50%, a starts at (148, 183), b at (348, 183), c at (548, 183).
+  pointer("pointerdown", viewport, 460, 300);
+  pointer("pointermove", viewport, 240, 240);
+  expect(onTargetChange).not.toHaveBeenCalled();
+  pointer("pointerup", viewport, 240, 240);
+  expect(onTargetChange).toHaveBeenCalledExactlyOnceWith({
+    kind: "frame",
+    frameIds: ["a", "b"],
+  });
+
+  pointer("pointerdown", viewport, 130, 170, { shiftKey: true });
+  pointer("pointermove", viewport, 350, 240);
+  pointer("pointerup", viewport, 350, 240);
+  expect(onTargetChange).toHaveBeenLastCalledWith({
+    kind: "frame",
+    frameIds: ["a", "b", "c"],
+  });
+
+  onTargetChange.mockClear();
+  for (const cancel of ["Escape", "pointercancel"]) {
+    pointer("pointerdown", viewport, 130, 170);
+    pointer("pointermove", viewport, 350, 240);
+    if (cancel === "Escape")
+      act(() => {
+        viewport.dispatchEvent(
+          new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }),
+        );
+      });
+    else pointer("pointercancel", viewport, 350, 240);
+    pointer("pointerup", viewport, 350, 240);
+  }
+  expect(onTargetChange).not.toHaveBeenCalled();
+  pointer("pointerdown", viewport, 260, 100);
+  pointer("pointermove", viewport, 340, 300);
+  pointer("pointerup", viewport, 340, 300);
+  expect(onTargetChange).toHaveBeenCalledExactlyOnceWith({ kind: "board" });
+  expect(onFrameChange).not.toHaveBeenCalled();
+
+  // Shift adding nothing keeps the target: a picked element or deleted frames do not widen.
+  onTargetChange.mockClear();
+  for (const target of [
+    { kind: "element", frameId: "c", selector: "p", outerHTML: "<p></p>" },
+    { kind: "frame", frameIds: ["gone"] },
+  ] satisfies DesignTarget[]) {
+    render(target);
+    pointer("pointerdown", viewport, 260, 100, { shiftKey: true });
+    pointer("pointermove", viewport, 340, 300);
+    pointer("pointerup", viewport, 340, 300);
+  }
+  expect(onTargetChange).not.toHaveBeenCalled();
+
+  // Scrolled by a Tab focus, the marquee still maps to the board; the wheel, a pinch and Tab neither move nor retarget it.
+  render(selectedC);
+  Object.defineProperties(viewport, {
+    scrollLeft: { value: 100, configurable: true },
+    scrollTop: { value: 50, configurable: true },
+  });
+  const world = container.querySelector<HTMLElement>(".design-canvas-world")!;
+  const transform = world.style.transform;
+  const frameA = container.querySelector<HTMLElement>('[aria-label="a"]')!;
+  const ab = { kind: "frame", frameIds: ["a", "b"] };
+  // Unscrolled, this box would reach a alone on x and no frame on y.
+  pointer("pointerdown", viewport, 320, 100);
+  pointer("pointermove", viewport, 140, 175);
+  for (const shiftKey of [false, true]) {
+    const tab = new KeyboardEvent("keydown", {
+      bubbles: true,
+      cancelable: true,
+      key: "Tab",
+      shiftKey,
+    });
+    act(() => {
+      viewport.dispatchEvent(tab);
+    });
+    expect(tab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(viewport);
+  }
+  act(() => {
+    viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: 100 }));
+    viewport.dispatchEvent(
+      new WheelEvent("wheel", { deltaY: -100, ctrlKey: true }),
+    );
+    // A touch long press opens no menu, so nothing retargets behind the marquee.
+    frameA.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    );
+    frameA.focus();
+  });
+  expect(document.activeElement).toBe(viewport);
+  expect(onTargetChange).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  pointer("pointerup", viewport, 140, 175);
+  expect(world.style.transform).toBe(transform);
+  expect(onTargetChange).toHaveBeenCalledExactlyOnceWith(ab);
+
+  // Escape after Tab cancels without the focused frame becoming the target.
+  onTargetChange.mockClear();
+  pointer("pointerdown", viewport, 320, 100);
+  pointer("pointermove", viewport, 140, 175);
+  act(() => frameA.focus());
+  act(() => {
+    frameA.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }),
+    );
+  });
+  pointer("pointerup", viewport, 140, 175);
+  expect(onTargetChange).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(viewport);
+
+  // A finger landing during a pen's marquee neither selects, pans nor ends it.
+  const pen = { pointerId: 1, pointerType: "pen" };
+  const finger = { pointerId: 2, pointerType: "touch" };
+  pointer("pointerdown", viewport, 320, 100, pen);
+  pointer("pointermove", viewport, 140, 175, pen);
+  pointer(
+    "pointerdown",
+    container.querySelector('[aria-label="c"] .design-canvas-frame-label')!,
+    600,
+    300,
+    finger,
+  );
+  pointer("pointermove", viewport, 700, 400, finger);
+  pointer("pointerup", viewport, 700, 400, finger);
+  pointer("lostpointercapture", viewport, 700, 400, finger);
+  expect(onTargetChange).not.toHaveBeenCalled();
+  expect(world.style.transform).toBe(transform);
+  pointer("pointerup", viewport, 140, 175, pen);
+  expect(onTargetChange).toHaveBeenCalledExactlyOnceWith(ab);
+
+  // A finger's long press on a frame outlived by the marquee opens no menu after it.
+  onTargetChange.mockClear();
+  vi.useFakeTimers();
+  try {
+    pointer("pointerdown", viewport, 320, 100, pen);
+    pointer("pointermove", viewport, 140, 175, pen);
+    act(() => {
+      frameA.dispatchEvent(
+        Object.assign(new Event("touchstart", { bubbles: true }), {
+          touches: [{ clientX: 160, clientY: 190 }],
+        }),
+      );
+    });
+    pointer("pointerup", viewport, 140, 175, pen);
+    act(() => vi.advanceTimersByTime(1000));
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(onTargetChange).toHaveBeenCalledExactlyOnceWith(ab);
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+
+  // Alone, a finger still pans.
+  onTargetChange.mockClear();
+  pointer("pointerdown", viewport, 360, 250, finger);
+  pointer("pointermove", viewport, 400, 250, finger);
+  pointer("pointerup", viewport, 400, 250, finger);
+  expect(world.style.transform).not.toBe(transform);
+  expect(onTargetChange).not.toHaveBeenCalled();
+
+  // A WebKit pinch held through a marquee zooms only by what it adds after it.
+  const gestureEvent = (type: string, scale: number) =>
+    act(() => {
+      viewport.dispatchEvent(
+        Object.assign(new Event(type), { scale, clientX: 300, clientY: 200 }),
+      );
+    });
+  const zoom = () => Number(world.style.getPropertyValue("--design-scale"));
+  const before = zoom();
+  pointer("pointerdown", viewport, 320, 100, pen);
+  pointer("pointermove", viewport, 140, 175, pen);
+  gestureEvent("gesturestart", 1);
+  gestureEvent("gesturechange", 2);
+  pointer("pointerup", viewport, 140, 175, pen);
+  expect(zoom()).toBe(before);
+  gestureEvent("gesturechange", 2.2);
+  expect(zoom()).toBeCloseTo(before * 1.1);
 });
 
 it("pastes frames copied on one board onto an empty one, at the view centre, and keeps that view as they arrive", () => {
@@ -552,6 +868,15 @@ it("zooms, fits and toggles target/interact modes from board-wide keys, not whil
   expect(transform()).toContain("scale(0.452)");
   press({ key: "=", code: "Equal", ctrlKey: true });
   expect(transform()).toContain("scale(0.565");
+  // A scrolled viewport (Tab to an offscreen frame) refits from its unscrolled origin.
+  const viewport = container.querySelector<HTMLElement>(
+    ".design-canvas-viewport",
+  )!;
+  viewport.scrollLeft = 120;
+  viewport.scrollTop = 900;
+  press({ key: "!", code: "Digit1", shiftKey: true });
+  expect(transform()).toContain("scale(0.452)");
+  expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([0, 0]);
   const prompt = document.createElement("textarea");
   document.body.append(prompt);
   press({ key: "t", code: "KeyT" }, prompt);
@@ -706,7 +1031,7 @@ it("returns slide focus to the edit selection without retargeting or stealing ou
       new KeyboardEvent("keydown", { bubbles: true, key: "Delete" }),
     );
   });
-  expect(onDelete.mock.calls).toEqual([["first"]]);
+  expect(onDelete.mock.calls).toEqual([[["first"]]]);
   // Nothing selected to edit: the canvas region takes the focus.
   presentOn({ kind: "board" }, () => element("second"));
   expect(document.activeElement).toBe(

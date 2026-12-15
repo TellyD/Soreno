@@ -16,6 +16,9 @@ export const DESIGN_ZOOM_STEP = 1.25;
 const clampScale = (scale: number) =>
   Math.min(DESIGN_ZOOM_MAX, Math.max(DESIGN_ZOOM_MIN, scale));
 
+export const designFrameSize = (value: number) =>
+  Math.round(Math.min(DESIGN_FRAME_MAX, Math.max(DESIGN_FRAME_MIN, value)));
+
 /** `view` zoomed to `scale`, the canvas point (`px`, `py`) staying over the same board point. */
 export function designZoomAt(
   view: DesignView,
@@ -100,18 +103,16 @@ export function designResize(
   dx: number,
   dy: number,
 ): DesignRect {
-  const size = (value: number) =>
-    Math.round(Math.min(DESIGN_FRAME_MAX, Math.max(DESIGN_FRAME_MIN, value)));
   let { x, y, width, height } = rect;
-  if (handle.includes("e")) width = size(width + dx);
-  if (handle.includes("s")) height = size(height + dy);
+  if (handle.includes("e")) width = designFrameSize(width + dx);
+  if (handle.includes("s")) height = designFrameSize(height + dy);
   // The opposite edge stays put.
   if (handle.includes("w")) {
-    width = size(rect.width - dx);
+    width = designFrameSize(rect.width - dx);
     x = rect.x + rect.width - width;
   }
   if (handle.includes("n")) {
-    height = size(rect.height - dy);
+    height = designFrameSize(rect.height - dy);
     y = rect.y + rect.height - height;
   }
   return { x: Math.round(x), y: Math.round(y), width, height };
@@ -278,16 +279,72 @@ export function designReadingOrder<T extends DesignRect>(
 // FRAME_GAP in design.rs, the gap the agent's frames are placed with.
 const DESIGN_FRAME_GAP = 80;
 
+type DesignArrangement =
+  | "left"
+  | "centerX"
+  | "right"
+  | "top"
+  | "centerY"
+  | "bottom"
+  | "row"
+  | "column";
+
+function designLine<T extends DesignRect>(
+  ordered: readonly T[],
+  direction: "row" | "column",
+): T[] {
+  const row = direction === "row";
+  let x = row ? ordered[0].x : Math.min(...ordered.map((frame) => frame.x));
+  let y = row ? Math.min(...ordered.map((frame) => frame.y)) : ordered[0].y;
+  return ordered.flatMap((frame) => {
+    const moved = frame.x === x && frame.y === y ? [] : [{ ...frame, x, y }];
+    if (row) x += frame.width + DESIGN_FRAME_GAP;
+    else y += frame.height + DESIGN_FRAME_GAP;
+    return moved;
+  });
+}
+
+/** Only moved frames, relative to the selection's bounds. */
+export function designArrange<T extends DesignRect>(
+  frames: readonly T[],
+  arrangement: DesignArrangement,
+): T[] {
+  if (frames.length < 2) return [];
+  if (arrangement === "row" || arrangement === "column") {
+    const ordered = [...frames].sort((a, b) =>
+      arrangement === "row" ? a.x - b.x || a.y - b.y : a.y - b.y || a.x - b.x,
+    );
+    return designLine(ordered, arrangement);
+  }
+  const { left, top, right, bottom } = designBounds(frames);
+  return frames.flatMap((frame) => {
+    let { x, y } = frame;
+    switch (arrangement) {
+      case "left":
+        x = left;
+        break;
+      case "centerX":
+        x = (left + right - frame.width) / 2;
+        break;
+      case "right":
+        x = right - frame.width;
+        break;
+      case "top":
+        y = top;
+        break;
+      case "centerY":
+        y = (top + bottom - frame.height) / 2;
+        break;
+      case "bottom":
+        y = bottom - frame.height;
+        break;
+    }
+    return x === frame.x && y === frame.y ? [] : [{ ...frame, x, y }];
+  });
+}
+
 // shortcut: after alignment any frame of a row can become its reference, so a next-row frame starting within half of a taller, lower frame's height joins the row on the next read; break y ties by height if users hit it.
 /** The frames a tidy-up moves, at their new place: each row keeps its order, starts at its leftmost frame and top, one gap apart. */
 export function designTidy<T extends DesignRect>(frames: readonly T[]): T[] {
-  return designReadingRows(frames).flatMap((row) => {
-    const y = Math.min(...row.map((frame) => frame.y));
-    let x = row[0].x;
-    return row.flatMap((frame) => {
-      const placed = { ...frame, x, y };
-      x += frame.width + DESIGN_FRAME_GAP;
-      return frame.x === placed.x && frame.y === y ? [] : [placed];
-    });
-  });
+  return designReadingRows(frames).flatMap((row) => designLine(row, "row"));
 }

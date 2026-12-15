@@ -122,7 +122,8 @@ type DesignBoardViewProps = {
   onTidy: () => void;
   onDuplicate: (frameId: string) => void;
   onPasteFrames: (frames: DesignFrame[]) => void;
-  onDelete: (frameId: string) => void;
+  /** One gesture, one call: the frames leave the board as one undoable action. */
+  onDelete: (frameIds: readonly string[]) => void;
   history: {
     canUndo: boolean;
     canRedo: boolean;

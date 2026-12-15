@@ -33,11 +33,29 @@ function patchOf(
   return patch;
 }
 
-// shortcut: the backend tells a full board only by its message; match an error code once it sends one.
-const boardFull = (reason: unknown) =>
-  /already holds \d+ frames/.test(errorMessage(reason));
-
 type LoadedFrames = { boardId: string | null; frames: DesignFrame[] };
+
+/** Runs every step in order, even after a failure: what succeeded, the failed steps a retry may still pass, and the first error. */
+async function runEach<T>(steps: readonly (() => Promise<T>)[]) {
+  const batch: { done: T[]; retry: number[]; error?: { reason: unknown } } = {
+    done: [],
+    retry: [],
+  };
+  for (const [index, step] of steps.entries())
+    try {
+      batch.done.push(await step());
+    } catch (reason) {
+      batch.error ??= { reason };
+      // shortcut: the backend tells a taken id or a deleted board only by its message; match an error code once it sends one.
+      if (
+        !/A frame already has this ID\.|Board not found\./.test(
+          errorMessage(reason),
+        )
+      )
+        batch.retry.push(index);
+    }
+  return batch;
+}
 
 /** A geometry change drawn before its write settles, with what its fields showed before it. */
 type ShownMove = {
@@ -307,6 +325,8 @@ export function useDesignBoard(
     async (id: string) => {
       await changeBoards(() => api.deleteDesignBoard(id));
       histories.delete(id);
+      // Work queued before the deletion may still record an entry for it.
+      void queue.current.then(() => histories.delete(id));
       setBoards((list) => list.filter((item) => item.id !== id));
     },
     [changeBoards],
@@ -417,6 +437,7 @@ export function useDesignBoard(
       setFrames(frame.boardId, (list) =>
         list.map((item) => (item.id === saved.id ? saved : item)),
       );
+      return saved;
     } catch (reason) {
       if (inserted)
         setFrames(frame.boardId, (list) =>
@@ -500,17 +521,25 @@ export function useDesignBoard(
       record(id, { kind: "duplicate", frame: created });
     });
   }
-  // The server's copy, not the screen's: the agent may have rewritten the frame while the queue was busy.
-  function deleteFrame(frameId: string) {
-    if (!boardId || !framesOf(boardId).some((item) => item.id === frameId))
-      return Promise.resolve();
+  /** One gesture, one undoable action. The server's copies, not the screen's: the agent may have rewritten a frame while the queue was busy. */
+  function deleteFrames(frameIds: readonly string[]) {
+    if (!boardId) return Promise.resolve();
     const id = boardId;
-    let remove: () => Promise<DesignFrame>;
+    const shown = new Set(framesOf(id).map((item) => item.id));
+    const ids = [...new Set(frameIds)].filter((frameId) => shown.has(frameId));
+    if (!ids.length) return Promise.resolve();
+    let removals: (() => Promise<DesignFrame>)[] = [];
     return scheduleChange(
       () => {
-        remove = removeFrame(id, frameId);
+        removals = ids.map((frameId) => removeFrame(id, frameId));
       },
-      async () => record(id, { kind: "delete", frame: await remove() }),
+      async () => {
+        const batch = await runEach(removals);
+        // A refused frame must not lose the others' undo.
+        if (batch.done.length)
+          record(id, { kind: "delete", frames: batch.done });
+        if (batch.error) throw batch.error.reason;
+      },
     );
   }
 
@@ -525,48 +554,63 @@ export function useDesignBoard(
       writeHistory(id, taken.history);
       const { entry } = taken;
       const forward = direction === "redo";
-      const removal =
-        entry.kind !== "update" && (entry.kind === "delete") === forward;
-      let settled = entry;
-      try {
-        if (entry.kind === "update") {
-          // Check at replay time: undoing a local deletion can restore a frame first.
-          const present = new Set(loaded.frames.map((frame) => frame.id));
-          const before = entry.before.filter((frame) => present.has(frame.id));
-          if (!before.length) return;
-          const after =
-            before.length === entry.before.length
-              ? entry.after
-              : entry.after.filter((frame) => present.has(frame.id));
-          settled = { kind: "update", before, after };
-          // Only the gesture's fields: undoing a move must not undo an agent's later resize, nor persist a pending move.
-          const patches = before.map((frame, index) =>
-            forward
-              ? patchOf(frame, after[index])
-              : patchOf(after[index], frame),
-          );
+      // Settling in the opposite direction puts an entry back on the stack it was taken from.
+      const putBack = (kept: DesignHistoryEntry) =>
+        writeHistory(
+          id,
+          settleDesignHistory(historyOf(id), forward ? "undo" : "redo", kept),
+        );
+      if (entry.kind === "update") {
+        // Check at replay time: undoing a local deletion can restore a frame first.
+        const present = new Set(loaded.frames.map((frame) => frame.id));
+        const before = entry.before.filter((frame) => present.has(frame.id));
+        if (!before.length) return;
+        const after =
+          before.length === entry.before.length
+            ? entry.after
+            : entry.after.filter((frame) => present.has(frame.id));
+        // Only the gesture's fields: undoing a move must not undo an agent's later resize, nor persist a pending move.
+        const patches = before.map((frame, index) =>
+          forward ? patchOf(frame, after[index]) : patchOf(after[index], frame),
+        );
+        try {
           await writeMove(showMove(id, patches, false));
-        } else if (removal) {
-          // The inverse restores the frame as the server deleted it, agent edits included.
-          const deleted = await removeFrame(id, entry.frame.id)();
-          settled = { ...entry, frame: deleted };
-        } else await restoreFrame(entry.frame);
-      } catch (reason) {
-        // A failed update keeps its entry: the reload that follows drops the frames an agent deleted meanwhile.
-        // A full board may make room later; a frame gone or an id taken drops the entry.
-        if (entry.kind === "update" || boardFull(reason))
-          // Settling in the opposite direction puts the entry back on the stack it was taken from.
-          writeHistory(
-            id,
-            settleDesignHistory(
-              historyOf(id),
-              forward ? "undo" : "redo",
-              entry,
-            ),
-          );
-        throw reason;
+        } catch (reason) {
+          // A failed update keeps its entry: the reload that follows drops the frames an agent deleted meanwhile.
+          putBack(entry);
+          throw reason;
+        }
+        writeHistory(
+          id,
+          settleDesignHistory(historyOf(id), direction, {
+            kind: "update",
+            before,
+            after,
+          }),
+        );
+        return;
       }
-      writeHistory(id, settleDesignHistory(historyOf(id), direction, settled));
+      const frames = entry.kind === "delete" ? entry.frames : [entry.frame];
+      const withFrames = (list: readonly DesignFrame[]): DesignHistoryEntry =>
+        entry.kind === "delete"
+          ? { kind: "delete", frames: list }
+          : { kind: "duplicate", frame: list[0] };
+      const restoring = (entry.kind === "delete") !== forward;
+      // The inverse restores the frames as the server deleted them, agent edits included.
+      const batch = await runEach(
+        restoring
+          ? frames.map((frame) => () => restoreFrame(frame))
+          : frames.map((frame) => removeFrame(id, frame.id)),
+      );
+      // A full board or a failed write may pass later; a deleted board or an id taken leaves the entry, so its replay never touches another frame.
+      if (restoring && batch.retry.length)
+        putBack(withFrames(batch.retry.map((index) => frames[index])));
+      if (batch.done.length)
+        writeHistory(
+          id,
+          settleDesignHistory(historyOf(id), direction, withFrames(batch.done)),
+        );
+      if (batch.error) throw batch.error.reason;
     });
   }
   const history = historyOf(boardId);
@@ -584,7 +628,7 @@ export function useDesignBoard(
     updateFrames,
     tidyFrames,
     duplicateFrame,
-    deleteFrame,
+    deleteFrames,
     undo: () => replay("undo"),
     redo: () => replay("redo"),
     canUndo: history.undo.length > 0,

@@ -16,6 +16,7 @@ import {
   type DesignFrame,
 } from "./design";
 import {
+  DESIGN_HISTORY_FRAME_LIMIT,
   DESIGN_HISTORY_LIMIT,
   emptyDesignHistory,
   recordDesignAction,
@@ -171,7 +172,7 @@ it("names a transferred file so the bridge and the asset import accept it", () =
 it("replays history in order, a new action clearing redo and a dropped entry leaving the rest", () => {
   const entry = (id: string): DesignHistoryEntry => ({
     kind: "delete",
-    frame: frame(id),
+    frames: [frame(id)],
   });
   let history = recordDesignAction(
     recordDesignAction(emptyDesignHistory, entry("a")),
@@ -201,11 +202,52 @@ it("keeps only the latest actions within the history limit", () => {
   for (let index = 0; index <= DESIGN_HISTORY_LIMIT; index += 1)
     history = recordDesignAction(history, {
       kind: "delete",
-      frame: frame(String(index)),
+      frames: [frame(String(index))],
     });
 
   expect(history.undo).toHaveLength(DESIGN_HISTORY_LIMIT);
-  expect(history.undo[0]).toEqual({ kind: "delete", frame: frame("1") });
+  expect(history.undo[0]).toEqual({ kind: "delete", frames: [frame("1")] });
+});
+
+it("bounds the frame snapshots each stack keeps, always keeping the latest action", () => {
+  const deletion = (count: number): DesignHistoryEntry => ({
+    kind: "delete",
+    frames: Array.from({ length: count }, (_, index) => frame(String(index))),
+  });
+  const move: DesignHistoryEntry = {
+    kind: "update",
+    before: [frame("a")],
+    after: [{ ...frame("a"), x: 10 }],
+  };
+  const copy: DesignHistoryEntry = { kind: "duplicate", frame: frame("copy") };
+
+  // A whole board's deletion stays undoable, and geometry changes hold no snapshot.
+  let history = recordDesignAction(
+    recordDesignAction(
+      emptyDesignHistory,
+      deletion(DESIGN_HISTORY_FRAME_LIMIT),
+    ),
+    move,
+  );
+  expect(history.undo).toEqual([deletion(DESIGN_HISTORY_FRAME_LIMIT), move]);
+
+  history = recordDesignAction(history, copy);
+  expect(history.undo).toEqual([move, copy]);
+
+  // Alone above the limit, the latest action is kept all the same.
+  history = recordDesignAction(
+    history,
+    deletion(DESIGN_HISTORY_FRAME_LIMIT + 1),
+  );
+  expect(history.undo).toEqual([deletion(DESIGN_HISTORY_FRAME_LIMIT + 1)]);
+
+  // Replays fill the redo stack within the same bound.
+  history = settleDesignHistory(
+    settleDesignHistory(history, "undo", deletion(300)),
+    "undo",
+    deletion(300),
+  );
+  expect(history.redo).toEqual([deletion(300)]);
 });
 
 it("points the launch prompt at the attached instructions and the CLI", () => {

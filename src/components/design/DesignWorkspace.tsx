@@ -570,7 +570,7 @@ export function DesignWorkspace({
             for (const frame of frames)
               void design.duplicateFrame(frame.id, frame);
           }}
-          onDelete={(frameId) => void design.deleteFrame(frameId)}
+          onDelete={(frameIds) => void design.deleteFrames(frameIds)}
           history={{
             canUndo: design.canUndo,
             canRedo: design.canRedo,

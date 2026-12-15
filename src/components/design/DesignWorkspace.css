@@ -7,16 +7,42 @@
   overflow: hidden;
 }
 
+.design-workspace:has(> .design-canvas:not(.is-presenting)) {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) 1fr max-content;
+  grid-template-rows: minmax(0, 1fr);
+  container: design-board / inline-size;
+}
+
+/* The board, selection and zoom controls share a row without reducing the canvas. */
+.design-workspace > .design-canvas:not(.is-presenting) {
+  display: grid;
+  grid-area: 1 / 1 / 2 / -1;
+  grid-template-columns: subgrid;
+  align-content: start;
+  row-gap: 8px;
+  padding-top: 12px;
+}
+
+.design-workspace
+  .design-canvas:not(.is-presenting)
+  > .design-canvas-toolbar:not(.design-canvas-selection) {
+  position: relative;
+  inset: auto;
+  grid-area: 1 / 3;
+  margin: 0 12px 0 8px;
+}
+
 /* Floating over the whiteboard: borders and opaque fills instead of shadows. */
 .design-toolbar {
-  position: absolute;
-  top: 12px;
-  left: 12px;
+  grid-area: 1 / 1;
+  align-self: start;
   z-index: 2;
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: calc(100% - 24px);
+  min-width: 0;
+  margin: 12px 0 0 12px;
 }
 
 .design-toolbar .app-button-secondary {
@@ -104,6 +130,106 @@
 /* An open conversation takes the full height, like a side panel. */
 .design-prompt:has(.design-thread-entries) {
   top: 72px;
+}
+
+/* Only the board name gives way: the other actions keep their size. */
+.design-toolbar > :not(.design-switcher) {
+  flex-shrink: 0;
+}
+
+/* When the selection no longer fits beside Close, selection and zoom take a second row,
+   reserved even without a selection so a fit does not jump. The two blocks hold the same rules:
+   under 1000px for the usual toolbar, under 1280px once a Start button or linked agents add an eighth item. */
+@container design-board (max-width: 1000px) {
+  .design-workspace > .design-canvas:not(.is-presenting) {
+    grid-template-rows: var(--control-height-small);
+  }
+
+  .design-workspace > .design-toolbar {
+    grid-column: 1 / -1;
+    justify-self: start;
+    max-width: calc(100% - 24px);
+  }
+
+  .design-workspace .design-canvas-selection {
+    grid-area: 2 / 1 / 3 / 3;
+    margin-left: 12px;
+  }
+
+  .design-workspace
+    .design-canvas:not(.is-presenting)
+    > .design-canvas-toolbar:not(.design-canvas-selection) {
+    grid-row: 2;
+  }
+
+  /* Read by the fit, which frames below the second row; Tab also reveals frames below it. */
+  .design-workspace
+    .design-canvas:not(.is-presenting)
+    > .design-canvas-viewport {
+    scroll-padding-top: calc(var(--control-height-small) + 8px);
+  }
+
+  .design-canvas ~ .design-prompt {
+    max-height: calc(100% - 104px);
+  }
+
+  .design-canvas ~ .design-prompt:has(.design-thread-entries) {
+    top: 88px;
+  }
+}
+
+@container design-board (max-width: 1280px) {
+  .design-workspace:has(> .design-toolbar > :nth-child(8))
+    > .design-canvas:not(.is-presenting) {
+    grid-template-rows: var(--control-height-small);
+  }
+
+  .design-workspace:has(> .design-toolbar > :nth-child(8)) > .design-toolbar {
+    grid-column: 1 / -1;
+    justify-self: start;
+    max-width: calc(100% - 24px);
+  }
+
+  .design-workspace:has(> .design-toolbar > :nth-child(8))
+    .design-canvas-selection {
+    grid-area: 2 / 1 / 3 / 3;
+    margin-left: 12px;
+  }
+
+  .design-workspace:has(> .design-toolbar > :nth-child(8))
+    .design-canvas:not(.is-presenting)
+    > .design-canvas-toolbar:not(.design-canvas-selection) {
+    grid-row: 2;
+  }
+
+  .design-workspace:has(> .design-toolbar > :nth-child(8))
+    .design-canvas:not(.is-presenting)
+    > .design-canvas-viewport {
+    scroll-padding-top: calc(var(--control-height-small) + 8px);
+  }
+
+  .design-workspace:has(> .design-toolbar > :nth-child(8))
+    > .design-canvas
+    ~ .design-prompt {
+    max-height: calc(100% - 104px);
+  }
+
+  .design-workspace:has(> .design-toolbar > :nth-child(8))
+    > .design-canvas
+    ~ .design-prompt:has(.design-thread-entries) {
+    top: 88px;
+  }
+}
+
+/* The terminal drawer covers the zoom controls that show the board's keyboard focus. */
+.design-workspace:has(> .design-terminal):has(
+    > .design-canvas:not(.is-presenting, [data-pointer])
+      .design-canvas-viewport:focus-visible
+  )
+  > .design-toolbar {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--control-radius);
 }
 
 .design-prompt:has(.design-thread-entries) .design-thread,

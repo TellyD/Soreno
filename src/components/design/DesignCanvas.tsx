@@ -62,6 +62,7 @@ import {
   openContextMenuFromKeyboard,
 } from "../agents/contextMenuKeyboard";
 import { DesignFrameView } from "./DesignFrameView";
+import { DesignSelectionTools } from "./DesignSelectionTools";
 import "./DesignCanvas.css";
 
 const HANDLES: DesignHandle[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
@@ -82,8 +83,23 @@ const SLIDE_STEPS: Record<string, number> = {
   PageUp: -1,
 };
 
+type Marquee = {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+};
+
 type Gesture = { pointerX: number; pointerY: number; moved: boolean } & (
   | { kind: "pan"; view: DesignView; background: boolean }
+  | {
+      kind: "select";
+      x: number;
+      y: number;
+      additive: boolean;
+      /** The only pointer driving the marquee, from press to release. */
+      pointerId: number;
+    }
   | {
       kind: "frame";
       handle: DesignHandle | null;
@@ -110,7 +126,8 @@ type DesignCanvasEditing = {
   onDuplicate: (frameId: string) => void;
   /** Copied frames, maybe of another board, each at the position it lands on this one. */
   onPasteFrames: (frames: DesignFrame[]) => void;
-  onDelete: (frameId: string) => void;
+  /** Once per gesture, for every frame it deletes. */
+  onDelete: (frameIds: readonly string[]) => void;
   /** `target`: clicks pick an element; `interact`: clicks drive the frame's UI; `canvas`: pan/drag/resize. */
   mode: DesignFrameMode;
   onModeChange: (mode: DesignFrameMode) => void;
@@ -191,6 +208,7 @@ export function DesignCanvas(
   // The frames being moved, resized or nudged, until the gesture is committed.
   const [live, setLive] = useState<DesignFrame[] | null>(null);
   const gesture = useRef<Gesture | null>(null);
+  const [marquee, setMarquee] = useState<Marquee | null>(null);
   const nudged = useRef<{
     before: DesignFrame[];
     after: DesignFrame[];
@@ -233,7 +251,7 @@ export function DesignCanvas(
     if (!frames.length && !savedViews.has(viewKey)) fitted.current = false;
     if (fitted.current || !frames.length || !size.width) return;
     fitted.current = true;
-    setView(designFitView(frames, size.width, size.height));
+    fit(frames);
   }, [frames, size, viewKey]);
 
   // The first frame by default, and none left ends the presentation.
@@ -293,6 +311,8 @@ export function DesignCanvas(
     };
     function wheel(event: WheelEvent) {
       event.preventDefault();
+      // The marquee previewed is the one released: the view holds still under it.
+      if (gesture.current?.kind === "select") return;
       const [px, py] = point(event.clientX, event.clientY);
       const unit = event.deltaMode === 1 ? 16 : 1;
       if (event.ctrlKey || event.metaKey) {
@@ -317,7 +337,7 @@ export function DesignCanvas(
       }));
     }
     // WebKit reports trackpad pinches as gesture events, not as Ctrl+wheel.
-    function gesture(event: Event) {
+    function webkitGesture(event: Event) {
       event.preventDefault();
       const { scale, clientX, clientY } = event as Event & {
         scale: number;
@@ -327,18 +347,20 @@ export function DesignCanvas(
       if (event.type === "gesturestart") pinch = 1;
       const ratio = scale / pinch;
       pinch = scale;
+      // After `pinch`: a pinch resumed past the marquee zooms from where it is, not from a stale scale.
+      if (gesture.current?.kind === "select") return;
       const [px, py] = point(clientX, clientY);
       setView((current) =>
         designZoomAt(current, current.scale * ratio, px, py),
       );
     }
     element.addEventListener("wheel", wheel, { passive: false });
-    element.addEventListener("gesturestart", gesture);
-    element.addEventListener("gesturechange", gesture);
+    element.addEventListener("gesturestart", webkitGesture);
+    element.addEventListener("gesturechange", webkitGesture);
     return () => {
       element.removeEventListener("wheel", wheel);
-      element.removeEventListener("gesturestart", gesture);
-      element.removeEventListener("gesturechange", gesture);
+      element.removeEventListener("gesturestart", webkitGesture);
+      element.removeEventListener("gesturechange", webkitGesture);
     };
   }, []);
 
@@ -425,6 +447,16 @@ export function DesignCanvas(
   const isSelected = (frame: DesignFrame) =>
     selection.some(({ id }) => id === frame.id);
 
+  function inMarquee(box: Marquee, frame: DesignFrame, additive: boolean) {
+    return (
+      (frame.x < box.left + box.width &&
+        frame.x + frame.width > box.left &&
+        frame.y < box.top + box.height &&
+        frame.y + frame.height > box.top) ||
+      (additive && isSelected(frame))
+    );
+  }
+
   /** Keeps a selection the frame is already part of. */
   function select(frame: DesignFrame) {
     if (!isSelected(frame))
@@ -452,13 +484,22 @@ export function DesignCanvas(
     );
   }
 
-  function fit(fitted: readonly DesignFrame[]) {
-    if (fitted.length) setView(designFitView(fitted, size.width, size.height));
+  /** Fits `targets` under the controls a narrow board lays over the viewport top, its scroll-padding-top. */
+  function fit(targets: readonly DesignFrame[]) {
+    if (!targets.length) return;
+    const element = viewport.current!;
+    // The fitted view is in unscrolled viewport coordinates: a leftover scroll would offset it.
+    element.scrollLeft = 0;
+    element.scrollTop = 0;
+    const top = parseFloat(getComputedStyle(element).scrollPaddingTop) || 0;
+    const next = designFitView(targets, size.width, size.height - top);
+    setView({ ...next, y: next.y + top });
   }
 
   /** Runs the board shortcut of `event`, if any; selection and targeting keys need an editor. */
   function runShortcut(event: globalThis.KeyboardEvent) {
     if (
+      gesture.current?.kind === "select" ||
       event.altKey ||
       isImeComposing(event) ||
       isTextFieldTarget(event.target) ||
@@ -548,15 +589,56 @@ export function DesignCanvas(
     return () => document.removeEventListener("keydown", runShortcut);
   });
 
-  function startPan(event: PointerEvent, background: boolean) {
-    gesture.current = {
-      kind: "pan",
+  function boardPoint(event: PointerEvent) {
+    const element = viewport.current!;
+    const rect = element.getBoundingClientRect();
+    // Tabbing to an off-screen frame scrolls the viewport under the world.
+    return {
+      x: (event.clientX - rect.left + element.scrollLeft - view.x) / view.scale,
+      y: (event.clientY - rect.top + element.scrollTop - view.y) / view.scale,
+    };
+  }
+
+  /** Another pointer than the marquee's: a pen's marquee is never taken over by a finger. */
+  function foreign(event: PointerEvent) {
+    const current = gesture.current;
+    return current?.kind === "select" && current.pointerId !== event.pointerId;
+  }
+
+  function selectionBox(
+    start: Extract<Gesture, { kind: "select" }>,
+    event: PointerEvent,
+  ): Marquee {
+    const { x, y } = boardPoint(event);
+    return {
+      left: Math.min(start.x, x),
+      top: Math.min(start.y, y),
+      width: Math.abs(x - start.x),
+      height: Math.abs(y - start.y),
+    };
+  }
+
+  function startBackground(event: PointerEvent, background: boolean) {
+    const start = {
       pointerX: event.clientX,
       pointerY: event.clientY,
       moved: false,
-      view,
-      background,
     };
+    if (
+      background &&
+      editor &&
+      mode === "canvas" &&
+      event.pointerType !== "touch"
+    ) {
+      gesture.current = {
+        ...start,
+        kind: "select",
+        ...boardPoint(event),
+        additive: event.shiftKey || (isMacOS ? event.metaKey : event.ctrlKey),
+        pointerId: event.pointerId,
+      };
+      viewport.current!.focus({ preventScroll: true });
+    } else gesture.current = { ...start, kind: "pan", view, background };
     viewport.current!.setPointerCapture(event.pointerId);
   }
 
@@ -566,10 +648,11 @@ export function DesignCanvas(
     handle: DesignHandle | null,
   ) {
     // Events of the context menu's portal bubble here through React.
-    if (!event.currentTarget.contains(event.target as Node)) return;
+    if (!event.currentTarget.contains(event.target as Node) || foreign(event))
+      return;
     event.stopPropagation();
     if (event.button === 1 || spaceHeld || !editor || presenting)
-      return startPan(event, false);
+      return startBackground(event, false);
     pressed.current = frame.id;
     const additive =
       event.button === 0 &&
@@ -607,11 +690,15 @@ export function DesignCanvas(
 
   function pointerMove(event: PointerEvent) {
     const current = gesture.current;
-    if (!current) return;
+    if (!current || foreign(event)) return;
     const dx = event.clientX - current.pointerX;
     const dy = event.clientY - current.pointerY;
     if (!current.moved && Math.hypot(dx, dy) < 3) return;
     current.moved = true;
+    if (current.kind === "select") {
+      setMarquee(selectionBox(current, event));
+      return;
+    }
     if (current.kind === "pan") {
       setView({
         ...current.view,
@@ -653,11 +740,31 @@ export function DesignCanvas(
     setGuides(snap.guides);
   }
 
-  function pointerUp() {
+  function pointerUp(event: PointerEvent) {
+    if (foreign(event)) return;
     const current = gesture.current;
     gesture.current = null;
     pressed.current = null;
     setGuides([]);
+    if (current?.kind === "select") {
+      setMarquee(null);
+      if (event.type !== "pointerup" || presenting || mode !== "canvas") return;
+      if (!current.moved) {
+        if (!current.additive) onTargetChange(boardTarget);
+        return;
+      }
+      const box = selectionBox(current, event);
+      const frameIds = shown
+        .filter((frame) => inMarquee(box, frame, current.additive))
+        .map(({ id }) => id);
+      // Adding nothing keeps the target: an element or deleted one would widen.
+      // An additive box holds the whole selection, so only a longer list adds frames.
+      if (current.additive && frameIds.length === selection.length) return;
+      onTargetChange(
+        frameIds.length ? { kind: "frame", frameIds } : boardTarget,
+      );
+      return;
+    }
     if (current?.kind === "pan" && !current.moved && current.background)
       onTargetChange({ kind: "board" });
     if (current?.kind !== "frame") return;
@@ -677,6 +784,16 @@ export function DesignCanvas(
       isImeComposing(event.nativeEvent)
     )
       return;
+    if (gesture.current?.kind === "select") {
+      // Tab would focus and scroll to a frame under the marquee, then retarget after it.
+      if (event.key === "Tab") event.preventDefault();
+      if (event.key === "Escape") {
+        event.preventDefault();
+        gesture.current = null;
+        setMarquee(null);
+      }
+      return;
+    }
     if (event.key === "Escape") {
       if (target.kind === "board" && mode === "canvas") return;
       event.preventDefault();
@@ -688,14 +805,28 @@ export function DesignCanvas(
       onTargetChange(designEscapeTarget(target));
       return;
     }
-    if (!selection.length) return;
     const command = event.ctrlKey || event.metaKey;
+    if (
+      command &&
+      !event.altKey &&
+      !event.shiftKey &&
+      event.key.toLowerCase() === "a" &&
+      frames.length &&
+      mode === "canvas"
+    ) {
+      event.preventDefault();
+      // The focused single-frame control may disappear with the selection.
+      viewport.current?.focus({ preventScroll: true });
+      onTargetChange({ kind: "frame", frameIds: frames.map(({ id }) => id) });
+      return;
+    }
+    if (!selection.length) return;
     if ((event.key === "Delete" || event.key === "Backspace") && !command) {
       event.preventDefault();
-      // shortcut: each frame deleted or duplicated is its own undo step; record one history entry for the batch if users find it tedious.
-      for (const frame of selection) onDelete(frame.id);
+      onDelete(selection.map(({ id }) => id));
     } else if (command && !event.altKey && event.key.toLowerCase() === "d") {
       event.preventDefault();
+      // shortcut: each frame duplicated is its own undo step; record one history entry for the batch if users find it tedious.
       for (const frame of selection) onDuplicate(frame.id);
     } else if (NUDGES[event.key] && !command && !event.altKey) {
       event.preventDefault();
@@ -749,6 +880,7 @@ export function DesignCanvas(
   let grid = 24 * view.scale;
   while (grid < 12) grid *= 2;
   const panning = gesture.current?.kind === "pan" && gesture.current.moved;
+  const adding = gesture.current?.kind === "select" && gesture.current.additive;
   return (
     <div
       className={`design-canvas${presenting ? " is-presenting" : ""}`}
@@ -776,6 +908,15 @@ export function DesignCanvas(
     >
       <div
         ref={viewport}
+        onPointerDownCapture={() => {
+          // A frame press can replace the dimension input before its native blur.
+          const active = document.activeElement;
+          if (
+            active instanceof HTMLInputElement &&
+            active.closest(".design-canvas-selection")
+          )
+            active.blur();
+        }}
         className={`design-canvas-viewport${spaceHeld ? " is-grabbing" : ""}${panning ? " is-panning" : ""}`}
         role="region"
         tabIndex={0}
@@ -787,14 +928,21 @@ export function DesignCanvas(
         onPointerDown={(event) => {
           if (
             event.button === 2 ||
-            !event.currentTarget.contains(event.target as Node)
+            !event.currentTarget.contains(event.target as Node) ||
+            foreign(event)
           )
             return;
-          startPan(event, event.button === 0 && !spaceHeld && !presenting);
+          startBackground(
+            event,
+            event.button === 0 && !spaceHeld && !presenting,
+          );
         }}
         onPointerMove={pointerMove}
         onPointerUp={pointerUp}
         onPointerCancel={pointerUp}
+        onLostPointerCapture={(event) => {
+          if (gesture.current?.kind === "select") pointerUp(event);
+        }}
       >
         <div
           className="design-canvas-world"
@@ -807,14 +955,19 @@ export function DesignCanvas(
           }
         >
           {shown.map((frame) => {
-            const frameSelected = isSelected(frame);
+            const frameSelected = marquee
+              ? inMarquee(marquee, frame, adding)
+              : isSelected(frame);
             const busy = !!editor?.busyFrameIds?.has(frame.id);
             return (
               <ContextMenu.Root
                 key={frame.id}
                 disabled={!editor || presenting}
-                onOpenChange={(open) => {
-                  if (open) select(frame);
+                onOpenChange={(open, details) => {
+                  // A touch long press opens the menu apart from the ignored pointerdown.
+                  if (open && gesture.current?.kind === "select")
+                    details.cancel();
+                  else if (open) select(frame);
                 }}
               >
                 <ContextMenu.Trigger
@@ -836,9 +989,17 @@ export function DesignCanvas(
                   aria-describedby={hintId}
                   aria-busy={busy || undefined}
                   onPointerDown={(event) => frameDown(event, frame, null)}
+                  onTouchStart={(event) => {
+                    // Its long-press timer would outlive a quicker marquee and retarget after it.
+                    if (gesture.current?.kind === "select")
+                      event.preventBaseUIHandler();
+                  }}
                   onDoubleClick={() => presenting || setMode("target")}
                   onFocus={() => {
-                    if (pressed.current !== frame.id) select(frame);
+                    // During a marquee, focus stays on the view: Escape or Delete must not act on this frame.
+                    if (gesture.current?.kind === "select")
+                      viewport.current?.focus({ preventScroll: true });
+                    else if (pressed.current !== frame.id) select(frame);
                   }}
                   onKeyDown={(event) => {
                     if (isContextMenuKey(event))
@@ -878,7 +1039,10 @@ export function DesignCanvas(
                         frameInteractive && !spaceHeld ? undefined : "none",
                     }}
                   />
-                  {frameSelected && selection.length === 1 && !presenting
+                  {frameSelected &&
+                  selection.length === 1 &&
+                  !presenting &&
+                  !marquee
                     ? HANDLES.map((handle) => (
                         <span
                           key={handle}
@@ -915,12 +1079,13 @@ export function DesignCanvas(
                       <ContextMenu.Item
                         nativeButton
                         render={<MenuItem danger leading={<Trash2 />} />}
-                        onClick={() => {
-                          for (const item of frameSelected
-                            ? selection
-                            : [frame])
-                            onDelete(item.id);
-                        }}
+                        onClick={() =>
+                          onDelete(
+                            (frameSelected ? selection : [frame]).map(
+                              ({ id }) => id,
+                            ),
+                          )
+                        }
                       >
                         {t("design.canvas.delete")}
                       </ContextMenu.Item>
@@ -930,6 +1095,13 @@ export function DesignCanvas(
               </ContextMenu.Root>
             );
           })}
+          {marquee ? (
+            <span
+              className="design-canvas-marquee"
+              aria-hidden="true"
+              style={marquee}
+            />
+          ) : null}
           {guides.map((guide) => (
             <span
               key={`${guide.axis}${guide.position}`}
@@ -958,6 +1130,13 @@ export function DesignCanvas(
       {frames.length ? null : (
         <div className="design-canvas-empty">{empty}</div>
       )}
+      {editor && !presenting && mode === "canvas" && selection.length > 0 ? (
+        <DesignSelectionTools
+          selection={selection}
+          onChange={onFrameChange}
+          focusCanvas={() => viewport.current?.focus({ preventScroll: true })}
+        />
+      ) : null}
       <div
         className="design-canvas-toolbar"
         role="toolbar"

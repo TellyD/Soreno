@@ -125,6 +125,7 @@ const shortcutGroups: {
         chords: ["mod+shift+Z", "ctrl+Y"],
         macChords: ["mod+shift+Z"],
       },
+      { label: "settings.shortcuts.design.selectAll", chords: ["mod+A"] },
       { label: "settings.shortcuts.design.duplicate", chords: ["mod+D"] },
       { label: "settings.shortcuts.design.copy", chords: ["mod+C"] },
       { label: "settings.shortcuts.design.paste", chords: ["mod+V"] },
