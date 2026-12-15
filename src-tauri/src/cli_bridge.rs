@@ -3,6 +3,7 @@
 mod issues;
 mod listener;
 mod token;
+mod web_image;
 
 use crate::agent_sessions::{AgentSessions, CreatedIssue, BOARD_CHANGED, FRAME_NOT_FOUND};
 use crate::commands::agents::DESIGN_FRAMES_EVENT;
@@ -257,8 +258,19 @@ fn run(sessions: &AgentSessions, request: Request) -> Outcome {
                 .decode(&data)
                 .map_err(|_| Failure::new(Status::Error, "Invalid base64 asset."))?;
             drop(data);
+            let reference = sessions.cli_import_asset(
+                &caller.session_id,
+                board_id,
+                Some(&extension),
+                &bytes,
+            )?;
+            Ok(Success::new(reference.clone(), Value::String(reference)))
+        }
+        Command::FrameImage { url } => {
+            let board_id = board(&caller)?;
+            let bytes = tauri::async_runtime::block_on(web_image::download(&url))?;
             let reference =
-                sessions.cli_import_asset(&caller.session_id, board_id, &extension, &bytes)?;
+                sessions.cli_import_asset(&caller.session_id, board_id, None, &bytes)?;
             Ok(Success::new(reference.clone(), Value::String(reference)))
         }
         Command::FramePut { id, html } => {
@@ -296,6 +308,7 @@ fn refusal(caller: &Caller, command: &Command) -> Option<&'static str> {
             | Command::FrameList { .. }
             | Command::FrameShow { .. }
             | Command::FrameAsset { .. }
+            | Command::FrameImage { .. }
             | Command::LinkedBoard
             | Command::FramePut { .. }
             | Command::FrameDelete { .. }

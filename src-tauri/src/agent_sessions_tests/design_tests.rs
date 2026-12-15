@@ -757,7 +757,7 @@ fn a_deleted_frame_mentioning_assets_in_text_and_shown_code_comes_back() {
         .cli_import_asset(
             &board.session_id,
             &board.id,
-            "png",
+            Some("png"),
             b"\x89PNG\r\n\x1a\npixels",
         )
         .unwrap();

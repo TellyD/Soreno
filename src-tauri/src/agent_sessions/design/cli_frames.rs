@@ -50,7 +50,7 @@ impl AgentSessions {
         &self,
         session_id: &str,
         board_id: &str,
-        extension: &str,
+        extension: Option<&str>,
         bytes: &[u8],
     ) -> Result<String> {
         let asset = assets::prepare(extension, bytes)?;

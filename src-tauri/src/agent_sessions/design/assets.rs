@@ -45,7 +45,7 @@ fn svg_root(text: &str) -> bool {
 }
 
 fn mime_type(extension: &str, bytes: &[u8]) -> Option<&'static str> {
-    let mime = match extension.to_ascii_lowercase().as_str() {
+    let mime = match extension {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
@@ -121,16 +121,25 @@ pub(super) struct Asset<'a> {
     bytes: &'a [u8],
 }
 
-pub(super) fn prepare<'a>(extension: &str, bytes: &'a [u8]) -> Result<Asset<'a>> {
+pub(super) fn prepare<'a>(extension: Option<&str>, bytes: &'a [u8]) -> Result<Asset<'a>> {
     if bytes.len() > DESIGN_ASSET_LIMIT {
         return Err(format!(
             "Design asset exceeds {} MiB",
             DESIGN_ASSET_LIMIT / 1024 / 1024
         ));
     }
-    let mime = mime_type(extension, bytes).ok_or_else(|| {
-        format!("Unsupported design asset: expected png, jpg, jpeg, gif, webp, avif, svg, woff2, woff, ttf or otf matching its contents (got .{extension})")
-    })?;
+    let mime = match extension {
+        Some(extension) => mime_type(&extension.to_ascii_lowercase(), bytes).ok_or_else(|| {
+            format!("Unsupported design asset: expected png, jpg, jpeg, gif, webp, avif, svg, woff2, woff, ttf or otf matching its contents (got .{extension})")
+        })?,
+        // Image CDNs negotiate formats independently of the URL and its suffix.
+        // Web SVG is refused: exports return asset bytes outside the CSP and an SVG can carry scripts.
+        // shortcut: a corrupt file with a valid signature can still fail to render; add bounded decoding if seen on real boards.
+        None => ["png", "jpg", "gif", "webp", "avif"]
+            .into_iter()
+            .find_map(|ext| mime_type(ext, bytes))
+            .ok_or("Expected a direct image URL (PNG, JPEG, GIF, WebP or AVIF; SVG only with --file).")?,
+    };
     Ok(Asset {
         mime,
         hash: format!("{:x}", Sha256::digest(bytes)),

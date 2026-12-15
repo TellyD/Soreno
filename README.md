@@ -81,8 +81,11 @@ The profile is stored in `%APPDATA%\com.soreno.notes` (Windows),
 - **Design**: whiteboard where Claude Code, Codex or OMP draws HTML/CSS screens
   in the background from a prompt; frames can be moved, duplicated and targeted
   for a revision. Attach an image or font and ask the designer to use it.
-  `soreno design frame asset --file <path>` imports one file (up to 32 MiB)
-  and prints a reusable reference for `src` or CSS `url()`. A board keeps
+  `soreno design frame asset --file <path>` imports a local file.
+  `soreno design frame asset --url '<direct HTTPS image URL>'` downloads
+  a public PNG, JPEG, GIF, WebP or AVIF image once so the mockup works
+  offline (SVG only from a local file). Both accept up to 32 MiB
+  and print a reusable reference for `src` or CSS `url()`. A board keeps
   up to 1 GiB of distinct imports until deletion, separate from the 512 KiB
   HTML limit per frame. Reusing the same file does not use more space.
   A coding agent can retrieve an image or font used by a frame with

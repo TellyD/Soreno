@@ -255,6 +255,19 @@ fn an_agent_deletes_only_on_its_linked_board_and_only_notifies_on_success() {
 }
 
 #[test]
+fn web_import_requires_a_board_and_refuses_local_targets_before_downloading() {
+    let fixture = two_boards();
+    let command =
+        parse_command("design frame asset --url https://127.0.0.1/image?width=300&fit=crop");
+    let command = serde_json::to_value(command).unwrap();
+    assert_eq!(agent_call(&fixture, command.clone()).status, Status::Denied);
+    let response = call(&fixture, &session_token("designer-a"), command);
+    assert_eq!(response.status, Status::Error);
+    // Refused before any connection: a network error would carry another message.
+    assert_eq!(response.text, web_image::INVALID_URL);
+}
+
+#[test]
 fn an_imported_asset_survives_edits_undo_and_a_copy_to_another_board() {
     let fixture = two_boards();
     let designer = session_token("designer-a");
@@ -264,7 +277,6 @@ fn an_imported_asset_survives_edits_undo_and_a_copy_to_another_board() {
     assert_eq!(agent_call(&fixture, asset.clone()).status, Status::Denied);
     let imported = call(&fixture, &designer, asset);
     assert_eq!(imported.status, Status::Ok, "{}", imported.text);
-    let hash = imported.text.strip_prefix("soreno-asset:").unwrap();
     let html = format!("<html><img src='{}'></html>", imported.text);
     let put = json!({"name":"frame-put","id":"home","html":html});
     assert_eq!(
@@ -279,6 +291,14 @@ fn an_imported_asset_survives_edits_undo_and_a_copy_to_another_board() {
     );
     assert_eq!(shown.text, html);
     let sessions = &fixture.sessions;
+    let replacement: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
+    let new_reference = sessions
+        .cli_import_asset("designer-a", "board-a", None, replacement)
+        .unwrap();
+    let html = html.replace(&imported.text, &new_reference);
+    let put = json!({"name":"frame-put","id":"home","html":html});
+    assert_eq!(call(&fixture, &designer, put).status, Status::Ok);
+    let hash = new_reference.strip_prefix("soreno-asset:").unwrap();
     sessions
         .duplicate_design_frame("board-b", "board-a", "home", None)
         .unwrap();
@@ -287,7 +307,10 @@ fn an_imported_asset_survives_edits_undo_and_a_copy_to_another_board() {
         .delete_design_frame("board-b", "home", None)
         .unwrap();
     assert_eq!(sessions.restore_design_frame(deleted).unwrap().html, html);
-    assert_eq!(sessions.design_asset("board-b", hash).unwrap().1, image);
+    assert_eq!(
+        sessions.design_asset("board-b", hash).unwrap(),
+        ("image/gif".into(), replacement.to_vec())
+    );
 }
 
 fn png(fill: u8) -> Vec<u8> {

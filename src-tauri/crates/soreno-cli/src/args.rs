@@ -22,6 +22,7 @@ Usage:
   soreno design frame show <ID> [--board B]
   soreno design frame put <ID> --file F
   soreno design frame asset --file F
+  soreno design frame asset --url URL
   soreno design frame export <ID> --asset soreno-asset:<SHA-256> [--board B]
   soreno design frame delete <ID> [--board B]
   soreno --help
@@ -40,6 +41,7 @@ Options:
                           design frame delete: require that this session is linked to B
   --file F                design frame put: the frame's HTML, at most 512 KiB
                           design frame asset: an image or font file to import, at most 32 MiB; never stdin
+  --url URL               design frame asset: direct public HTTPS image URL, at most 32 MiB
   --asset A               design frame export: a soreno-asset: reference the frame <ID> uses
   --                      treat all following arguments literally, e.g. soreno design frame delete -- -draft
 
@@ -49,7 +51,7 @@ Long texts are only read from files: F is a path, or `-` for stdin.
 Example: soreno issue update SOR-7 --status \"In Review\" --expect-revision R
 Images of an issue are downloaded next to it: keep their paths in a description you write back.
 `design frame put` and `design frame delete` only change this session's board; read `design guide` first.
-`design frame asset` imports F into Soreno and prints its soreno-asset:<SHA-256> reference: use it in src=\"…\" or url(…) of the frames you put.
+`design frame asset` imports a file or downloads an image once and prints its soreno-asset:<SHA-256> reference: use it in src=\"…\" or url(…) of the frames you put.
 `design frame show` prints the HTML exactly, without adding a final newline, so its output can be put back as is.
 `design frame export` writes the image or font A that frame <ID> uses to a local file and prints its path, to add it to the project; design sessions cannot export.
 
@@ -90,6 +92,7 @@ const VALUES: &[&str] = &[
     "--expect-revision",
     "--body-file",
     "--file",
+    "--url",
     "--board",
     "--team",
     "--asset",
@@ -156,7 +159,7 @@ pub fn parse(args: &[String], stdin: &mut dyn Read) -> Result<Parsed, ArgError> 
             word => words.push(word),
         }
     }
-    // None: `design frame asset`, whose file is read after the linked board.
+    // None: `design frame asset --file`, whose file is read after the linked board.
     let (command, allowed): (Option<Build>, &[&str]) = match words.as_slice() {
         ["issue", "show", ..] => (Some(issue_show), &[]),
         ["issue", "list"] => (Some(issue_list), &["--status", "--project"]),
@@ -179,7 +182,7 @@ pub fn parse(args: &[String], stdin: &mut dyn Read) -> Result<Parsed, ArgError> 
         ["design", "frame", "list"] => (Some(frame_list), &["--board"]),
         ["design", "frame", "show", _] => (Some(frame_show), &["--board"]),
         ["design", "frame", "put", _] => (Some(frame_put), &["--file"]),
-        ["design", "frame", "asset"] => (None, &["--file"]),
+        ["design", "frame", "asset"] => (None, &["--file", "--url"]),
         ["design", "frame", "export", _] => (Some(frame_export), &["--asset", "--board"]),
         ["design", "frame", "delete", _] => (Some(frame_delete), &["--board"]),
         _ => return Err(usage(format!("unknown command: {}", words.join(" ")))),
@@ -197,11 +200,17 @@ pub fn parse(args: &[String], stdin: &mut dyn Read) -> Result<Parsed, ArgError> 
         stdin,
     };
     let Some(command) = command else {
-        let path = options.required("--file")?;
-        if path == "-" {
-            return Err(usage("design frame asset reads a file, not stdin"));
-        }
-        return Ok(Parsed::Asset { path, json });
+        return match (options.value("--file"), options.value("--url")) {
+            (Some(path), None) if path == "-" => {
+                Err(usage("design frame asset does not read stdin"))
+            }
+            (Some(path), None) => Ok(Parsed::Asset { path, json }),
+            (None, Some(url)) if !url.is_empty() => Ok(Parsed::Call {
+                command: Command::FrameImage { url },
+                json,
+            }),
+            _ => Err(usage("design frame asset needs either --file or --url")),
+        };
     };
     command(&mut options).map(|command| Parsed::Call { command, json })
 }
@@ -635,6 +644,10 @@ mod tests {
             "design board list --board b1",
             "design frame asset",
             "design frame asset --file -",
+            "design frame asset --url",
+            "design frame asset --url=",
+            "design frame asset --file a.png --url https://example.com/image",
+            "design frame asset --url https://example.com/image --board b1",
             "design frame asset a.png --file a.png",
             "design frame asset --file a.png --board b1",
             "design frame export f1",

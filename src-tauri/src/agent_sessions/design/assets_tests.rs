@@ -15,7 +15,7 @@ fn database() -> Connection {
 }
 
 fn add(db: &Connection, board_id: &str, extension: &str, bytes: &[u8]) -> Result<String> {
-    import(db, board_id, &prepare(extension, bytes)?)
+    import(db, board_id, &prepare(Some(extension), bytes)?)
 }
 
 /// The hashes of a new write, once its URLs are well formed.
@@ -41,6 +41,16 @@ fn import_checks_extension_and_signature_and_deduplicates() {
         ("image/png".into(), PNG.to_vec())
     );
 
+    assert_eq!(
+        import(&db, "a", &prepare(None, PNG).unwrap()).unwrap(),
+        reference
+    );
+    assert!(prepare(None, b"wOF2data").is_err());
+    assert!(prepare(None, b"<html><svg/></html>").is_err());
+    let active = b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>";
+    assert!(prepare(None, active).is_err());
+    assert!(add(&db, "a", "svg", active).is_ok());
+    assert!(prepare(Some(""), PNG).is_err());
     assert!(add(&db, "a", "jpg", PNG).is_err());
     assert!(add(&db, "a", "exe", PNG).is_err());
     assert!(add(&db, "a", "svg", b"<html><svg/></html>").is_err());
@@ -188,13 +198,14 @@ fn a_long_run_of_mentions_in_one_attribute_stays_linear() {
 #[test]
 fn a_board_holds_limited_distinct_asset_bytes_without_breaking_its_frames() {
     let db = database();
-    let gif = prepare("gif", b"GIF89a").unwrap();
+    let gif = prepare(Some("gif"), b"GIF89a").unwrap();
+    let image = prepare(Some("png"), PNG).unwrap();
     let limit = (PNG.len() + gif.bytes.len()) as i64;
-    let png = import_within(&db, "a", &prepare("png", PNG).unwrap(), limit).unwrap();
+    let png = import_within(&db, "a", &image, limit).unwrap();
     import_within(&db, "a", &gif, limit).unwrap();
     // The same content, imported again, is not counted twice.
-    import_within(&db, "a", &prepare("png", PNG).unwrap(), limit).unwrap();
-    let svg = prepare("svg", b"<svg/>").unwrap();
+    import_within(&db, "a", &image, limit).unwrap();
+    let svg = prepare(Some("svg"), b"<svg/>").unwrap();
     assert!(import_within(&db, "a", &svg, limit).is_err());
     assert!(import_within(&db, "a", &svg, limit + 1).is_err());
     import_within(&db, "b", &svg, limit).unwrap();
@@ -207,7 +218,7 @@ fn a_board_holds_limited_distinct_asset_bytes_without_breaking_its_frames() {
     copy_within(&db, "a", "b", &format!("<img src=\"{png}\">"), 0).unwrap();
     // A board already past a lowered limit keeps using its assets.
     validate(&db, "a", &both).unwrap();
-    assert!(import_within(&db, "a", &prepare("png", PNG).unwrap(), 1).is_ok());
+    assert!(import_within(&db, "a", &image, 1).is_ok());
 }
 
 #[test]

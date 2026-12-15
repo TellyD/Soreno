@@ -297,7 +297,7 @@ mod tests {
         };
         let (owner, other) = (board(), board());
         let hash = state
-            .cli_import_asset(&owner.session_id, &owner.id, "png", PNG)
+            .cli_import_asset(&owner.session_id, &owner.id, Some("png"), PNG)
             .unwrap()
             .strip_prefix("soreno-asset:")
             .unwrap()

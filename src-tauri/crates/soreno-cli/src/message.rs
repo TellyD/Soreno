@@ -77,6 +77,10 @@ pub enum Command {
         /// The linked board the CLI read before sending `data`: refused once the link changed.
         board: Option<String>,
     },
+    /// Soreno downloads the image directly into the linked board.
+    FrameImage {
+        url: String,
+    },
     /// Soreno answers the id of the board this session's frame commands change.
     LinkedBoard,
     /// Writes an image or font a frame references as `Response::files`, for a coding agent.
