@@ -13,6 +13,7 @@ import { parseImageWidth } from "../../domain/imageSize";
 import { markdownSupport } from "./document";
 import { livePreview } from "./livePreview";
 import { stubEditorGeometry } from "./testGeometry";
+import { pointer } from "./testImageResize";
 
 const labels = {
   codeLanguage: "Code language",
@@ -86,18 +87,6 @@ function open(doc = original) {
     captured = false;
   };
   return { dom, handle };
-}
-function pointer(handle: HTMLElement, type: string, x: number) {
-  const event = new MouseEvent(type, {
-    clientX: x,
-    button: 0,
-    bubbles: true,
-    cancelable: true,
-  });
-  Object.defineProperty(event, "pointerId", { value: 1 });
-  // jsdom does not implement PointerEvent handler properties; exercise the same callbacks directly.
-  const handler = handle[`on${type}` as "onpointerdown"];
-  handler?.call(handle, event as PointerEvent);
 }
 function key(handle: HTMLElement, name: string, shiftKey = false) {
   handle.dispatchEvent(

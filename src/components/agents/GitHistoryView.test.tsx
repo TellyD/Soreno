@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "../../data/projectGitApi";
@@ -11,7 +11,13 @@ import {
 } from "../../notifications";
 import { GitHistoryView } from "./GitHistoryView";
 import { deferred } from "../../testing/deferred";
-import type { GitHistory } from "../../domain/projectGit";
+import { button } from "../ui/testButton";
+import type {
+  GitCommit,
+  GitCommitReference,
+  GitFile,
+  GitHistory,
+} from "../../domain/projectGit";
 
 vi.mock("../../i18n", () => ({ useI18n: () => ({ locale: "fr-FR" }) }));
 vi.mock("../../data/projectGitApi", () => ({
@@ -31,15 +37,51 @@ vi.mock("./GitDiffView", () => ({
   ),
 }));
 
+const commit = (
+  oid: string,
+  subject: string,
+  parents: string[] = [],
+  references: GitCommitReference[] = [],
+): GitCommit => ({
+  oid,
+  parents,
+  references,
+  author: "Ada",
+  date: "2025-01-02T12:30:00Z",
+  subject,
+});
 const commits = (prefix: string, count: number) =>
-  Array.from({ length: count }, (_, index) => ({
-    oid: `${prefix}-${index}`,
-    parents: index + 1 < count ? [`${prefix}-${index + 1}`] : [],
-    references: [],
-    author: "Ada",
-    date: "2025-01-02T12:30:00Z",
-    subject: `${prefix} commit ${index}`,
-  }));
+  Array.from({ length: count }, (_, index) =>
+    commit(
+      `${prefix}-${index}`,
+      `${prefix} commit ${index}`,
+      index + 1 < count ? [`${prefix}-${index + 1}`] : [],
+    ),
+  );
+const page = (
+  roots: string[],
+  items: GitCommit[],
+  hasMore: boolean,
+): GitHistory => ({ roots, commits: items, hasMore });
+// History files are committed changes: index `M`, clean worktree.
+const gitFile = (path: string, overrides: Partial<GitFile> = {}): GitFile => ({
+  path,
+  oldPath: null,
+  indexStatus: "M",
+  worktreeStatus: ".",
+  conflict: false,
+  submodule: false,
+  actionable: true,
+  mode: "100644",
+  added: 1,
+  deleted: 0,
+  ...overrides,
+});
+const emptyDetail = async (_projectId: string, oid: string) => ({
+  oid,
+  parent: null,
+  files: [],
+});
 const comparisonFixture: Awaited<
   ReturnType<typeof api.readGitCommitComparison>
 > = {
@@ -61,6 +103,8 @@ const comparisonFixture: Awaited<
     reason: null,
   },
 };
+const MORE = "Charger la suite";
+const REFRESH = "Actualiser l’historique";
 let container: HTMLDivElement;
 let root: Root;
 
@@ -77,6 +121,18 @@ afterEach(async () => {
   vi.clearAllMocks();
   clearNotifications();
 });
+
+const render = (props: Partial<ComponentProps<typeof GitHistoryView>> = {}) =>
+  act(async () =>
+    root.render(
+      <GitHistoryView active projectId="p1" revision={0} {...props} />,
+    ),
+  );
+const rows = () =>
+  container.querySelectorAll<HTMLButtonElement>(".git-history-list button");
+const fileButtons = () =>
+  container.querySelectorAll<HTMLButtonElement>(".git-history-files button");
+const diff = () => container.querySelector('[data-testid="diff"]');
 
 const historyReadError = "Lecture de l’historique Git impossible.";
 
@@ -101,14 +157,8 @@ function pointerEvent(type: string, pointerId: number, clientX: number) {
 
 it("restores and validates the saved history column size", async () => {
   localStorage.setItem("soreno:git-history-rail-ratio", "120");
-  vi.mocked(api.readGitHistory).mockResolvedValue({
-    roots: [],
-    commits: [],
-    hasMore: false,
-  });
-  await act(async () =>
-    root.render(<GitHistoryView active projectId="p1" revision={0} />),
-  );
+  vi.mocked(api.readGitHistory).mockResolvedValue(page([], [], false));
+  await render();
   let separator = container.querySelector<HTMLElement>(".git-history-resizer")!;
   expect(separator.getAttribute("aria-valuenow")).toBe("85");
   await act(async () =>
@@ -124,22 +174,14 @@ it("restores and validates the saved history column size", async () => {
 
   await act(async () => root.unmount());
   root = createRoot(container);
-  await act(async () =>
-    root.render(<GitHistoryView active projectId="p1" revision={0} />),
-  );
+  await render();
   separator = container.querySelector<HTMLElement>(".git-history-resizer")!;
   expect(separator.getAttribute("aria-valuenow")).toBe("83");
 });
 
 it("resizes the right history column with pointer and keyboard controls", async () => {
-  vi.mocked(api.readGitHistory).mockResolvedValue({
-    roots: [],
-    commits: [],
-    hasMore: false,
-  });
-  await act(async () =>
-    root.render(<GitHistoryView active projectId="p1" revision={0} />),
-  );
+  vi.mocked(api.readGitHistory).mockResolvedValue(page([], [], false));
+  await render();
   const main = container.querySelector<HTMLElement>(".git-history-main")!;
   const separator = container.querySelector<HTMLElement>(
     ".git-history-resizer",
@@ -173,36 +215,21 @@ it("resizes the right history column with pointer and keyboard controls", async 
 
 it("paginates by 50 with the first-page roots", async () => {
   vi.mocked(api.readGitHistory)
-    .mockResolvedValueOnce({
-      roots: ["head-at-open", "unmerged-tip"],
-      commits: commits("first", 50),
-      hasMore: true,
-    })
-    .mockResolvedValueOnce({
-      roots: ["ignored-new-anchor"],
-      commits: commits("next", 2),
-      hasMore: false,
-    })
-    .mockResolvedValueOnce({
-      roots: ["head-refreshed"],
-      commits: commits("fresh", 50),
-      hasMore: true,
-    })
-    .mockResolvedValueOnce({
-      roots: ["head-refreshed"],
-      commits: commits("fresh-next", 1),
-      hasMore: false,
-    });
-  await act(async () =>
-    root.render(<GitHistoryView active projectId="p1" revision={0} />),
-  );
+    .mockResolvedValueOnce(
+      page(["head-at-open", "unmerged-tip"], commits("first", 50), true),
+    )
+    .mockResolvedValueOnce(
+      page(["ignored-new-anchor"], commits("next", 2), false),
+    )
+    .mockResolvedValueOnce(page(["head-refreshed"], commits("fresh", 50), true))
+    .mockResolvedValueOnce(
+      page(["head-refreshed"], commits("fresh-next", 1), false),
+    );
+  await render();
   await vi.waitFor(() =>
     expect(container.textContent).toContain("first commit 49"),
   );
-  const more = [
-    ...container.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) => button.textContent === "Charger la suite")!;
-  await act(async () => more.click());
+  await act(async () => button(MORE, container).click());
   await vi.waitFor(() =>
     expect(container.textContent).toContain("next commit 1"),
   );
@@ -214,13 +241,7 @@ it("paginates by 50 with the first-page roots", async () => {
     50,
     null,
   );
-  await act(async () =>
-    [...container.querySelectorAll<HTMLButtonElement>("button")]
-      .find(
-        (item) => item.getAttribute("aria-label") === "Actualiser l’historique",
-      )!
-      .click(),
-  );
+  await act(async () => button(REFRESH, container).click());
   await vi.waitFor(() =>
     expect(container.textContent).toContain("fresh-next commit 0"),
   );
@@ -236,78 +257,36 @@ it("paginates by 50 with the first-page roots", async () => {
 
 it("renders references and reconnects graph lanes after pagination", async () => {
   const graphCommits = [
-    {
-      oid: "merge",
-      parents: ["main", "side"],
-      references: [
-        { name: "origin/main", kind: "remoteBranch" as const },
-        { name: "v1.0", kind: "tag" as const },
-        { name: "main", kind: "localBranch" as const },
-        { name: "HEAD", kind: "head" as const },
+    commit(
+      "merge",
+      "Merge side",
+      ["main", "side"],
+      [
+        { name: "origin/main", kind: "remoteBranch" },
+        { name: "v1.0", kind: "tag" },
+        { name: "main", kind: "localBranch" },
+        { name: "HEAD", kind: "head" },
       ],
-      author: "Ada",
-      date: "2025-01-02T12:30:00Z",
-      subject: "Merge side",
-    },
-    {
-      oid: "side",
-      parents: ["root"],
-      references: [],
-      author: "Ada",
-      date: "2025-01-02T12:20:00Z",
-      subject: "Side work",
-    },
-    {
-      oid: "main",
-      parents: ["root"],
-      references: [],
-      author: "Ada",
-      date: "2025-01-02T12:10:00Z",
-      subject: "Main work",
-    },
-    {
-      oid: "root",
-      parents: [],
-      references: [],
-      author: "Ada",
-      date: "2025-01-02T12:00:00Z",
-      subject: "Root",
-    },
+    ),
+    commit("side", "Side work", ["root"]),
+    commit("main", "Main work", ["root"]),
+    commit("root", "Root"),
   ];
   vi.mocked(api.readGitHistory)
-    .mockResolvedValueOnce({
-      roots: ["merge"],
-      commits: graphCommits.slice(0, 2),
-      hasMore: true,
-    })
-    .mockResolvedValueOnce({
-      roots: ["merge"],
-      commits: graphCommits.slice(2),
-      hasMore: false,
-    });
+    .mockResolvedValueOnce(page(["merge"], graphCommits.slice(0, 2), true))
+    .mockResolvedValueOnce(page(["merge"], graphCommits.slice(2), false));
 
-  await act(async () =>
-    root.render(<GitHistoryView active projectId="p1" revision={0} />),
-  );
+  await render();
   await vi.waitFor(() =>
     expect(container.querySelectorAll(".git-history-graph")).toHaveLength(2),
   );
-  const firstButton = container.querySelector<HTMLButtonElement>(
-    ".git-history-list button",
-  )!;
-  const references = [
-    ...firstButton.querySelectorAll(".git-history-reference"),
-  ];
+  const references = [...rows()[0].querySelectorAll(".git-history-reference")];
   expect(references.map((reference) => reference.textContent)).toEqual([
     "HEAD -> main",
     "tag: v1.0",
   ]);
 
-  await act(async () =>
-    [...container.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent === "Charger la suite")!
-      .click(),
-  );
+  await act(async () => button(MORE, container).click());
   await vi.waitFor(() =>
     expect(container.querySelectorAll(".git-history-graph")).toHaveLength(4),
   );
@@ -321,35 +300,22 @@ it("renders references and reconnects graph lanes after pagination", async () =>
 
 it("keeps dense closing lanes clear of the current node", async () => {
   const laneCount = 18;
-  vi.mocked(api.readGitHistory).mockResolvedValue({
-    roots: ["merge"],
-    commits: [
-      {
-        oid: "merge",
-        parents: Array.from(
-          { length: laneCount },
-          (_, index) => `parent-${index}`,
+  vi.mocked(api.readGitHistory).mockResolvedValue(
+    page(
+      ["merge"],
+      [
+        commit(
+          "merge",
+          "Merge many branches",
+          Array.from({ length: laneCount }, (_, index) => `parent-${index}`),
         ),
-        references: [],
-        author: "Ada",
-        date: "2025-01-02T12:30:00Z",
-        subject: "Merge many branches",
-      },
-      {
-        oid: "parent-0",
-        parents: [],
-        references: [],
-        author: "Ada",
-        date: "2025-01-02T12:20:00Z",
-        subject: "Close first lane",
-      },
-    ],
-    hasMore: false,
-  });
-
-  await act(async () =>
-    root.render(<GitHistoryView active projectId="p1" revision={0} />),
+        commit("parent-0", "Close first lane"),
+      ],
+      false,
+    ),
   );
+
+  await render();
   await vi.waitFor(() =>
     expect(container.querySelector(".git-history-graph-node")).not.toBeNull(),
   );
@@ -381,65 +347,25 @@ it("keeps dense closing lanes clear of the current node", async () => {
 
 it("shows the author in the list and compact selected metadata", async () => {
   const oid = "0123456789abcdef0123456789abcdef01234567";
-  vi.mocked(api.readGitHistory).mockResolvedValue({
-    roots: [oid],
-    commits: [
-      {
-        oid,
-        parents: [],
-        references: [],
-        author: "Ada",
-        date: "2025-01-02T12:30:00Z",
-        subject: "Keep the complete commit title visible",
-      },
-      {
-        oid: "empty-commit",
-        parents: [],
-        references: [],
-        author: "Ada",
-        date: "2025-01-01T12:30:00Z",
-        subject: "Empty commit",
-      },
-    ],
-    hasMore: false,
-  });
+  vi.mocked(api.readGitHistory).mockResolvedValue(
+    page(
+      [oid],
+      [
+        commit(oid, "Keep the complete commit title visible"),
+        commit("empty-commit", "Empty commit"),
+      ],
+      false,
+    ),
+  );
   const commitFiles = [
-    {
-      path: "src/file.ts",
-      oldPath: null,
-      indexStatus: "M",
-      worktreeStatus: ".",
-      conflict: false,
-      submodule: false,
-      actionable: true,
-      mode: "100644",
-      added: 1,
-      deleted: 0,
-    },
-    {
-      path: "README.md",
-      oldPath: null,
-      indexStatus: "A",
-      worktreeStatus: ".",
-      conflict: false,
-      submodule: false,
-      actionable: true,
-      mode: "100644",
-      added: null,
-      deleted: null,
-    },
-    {
-      path: "lib/file.ts",
+    gitFile("src/file.ts"),
+    gitFile("README.md", { indexStatus: "A", added: null, deleted: null }),
+    gitFile("lib/file.ts", {
       oldPath: "old/file.ts",
       indexStatus: "R",
-      worktreeStatus: ".",
-      conflict: false,
-      submodule: false,
-      actionable: true,
-      mode: "100644",
       added: 2,
       deleted: 1,
-    },
+    }),
   ];
   vi.mocked(api.readGitCommitDetail).mockImplementation(
     async (_projectId, commitOid) => ({
@@ -448,25 +374,18 @@ it("shows the author in the list and compact selected metadata", async () => {
       files: commitOid === oid ? commitFiles : [],
     }),
   );
-  vi.mocked(api.readGitCommitComparison).mockResolvedValue({
-    ...comparisonFixture,
-    path: "src/file.ts",
-  });
-  await act(async () =>
-    root.render(<GitHistoryView active projectId="p1" revision={0} />),
-  );
+  vi.mocked(api.readGitCommitComparison).mockResolvedValue(comparisonFixture);
+  await render();
   await vi.waitFor(() =>
     expect(container.textContent).toContain(
       "Keep the complete commit title visible",
     ),
   );
-  const commit = container.querySelector<HTMLButtonElement>(
-    ".git-history-list button",
-  )!;
-  expect(commit.querySelector(".git-history-list-author")?.textContent).toBe(
+  const selected = rows()[0];
+  expect(selected.querySelector(".git-history-list-author")?.textContent).toBe(
     "Ada",
   );
-  expect(commit.getAttribute("aria-pressed")).toBe("true");
+  expect(selected.getAttribute("aria-pressed")).toBe("true");
   await vi.waitFor(() =>
     expect(
       container.querySelector(".git-archive-selection-header"),
@@ -477,10 +396,8 @@ it("shows the author in the list and compact selected metadata", async () => {
   )!;
   expect(header.textContent).toContain("01234567");
   expect(header.textContent).not.toContain(oid);
-  expect(container.querySelector('[data-testid="diff"]')).not.toBeNull();
-  const files = container.querySelectorAll<HTMLButtonElement>(
-    ".git-history-files button",
-  );
+  expect(diff()).not.toBeNull();
+  const files = fileButtons();
   expect(files[0].querySelector(".git-history-file-status")?.textContent).toBe(
     "M",
   );
@@ -495,9 +412,7 @@ it("shows the author in the list and compact selected metadata", async () => {
   );
 
   await act(async () => files[1].click());
-  await act(async () =>
-    root.render(<GitHistoryView active projectId="p1" revision={1} />),
-  );
+  await render({ revision: 1 });
   expect(files[1].getAttribute("aria-pressed")).toBe("true");
   expect(api.readGitCommitComparison).toHaveBeenLastCalledWith(
     "p1",
@@ -505,7 +420,7 @@ it("shows the author in the list and compact selected metadata", async () => {
     "README.md",
   );
 
-  await act(async () => commit.click());
+  await act(async () => selected.click());
   expect(files[0].getAttribute("aria-pressed")).toBe("true");
   expect(api.readGitCommitComparison).toHaveBeenLastCalledWith(
     "p1",
@@ -518,11 +433,7 @@ it("shows the author in the list and compact selected metadata", async () => {
     new Promise(() => {}),
   );
   await act(async () => files[1].click());
-  await act(async () =>
-    container
-      .querySelectorAll<HTMLButtonElement>(".git-history-list button")[1]
-      .click(),
-  );
+  await act(async () => rows()[1].click());
   const diffPane = container.querySelector(".git-history-diff")!;
   await vi.waitFor(() =>
     expect(diffPane.textContent).toContain(
@@ -533,180 +444,79 @@ it("shows the author in the list and compact selected metadata", async () => {
 });
 
 it("does not ask for a commit selection when the repository has no commits", async () => {
-  vi.mocked(api.readGitHistory).mockResolvedValue({
-    roots: [],
-    commits: [],
-    hasMore: false,
-  });
-  await act(async () =>
-    root.render(<GitHistoryView active projectId="p1" revision={0} />),
-  );
+  vi.mocked(api.readGitHistory).mockResolvedValue(page([], [], false));
+  await render();
   const diffPane = container.querySelector(".git-history-diff");
   expect(diffPane?.textContent).toContain("Aucun commit");
   expect(diffPane?.textContent).not.toContain("Sélectionnez un commit");
 });
 
 it("keeps pagination and selection when reactivated without repeating cached reads", async () => {
-  const cache = createGitReadCache();
+  const props = {
+    head: "head",
+    readCache: createGitReadCache(),
+    readScope: "scope",
+  };
   vi.mocked(api.readGitHistory)
-    .mockResolvedValueOnce({
-      roots: ["head"],
-      commits: commits("first", 50),
-      hasMore: true,
-    })
-    .mockResolvedValueOnce({
-      roots: ["head"],
-      commits: commits("next", 1),
-      hasMore: false,
-    });
-  vi.mocked(api.readGitCommitDetail).mockImplementation(
-    async (_projectId, oid) => ({ oid, parent: null, files: [] }),
-  );
-  await act(async () =>
-    root.render(
-      <GitHistoryView
-        active
-        head="head"
-        projectId="p1"
-        revision={0}
-        readCache={cache}
-        readScope="scope"
-      />,
-    ),
-  );
+    .mockResolvedValueOnce(page(["head"], commits("first", 50), true))
+    .mockResolvedValueOnce(page(["head"], commits("next", 1), false));
+  vi.mocked(api.readGitCommitDetail).mockImplementation(emptyDetail);
+  await render(props);
   await vi.waitFor(() =>
     expect(container.textContent).toContain("first commit 49"),
   );
-  await act(async () =>
-    container
-      .querySelectorAll<HTMLButtonElement>(".git-history-list button")[2]
-      .click(),
-  );
+  await act(async () => rows()[2].click());
   await vi.waitFor(() =>
     expect(api.readGitCommitDetail).toHaveBeenCalledTimes(2),
   );
-  const more = [
-    ...container.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) => button.textContent === "Charger la suite")!;
-  await act(async () => more.click());
+  await act(async () => button(MORE, container).click());
   await vi.waitFor(() =>
     expect(container.textContent).toContain("next commit 0"),
   );
 
-  await act(async () =>
-    root.render(
-      <GitHistoryView
-        active={false}
-        head="head"
-        projectId="p1"
-        revision={1}
-        readCache={cache}
-        readScope="scope"
-      />,
-    ),
-  );
-  await act(async () =>
-    root.render(
-      <GitHistoryView
-        active
-        head="head"
-        projectId="p1"
-        revision={1}
-        readCache={cache}
-        readScope="scope"
-      />,
-    ),
-  );
+  await render({ ...props, active: false, revision: 1 });
+  await render({ ...props, revision: 1 });
   expect(api.readGitHistory).toHaveBeenCalledTimes(2);
   expect(api.readGitCommitDetail).toHaveBeenCalledTimes(2);
   expect(container.querySelectorAll(".git-history-list li")).toHaveLength(51);
-  expect(
-    container
-      .querySelectorAll<HTMLButtonElement>(".git-history-list button")[2]
-      .getAttribute("aria-pressed"),
-  ).toBe("true");
+  expect(rows()[2].getAttribute("aria-pressed")).toBe("true");
 });
 
 it("drops a delayed history response after the project changes", async () => {
   const oldHistory = deferred<GitHistory>();
   vi.mocked(api.readGitHistory)
     .mockImplementationOnce(() => oldHistory.promise)
-    .mockResolvedValueOnce({
-      roots: ["new"],
-      commits: commits("new", 1),
-      hasMore: false,
-    });
-  await act(async () =>
-    root.render(<GitHistoryView active projectId="p1" revision={0} />),
-  );
-  await act(async () =>
-    root.render(<GitHistoryView active projectId="p2" revision={0} />),
-  );
+    .mockResolvedValueOnce(page(["new"], commits("new", 1), false));
+  await render();
+  await render({ projectId: "p2" });
   await vi.waitFor(() =>
     expect(container.textContent).toContain("new commit 0"),
   );
   await act(async () =>
-    oldHistory.resolve({
-      roots: ["old"],
-      commits: commits("old", 1),
-      hasMore: false,
-    }),
+    oldHistory.resolve(page(["old"], commits("old", 1), false)),
   );
   expect(container.textContent).not.toContain("old commit 0");
 });
 
 it("retries a failed multi-page refresh without mixing old commits into a shorter history", async () => {
   vi.mocked(api.readGitHistory)
-    .mockResolvedValueOnce({
-      roots: ["old"],
-      commits: commits("old-first", 50),
-      hasMore: true,
-    })
-    .mockResolvedValueOnce({
-      roots: ["old"],
-      commits: commits("old-next", 50),
-      hasMore: false,
-    })
-    .mockResolvedValueOnce({
-      roots: ["new"],
-      commits: commits("new-first", 50),
-      hasMore: true,
-    })
+    .mockResolvedValueOnce(page(["old"], commits("old-first", 50), true))
+    .mockResolvedValueOnce(page(["old"], commits("old-next", 50), false))
+    .mockResolvedValueOnce(page(["new"], commits("new-first", 50), true))
     .mockRejectedValueOnce(new Error("refresh failed"))
-    .mockResolvedValueOnce({
-      roots: ["new"],
-      commits: commits("new-first", 50),
-      hasMore: true,
-    })
-    .mockResolvedValueOnce({
-      roots: ["new"],
-      commits: commits("new-next", 1),
-      hasMore: false,
-    });
-  await act(async () =>
-    root.render(<GitHistoryView active projectId="p1" revision={0} />),
-  );
+    .mockResolvedValueOnce(page(["new"], commits("new-first", 50), true))
+    .mockResolvedValueOnce(page(["new"], commits("new-next", 1), false));
+  await render();
   await vi.waitFor(() =>
     expect(container.textContent).toContain("old-first commit 49"),
   );
-  await act(async () =>
-    [...container.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent === "Charger la suite")!
-      .click(),
-  );
+  await act(async () => button(MORE, container).click());
   await vi.waitFor(() =>
     expect(container.querySelectorAll(".git-history-list li")).toHaveLength(
       100,
     ),
   );
-  await act(async () =>
-    [...container.querySelectorAll<HTMLButtonElement>("button")]
-      .find(
-        (button) =>
-          button.getAttribute("aria-label") === "Actualiser l’historique",
-      )!
-      .click(),
-  );
+  await act(async () => button(REFRESH, container).click());
   await vi.waitFor(() =>
     expect(historyNotification()).toMatchObject({
       message: historyReadError,
@@ -736,51 +546,25 @@ it("retries a failed multi-page refresh without mixing old commits into a shorte
 it("does not request another stale refresh page after deactivation", async () => {
   const refresh = deferred<GitHistory>();
   vi.mocked(api.readGitHistory)
-    .mockResolvedValueOnce({
-      roots: ["old"],
-      commits: commits("old-first", 50),
-      hasMore: true,
-    })
-    .mockResolvedValueOnce({
-      roots: ["old"],
-      commits: commits("old-next", 50),
-      hasMore: false,
-    })
+    .mockResolvedValueOnce(page(["old"], commits("old-first", 50), true))
+    .mockResolvedValueOnce(page(["old"], commits("old-next", 50), false))
     .mockImplementationOnce(() => refresh.promise);
-  const view = (active: boolean) => (
-    <GitHistoryView active={active} projectId="p1" revision={0} />
-  );
-  await act(async () => root.render(view(true)));
+  await render();
   await vi.waitFor(() =>
     expect(container.textContent).toContain("old-first commit 49"),
   );
-  await act(async () =>
-    [...container.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent === "Charger la suite")!
-      .click(),
-  );
+  await act(async () => button(MORE, container).click());
   await vi.waitFor(() =>
     expect(container.querySelectorAll(".git-history-list li")).toHaveLength(
       100,
     ),
   );
-  await act(async () =>
-    [...container.querySelectorAll<HTMLButtonElement>("button")]
-      .find(
-        (button) =>
-          button.getAttribute("aria-label") === "Actualiser l’historique",
-      )!
-      .click(),
-  );
+  await act(async () => button(REFRESH, container).click());
   await vi.waitFor(() => expect(api.readGitHistory).toHaveBeenCalledTimes(3));
 
-  await act(async () => root.render(view(false)));
+  await render({ active: false });
   await act(async () =>
-    refresh.resolve({
-      roots: ["stale"],
-      commits: commits("stale", 50),
-      hasMore: true,
-    }),
+    refresh.resolve(page(["stale"], commits("stale", 50), true)),
   );
   expect(api.readGitHistory).toHaveBeenCalledTimes(3);
   expect(api.readGitHistory).not.toHaveBeenCalledWith("p1", ["stale"], 50);
@@ -789,51 +573,22 @@ it("does not request another stale refresh page after deactivation", async () =>
 it("hides errors after their head or selected commit becomes stale", async () => {
   vi.mocked(api.readGitHistory)
     .mockRejectedValueOnce(new Error("old head failed"))
-    .mockResolvedValueOnce({
-      roots: ["head-b"],
-      commits: commits("commit", 2),
-      hasMore: false,
-    });
+    .mockResolvedValueOnce(page(["head-b"], commits("commit", 2), false));
   vi.mocked(api.readGitCommitDetail)
-    .mockImplementationOnce(async (_projectId, oid) => ({
-      oid,
-      parent: null,
-      files: [],
-    }))
+    .mockImplementationOnce(emptyDetail)
     .mockRejectedValueOnce(new Error("old detail failed"))
-    .mockImplementationOnce(async (_projectId, oid) => ({
-      oid,
-      parent: null,
-      files: [],
-    }));
-  const view = (head: string) => (
-    <GitHistoryView
-      active
-      head={head}
-      projectId="p1"
-      revision={0}
-      readScope="scope"
-    />
-  );
-  await act(async () => root.render(view("head-a")));
+    .mockImplementationOnce(emptyDetail);
+  await render({ head: "head-a", readScope: "scope" });
   await vi.waitFor(() => expect(historyNotification()).toBeDefined());
-  await act(async () => root.render(view("head-b")));
+  await render({ head: "head-b", readScope: "scope" });
   await vi.waitFor(() =>
     expect(container.textContent).toContain("commit commit 1"),
   );
   expect(historyNotification()).toBeUndefined();
 
-  await act(async () =>
-    container
-      .querySelectorAll<HTMLButtonElement>(".git-history-list button")[1]
-      .click(),
-  );
+  await act(async () => rows()[1].click());
   await vi.waitFor(() => expect(historyNotification()).toBeDefined());
-  await act(async () =>
-    container
-      .querySelectorAll<HTMLButtonElement>(".git-history-list button")[0]
-      .click(),
-  );
+  await act(async () => rows()[0].click());
   await vi.waitFor(() =>
     expect(api.readGitCommitDetail).toHaveBeenCalledTimes(3),
   );
@@ -841,61 +596,28 @@ it("hides errors after their head or selected commit becomes stale", async () =>
 });
 
 it("retries the failed history page even while a diff is selected", async () => {
-  const file = {
-    path: "src/a.ts",
-    oldPath: null,
-    indexStatus: "M",
-    worktreeStatus: ".",
-    conflict: false,
-    submodule: false,
-    actionable: true,
-    mode: "100644",
-    added: 1,
-    deleted: 0,
-  };
-  const comparison = { ...comparisonFixture, path: file.path };
+  const file = gitFile("src/a.ts");
   vi.mocked(api.readGitHistory)
-    .mockResolvedValueOnce({
-      roots: ["head"],
-      commits: commits("first", 50),
-      hasMore: true,
-    })
+    .mockResolvedValueOnce(page(["head"], commits("first", 50), true))
     .mockRejectedValueOnce(new Error("page failed"))
-    .mockResolvedValueOnce({
-      roots: ["head"],
-      commits: commits("next", 1),
-      hasMore: false,
-    });
+    .mockResolvedValueOnce(page(["head"], commits("next", 1), false));
   vi.mocked(api.readGitCommitDetail).mockResolvedValue({
     oid: "first-0",
     parent: null,
     files: [file],
   });
-  vi.mocked(api.readGitCommitComparison).mockResolvedValue(comparison);
-  await act(async () =>
-    root.render(<GitHistoryView active projectId="p1" revision={0} />),
-  );
+  vi.mocked(api.readGitCommitComparison).mockResolvedValue({
+    ...comparisonFixture,
+    path: file.path,
+  });
+  await render();
   await vi.waitFor(() =>
     expect(container.textContent).toContain("first commit 49"),
   );
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(".git-history-list button")!
-      .click(),
-  );
-  await vi.waitFor(() =>
-    expect(container.querySelector(".git-history-files button")).not.toBeNull(),
-  );
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(".git-history-files button")!
-      .click(),
-  );
-  await act(async () =>
-    [...container.querySelectorAll<HTMLButtonElement>("button")]
-      .find((item) => item.textContent === "Charger la suite")!
-      .click(),
-  );
+  await act(async () => rows()[0].click());
+  await vi.waitFor(() => expect(fileButtons()[0]).toBeDefined());
+  await act(async () => fileButtons()[0].click());
+  await act(async () => button(MORE, container).click());
   await vi.waitFor(() => expect(historyNotification()).toBeDefined());
   await retryFromNotification();
   await vi.waitFor(() =>
@@ -917,23 +639,10 @@ it("retries the failed history page even while a diff is selected", async () => 
 });
 
 it("retries list and detail failures independently of the selected diff", async () => {
-  const file = {
-    path: "src/a.ts",
-    oldPath: null,
-    indexStatus: "M",
-    worktreeStatus: ".",
-    conflict: false,
-    submodule: false,
-    actionable: true,
-    mode: "100644",
-    added: 1,
-    deleted: 0,
-  };
-  vi.mocked(api.readGitHistory).mockResolvedValue({
-    roots: ["head"],
-    commits: commits("commit", 1),
-    hasMore: false,
-  });
+  const file = gitFile("src/a.ts");
+  vi.mocked(api.readGitHistory).mockResolvedValue(
+    page(["head"], commits("commit", 1), false),
+  );
   vi.mocked(api.readGitCommitDetail).mockResolvedValue({
     oid: "commit-0",
     parent: null,
@@ -943,37 +652,19 @@ it("retries list and detail failures independently of the selected diff", async 
     ...comparisonFixture,
     path: file.path,
   });
-  await act(async () =>
-    root.render(<GitHistoryView active projectId="p1" revision={0} />),
-  );
+  await render();
   await vi.waitFor(() =>
     expect(container.textContent).toContain("commit commit 0"),
   );
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(".git-history-list button")!
-      .click(),
-  );
-  await vi.waitFor(() =>
-    expect(container.querySelector(".git-history-files button")).not.toBeNull(),
-  );
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(".git-history-files button")!
-      .click(),
-  );
+  await act(async () => rows()[0].click());
+  await vi.waitFor(() => expect(fileButtons()[0]).toBeDefined());
+  await act(async () => fileButtons()[0].click());
   await vi.waitFor(() =>
     expect(api.readGitCommitComparison).toHaveBeenCalledTimes(1),
   );
 
   vi.mocked(api.readGitHistory).mockRejectedValueOnce(new Error("list failed"));
-  await act(async () =>
-    [...container.querySelectorAll<HTMLButtonElement>("button")]
-      .find(
-        (item) => item.getAttribute("aria-label") === "Actualiser l’historique",
-      )!
-      .click(),
-  );
+  await act(async () => button(REFRESH, container).click());
   await vi.waitFor(() => expect(historyNotification()).toBeDefined());
   await retryFromNotification();
   await vi.waitFor(() => expect(api.readGitHistory).toHaveBeenCalledTimes(3));
@@ -982,13 +673,7 @@ it("retries list and detail failures independently of the selected diff", async 
   vi.mocked(api.readGitCommitDetail).mockRejectedValueOnce(
     new Error("detail failed"),
   );
-  await act(async () =>
-    [...container.querySelectorAll<HTMLButtonElement>("button")]
-      .find(
-        (item) => item.getAttribute("aria-label") === "Actualiser l’historique",
-      )!
-      .click(),
-  );
+  await act(async () => button(REFRESH, container).click());
   await vi.waitFor(() => expect(historyNotification()).toBeDefined());
   expect(api.readGitCommitComparison).toHaveBeenCalledTimes(2);
   await retryFromNotification();
@@ -1008,23 +693,10 @@ it("retries list and detail failures independently of the selected diff", async 
 it("consumes request tokens once while allowing a new request for the same OID", async () => {
   const token = {};
   const repeatedToken = {};
-  const file = {
-    path: "src/a.ts",
-    oldPath: null,
-    indexStatus: "M",
-    worktreeStatus: ".",
-    conflict: false,
-    submodule: false,
-    actionable: true,
-    mode: "100644",
-    added: 1,
-    deleted: 0,
-  };
-  vi.mocked(api.readGitHistory).mockResolvedValue({
-    roots: ["head"],
-    commits: commits("commit", 2),
-    hasMore: false,
-  });
+  const file = gitFile("src/a.ts");
+  vi.mocked(api.readGitHistory).mockResolvedValue(
+    page(["head"], commits("commit", 2), false),
+  );
   vi.mocked(api.readGitCommitDetail).mockImplementation(
     async (_projectId, oid) => ({ oid, parent: null, files: [file] }),
   );
@@ -1032,72 +704,28 @@ it("consumes request tokens once while allowing a new request for the same OID",
     ...comparisonFixture,
     path: file.path,
   });
-  const view = (active: boolean, requestToken: object) => (
-    <GitHistoryView
-      active={active}
-      projectId="p1"
-      requestedOid="commit-0"
-      requestToken={requestToken}
-      revision={0}
-    />
-  );
-  await act(async () => root.render(view(true, token)));
-  await vi.waitFor(() =>
-    expect(container.querySelector(".git-history-files button")).not.toBeNull(),
-  );
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(".git-history-files button")!
-      .click(),
-  );
-  await act(async () => root.render(view(true, repeatedToken)));
-  expect(
-    container
-      .querySelector<HTMLButtonElement>(".git-history-files button")
-      ?.getAttribute("aria-pressed"),
-  ).toBe("true");
-  await act(async () =>
-    container
-      .querySelectorAll<HTMLButtonElement>(".git-history-list button")[1]
-      .click(),
-  );
-  await act(async () => root.render(view(false, repeatedToken)));
-  await act(async () => root.render(view(true, repeatedToken)));
-  expect(
-    container
-      .querySelectorAll<HTMLButtonElement>(".git-history-list button")[1]
-      .getAttribute("aria-pressed"),
-  ).toBe("true");
-  await act(async () => root.render(view(true, {})));
-  expect(
-    container
-      .querySelectorAll<HTMLButtonElement>(".git-history-list button")[0]
-      .getAttribute("aria-pressed"),
-  ).toBe("true");
+  const view = (active: boolean, requestToken: object) =>
+    render({ active, requestedOid: "commit-0", requestToken });
+  await view(true, token);
+  await vi.waitFor(() => expect(fileButtons()[0]).toBeDefined());
+  await act(async () => fileButtons()[0].click());
+  await view(true, repeatedToken);
+  expect(fileButtons()[0]?.getAttribute("aria-pressed")).toBe("true");
+  await act(async () => rows()[1].click());
+  await view(false, repeatedToken);
+  await view(true, repeatedToken);
+  expect(rows()[1].getAttribute("aria-pressed")).toBe("true");
+  await view(true, {});
+  expect(rows()[0].getAttribute("aria-pressed")).toBe("true");
 });
 
 it("waits for fresh commit detail before refreshing its comparison", async () => {
-  const cache = createGitReadCache();
-  const oid = "commit-0";
-  const file = {
-    path: "src/a.ts",
-    oldPath: null,
-    indexStatus: "M",
-    worktreeStatus: ".",
-    conflict: false,
-    submodule: false,
-    actionable: true,
-    mode: "100644",
-    added: 1,
-    deleted: 0,
-  };
-  const detail = { oid, parent: null, files: [file] };
+  const file = gitFile("src/a.ts");
+  const detail = { oid: "commit-0", parent: null, files: [file] };
   const freshDetail = deferred<typeof detail>();
-  vi.mocked(api.readGitHistory).mockResolvedValue({
-    roots: ["head"],
-    commits: commits("commit", 1),
-    hasMore: false,
-  });
+  vi.mocked(api.readGitHistory).mockResolvedValue(
+    page(["head"], commits("commit", 1), false),
+  );
   vi.mocked(api.readGitCommitDetail)
     .mockResolvedValueOnce(detail)
     .mockImplementationOnce(() => freshDetail.promise);
@@ -1106,30 +734,16 @@ it("waits for fresh commit detail before refreshing its comparison", async () =>
     path: file.path,
   });
 
-  await act(async () =>
-    root.render(
-      <GitHistoryView active projectId="p1" revision={0} readCache={cache} />,
-    ),
-  );
+  await render({ readCache: createGitReadCache() });
   await vi.waitFor(() =>
     expect(container.textContent).toContain("commit commit 0"),
   );
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(".git-history-list button")!
-      .click(),
-  );
+  await act(async () => rows()[0].click());
   await vi.waitFor(() =>
     expect(api.readGitCommitComparison).toHaveBeenCalledTimes(1),
   );
 
-  await act(async () =>
-    [...container.querySelectorAll<HTMLButtonElement>("button")]
-      .find(
-        (item) => item.getAttribute("aria-label") === "Actualiser l’historique",
-      )!
-      .click(),
-  );
+  await act(async () => button(REFRESH, container).click());
   await vi.waitFor(() =>
     expect(api.readGitCommitDetail).toHaveBeenCalledTimes(2),
   );
@@ -1142,94 +756,39 @@ it("waits for fresh commit detail before refreshing its comparison", async () =>
 });
 
 it("does not replace a newly selected file diff when a prior refresh detail resolves", async () => {
-  const cache = createGitReadCache();
   const oid = "commit-0";
-  const files = ["src/a.ts", "src/b.ts"].map((path) => ({
-    path,
-    oldPath: null,
-    indexStatus: "M",
-    worktreeStatus: ".",
-    conflict: false,
-    submodule: false,
-    actionable: true,
-    mode: "100644",
-    added: 1,
-    deleted: 0,
-  }));
-  const detail = { oid, parent: null, files };
+  const detail = {
+    oid,
+    parent: null,
+    files: [gitFile("src/a.ts"), gitFile("src/b.ts")],
+  };
   const freshDetail = deferred<typeof detail>();
-  vi.mocked(api.readGitHistory).mockResolvedValue({
-    roots: ["head"],
-    commits: commits("commit", 1),
-    hasMore: false,
-  });
+  vi.mocked(api.readGitHistory).mockResolvedValue(
+    page(["head"], commits("commit", 1), false),
+  );
   vi.mocked(api.readGitCommitDetail)
     .mockResolvedValueOnce(detail)
     .mockImplementationOnce(() => freshDetail.promise);
   vi.mocked(api.readGitCommitComparison).mockImplementation(
-    async (_projectId, _oid, path) => ({
-      path,
-      oldPath: null,
-      version: "v1",
-      before: {
-        text: "",
-        oid: null,
-        size: 0,
-        mode: "100644",
-        reason: null,
-      },
-      after: {
-        text: path,
-        oid: null,
-        size: path.length,
-        mode: "100644",
-        reason: null,
-      },
-    }),
+    async (_projectId, _oid, path) => ({ ...comparisonFixture, path }),
   );
 
-  await act(async () =>
-    root.render(
-      <GitHistoryView active projectId="p1" revision={0} readCache={cache} />,
-    ),
-  );
+  await render({ readCache: createGitReadCache() });
   await vi.waitFor(() =>
     expect(container.textContent).toContain("commit commit 0"),
   );
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(".git-history-list button")!
-      .click(),
-  );
-  await vi.waitFor(() =>
-    expect(container.querySelector('[data-testid="diff"]')?.textContent).toBe(
-      "src/a.ts",
-    ),
-  );
+  await act(async () => rows()[0].click());
+  await vi.waitFor(() => expect(diff()?.textContent).toBe("src/a.ts"));
 
-  await act(async () =>
-    [...container.querySelectorAll<HTMLButtonElement>("button")]
-      .find(
-        (item) => item.getAttribute("aria-label") === "Actualiser l’historique",
-      )!
-      .click(),
-  );
+  await act(async () => button(REFRESH, container).click());
   await vi.waitFor(() =>
     expect(api.readGitCommitDetail).toHaveBeenCalledTimes(2),
   );
-  await act(async () =>
-    container
-      .querySelectorAll<HTMLButtonElement>(".git-history-files button")[1]
-      .click(),
-  );
+  await act(async () => fileButtons()[1].click());
   expect(api.readGitCommitComparison).toHaveBeenCalledTimes(1);
 
   await act(async () => freshDetail.resolve(detail));
-  await vi.waitFor(() =>
-    expect(container.querySelector('[data-testid="diff"]')?.textContent).toBe(
-      "src/b.ts",
-    ),
-  );
+  await vi.waitFor(() => expect(diff()?.textContent).toBe("src/b.ts"));
   expect(api.readGitCommitComparison).toHaveBeenCalledTimes(2);
   expect(api.readGitCommitComparison).toHaveBeenLastCalledWith(
     "p1",
@@ -1241,139 +800,60 @@ it("does not replace a newly selected file diff when a prior refresh detail reso
 it("revalidates an expired reopened diff only after fresh commit detail", async () => {
   let now = 0;
   const cache = createGitReadCache({ now: () => now });
-  const oid = "commit-0";
-  const file = {
-    path: "src/a.ts",
-    oldPath: null,
-    indexStatus: "M",
-    worktreeStatus: ".",
-    conflict: false,
-    submodule: false,
-    actionable: true,
-    mode: "100644",
-    added: 1,
-    deleted: 0,
-  };
-  const detail = { oid, parent: null, files: [file] };
+  const file = gitFile("src/a.ts");
+  const detail = { oid: "commit-0", parent: null, files: [file] };
   const freshDetail = deferred<typeof detail>();
-  vi.mocked(api.readGitHistory).mockResolvedValue({
-    roots: ["head"],
-    commits: commits("commit", 1),
-    hasMore: false,
-  });
+  vi.mocked(api.readGitHistory).mockResolvedValue(
+    page(["head"], commits("commit", 1), false),
+  );
   vi.mocked(api.readGitCommitDetail)
     .mockResolvedValueOnce(detail)
     .mockImplementationOnce(() => freshDetail.promise);
   vi.mocked(api.readGitCommitComparison)
     .mockResolvedValueOnce({
+      ...comparisonFixture,
       path: file.path,
-      oldPath: null,
       version: "old",
-      before: {
-        text: "",
-        oid: null,
-        size: 0,
-        mode: "100644",
-        reason: null,
-      },
-      after: {
-        text: "old",
-        oid: null,
-        size: 3,
-        mode: "100644",
-        reason: null,
-      },
     })
     .mockResolvedValueOnce({
+      ...comparisonFixture,
       path: file.path,
-      oldPath: null,
       version: "fresh",
-      before: {
-        text: "",
-        oid: null,
-        size: 0,
-        mode: "100644",
-        reason: null,
-      },
-      after: {
-        text: "fresh",
-        oid: null,
-        size: 5,
-        mode: "100644",
-        reason: null,
-      },
     });
-  const view = (active: boolean) => (
-    <GitHistoryView
-      active={active}
-      projectId="p1"
-      revision={0}
-      readCache={cache}
-      readScope="scope"
-    />
-  );
+  const view = (active: boolean) =>
+    render({ active, readCache: cache, readScope: "scope" });
+  const diffVersion = () => diff()?.getAttribute("data-version");
 
-  await act(async () => root.render(view(true)));
+  await view(true);
   await vi.waitFor(() =>
     expect(container.textContent).toContain("commit commit 0"),
   );
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(".git-history-list button")!
-      .click(),
-  );
-  await vi.waitFor(() =>
-    expect(
-      container
-        .querySelector('[data-testid="diff"]')
-        ?.getAttribute("data-version"),
-    ).toBe("old"),
-  );
+  await act(async () => rows()[0].click());
+  await vi.waitFor(() => expect(diffVersion()).toBe("old"));
 
-  await act(async () => root.render(view(false)));
+  await view(false);
   now = 5_000;
-  await act(async () => root.render(view(true)));
+  await view(true);
   await vi.waitFor(() =>
     expect(api.readGitCommitDetail).toHaveBeenCalledTimes(2),
   );
   expect(api.readGitCommitComparison).toHaveBeenCalledTimes(1);
-  expect(
-    container
-      .querySelector('[data-testid="diff"]')
-      ?.getAttribute("data-version"),
-  ).toBe("old");
+  expect(diffVersion()).toBe("old");
 
   await act(async () => freshDetail.resolve(detail));
   await vi.waitFor(() =>
     expect(api.readGitCommitComparison).toHaveBeenCalledTimes(2),
   );
-  expect(
-    container
-      .querySelector('[data-testid="diff"]')
-      ?.getAttribute("data-version"),
-  ).toBe("fresh");
+  expect(diffVersion()).toBe("fresh");
 });
 
 it("revalidates mutable pages, detail and diff after TTL and on explicit refresh", async () => {
   let now = 0;
   const cache = createGitReadCache({ now: () => now });
-  const file = {
-    path: "src/a.ts",
-    oldPath: null,
-    indexStatus: "M",
-    worktreeStatus: ".",
-    conflict: false,
-    submodule: false,
-    actionable: true,
-    mode: "100644",
-    added: 1,
-    deleted: 0,
-  };
-  vi.mocked(api.readGitHistory).mockResolvedValue({
-    roots: ["same"],
-    commits: commits("same", 1),
-    hasMore: false,
-  });
+  const file = gitFile("src/a.ts");
+  vi.mocked(api.readGitHistory).mockResolvedValue(
+    page(["same"], commits("same", 1), false),
+  );
   vi.mocked(api.readGitCommitDetail).mockImplementation(async () => ({
     oid: "same-0",
     parent: `parent-${vi.mocked(api.readGitCommitDetail).mock.calls.length}`,
@@ -1383,54 +863,30 @@ it("revalidates mutable pages, detail and diff after TTL and on explicit refresh
     ...comparisonFixture,
     path: file.path,
   });
-  const view = (revision: number) => (
-    <GitHistoryView
-      active
-      head="same"
-      projectId="p1"
-      revision={revision}
-      readCache={cache}
-      readScope="scope"
-    />
-  );
-  await act(async () => root.render(view(0)));
+  const view = (revision: number) =>
+    render({ head: "same", revision, readCache: cache, readScope: "scope" });
+  await view(0);
   await vi.waitFor(() =>
     expect(container.textContent).toContain("same commit 0"),
   );
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(".git-history-list button")!
-      .click(),
-  );
-  await vi.waitFor(() =>
-    expect(container.querySelector(".git-history-files button")).not.toBeNull(),
-  );
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(".git-history-files button")!
-      .click(),
-  );
+  await act(async () => rows()[0].click());
+  await vi.waitFor(() => expect(fileButtons()[0]).toBeDefined());
+  await act(async () => fileButtons()[0].click());
   await vi.waitFor(() =>
     expect(api.readGitCommitComparison).toHaveBeenCalledTimes(1),
   );
-  await act(async () => root.render(view(1)));
+  await view(1);
   expect(api.readGitHistory).toHaveBeenCalledTimes(1);
   expect(api.readGitCommitDetail).toHaveBeenCalledTimes(1);
   expect(api.readGitCommitComparison).toHaveBeenCalledTimes(1);
   now = 5_000;
-  await act(async () => root.render(view(2)));
+  await view(2);
   await vi.waitFor(() =>
     expect(api.readGitCommitComparison).toHaveBeenCalledTimes(2),
   );
   expect(api.readGitHistory).toHaveBeenCalledTimes(2);
   expect(api.readGitCommitDetail).toHaveBeenCalledTimes(2);
-  await act(async () =>
-    [...container.querySelectorAll<HTMLButtonElement>("button")]
-      .find(
-        (item) => item.getAttribute("aria-label") === "Actualiser l’historique",
-      )!
-      .click(),
-  );
+  await act(async () => button(REFRESH, container).click());
   await vi.waitFor(() =>
     expect(api.readGitCommitComparison).toHaveBeenCalledTimes(3),
   );
@@ -1440,49 +896,33 @@ it("revalidates mutable pages, detail and diff after TTL and on explicit refresh
 
 it("limits history to a path, preselects its file and resets on clearing", async () => {
   vi.mocked(api.readGitHistory).mockImplementation(
-    async (_projectId, _roots, _offset, path) => ({
-      roots: ["head"],
-      commits: commits(path ? "filtered" : "full", 2),
-      hasMore: false,
-    }),
+    async (_projectId, _roots, _offset, path) =>
+      page(["head"], commits(path ? "filtered" : "full", 2), false),
   );
   vi.mocked(api.readGitCommitDetail).mockImplementation(async (_id, oid) => ({
     oid,
     parent: null,
-    files: ["app/a.ts", "app/src/file.ts"].map((path) => ({
-      path,
-      oldPath: null,
-      indexStatus: "M",
-      worktreeStatus: ".",
-      conflict: false,
-      submodule: false,
-      actionable: false,
-      mode: "100644",
-      added: 1,
-      deleted: 1,
-    })),
+    files: ["app/a.ts", "app/src/file.ts"].map((path) =>
+      gitFile(path, { actionable: false, deleted: 1 }),
+    ),
   }));
   vi.mocked(api.readGitCommitComparison).mockResolvedValue(comparisonFixture);
   const onClearPath = vi.fn();
   const cache = createGitReadCache();
-  const view = (path: string | null) => (
-    <GitHistoryView
-      active
-      projectId="p1"
-      revision={0}
-      readCache={cache}
-      readScope="scope"
-      path={path}
-      gitPath={path === null ? null : `app/${path}`}
-      onClearPath={onClearPath}
-    />
-  );
-  await act(async () => root.render(view(null)));
+  const view = (path: string | null) =>
+    render({
+      readCache: cache,
+      readScope: "scope",
+      path,
+      gitPath: path === null ? null : `app/${path}`,
+      onClearPath,
+    });
+  await view(null);
   await vi.waitFor(() =>
     expect(container.textContent).toContain("full commit 0"),
   );
 
-  await act(async () => root.render(view("src/file.ts")));
+  await view("src/file.ts");
   await vi.waitFor(() =>
     expect(container.textContent).toContain("filtered commit 0"),
   );
@@ -1500,47 +940,35 @@ it("limits history to a path, preselects its file and resets on clearing", async
       "app/src/file.ts",
     ),
   );
-  const clear = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Afficher tout l’historique"]',
-  )!;
-  await act(async () => clear.click());
+  await act(async () =>
+    button("Afficher tout l’historique", container).click(),
+  );
   expect(onClearPath).toHaveBeenCalledTimes(1);
 
-  await act(async () => root.render(view(null)));
+  await view(null);
   expect(container.textContent).toContain("full commit 0");
   expect(container.querySelector(".git-history-filter")).toBeNull();
 });
 
 it("applies a commit request made while clearing the path filter", async () => {
   vi.mocked(api.readGitHistory).mockImplementation(
-    async (_projectId, _roots, _offset, path) => ({
-      roots: ["head"],
-      commits: commits(path ? "filtered" : "full", 2),
-      hasMore: false,
-    }),
+    async (_projectId, _roots, _offset, path) =>
+      page(["head"], commits(path ? "filtered" : "full", 2), false),
   );
-  vi.mocked(api.readGitCommitDetail).mockImplementation(async (_id, oid) => ({
-    oid,
-    parent: null,
-    files: [],
-  }));
+  vi.mocked(api.readGitCommitDetail).mockImplementation(emptyDetail);
   const view = (
     path: string | null,
     requestedOid: string | null,
     requestToken?: object,
-  ) => (
-    <GitHistoryView
-      active
-      projectId="p1"
-      revision={0}
-      path={path}
-      gitPath={path}
-      requestedOid={requestedOid}
-      requestToken={requestToken}
-      onClearPath={vi.fn()}
-    />
-  );
-  await act(async () => root.render(view("src/file.ts", null)));
+  ) =>
+    render({
+      path,
+      gitPath: path,
+      requestedOid,
+      requestToken,
+      onClearPath: vi.fn(),
+    });
+  await view("src/file.ts", null);
   await vi.waitFor(() =>
     expect(api.readGitCommitDetail).toHaveBeenLastCalledWith(
       "p1",
@@ -1548,60 +976,41 @@ it("applies a commit request made while clearing the path filter", async () => {
     ),
   );
 
-  await act(async () => root.render(view(null, "full-1", {})));
+  await view(null, "full-1", {});
   await vi.waitFor(() =>
     expect(api.readGitCommitDetail).toHaveBeenLastCalledWith("p1", "full-1"),
   );
   await vi.waitFor(() =>
-    expect(
-      container
-        .querySelectorAll<HTMLButtonElement>(".git-history-list button")[1]
-        ?.getAttribute("aria-pressed"),
-    ).toBe("true"),
+    expect(rows()[1]?.getAttribute("aria-pressed")).toBe("true"),
   );
   expect(container.textContent).toContain("full commit 1");
 });
 
 it("preselects a file renamed away from the filtered path", async () => {
-  vi.mocked(api.readGitHistory).mockResolvedValue({
-    roots: ["head"],
-    commits: commits("filtered", 1),
-    hasMore: false,
-  });
-  const file = {
-    oldPath: null,
-    indexStatus: "M",
-    worktreeStatus: ".",
-    conflict: false,
-    submodule: false,
-    actionable: false,
-    mode: "100644",
-    added: 1,
-    deleted: 1,
-  };
+  vi.mocked(api.readGitHistory).mockResolvedValue(
+    page(["head"], commits("filtered", 1), false),
+  );
   vi.mocked(api.readGitCommitDetail).mockImplementation(async (_id, oid) => ({
     oid,
     parent: null,
     files: [
-      { ...file, path: "README.md" },
-      { ...file, path: "lib/a.ts", oldPath: "src/a.ts", indexStatus: "R" },
+      gitFile("README.md", { actionable: false, deleted: 1 }),
+      gitFile("lib/a.ts", {
+        oldPath: "src/a.ts",
+        indexStatus: "R",
+        actionable: false,
+        deleted: 1,
+      }),
     ],
   }));
   vi.mocked(api.readGitCommitComparison).mockResolvedValue(comparisonFixture);
-  await act(async () =>
-    root.render(
-      <GitHistoryView
-        active
-        projectId="p1"
-        revision={0}
-        readCache={createGitReadCache()}
-        readScope="scope"
-        path="src"
-        gitPath="src"
-        onClearPath={vi.fn()}
-      />,
-    ),
-  );
+  await render({
+    readCache: createGitReadCache(),
+    readScope: "scope",
+    path: "src",
+    gitPath: "src",
+    onClearPath: vi.fn(),
+  });
   await vi.waitFor(() =>
     expect(api.readGitCommitComparison).toHaveBeenCalledWith(
       "p1",

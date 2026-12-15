@@ -187,20 +187,12 @@ fn a_yielded_agent_end_gives_the_last_assistant_text() {
         "role": "assistant",
         "content": [{ "type": "thinking", "thinking": "hmm" }, { "type": "text", "text": "Fait." }],
     });
-    handle(
-        &mut state,
-        json!({ "type": "agent_end", "yielded": false, "messages": [reply] }),
-    );
-    assert_eq!(state.last_message, None);
     for intermediate in [
-        json!({ "isTerminal": false }),
-        json!({ "willContinue": true }),
+        json!({ "type": "agent_end", "yielded": false, "messages": [reply] }),
+        json!({ "type": "agent_end", "isTerminal": false, "messages": [reply] }),
+        json!({ "type": "agent_end", "willContinue": true, "messages": [reply] }),
     ] {
-        let mut end = json!({ "type": "agent_end", "messages": [reply] });
-        end.as_object_mut()
-            .unwrap()
-            .extend(intermediate.as_object().unwrap().clone());
-        handle(&mut state, end);
+        handle(&mut state, intermediate);
         assert_eq!(state.last_message, None);
     }
     handle(
@@ -226,23 +218,22 @@ fn a_yielded_agent_end_gives_the_last_assistant_text() {
     assert_eq!(state.last_message.as_deref(), Some("Fait."));
 }
 
+/// The host's identification of the session it runs.
+fn get_state(session_id: &str, session_file: &str, name: Option<&str>) -> Value {
+    json!({
+        "type": "response", "id": "soreno-host-state-1", "command": "get_state", "success": true,
+        "data": { "sessionId": session_id, "sessionFile": session_file, "sessionName": name },
+    })
+}
+
 #[test]
 fn the_first_user_message_names_the_conversation_until_omp_does() {
     let mut state = State::default();
     let user = |text: &str| json!({ "type": "message_start", "message": { "role": "user", "content": text } });
     handle(&mut state, user("  Corrige\u{7} le bug\nDétails"));
     handle(&mut state, user("Second"));
-    let get_state = |session_id: &str, name: Option<&str>| {
-        json!({
-            "type": "response",
-            "id": "soreno-host-state-1",
-            "command": "get_state",
-            "success": true,
-            "data": { "sessionId": session_id, "sessionFile": "/tmp/s.jsonl", "sessionName": name },
-        })
-    };
     assert_eq!(
-        handle(&mut state, get_state("one", None)),
+        handle(&mut state, get_state("one", "/tmp/s.jsonl", None)),
         Handling {
             forward: false,
             refresh: false,
@@ -253,12 +244,12 @@ fn the_first_user_message_names_the_conversation_until_omp_does() {
     assert_eq!(conversation.name.as_deref(), Some("Corrige le bug"));
     assert_eq!(conversation.session_file.as_deref(), Some("/tmp/s.jsonl"));
 
-    handle(&mut state, get_state("one", Some("Nommée")));
+    handle(&mut state, get_state("one", "/tmp/s.jsonl", Some("Nommée")));
     assert_eq!(
         state.conversation.as_ref().unwrap().name.as_deref(),
         Some("Nommée")
     );
-    handle(&mut state, get_state("two", None));
+    handle(&mut state, get_state("two", "/tmp/s.jsonl", None));
     assert_eq!(state.conversation.as_ref().unwrap().name, None);
     handle(&mut state, user("Nouvelle"));
     assert_eq!(
@@ -271,33 +262,20 @@ fn the_first_user_message_names_the_conversation_until_omp_does() {
         .titles
         .insert("/tmp/a.jsonl".into(), "Corrige X".into());
     state.resume("/tmp/a.jsonl");
-    let resumed = |session_id: &str| {
-        json!({
-            "type": "response",
-            "id": "soreno-host-state-2",
-            "command": "get_state",
-            "success": true,
-            "data": { "sessionId": session_id, "sessionFile": "/tmp/a.jsonl" },
-        })
-    };
-    handle(&mut state, resumed("three"));
+    handle(&mut state, get_state("three", "/tmp/a.jsonl", None));
     handle(&mut state, user("Continue"));
     assert_eq!(
         state.conversation.as_ref().unwrap().name.as_deref(),
         Some("Corrige X")
     );
-    handle(&mut state, resumed("four"));
+    handle(&mut state, get_state("four", "/tmp/a.jsonl", None));
     assert_eq!(state.conversation.as_ref().unwrap().name, None);
 }
 
 #[test]
 fn soreno_titles_an_untitled_conversation_once() {
-    let get_state = |session_id: &str, name: Option<&str>| {
-        json!({
-            "type": "response", "id": "soreno-host-state-1", "command": "get_state", "success": true,
-            "data": { "sessionId": session_id, "sessionFile": "/tmp/s.jsonl", "sessionName": name },
-        })
-    };
+    let get_state =
+        |session_id: &str, name: Option<&str>| get_state(session_id, "/tmp/s.jsonl", name);
     let user = json!({ "type": "message_start", "message": { "role": "user", "content": "Corrige le bug" } });
     let reply =
         json!({ "type": "message_start", "message": { "role": "assistant", "content": [] } });
@@ -374,18 +352,12 @@ fn soreno_titles_an_untitled_conversation_once() {
 
 #[test]
 fn an_active_goal_titles_the_conversation_like_a_user_message() {
-    let get_state = |session_id: &str| {
-        json!({
-            "type": "response", "id": "soreno-host-state-1", "command": "get_state", "success": true,
-            "data": { "sessionId": session_id, "sessionFile": "/tmp/s.jsonl", "sessionName": null },
-        })
-    };
     let goal = |goal: Value| json!({ "type": "response", "command": "goal", "success": true, "data": { "goal": goal } });
     let reply =
         json!({ "type": "message_start", "message": { "role": "assistant", "content": [] } });
 
     let mut state = State::default();
-    handle(&mut state, get_state("one"));
+    handle(&mut state, get_state("one", "/tmp/s.jsonl", None));
     handle(
         &mut state,
         goal(json!({ "objective": "Fix the failing test", "status": "paused" })),
@@ -633,20 +605,38 @@ mod processes {
         records
     }
 
+    /// A local pipe run of `source`, its run token named after `run`.
+    fn spawn(source: &str, run: &str) -> Arc<ConversationProcess> {
+        let run = format!("soreno-omp-{run}-{}", std::process::id());
+        ConversationProcess::spawn(script(source), run, (), None).unwrap()
+    }
+
+    /// Installs `source` as `root/bin/omp`; returns `root/bin`.
+    fn fake_omp(root: &Path, source: &str) -> PathBuf {
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let omp = bin.join("omp");
+        std::fs::write(&omp, source).unwrap();
+        std::fs::set_permissions(&omp, std::fs::Permissions::from_mode(0o755)).unwrap();
+        bin
+    }
+
+    /// Users' login shells: those installed here, fish having no positional parameters.
+    fn shells() -> impl Iterator<Item = &'static str> {
+        ["/bin/sh", "/bin/bash", "/usr/bin/zsh", "/usr/bin/fish"]
+            .into_iter()
+            .filter(|shell| Path::new(shell).exists())
+    }
+
     #[test]
     fn the_launch_script_quotes_paths_and_resumes() {
         let root = temporary("launch");
-        let bin = root.join("bin");
-        let directory = root.join("it's a \"dir\"");
-        std::fs::create_dir_all(&bin).unwrap();
-        std::fs::create_dir_all(&directory).unwrap();
-        let omp = bin.join("omp");
-        std::fs::write(
-            &omp,
+        let bin = fake_omp(
+            &root,
             "#!/bin/sh\npwd\nfor arg; do printf '<%s>\\n' \"$arg\"; done\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&omp, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
+        let directory = root.join("it's a \"dir\"");
+        std::fs::create_dir_all(&directory).unwrap();
         let directory_text = directory.to_str().unwrap();
         let mut group = Vec::new();
         crate::agent_sessions::groups::add_launch_args(
@@ -682,12 +672,7 @@ mod processes {
             "{directory_text}\n<--mode>\n<rpc-ui>\n<--append-system-prompt>\n<{}>\n<--add-dir>\n</srv/l'api>\n",
             group[1]
         );
-        // Users' login shells: those installed here, fish having no positional parameters.
-        let shells = ["/bin/sh", "/bin/bash", "/usr/bin/zsh", "/usr/bin/fish"];
-        for shell in shells
-            .into_iter()
-            .filter(|shell| std::path::Path::new(shell).exists())
-        {
+        for shell in shells() {
             assert_eq!(
                 run(shell, history_text),
                 format!("{start}<--resume>\n<{history_text}>\n"),
@@ -718,24 +703,15 @@ mod processes {
     #[test]
     fn a_detachable_run_keeps_its_config_overlay_in_the_session_directory() {
         let root = temporary("detachable");
-        let bin = root.join("bin");
-        let session = root.join("it's a \"session\"");
-        std::fs::create_dir_all(&bin).unwrap();
-        std::fs::create_dir_all(session.join("clipboard")).unwrap();
-        let omp = bin.join("omp");
-        std::fs::write(
-            &omp,
+        let bin = fake_omp(
+            &root,
             "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = --config ] && printf '%s\\n' \"$2\" && cat -- \"$2\"; shift; done\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&omp, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
+        let session = root.join("it's a \"session\"");
+        std::fs::create_dir_all(session.join("clipboard")).unwrap();
         let session_text = session.to_str().unwrap();
         let inner = detachable_script(Some(session_text), root.to_str().unwrap(), None, &[], &[]);
-        let shells = ["/bin/sh", "/bin/bash", "/usr/bin/zsh", "/usr/bin/fish"];
-        for shell in shells
-            .into_iter()
-            .filter(|shell| std::path::Path::new(shell).exists())
-        {
+        for shell in shells() {
             let output = Command::new(shell)
                 .args(["-c", &inner])
                 .env("HOME", &root)
@@ -864,18 +840,13 @@ exit 3"#,
 
     #[test]
     fn a_command_the_ending_run_cannot_take_is_left_to_its_exit() {
-        let process = ConversationProcess::spawn(
-            script(
-                r#"read line
+        let process = spawn(
+            r#"read line
 exec 0<&-
 printf '%s\n' '{"type":"response","id":"view-1","command":"get_state","success":true}'
 exec sleep 30"#,
-            ),
-            format!("soreno-omp-ending-{}", std::process::id()),
-            (),
-            None,
-        )
-        .unwrap();
+            "ending",
+        );
         let (sender, receiver) = mpsc::channel();
         process
             .subscribe(Channel::new(move |_| {
@@ -899,18 +870,13 @@ exec sleep 30"#,
 
     #[test]
     fn a_delivery_waits_for_its_acknowledgement() {
-        let process = ConversationProcess::spawn(
-            script(
-                r#"read line
+        let process = spawn(
+            r#"read line
 id=$(printf '%s' "$line" | sed 's/.*"id":"\([^"]*\)".*/\1/')
 printf '{"type":"response","id":"%s","command":"prompt","success":true}\n' "$id"
 read line"#,
-            ),
-            format!("soreno-omp-deliver-{}", std::process::id()),
-            (),
-            None,
-        )
-        .unwrap();
+            "deliver",
+        );
         let records = subscribe(&process);
         process.deliver("Bonjour").unwrap();
         process.stop().unwrap();
@@ -1350,18 +1316,18 @@ read line"#,
         );
     }
 
-    #[test]
-    fn a_host_run_reports_its_own_exit_code_not_the_connection_one() {
-        let root = temporary("exit");
-        let host = root.join("frames");
-        std::fs::write(&host, frames(&[hello(RUN), attached(0, 0), Frame::Exit(3)])).unwrap();
-        // Takes Soreno's `Attach` frame, then ends as `soreno-host attach` does: with 0.
+    /// A host connection sending `host`, then taking Soreno's `Attach` frame and ending with 0
+    /// as `soreno-host attach` does; returns it and its temporary root.
+    fn launch_host(name: &str, host: &[Frame]) -> (Arc<ConversationProcess>, PathBuf) {
+        let root = temporary(name);
+        let file = root.join("frames");
+        std::fs::write(&file, frames(host)).unwrap();
         let process = ConversationProcess::launch(
             script(&format!(
                 "cat {}; head -c 19 >/dev/null",
-                crate::ssh::quote(host.to_str().unwrap())
+                crate::ssh::quote(file.to_str().unwrap())
             )),
-            format!("soreno-omp-exit-{}", std::process::id()),
+            format!("soreno-omp-{name}-{}", std::process::id()),
             (),
             Transport::Host {
                 live: false,
@@ -1369,6 +1335,12 @@ read line"#,
             },
         )
         .unwrap();
+        (process, root)
+    }
+
+    #[test]
+    fn a_host_run_reports_its_own_exit_code_not_the_connection_one() {
+        let (process, root) = launch_host("exit", &[hello(RUN), attached(0, 0), Frame::Exit(3)]);
         assert!(process.wait_exit(Duration::from_secs(10)));
         assert_eq!(process.run_status("s").unwrap().exit_code, Some(3));
         std::fs::remove_dir_all(root).unwrap();
@@ -1377,28 +1349,12 @@ read line"#,
     #[test]
     fn a_client_that_ends_keeps_the_host_run_working() {
         let db = database();
-        let root = temporary("working");
-        let host = root.join("frames");
         let start = format!("{}\n", json!({ "type": "agent_start" }));
-        std::fs::write(
-            &host,
-            frames(&[hello(RUN), attached(0, 0), output(0, start.as_bytes())]),
-        )
-        .unwrap();
         // Ends after Soreno's `Attach` frame without the run's `Exit`, as a lost connection does.
-        let process = ConversationProcess::launch(
-            script(&format!(
-                "cat {}; head -c 19 >/dev/null",
-                crate::ssh::quote(host.to_str().unwrap())
-            )),
-            format!("soreno-omp-working-{}", std::process::id()),
-            (),
-            Transport::Host {
-                live: false,
-                snapshot: None,
-            },
-        )
-        .unwrap();
+        let (process, root) = launch_host(
+            "working",
+            &[hello(RUN), attached(0, 0), output(0, start.as_bytes())],
+        );
         assert!(process.wait_exit(Duration::from_secs(10)));
         reconcile(&db, "s", Some(&process)).unwrap();
         assert!(snapshot(&db, "s").unwrap().unwrap().working);
@@ -1408,13 +1364,7 @@ read line"#,
     #[test]
     fn attached_files_last_until_the_run_exits() {
         let directory = temporary("files");
-        let process = ConversationProcess::spawn(
-            script("read line"),
-            format!("soreno-omp-files-{}", std::process::id()),
-            (),
-            None,
-        )
-        .unwrap();
+        let process = spawn("read line", "files");
         *process.local_files.lock().unwrap() = Some(directory.clone());
         let local = AgentEnvironment {
             kind: "local".into(),

@@ -55,6 +55,26 @@ impl TempRepository {
         local_project(id, "Project", path)
     }
 
+    fn register_project(&self, id: &str, path: &std::path::Path) {
+        self.sessions
+            .save_project(self.project_at(id, path))
+            .unwrap();
+    }
+
+    /// Adds a linked worktree under the temporary root on a new branch.
+    fn add_worktree(&self, folder: &str, branch: &str) -> PathBuf {
+        let path = self.root.join(folder);
+        self.git(&[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            branch,
+            path.to_str().unwrap(),
+        ]);
+        path
+    }
+
     fn version(&self) -> String {
         repository(&self.project()).unwrap().version
     }
@@ -78,6 +98,26 @@ impl Drop for TempRepository {
     fn drop(&mut self) {
         self.sessions.shutdown();
         let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// A terminal session that stays alive once started; starting it remains the caller's job.
+#[cfg(unix)]
+fn sleeping_session(id: &str, project_id: &str) -> crate::agent_sessions::AgentSession {
+    crate::agent_sessions::AgentSession {
+        id: id.into(),
+        project_id: project_id.into(),
+        name: "Running".into(),
+        custom_name: None,
+        kind: "terminal".into(),
+        service_id: None,
+        working_directory: None,
+        executable: "sh".into(),
+        args: vec!["-c".into(), "sleep 60".into()],
+        created_at: chrono::Utc::now().to_rfc3339(),
+        favorite: false,
+        design: false,
+        env: Default::default(),
     }
 }
 
@@ -122,28 +162,24 @@ fn reads_refs_from_subdirectories_and_bare_repositories_without_weakening_mutati
 #[test]
 fn creates_switches_tracks_and_refuses_unsafe_switches() {
     let temp = TempRepository::new();
+    let switch = |name: &str, remote: bool, version: &str| {
+        switch_branch(&temp.sessions, "project", name.into(), remote, version)
+    };
     let initial = temp.git(&["branch", "--show-current"]);
     create_branch(&temp.sessions, "project", "feature".into(), &temp.version()).unwrap();
     assert_eq!(temp.git(&["branch", "--show-current"]), initial);
     let stale_clean_version = temp.version();
     std::fs::write(temp.repository.join("tracked"), "changed outside Soreno\n").unwrap();
     assert_eq!(
-        switch_branch(
-            &temp.sessions,
-            "project",
-            "feature".into(),
-            false,
-            &stale_clean_version,
-        )
-        .unwrap_err()
-        .code,
+        switch("feature", false, &stale_clean_version)
+            .unwrap_err()
+            .code,
         "stale"
     );
     std::fs::write(temp.repository.join("tracked"), "base\n").unwrap();
     let version = temp.version();
     super::super::reset_test_git_commands();
-    let switched =
-        switch_branch(&temp.sessions, "project", "feature".into(), false, &version).unwrap();
+    let switched = switch("feature", false, &version).unwrap();
     assert!((3..=4).contains(&super::super::test_git_commands()));
     assert_eq!(switched.oid, None);
     assert_eq!(temp.git(&["branch", "--show-current"]), "feature");
@@ -153,28 +189,14 @@ fn creates_switches_tracks_and_refuses_unsafe_switches() {
     temp.git(&["switch", &initial]);
     std::fs::write(temp.repository.join("local-only"), "keep local\n").unwrap();
     assert!(repository(&temp.project()).unwrap().files.is_empty());
-    assert!(switch_branch(
-        &temp.sessions,
-        "project",
-        "feature".into(),
-        false,
-        &temp.version(),
-    )
-    .is_err());
+    assert!(switch("feature", false, &temp.version()).is_err());
     assert_eq!(temp.git(&["branch", "--show-current"]), initial);
     assert_eq!(
         std::fs::read_to_string(temp.repository.join("local-only")).unwrap(),
         "keep local\n"
     );
     std::fs::remove_file(temp.repository.join("local-only")).unwrap();
-    switch_branch(
-        &temp.sessions,
-        "project",
-        "feature".into(),
-        false,
-        &temp.version(),
-    )
-    .unwrap();
+    switch("feature", false, &temp.version()).unwrap();
 
     temp.git(&["switch", "-q", "-c", "diverged"]);
     std::fs::write(temp.repository.join("tracked"), "diverged\n").unwrap();
@@ -182,14 +204,7 @@ fn creates_switches_tracks_and_refuses_unsafe_switches() {
     temp.git(&["switch", "-q", "feature"]);
     temp.git(&["branch", "same-commit"]);
     std::fs::write(temp.repository.join("tracked"), "dirty\n").unwrap();
-    switch_branch(
-        &temp.sessions,
-        "project",
-        "same-commit".into(),
-        false,
-        &temp.version(),
-    )
-    .unwrap();
+    switch("same-commit", false, &temp.version()).unwrap();
     assert_eq!(temp.git(&["branch", "--show-current"]), "same-commit");
     assert_eq!(
         std::fs::read_to_string(temp.repository.join("tracked")).unwrap(),
@@ -197,15 +212,7 @@ fn creates_switches_tracks_and_refuses_unsafe_switches() {
     );
     let head = temp.git(&["rev-parse", "HEAD"]);
     assert_eq!(
-        switch_branch(
-            &temp.sessions,
-            "project",
-            "diverged".into(),
-            false,
-            &temp.version(),
-        )
-        .unwrap_err()
-        .code,
+        switch("diverged", false, &temp.version()).unwrap_err().code,
         "switchDirty"
     );
     assert_eq!(temp.git(&["branch", "--show-current"]), "same-commit");
@@ -214,51 +221,24 @@ fn creates_switches_tracks_and_refuses_unsafe_switches() {
         std::fs::read_to_string(temp.repository.join("tracked")).unwrap(),
         "dirty\n"
     );
-    let dirty_version = temp.version();
-    std::fs::write(temp.repository.join("tracked"), "dirty again\n").unwrap();
-    assert_eq!(
-        switch_branch(
-            &temp.sessions,
-            "project",
-            "diverged".into(),
-            false,
-            &dirty_version,
-        )
-        .unwrap_err()
-        .code,
-        "stale"
-    );
-    assert_eq!(temp.git(&["branch", "--show-current"]), "same-commit");
-    let dirty_version = temp.version();
-    std::fs::write(temp.repository.join("tracked"), "base\n").unwrap();
-    assert_eq!(
-        switch_branch(
-            &temp.sessions,
-            "project",
-            "diverged".into(),
-            false,
-            &dirty_version,
-        )
-        .unwrap_err()
-        .code,
-        "stale"
-    );
-    assert_eq!(temp.git(&["branch", "--show-current"]), "same-commit");
+    // Dirty -> different dirty, then dirty -> clean: each token is captured before its write.
+    for contents in ["dirty again\n", "base\n"] {
+        let dirty_version = temp.version();
+        std::fs::write(temp.repository.join("tracked"), contents).unwrap();
+        assert_eq!(
+            switch("diverged", false, &dirty_version).unwrap_err().code,
+            "stale",
+            "{contents:?}"
+        );
+        assert_eq!(temp.git(&["branch", "--show-current"]), "same-commit");
+    }
     std::fs::write(
         temp.repository.join(".git/MERGE_HEAD"),
         format!("{}\n", temp.git(&["rev-parse", "HEAD"])),
     )
     .unwrap();
     assert_eq!(
-        switch_branch(
-            &temp.sessions,
-            "project",
-            initial.clone(),
-            false,
-            &temp.version(),
-        )
-        .unwrap_err()
-        .code,
+        switch(&initial, false, &temp.version()).unwrap_err().code,
         "operation"
     );
     std::fs::remove_file(temp.repository.join(".git/MERGE_HEAD")).unwrap();
@@ -271,15 +251,7 @@ fn creates_switches_tracks_and_refuses_unsafe_switches() {
     std::fs::create_dir(temp.repository.join("dir")).unwrap();
     std::fs::write(temp.repository.join("dir/local.txt"), "keep\n").unwrap();
     assert_eq!(
-        switch_branch(
-            &temp.sessions,
-            "project",
-            "dir-file".into(),
-            false,
-            &temp.version(),
-        )
-        .unwrap_err()
-        .code,
+        switch("dir-file", false, &temp.version()).unwrap_err().code,
         "switchDirty"
     );
     assert_eq!(temp.git(&["branch", "--show-current"]), "same-commit");
@@ -309,15 +281,9 @@ fn creates_switches_tracks_and_refuses_unsafe_switches() {
     assert!(!listed.iter().any(|branch| branch.name == "origin/HEAD"));
     std::fs::write(temp.repository.join("local-only"), "keep remote local\n").unwrap();
     assert_eq!(
-        switch_branch(
-            &temp.sessions,
-            "project",
-            "origin/feature".into(),
-            true,
-            &temp.version(),
-        )
-        .unwrap_err()
-        .code,
+        switch("origin/feature", true, &temp.version())
+            .unwrap_err()
+            .code,
         "switchDirty"
     );
     assert_eq!(
@@ -325,14 +291,7 @@ fn creates_switches_tracks_and_refuses_unsafe_switches() {
         "keep remote local\n"
     );
     std::fs::remove_file(temp.repository.join("local-only")).unwrap();
-    switch_branch(
-        &temp.sessions,
-        "project",
-        "origin/feature".into(),
-        true,
-        &temp.version(),
-    )
-    .unwrap();
+    switch("origin/feature", true, &temp.version()).unwrap();
     assert_eq!(temp.git(&["branch", "--show-current"]), "feature");
     assert_eq!(
         temp.git(&["rev-parse", "--abbrev-ref", "@{upstream}"]),
@@ -348,14 +307,7 @@ fn creates_switches_tracks_and_refuses_unsafe_switches() {
         occupied.to_str().unwrap(),
         "feature",
     ]);
-    assert!(switch_branch(
-        &temp.sessions,
-        "project",
-        "feature".into(),
-        false,
-        &temp.version(),
-    )
-    .is_err());
+    assert!(switch("feature", false, &temp.version()).is_err());
 }
 
 #[test]
@@ -573,18 +525,8 @@ fn lists_and_creates_registered_worktrees() {
 #[test]
 fn removes_a_clean_worktree_its_branch_and_registration() {
     let temp = TempRepository::new();
-    let path = temp.root.join("removed worktree");
-    temp.git(&[
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "feature/remove",
-        path.to_str().unwrap(),
-    ]);
-    temp.sessions
-        .save_project(temp.project_at("removed", &path))
-        .unwrap();
+    let path = temp.add_worktree("removed worktree", "feature/remove");
+    temp.register_project("removed", &path);
     std::fs::write(path.join("unique"), "committed only on the worktree\n").unwrap();
     temp.git_at(&path, &["add", "unique"]);
     temp.git_at(&path, &["commit", "-qm", "unique worktree commit"]);
@@ -607,18 +549,8 @@ fn removes_a_clean_worktree_its_branch_and_registration() {
 #[test]
 fn keeps_a_branch_that_advances_after_removal_preparation() {
     let temp = TempRepository::new();
-    let path = temp.root.join("advanced worktree");
-    temp.git(&[
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "feature/advanced",
-        path.to_str().unwrap(),
-    ]);
-    temp.sessions
-        .save_project(temp.project_at("advanced", &path))
-        .unwrap();
+    let path = temp.add_worktree("advanced worktree", "feature/advanced");
+    temp.register_project("advanced", &path);
     let confirmed = temp.worktree_at(&path);
     let removal = prepare_worktree_removal(
         &temp.sessions,
@@ -651,20 +583,10 @@ fn keeps_a_branch_that_advances_after_removal_preparation() {
 #[test]
 fn ignores_an_inaccessible_unrelated_project_when_removing_a_worktree() {
     let temp = TempRepository::new();
-    let path = temp.root.join("target worktree");
-    temp.git(&[
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "feature/target",
-        path.to_str().unwrap(),
-    ]);
+    let path = temp.add_worktree("target worktree", "feature/target");
     let missing = temp.root.join("unrelated-missing");
     std::fs::create_dir(&missing).unwrap();
-    temp.sessions
-        .save_project(temp.project_at("unrelated-missing", &missing))
-        .unwrap();
+    temp.register_project("unrelated-missing", &missing);
     std::fs::remove_dir(&missing).unwrap();
     let target = temp.worktree_at(&path);
 
@@ -698,12 +620,8 @@ fn removes_a_linked_worktree_from_a_bare_repository_and_refuses_merge() {
             linked.to_str().unwrap(),
         ],
     );
-    temp.sessions
-        .save_project(temp.project_at("bare", &bare))
-        .unwrap();
-    temp.sessions
-        .save_project(temp.project_at("bare-linked", &linked))
-        .unwrap();
+    temp.register_project("bare", &bare);
+    temp.register_project("bare-linked", &linked);
     let target = worktrees(&temp.sessions.project("bare").unwrap())
         .unwrap()
         .into_iter()
@@ -742,18 +660,8 @@ fn removes_a_linked_worktree_from_a_bare_repository_and_refuses_merge() {
 #[test]
 fn refuses_dirty_and_primary_worktree_removal_without_deleting_data() {
     let temp = TempRepository::new();
-    let path = temp.root.join("dirty worktree");
-    temp.git(&[
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "feature/dirty",
-        path.to_str().unwrap(),
-    ]);
-    temp.sessions
-        .save_project(temp.project_at("dirty", &path))
-        .unwrap();
+    let path = temp.add_worktree("dirty worktree", "feature/dirty");
+    temp.register_project("dirty", &path);
     std::fs::write(path.join("unsaved"), "keep\n").unwrap();
 
     let dirty = temp.worktree_at(&path);
@@ -791,15 +699,7 @@ fn refuses_dirty_and_primary_worktree_removal_without_deleting_data() {
 #[test]
 fn rejects_stale_worktree_head_and_branch() {
     let temp = TempRepository::new();
-    let path = temp.root.join("stale worktree");
-    temp.git(&[
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "stale",
-        path.to_str().unwrap(),
-    ]);
+    let path = temp.add_worktree("stale worktree", "stale");
     let stale_head = temp.worktree_at(&path);
     std::fs::write(path.join("change"), "change\n").unwrap();
     temp.git_at(&path, &["add", "change"]);
@@ -838,18 +738,8 @@ fn rejects_stale_worktree_head_and_branch() {
 #[test]
 fn removes_from_a_secondary_only_registration_via_the_fresh_primary_path() {
     let temp = TempRepository::new();
-    let path = temp.root.join("secondary only");
-    temp.git(&[
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "secondary-only",
-        path.to_str().unwrap(),
-    ]);
-    temp.sessions
-        .save_project(temp.project_at("secondary", &path))
-        .unwrap();
+    let path = temp.add_worktree("secondary only", "secondary-only");
+    temp.register_project("secondary", &path);
     let target = temp.worktree_at(&path);
     temp.sessions.delete_project("project").unwrap();
 
@@ -870,39 +760,13 @@ fn removes_from_a_secondary_only_registration_via_the_fresh_primary_path() {
 #[cfg(unix)]
 #[test]
 fn refuses_to_remove_a_worktree_with_a_running_session_without_changing_anything() {
-    use crate::agent_sessions::AgentSession;
-
     let temp = TempRepository::new();
-    let path = temp.root.join("duplicate registrations");
-    temp.git(&[
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "duplicates",
-        path.to_str().unwrap(),
-    ]);
+    let path = temp.add_worktree("duplicate registrations", "duplicates");
     for id in ["duplicate-a", "duplicate-b"] {
-        temp.sessions
-            .save_project(temp.project_at(id, &path))
-            .unwrap();
+        temp.register_project(id, &path);
     }
     temp.sessions
-        .save_session(AgentSession {
-            id: "running-duplicate".into(),
-            project_id: "duplicate-b".into(),
-            name: "Running".into(),
-            custom_name: None,
-            kind: "terminal".into(),
-            service_id: None,
-            working_directory: None,
-            executable: "sh".into(),
-            args: vec!["-c".into(), "sleep 60".into()],
-            created_at: chrono::Utc::now().to_rfc3339(),
-            favorite: false,
-            design: false,
-            env: Default::default(),
-        })
+        .save_session(sleeping_session("running-duplicate", "duplicate-b"))
         .unwrap();
     temp.sessions
         .start("running-duplicate", 80, 24, None)
@@ -932,18 +796,8 @@ fn reports_branch_deletion_failure_without_exposing_hook_errors() {
     use std::os::unix::fs::PermissionsExt;
 
     let temp = TempRepository::new();
-    let path = temp.root.join("warning worktree");
-    temp.git(&[
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "warning",
-        path.to_str().unwrap(),
-    ]);
-    temp.sessions
-        .save_project(temp.project_at("warning", &path))
-        .unwrap();
+    let path = temp.add_worktree("warning worktree", "warning");
+    temp.register_project("warning", &path);
     let target = temp.worktree_at(&path);
     let marker = "SENSITIVE-BRANCH-DELETION-MARKER";
     let hook = temp.repository.join(".git/hooks/reference-transaction");
@@ -990,18 +844,8 @@ fn reports_branch_deletion_failure_without_exposing_hook_errors() {
 fn merges_a_worktree_by_fast_forward_then_removes_it_and_its_branch() {
     let temp = TempRepository::new();
     temp.git(&["branch", "-M", "main"]);
-    let path = temp.root.join("merged worktree");
-    temp.git(&[
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "feature/merge",
-        path.to_str().unwrap(),
-    ]);
-    temp.sessions
-        .save_project(temp.project_at("merged", &path))
-        .unwrap();
+    let path = temp.add_worktree("merged worktree", "feature/merge");
+    temp.register_project("merged", &path);
     std::fs::write(path.join("feature"), "feature\n").unwrap();
     temp.git_at(&path, &["add", "feature"]);
     temp.git_at(&path, &["commit", "-qm", "feature commit"]);
@@ -1030,42 +874,16 @@ fn merges_a_worktree_by_fast_forward_then_removes_it_and_its_branch() {
 #[cfg(unix)]
 #[test]
 fn refuses_to_merge_a_worktree_with_a_running_session_before_touching_the_base() {
-    use crate::agent_sessions::AgentSession;
-
     let temp = TempRepository::new();
     temp.git(&["branch", "-M", "main"]);
     let base_head = temp.git(&["rev-parse", "HEAD"]);
-    let path = temp.root.join("busy worktree");
-    temp.git(&[
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "feature/busy",
-        path.to_str().unwrap(),
-    ]);
-    temp.sessions
-        .save_project(temp.project_at("busy", &path))
-        .unwrap();
+    let path = temp.add_worktree("busy worktree", "feature/busy");
+    temp.register_project("busy", &path);
     std::fs::write(path.join("feature"), "feature\n").unwrap();
     temp.git_at(&path, &["add", "feature"]);
     temp.git_at(&path, &["commit", "-qm", "feature commit"]);
     temp.sessions
-        .save_session(AgentSession {
-            id: "running-busy".into(),
-            project_id: "busy".into(),
-            name: "Running".into(),
-            custom_name: None,
-            kind: "terminal".into(),
-            service_id: None,
-            working_directory: None,
-            executable: "sh".into(),
-            args: vec!["-c".into(), "sleep 60".into()],
-            created_at: chrono::Utc::now().to_rfc3339(),
-            favorite: false,
-            design: false,
-            env: Default::default(),
-        })
+        .save_session(sleeping_session("running-busy", "busy"))
         .unwrap();
     temp.sessions.start("running-busy", 80, 24, None).unwrap();
     let target = temp.worktree_at(&path);
@@ -1091,18 +909,8 @@ fn refuses_to_merge_a_worktree_with_a_running_session_before_touching_the_base()
 fn refuses_to_overwrite_ignored_primary_files_when_merging() {
     let temp = TempRepository::new();
     temp.git(&["branch", "-M", "main"]);
-    let path = temp.root.join("ignored worktree");
-    temp.git(&[
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "feature/ignored",
-        path.to_str().unwrap(),
-    ]);
-    temp.sessions
-        .save_project(temp.project_at("ignored", &path))
-        .unwrap();
+    let path = temp.add_worktree("ignored worktree", "feature/ignored");
+    temp.register_project("ignored", &path);
     std::fs::write(temp.repository.join("local-only"), "keep\n").unwrap();
     std::fs::write(path.join("local-only"), "tracked on feature\n").unwrap();
     temp.git_at(&path, &["add", "-f", "local-only"]);
@@ -1137,15 +945,7 @@ fn merges_despite_configured_squash_merge_options() {
     let temp = TempRepository::new();
     temp.git(&["branch", "-M", "main"]);
     temp.git(&["config", "branch.main.mergeOptions", "--squash"]);
-    let path = temp.root.join("squash worktree");
-    temp.git(&[
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "feature/squash",
-        path.to_str().unwrap(),
-    ]);
+    let path = temp.add_worktree("squash worktree", "feature/squash");
     std::fs::write(path.join("feature"), "feature\n").unwrap();
     temp.git_at(&path, &["add", "feature"]);
     temp.git_at(&path, &["commit", "-qm", "feature commit"]);
@@ -1170,15 +970,7 @@ fn merges_despite_configured_squash_merge_options() {
 fn refuses_dirty_worktree_merges_before_changing_anything() {
     let temp = TempRepository::new();
     temp.git(&["branch", "-M", "main"]);
-    let path = temp.root.join("dirty merge worktree");
-    temp.git(&[
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "feature/dirty-merge",
-        path.to_str().unwrap(),
-    ]);
+    let path = temp.add_worktree("dirty merge worktree", "feature/dirty-merge");
     std::fs::write(path.join("feature"), "feature\n").unwrap();
     temp.git_at(&path, &["add", "feature"]);
     temp.git_at(&path, &["commit", "-qm", "feature commit"]);
@@ -1211,15 +1003,7 @@ fn refuses_dirty_worktree_merges_before_changing_anything() {
 fn refuses_to_merge_into_a_dirty_primary_worktree() {
     let temp = TempRepository::new();
     temp.git(&["branch", "-M", "main"]);
-    let path = temp.root.join("clean feature");
-    temp.git(&[
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "feature/clean",
-        path.to_str().unwrap(),
-    ]);
+    let path = temp.add_worktree("clean feature", "feature/clean");
     std::fs::write(path.join("feature"), "feature\n").unwrap();
     temp.git_at(&path, &["add", "feature"]);
     temp.git_at(&path, &["commit", "-qm", "feature commit"]);
@@ -1247,8 +1031,7 @@ fn diverged_worktree(temp: &TempRepository, name: &str, main_content: (&str, &st
     temp.git(&["config", "--local", "user.name", "Soreno Test"]);
     temp.git(&["config", "--local", "user.email", "test@soreno.invalid"]);
     temp.git(&["config", "--local", "commit.gpgSign", "false"]);
-    let path = temp.root.join(name);
-    temp.git(&["worktree", "add", "-q", "-b", name, path.to_str().unwrap()]);
+    let path = temp.add_worktree(name, name);
     std::fs::write(path.join("tracked"), "feature\n").unwrap();
     temp.git_at(&path, &["commit", "-qam", "feature commit"]);
     std::fs::write(temp.repository.join(main_content.0), main_content.1).unwrap();
@@ -1268,9 +1051,7 @@ fn integrates_a_diverged_worktree_despite_dangerous_merge_options() {
         "-s ours --no-commit",
     ]);
     let main_head = temp.git(&["rev-parse", "HEAD"]);
-    temp.sessions
-        .save_project(temp.project_at("clean-merge", &path))
-        .unwrap();
+    temp.register_project("clean-merge", &path);
     let target = temp.worktree_at(&path);
 
     merge_worktree(
@@ -1500,15 +1281,7 @@ fn integrates_a_conflict_resolution_without_reversing_the_final_parents() {
 fn refuses_to_merge_a_worktree_that_moved_after_confirmation() {
     let temp = TempRepository::new();
     temp.git(&["branch", "-M", "main"]);
-    let path = temp.root.join("moved worktree");
-    temp.git(&[
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "feature/moved",
-        path.to_str().unwrap(),
-    ]);
+    let path = temp.add_worktree("moved worktree", "feature/moved");
     std::fs::write(path.join("feature"), "feature\n").unwrap();
     temp.git_at(&path, &["add", "feature"]);
     temp.git_at(&path, &["commit", "-qm", "confirmed commit"]);
@@ -1540,15 +1313,7 @@ fn refuses_to_merge_a_worktree_that_moved_after_confirmation() {
 fn refuses_to_merge_when_the_primary_worktree_is_not_on_the_expected_base() {
     let temp = TempRepository::new();
     temp.git(&["branch", "-M", "main"]);
-    let path = temp.root.join("feature worktree");
-    temp.git(&[
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "feature/base",
-        path.to_str().unwrap(),
-    ]);
+    let path = temp.add_worktree("feature worktree", "feature/base");
     std::fs::write(path.join("feature"), "feature\n").unwrap();
     temp.git_at(&path, &["add", "feature"]);
     temp.git_at(&path, &["commit", "-qm", "feature commit"]);
@@ -1620,38 +1385,14 @@ fn refuses_a_primary_branch_change_during_divergence_preparation() {
 #[cfg(unix)]
 #[test]
 fn merges_while_a_session_runs_on_the_primary_worktree_like_pull() {
-    use crate::agent_sessions::AgentSession;
-
     let temp = TempRepository::new();
     temp.git(&["branch", "-M", "main"]);
-    let path = temp.root.join("busy primary");
-    temp.git(&[
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "feature/busy",
-        path.to_str().unwrap(),
-    ]);
+    let path = temp.add_worktree("busy primary", "feature/busy");
     std::fs::write(path.join("feature"), "feature\n").unwrap();
     temp.git_at(&path, &["add", "feature"]);
     temp.git_at(&path, &["commit", "-qm", "feature commit"]);
     temp.sessions
-        .save_session(AgentSession {
-            id: "running-main".into(),
-            project_id: "project".into(),
-            name: "Running".into(),
-            custom_name: None,
-            kind: "terminal".into(),
-            service_id: None,
-            working_directory: None,
-            executable: "sh".into(),
-            args: vec!["-c".into(), "sleep 60".into()],
-            created_at: chrono::Utc::now().to_rfc3339(),
-            favorite: false,
-            design: false,
-            env: Default::default(),
-        })
+        .save_session(sleeping_session("running-main", "project"))
         .unwrap();
     temp.sessions.start("running-main", 80, 24, None).unwrap();
     let target = temp.worktree_at(&path);
@@ -1743,43 +1484,27 @@ fn preserves_a_new_branch_when_worktree_checkout_fails() {
     temp.git(&["config", "filter.fail.smudge", "false"]);
     temp.git(&["config", "filter.fail.required", "true"]);
     let destination = temp.root.join("failed worktree");
+    let mut request = GitWorktreeRequest {
+        id: "failed-worktree".into(),
+        name: "Failed worktree".into(),
+        parent_path: temp.root.to_string_lossy().into(),
+        folder_name: "failed worktree".into(),
+        branch: "retryable".into(),
+        remote: false,
+        create_branch: true,
+        version: temp.version(),
+    };
 
-    let error = create_worktree(
-        &temp.sessions,
-        "project",
-        GitWorktreeRequest {
-            id: "failed-worktree".into(),
-            name: "Failed worktree".into(),
-            parent_path: temp.root.to_string_lossy().into(),
-            folder_name: "failed worktree".into(),
-            branch: "retryable".into(),
-            remote: false,
-            create_branch: true,
-            version: temp.version(),
-        },
-    )
-    .unwrap_err();
+    let error = create_worktree(&temp.sessions, "project", request.clone()).unwrap_err();
     assert!(error.message.contains("smudge filter fail failed"));
     assert!(!destination.exists());
     assert!(temp.sessions.project("failed-worktree").is_err());
     assert_eq!(temp.git(&["branch", "--list", "retryable"]), "retryable");
 
     temp.git(&["config", "filter.fail.smudge", "cat"]);
-    create_worktree(
-        &temp.sessions,
-        "project",
-        GitWorktreeRequest {
-            id: "failed-worktree".into(),
-            name: "Failed worktree".into(),
-            parent_path: temp.root.to_string_lossy().into(),
-            folder_name: "failed worktree".into(),
-            branch: "retryable".into(),
-            remote: false,
-            create_branch: false,
-            version: temp.version(),
-        },
-    )
-    .unwrap();
+    request.create_branch = false;
+    request.version = temp.version();
+    create_worktree(&temp.sessions, "project", request).unwrap();
     assert!(destination.exists());
 }
 
@@ -1803,22 +1528,18 @@ fn preserves_a_tracking_branch_when_worktree_checkout_fails() {
     temp.git(&["config", "filter.fail.smudge", "false"]);
     temp.git(&["config", "filter.fail.required", "true"]);
     let destination = temp.root.join("failed remote worktree");
+    let mut request = GitWorktreeRequest {
+        id: "failed-remote-worktree".into(),
+        name: "Failed remote worktree".into(),
+        parent_path: temp.root.to_string_lossy().into(),
+        folder_name: "failed remote worktree".into(),
+        branch: "origin/remote-retry".into(),
+        remote: true,
+        create_branch: false,
+        version: temp.version(),
+    };
 
-    let error = create_worktree(
-        &temp.sessions,
-        "project",
-        GitWorktreeRequest {
-            id: "failed-remote-worktree".into(),
-            name: "Failed remote worktree".into(),
-            parent_path: temp.root.to_string_lossy().into(),
-            folder_name: "failed remote worktree".into(),
-            branch: "origin/remote-retry".into(),
-            remote: true,
-            create_branch: false,
-            version: temp.version(),
-        },
-    )
-    .unwrap_err();
+    let error = create_worktree(&temp.sessions, "project", request.clone()).unwrap_err();
     assert!(error.message.contains("smudge filter fail failed"));
     assert_eq!(
         temp.git(&["branch", "--list", "remote-retry"]),
@@ -1827,21 +1548,10 @@ fn preserves_a_tracking_branch_when_worktree_checkout_fails() {
     assert!(!destination.exists());
 
     temp.git(&["config", "filter.fail.smudge", "cat"]);
-    create_worktree(
-        &temp.sessions,
-        "project",
-        GitWorktreeRequest {
-            id: "failed-remote-worktree".into(),
-            name: "Failed remote worktree".into(),
-            parent_path: temp.root.to_string_lossy().into(),
-            folder_name: "failed remote worktree".into(),
-            branch: "remote-retry".into(),
-            remote: false,
-            create_branch: false,
-            version: temp.version(),
-        },
-    )
-    .unwrap();
+    request.branch = "remote-retry".into();
+    request.remote = false;
+    request.version = temp.version();
+    create_worktree(&temp.sessions, "project", request).unwrap();
     assert!(destination.exists());
 }
 

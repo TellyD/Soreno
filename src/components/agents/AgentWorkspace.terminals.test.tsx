@@ -24,7 +24,8 @@ import {
   tabOrderKey,
   tabNames,
   setData,
-  setGitPanelContainer,
+  addGitPanelContainer,
+  rememberSelection,
   notificationMessages,
   retryFromNotification,
 } from "./AgentWorkspaceTestHarness";
@@ -36,6 +37,46 @@ import { getNotifications } from "../../notifications";
 import { deferred } from "../../testing/deferred";
 
 const operationFailed = "L’opération a échoué. Réessayez.";
+
+function appearancePopover(name = "Soreno") {
+  return document.querySelector<HTMLElement>(
+    `[aria-label="Personnaliser l’icône et la couleur · ${name}"]`,
+  );
+}
+/** Holds the next appearance save, then persists it as the harness does once released. */
+function holdAppearanceSave() {
+  const save = deferred<void>();
+  const persist = vi
+    .mocked(api.updateAgentProjectAppearance)
+    .getMockImplementation()!;
+  vi.mocked(api.updateAgentProjectAppearance).mockImplementationOnce(
+    async (id, appearance) => {
+      await save.promise;
+      return persist(id, appearance);
+    },
+  );
+  return save;
+}
+/** Opens the clone form for ssh://host/repo.git into /tmp, without submitting it. */
+async function draftClone() {
+  vi.mocked(api.pickAgentProjectDirectory).mockResolvedValue({
+    path: "/tmp",
+    suggestedName: "tmp",
+    environment: project.environment,
+  });
+  await addProject("Cloner un dépôt");
+  await input("URL du dépôt", "ssh://host/repo.git");
+  await click("Choisir un dossier…", dialog());
+}
+async function dispatchMouse(target: Element, type: string, button: number) {
+  const event = new MouseEvent(type, {
+    button,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(async () => target.dispatchEvent(event));
+  return event;
+}
 
 it("keeps Terminal and drops the agents hidden in settings from the launcher menu", async () => {
   runtime.settings.hiddenAgentPresets = ["pi", "claude"];
@@ -62,12 +103,8 @@ it("keeps Terminal and drops the agents hidden in settings from the launcher men
 it("targets the selected agent for paths typed from Files", async () => {
   setStatus("s1", "running");
   setStatus("s2", "running");
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
-  setGitPanelContainer(document.createElement("div"));
-  document.body.append(gitPanelContainer);
+  rememberSelection("s1");
+  addGitPanelContainer();
   await render(false, null, gitPanelContainer);
   const activeAgent = gitPanelContainer.querySelector("[data-active-agent]")!;
   expect(activeAgent.getAttribute("data-active-agent")).toBe("s1");
@@ -79,12 +116,8 @@ it("targets the selected agent for paths typed from Files", async () => {
 it("offers no path target when the selected agent is stopped", async () => {
   setStatus("s1", "exited");
   setStatus("s2", "running");
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
-  setGitPanelContainer(document.createElement("div"));
-  document.body.append(gitPanelContainer);
+  rememberSelection("s1");
+  addGitPanelContainer();
   await render(false, null, gitPanelContainer);
   expect(
     gitPanelContainer
@@ -143,14 +176,7 @@ it("returns to each project's last session without activating it from project na
   data.statuses.push({ sessionId: "s3", state: "idle", exitCode: null });
   await render();
   await click("Pi notes");
-  const tabs = container.querySelector('[aria-label="Sessions du projet"]')!;
-  expect(button("Pi notes", tabs)).not.toBeNull();
-  expect(button("Codex tests", tabs)).not.toBeNull();
-  expect(
-    [...tabs.querySelectorAll("button")].some(
-      (item) => item.textContent === "Other agent",
-    ),
-  ).toBe(false);
+  expect(tabNames().sort()).toEqual(["Codex tests", "Pi notes"]);
   expect(
     [...container.querySelectorAll(".agent-priority-name")].map(
       (item) => item.textContent,
@@ -163,11 +189,7 @@ it("returns to each project's last session without activating it from project na
   await click("Other");
   expect(api.startAgentSession).not.toHaveBeenCalled();
   expect(button("Other").getAttribute("aria-current")).toBe("page");
-  expect(
-    [...tabs.querySelectorAll(".agent-session-tab")].map(
-      (item) => item.textContent,
-    ),
-  ).toEqual(["Other agent"]);
+  expect(tabNames()).toEqual(["Other agent"]);
   expect(button("Other agent").getAttribute("aria-current")).toBe("page");
   await click("Other agent");
   expect(api.startAgentSession).toHaveBeenCalledExactlyOnceWith("s3");
@@ -282,8 +304,7 @@ it("explains a missing agent executable and relaunches it once installed", async
 
 it("shows the real empty workspace only after a successful empty snapshot", async () => {
   setData({ projects: [], sessions: [], statuses: [] });
-  setGitPanelContainer(document.createElement("div"));
-  document.body.append(gitPanelContainer);
+  addGitPanelContainer();
   await render(false, null, gitPanelContainer);
   const surface = container.querySelector<HTMLElement>(".agent-surface")!;
   expect(surface.textContent).toContain("Ajoutez un dossier de projet");
@@ -385,12 +406,7 @@ it("resets a project to a color its neighbor does not use", async () => {
   await render();
   await act(async () => {});
   await action("Soreno", "Personnaliser l’icône et la couleur");
-  await click(
-    "Réinitialiser",
-    document.querySelector<HTMLElement>(
-      '[aria-label="Personnaliser l’icône et la couleur · Soreno"]',
-    )!,
-  );
+  await click("Réinitialiser", appearancePopover()!);
 
   expect(api.updateAgentProjectAppearance).toHaveBeenCalledExactlyOnceWith(
     project.id,
@@ -408,8 +424,7 @@ it("reuses batch IDs after reload failure and closes when navigation is refused"
       { name: "api", path: "/workspaces/api" },
     ],
   });
-  setGitPanelContainer(document.createElement("div"));
-  document.body.append(gitPanelContainer);
+  addGitPanelContainer();
   await render(false, null, gitPanelContainer);
   await addProject("Ajouter un projet");
   await click("SSH", dialog());
@@ -512,16 +527,9 @@ it("clones the exact request selected by the picker, registers it once, and sele
 });
 
 it("keeps the previous selection when a cloned project cannot be reloaded", async () => {
-  vi.mocked(api.pickAgentProjectDirectory).mockResolvedValue({
-    path: "/tmp",
-    suggestedName: "tmp",
-    environment: project.environment,
-  });
   await render();
   await click("Pi notes");
-  await addProject("Cloner un dépôt");
-  await input("URL du dépôt", "ssh://host/repo.git");
-  await click("Choisir un dossier…", dialog());
+  await draftClone();
   vi.mocked(api.loadAgentWorkspace).mockRejectedValueOnce(
     new Error("Workspace refresh failed"),
   );
@@ -536,8 +544,7 @@ it("keeps the previous selection when a cloned project cannot be reloaded", asyn
 });
 
 it("keeps the previous selection when a created worktree cannot be reloaded", async () => {
-  setGitPanelContainer(document.createElement("div"));
-  document.body.append(gitPanelContainer);
+  addGitPanelContainer();
   await render(false, null, gitPanelContainer);
   await click("Pi notes");
   data.projects.push({
@@ -563,31 +570,18 @@ it("keeps the previous selection when a created worktree cannot be reloaded", as
 
 it("shows clone progress and synchronously blocks duplicate submit and close", async () => {
   setData({ projects: [], sessions: [], statuses: [] });
-  let finish!: () => void;
+  const clone = deferred<void>();
+  const register = vi
+    .mocked(gitApi.cloneGitRepository)
+    .getMockImplementation()!;
   vi.mocked(gitApi.cloneGitRepository).mockImplementationOnce(
-    (request) =>
-      new Promise((resolve) => {
-        finish = () => {
-          const cloned = {
-            id: request.id,
-            name: request.name,
-            path: `${request.parentPath}/${request.folderName}`,
-            environment: request.environment,
-          };
-          data.projects.push(cloned);
-          resolve(cloned);
-        };
-      }),
+    async (request) => {
+      await clone.promise;
+      return register(request);
+    },
   );
-  vi.mocked(api.pickAgentProjectDirectory).mockResolvedValue({
-    path: "/tmp",
-    suggestedName: "tmp",
-    environment: project.environment,
-  });
   await render();
-  await addProject("Cloner un dépôt");
-  await input("URL du dépôt", "ssh://host/repo.git");
-  await click("Choisir un dossier…", dialog());
+  await draftClone();
   vi.useFakeTimers();
   await act(async () => {
     const submit = button("Cloner un dépôt", dialog());
@@ -600,7 +594,7 @@ it("shows clone progress and synchronously blocks duplicate submit and close", a
   expect(dialog().textContent).toContain("Clonage… 1 s");
   await act(async () => button("Annuler", dialog()).click());
   expect(dialog()).not.toBeNull();
-  await act(async () => finish());
+  await act(async () => clone.resolve());
   expect(dialog()).toBeNull();
 });
 
@@ -611,15 +605,8 @@ it("keeps a clone failure path and opens it as a project without cloning again",
     message: "Authentication failed",
     path: "/tmp/kept",
   });
-  vi.mocked(api.pickAgentProjectDirectory).mockResolvedValue({
-    path: "/tmp",
-    suggestedName: "tmp",
-    environment: project.environment,
-  });
   await render();
-  await addProject("Cloner un dépôt");
-  await input("URL du dépôt", "ssh://host/repo.git");
-  await click("Choisir un dossier…", dialog());
+  await draftClone();
   await click("Cloner un dépôt", dialog());
   const kept = getNotifications().find((item) => item.tone === "warning")!;
   expect(kept.message).toContain("/tmp/kept");
@@ -668,11 +655,7 @@ it("customizes the sidebar icon from the row menu: reset to the folder, then cat
   ).toBe(iconDataUrl);
   expect(button("Soreno").querySelector(".nav-icon svg")).toBeNull();
   await action("Soreno", "Personnaliser l’icône et la couleur");
-  const popover = () =>
-    document.querySelector<HTMLElement>(
-      '[aria-label="Personnaliser l’icône et la couleur · Soreno"]',
-    );
-  await click("Réinitialiser", popover()!);
+  await click("Réinitialiser", appearancePopover()!);
   expect(api.updateAgentProjectAppearance).toHaveBeenCalledExactlyOnceWith(
     project.id,
     { iconDataUrl: null, icon: null, color: null },
@@ -680,24 +663,19 @@ it("customizes the sidebar icon from the row menu: reset to the folder, then cat
   expect(button("Soreno").querySelector(".nav-icon img")).toBeNull();
   expect(button("Soreno").querySelector(".nav-icon svg")).not.toBeNull();
 
-  const save = deferred<void>();
-  const persist = vi
-    .mocked(api.updateAgentProjectAppearance)
-    .getMockImplementation()!;
-  vi.mocked(api.updateAgentProjectAppearance).mockImplementationOnce(
-    async (id, appearance) => {
-      await save.promise;
-      return persist(id, appearance);
-    },
-  );
-  await click("appearance.icon.rocket", popover()!);
+  const save = holdAppearanceSave();
+  await click("appearance.icon.rocket", appearancePopover()!);
   // Neither the workspace nor the popover goes busy while the pick is saved.
   expect(button("Créer").disabled).toBe(false);
-  expect(button("appearance.icon.target", popover()!).disabled).toBe(false);
-  await click("appearance.icon.target", popover()!);
-  await click("appearance.icon.trophy", popover()!);
+  expect(button("appearance.icon.target", appearancePopover()!).disabled).toBe(
+    false,
+  );
+  await click("appearance.icon.target", appearancePopover()!);
+  await click("appearance.icon.trophy", appearancePopover()!);
   expect(
-    button("appearance.icon.trophy", popover()!).getAttribute("aria-pressed"),
+    button("appearance.icon.trophy", appearancePopover()!).getAttribute(
+      "aria-pressed",
+    ),
   ).toBe("true");
   await act(async () => save.resolve());
   // Picks made while a save is pending are merged into the next delta.
@@ -712,41 +690,24 @@ it("customizes the sidebar icon from the row menu: reset to the folder, then cat
   ]);
   expect(api.saveAgentProject).not.toHaveBeenCalled();
   expect(
-    button("appearance.icon.trophy", popover()!).getAttribute("aria-pressed"),
+    button("appearance.icon.trophy", appearancePopover()!).getAttribute(
+      "aria-pressed",
+    ),
   ).toBe("true");
-  await act(async () =>
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
-  );
-  expect(popover()).toBeNull();
+  await escape();
+  expect(appearancePopover()).toBeNull();
 });
 
 it("persists a pick from a reopened popover after a pending save, and a later rename keeps it", async () => {
   await render();
-  const popover = (name = "Soreno") =>
-    document.querySelector<HTMLElement>(
-      `[aria-label="Personnaliser l’icône et la couleur · ${name}"]`,
-    );
-  const save = deferred<void>();
-  const persist = vi
-    .mocked(api.updateAgentProjectAppearance)
-    .getMockImplementation()!;
-  vi.mocked(api.updateAgentProjectAppearance).mockImplementationOnce(
-    async (id, appearance) => {
-      await save.promise;
-      return persist(id, appearance);
-    },
-  );
+  const save = holdAppearanceSave();
   await action("Soreno", "Personnaliser l’icône et la couleur");
-  await click("appearance.icon.rocket", popover()!);
-  await act(async () =>
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
-  );
+  await click("appearance.icon.rocket", appearancePopover()!);
+  await escape();
   await action("Soreno", "Personnaliser l’icône et la couleur");
-  await click("appearance.icon.target", popover()!);
-  await click("appearance.icon.trophy", popover()!);
-  await act(async () =>
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
-  );
+  await click("appearance.icon.target", appearancePopover()!);
+  await click("appearance.icon.trophy", appearancePopover()!);
+  await escape();
   // The edit form opens while the appearance saves are still pending.
   await action("Soreno", "Modifier le projet");
   await act(async () => save.resolve());
@@ -761,41 +722,28 @@ it("persists a pick from a reopened popover after a pending save, and a later re
   expect(api.saveAgentProject).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ name: "Renamed", icon: "trophy" }),
   );
-  expect(data.projects.find((item) => item.id === project.id)).toEqual(
-    expect.objectContaining({ name: "Renamed", icon: "trophy" }),
-  );
+  expect(data.projects.find((item) => item.id === project.id)).toMatchObject({
+    name: "Renamed",
+    icon: "trophy",
+  });
   await action("Renamed", "Personnaliser l’icône et la couleur");
   expect(
-    button("appearance.icon.trophy", popover("Renamed")!).getAttribute(
-      "aria-pressed",
-    ),
+    button(
+      "appearance.icon.trophy",
+      appearancePopover("Renamed")!,
+    ).getAttribute("aria-pressed"),
   ).toBe("true");
 });
 
 it("persists the latest pick when a reopened popover picks while an earlier save is pending", async () => {
   await render();
-  const popover = () =>
-    document.querySelector<HTMLElement>(
-      '[aria-label="Personnaliser l’icône et la couleur · Soreno"]',
-    );
-  const save = deferred<void>();
-  const persist = vi
-    .mocked(api.updateAgentProjectAppearance)
-    .getMockImplementation()!;
-  vi.mocked(api.updateAgentProjectAppearance).mockImplementationOnce(
-    async (id, appearance) => {
-      await save.promise;
-      return persist(id, appearance);
-    },
-  );
+  const save = holdAppearanceSave();
   await action("Soreno", "Personnaliser l’icône et la couleur");
-  await click("appearance.icon.rocket", popover()!);
-  await click("appearance.icon.target", popover()!);
-  await act(async () =>
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
-  );
+  await click("appearance.icon.rocket", appearancePopover()!);
+  await click("appearance.icon.target", appearancePopover()!);
+  await escape();
   await action("Soreno", "Personnaliser l’icône et la couleur");
-  await click("appearance.icon.trophy", popover()!);
+  await click("appearance.icon.trophy", appearancePopover()!);
   await act(async () => save.resolve());
   expect(
     vi
@@ -806,51 +754,39 @@ it("persists the latest pick when a reopened popover picks while an earlier save
     "trophy",
   );
   expect(
-    button("appearance.icon.trophy", popover()!).getAttribute("aria-pressed"),
+    button("appearance.icon.trophy", appearancePopover()!).getAttribute(
+      "aria-pressed",
+    ),
   ).toBe("true");
 });
 
 it("keeps a color picked in a closed popover when a reopened one picks an icon before it is saved", async () => {
   await render();
-  const popover = () =>
-    document.querySelector<HTMLElement>(
-      '[aria-label="Personnaliser l’icône et la couleur · Soreno"]',
-    );
-  const save = deferred<void>();
-  const persist = vi
-    .mocked(api.updateAgentProjectAppearance)
-    .getMockImplementation()!;
-  vi.mocked(api.updateAgentProjectAppearance).mockImplementationOnce(
-    async (id, appearance) => {
-      await save.promise;
-      return persist(id, appearance);
-    },
-  );
+  const save = holdAppearanceSave();
   await action("Soreno", "Personnaliser l’icône et la couleur");
-  await click("palette.blue", popover()!);
-  await act(async () =>
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
-  );
+  await click("palette.blue", appearancePopover()!);
+  await escape();
   await action("Soreno", "Personnaliser l’icône et la couleur");
-  await click("appearance.icon.target", popover()!);
-  await act(async () =>
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
-  );
+  await click("appearance.icon.target", appearancePopover()!);
+  await escape();
   await act(async () => save.resolve());
   expect(
     vi
       .mocked(api.updateAgentProjectAppearance)
       .mock.calls.map(([, appearance]) => appearance),
   ).toEqual([{ color: "#608ef8" }, { icon: "target", iconDataUrl: null }]);
-  expect(data.projects.find((item) => item.id === project.id)).toEqual(
-    expect.objectContaining({ color: "#608ef8", icon: "target" }),
-  );
+  expect(data.projects.find((item) => item.id === project.id)).toMatchObject({
+    color: "#608ef8",
+    icon: "target",
+  });
   await action("Soreno", "Personnaliser l’icône et la couleur");
-  expect(button("palette.blue", popover()!).getAttribute("aria-pressed")).toBe(
-    "true",
-  );
   expect(
-    button("appearance.icon.target", popover()!).getAttribute("aria-pressed"),
+    button("palette.blue", appearancePopover()!).getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(
+    button("appearance.icon.target", appearancePopover()!).getAttribute(
+      "aria-pressed",
+    ),
   ).toBe("true");
 });
 
@@ -930,10 +866,7 @@ it("hides a closing tab immediately while keeping navigation passive until the s
     { sessionId: "s3", state: "idle", exitCode: null },
     { sessionId: "s4", state: "idle", exitCode: null },
   );
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
+  rememberSelection("s1");
   let finishStatuses!: () => void;
   vi.mocked(api.listAgentStatuses).mockImplementationOnce(
     () =>
@@ -982,10 +915,7 @@ it.each(["button", "middle-click", "shortcut"])(
   async (gesture) => {
     data.sessions.push({ ...session, id: "s3", name: "Other running" });
     data.statuses.push({ sessionId: "s3", state: "running", exitCode: null });
-    localStorage.setItem(
-      "soreno.agents.selection.v1",
-      JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-    );
+    rememberSelection("s1");
     await render();
     if (gesture === "button") await click("Fermer l’onglet · Pi notes");
     else if (gesture === "shortcut")
@@ -1000,16 +930,7 @@ it.each(["button", "middle-click", "shortcut"])(
           }),
         ),
       );
-    else
-      await act(async () =>
-        button("Pi notes").dispatchEvent(
-          new MouseEvent("auxclick", {
-            button: 1,
-            bubbles: true,
-            cancelable: true,
-          }),
-        ),
-      );
+    else await dispatchMouse(button("Pi notes"), "auxclick", 1);
     expect(dialog()).toBeNull();
     expect(api.stopAgentSession).toHaveBeenCalledExactlyOnceWith("s1");
     expect(api.deleteAgentSession).toHaveBeenCalledExactlyOnceWith("s1");
@@ -1038,48 +959,19 @@ it.each(["button", "middle-click", "shortcut"])(
 );
 
 it("middle-click closes a non-selected tab without activating, starting it, or stealing terminal focus", async () => {
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
+  rememberSelection("s1");
   await render();
   const terminal = container.querySelector<HTMLElement>(
     '[data-terminal="s1"]',
   )!;
   terminal.focus();
-  await act(async () =>
-    button("Codex tests").dispatchEvent(
-      new MouseEvent("auxclick", {
-        button: 2,
-        bubbles: true,
-        cancelable: true,
-      }),
-    ),
-  );
+  await dispatchMouse(button("Codex tests"), "auxclick", 2);
   expect(api.deleteAgentSession).not.toHaveBeenCalled();
-  const down = new MouseEvent("mousedown", {
-    button: 1,
-    bubbles: true,
-    cancelable: true,
-  });
-  await act(async () => button("Codex tests").dispatchEvent(down));
+  const down = await dispatchMouse(button("Codex tests"), "mousedown", 1);
   expect(down.defaultPrevented).toBe(true);
-  const up = new MouseEvent("mouseup", {
-    button: 1,
-    bubbles: true,
-    cancelable: true,
-  });
-  await act(async () => button("Codex tests").dispatchEvent(up));
+  const up = await dispatchMouse(button("Codex tests"), "mouseup", 1);
   expect(up.defaultPrevented).toBe(true);
-  await act(async () =>
-    button("Codex tests").dispatchEvent(
-      new MouseEvent("auxclick", {
-        button: 1,
-        bubbles: true,
-        cancelable: true,
-      }),
-    ),
-  );
+  await dispatchMouse(button("Codex tests"), "auxclick", 1);
   expect(dialog()).toBeNull();
   expect(api.stopAgentSession).not.toHaveBeenCalled();
   expect(api.deleteAgentSession).toHaveBeenCalledExactlyOnceWith("s2");
@@ -1091,22 +983,11 @@ it("middle-click closes a non-selected tab without activating, starting it, or s
 });
 
 it("moves focus from a closed non-selected tab to the current tab", async () => {
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
+  rememberSelection("s1");
   await render();
   const closingTab = button("Codex tests");
   closingTab.focus();
-  await act(async () =>
-    closingTab.dispatchEvent(
-      new MouseEvent("auxclick", {
-        button: 1,
-        bubbles: true,
-        cancelable: true,
-      }),
-    ),
-  );
+  await dispatchMouse(closingTab, "auxclick", 1);
   expect(api.deleteAgentSession).toHaveBeenCalledExactlyOnceWith("s2");
   await nextAnimationFrame();
   expect(document.activeElement).toBe(button("Pi notes"));
@@ -1115,10 +996,7 @@ it("moves focus from a closed non-selected tab to the current tab", async () => 
 it("keeps the project selected when its last tab is closed", async () => {
   data.sessions = [session];
   data.statuses = [{ sessionId: "s1", state: "idle", exitCode: null }];
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
+  rememberSelection("s1");
   await render();
   await click("Fermer l’onglet · Pi notes");
   expect(dialog()).toBeNull();
@@ -1142,23 +1020,16 @@ it("keeps the project selected when its last tab is closed", async () => {
 });
 
 it("restores a hidden tab without forcing navigation when stopping it fails", async () => {
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
-  let failStop!: () => void;
-  vi.mocked(api.stopAgentSession).mockImplementationOnce(
-    () =>
-      new Promise((_, reject) => {
-        failStop = () => reject(new Error("Stop failed"));
-      }),
-  );
+  rememberSelection("s1");
+  const stop = deferred<void>();
+  vi.mocked(api.stopAgentSession).mockReturnValueOnce(stop.promise);
   await render();
   await click("Fermer l’onglet · Pi notes");
+  expect(api.stopAgentSession).toHaveBeenCalledExactlyOnceWith("s1");
   expect(container.textContent).not.toContain("Pi notes");
   expect(button("Codex tests").getAttribute("aria-current")).toBe("page");
 
-  await act(async () => failStop());
+  await act(async () => stop.reject(new Error("Stop failed")));
   expect(notificationMessages()).toEqual([operationFailed]);
   expect(container.textContent).not.toContain("Stop failed");
   expect(button("Pi notes")).not.toBeNull();
@@ -1168,10 +1039,7 @@ it("restores a hidden tab without forcing navigation when stopping it fails", as
 });
 
 it("does not delete a tab when its fresh status cannot be read", async () => {
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
+  rememberSelection("s1");
   await render();
   vi.mocked(api.listAgentStatuses).mockRejectedValueOnce(
     new Error("Fresh status failed"),
@@ -1187,10 +1055,7 @@ it("does not delete a tab when its fresh status cannot be read", async () => {
 
 it("keeps a deleted tab hidden when reload fails, then clears its tombstone on retry", async () => {
   setStatus("s1", "idle");
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
+  rememberSelection("s1");
   await render();
   vi.mocked(api.loadAgentWorkspace).mockRejectedValueOnce(
     new Error("Reload failed"),
@@ -1215,10 +1080,7 @@ it("keeps a deleted tab hidden when reload fails, then clears its tombstone on r
 });
 
 it("does not relaunch the selected session when retrying a later tab-close failure", async () => {
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
+  rememberSelection("s1");
   vi.mocked(api.startAgentSession).mockRejectedValueOnce(
     new Error("Launch failed"),
   );
@@ -1238,10 +1100,7 @@ it("does not relaunch the selected session when retrying a later tab-close failu
 
 it("does not delete a running tab when exit is not confirmed before timeout", async () => {
   vi.useFakeTimers();
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
+  rememberSelection("s1");
   vi.mocked(api.stopAgentSession).mockResolvedValueOnce(undefined);
   await render();
   await click("Fermer l’onglet · Pi notes");
@@ -1283,21 +1142,17 @@ it("closes directly with running agents and unlocks launches when another guard 
 });
 
 it("refuses close during an explicit launch, then closes without confirmation", async () => {
-  let finish!: () => void;
-  vi.mocked(api.startAgentSession).mockImplementationOnce(
-    (id) =>
-      new Promise<void>((resolve) => {
-        finish = () => {
-          setStatus(id, "running");
-          resolve();
-        };
-      }),
-  );
+  const launch = deferred<void>();
+  vi.mocked(api.startAgentSession).mockImplementationOnce(async (id) => {
+    await launch.promise;
+    setStatus(id, "running");
+  });
   await render();
   await click("Codex tests");
+  expect(api.startAgentSession).toHaveBeenCalledExactlyOnceWith("s2");
   expect(guard.hasPendingWork()).toBe(true);
   expect(await guard.prepare()).toBe(false);
-  await act(async () => finish());
+  await act(async () => launch.resolve());
   expect(guard.hasPendingWork()).toBe(false);
   await act(async () => {
     expect(await guard.prepare()).toBe(true);

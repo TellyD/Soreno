@@ -16,6 +16,8 @@ import * as fileUpload from "./fileUpload";
 import { imageAnchors } from "./imageUpload";
 import { clearNotifications, getNotifications } from "../../notifications";
 import { stubModalSelector } from "../ui/testTopLayer";
+import { button } from "../ui/testButton";
+import { pointer } from "./testImageResize";
 import { deferred } from "../../testing/deferred";
 
 const settings = vi.hoisted(() => ({
@@ -93,42 +95,42 @@ async function render(props: Partial<MarkdownEditorProps> = {}) {
   );
 }
 
-function toolbarLabels() {
-  return [...container.querySelectorAll('[role="toolbar"] button')].map(
-    (button) => button.getAttribute("aria-label"),
-  );
+// Sorted: missing, extra and duplicate buttons fail without pinning DOM order.
+function toolbarLabels(scope: ParentNode = container) {
+  return [...scope.querySelectorAll('[role="toolbar"] button')]
+    .map((item) => item.getAttribute("aria-label"))
+    .sort();
 }
 function expectedToolbarLabels(tools: readonly string[]) {
+  const isBlockStyle = (tool: string) =>
+    tool === "paragraph" || tool.startsWith("heading");
   return [
-    ...(tools.some((tool) => tool === "paragraph" || tool.startsWith("heading"))
-      ? ["editor.toolbar.headings"]
-      : []),
-    ...[
-      "bold",
-      "italic",
-      "strike",
-      "code",
-      "link",
-      "bullet",
-      "numbered",
-      "task",
-      "indent",
-      "outdent",
-      "toggleTask",
-      "quote",
-      "codeBlock",
-      "rule",
-      "table",
-      "image",
-    ]
-      .filter((tool) => tools.includes(tool))
+    ...(tools.some(isBlockStyle) ? ["editor.toolbar.headings"] : []),
+    ...tools
+      .filter((tool) => !isBlockStyle(tool))
       .map((tool) => `editor.command.${tool}`),
-  ];
+  ].sort();
+}
+const tableCells = () => [
+  ...container.querySelectorAll<HTMLInputElement>(".cm-md-table-cell"),
+];
+function keydown(
+  target: EventTarget,
+  key: string,
+  init: KeyboardEventInit = { bubbles: true, cancelable: true },
+) {
+  target.dispatchEvent(new KeyboardEvent("keydown", { key, ...init }));
+}
+function stubImagePicker() {
+  return vi
+    .spyOn(
+      container.querySelector<HTMLInputElement>('input[type="file"]')!,
+      "click",
+    )
+    .mockImplementation(() => {});
 }
 async function chooseBlockStyle(action: string) {
-  const trigger = container.querySelector<HTMLButtonElement>(
-    '[aria-label="editor.toolbar.headings"]',
-  )!;
+  const trigger = button("editor.toolbar.headings", container);
   await pointerClick(trigger);
   const list = document.getElementById(trigger.getAttribute("aria-controls")!)!;
   const option = [
@@ -138,13 +140,6 @@ async function chooseBlockStyle(action: string) {
   await pointerClick(option);
   return trigger;
 }
-function textButton(scope: ParentNode, text: string) {
-  const button = [...scope.querySelectorAll<HTMLButtonElement>("button")].find(
-    (item) => item.textContent === text,
-  );
-  expect(button).toBeDefined();
-  return button!;
-}
 async function pointerClick(target: HTMLElement) {
   await act(async () => {
     target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
@@ -153,10 +148,7 @@ async function pointerClick(target: HTMLElement) {
   });
 }
 async function customizeToolbar() {
-  const trigger = container.querySelector<HTMLButtonElement>(
-    '[aria-label="editor.toolbar.title"]',
-  )!;
-  await act(async () => trigger.click());
+  await act(async () => button("editor.toolbar.title", container).click());
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
   expect(dialog).not.toBeNull();
   return dialog;
@@ -218,19 +210,10 @@ it.each([false, true])(
     expect(editor.state.readOnly).toBe(true);
     expect(editor.contentDOM.getAttribute("contenteditable")).toBe("false");
     expect(editor.state.field(imageAnchors).size).toBe(0);
-    const picker = vi
-      .spyOn(
-        container.querySelector<HTMLInputElement>('input[type="file"]')!,
-        "click",
-      )
-      .mockImplementation(() => {});
+    const picker = stubImagePicker();
     await act(async () => {
       paste();
-      container
-        .querySelector<HTMLButtonElement>(
-          '[aria-label="editor.command.image"]',
-        )!
-        .click();
+      button("editor.command.image", container).click();
       editor.dispatch({ changes: { from: 0, insert: "Blocked" } });
     });
     expect(upload).toHaveBeenCalledTimes(1);
@@ -349,9 +332,7 @@ it.each([
     await render({ content, onContentChange });
     const editor = view();
     const selection = editor.state.selection;
-    const copy = container.querySelector<HTMLButtonElement>(
-      '[aria-label="editor.copyCode"]',
-    )!;
+    const copy = button("editor.copyCode", container);
     await act(async () => {
       copy.dispatchEvent(
         new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
@@ -513,9 +494,7 @@ it("keeps the language selector current after code edits and preceding insertion
 it("supports keyboard language selection and disables it in read-only mode", async () => {
   const content = "```\nconst n = 1;\n```";
   await render({ content });
-  const trigger = container.querySelector<HTMLButtonElement>(
-    '[aria-label="editor.codeLanguage"]',
-  )!;
+  const trigger = button("editor.codeLanguage", container);
   expect(trigger.textContent).toBe("editor.plainText");
   expect(
     [...container.querySelectorAll(".cm-md-code-block span")].some(
@@ -524,13 +503,7 @@ it("supports keyboard language selection and disables it in read-only mode", asy
   ).toBe(false);
   await act(async () => {
     trigger.focus();
-    trigger.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "ArrowDown",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    keydown(trigger, "ArrowDown");
   });
   expect(trigger.getAttribute("aria-expanded")).toBe("true");
   const selected = document.querySelector<HTMLElement>(
@@ -538,35 +511,17 @@ it("supports keyboard language selection and disables it in read-only mode", asy
   )!;
   await act(async () => {
     selected.focus();
-    selected.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "ArrowDown",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    keydown(selected, "ArrowDown");
   });
   expect(document.activeElement?.textContent).toBe("JavaScript");
-  await act(async () =>
-    document.activeElement!.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Enter",
-        bubbles: true,
-        cancelable: true,
-      }),
-    ),
-  );
+  await act(async () => keydown(document.activeElement!, "Enter"));
   expect(view().state.sliceDoc()).toBe(content.replace("```\n", "```js\n"));
   await act(async () =>
     view().dispatch({
       effects: StateEffect.appendConfig.of(EditorState.readOnly.of(true)),
     }),
   );
-  expect(
-    container.querySelector<HTMLButtonElement>(
-      '[aria-label="editor.codeLanguage"]',
-    )!.disabled,
-  ).toBe(true);
+  expect(button("editor.codeLanguage", container).disabled).toBe(true);
   await render({ content: view().state.sliceDoc(), mode: "source" });
   expect(container.querySelector(".cm-md-code-language")).toBeNull();
 });
@@ -594,11 +549,7 @@ it.each(["light", "dark"])(
       ),
     ).toBe(true);
     expect(container.querySelectorAll(".cm-md-code-block")).toHaveLength(1);
-    await act(async () =>
-      container
-        .querySelector<HTMLButtonElement>('[aria-label="editor.copyCode"]')!
-        .click(),
-    );
+    await act(async () => button("editor.copyCode", container).click());
     expect(writeText).toHaveBeenCalledExactlyOnceWith(
       'const message: string = "hello"; // note',
     );
@@ -617,23 +568,16 @@ it.each(["light", "dark"])(
 );
 
 it("resets the copy confirmation and ignores a late failure after changing notes", async () => {
-  let rejectCopy!: (error: Error) => void;
+  const lateCopy = deferred<void>();
   const writeText = vi
     .fn()
     .mockResolvedValueOnce(undefined)
-    .mockImplementationOnce(
-      () =>
-        new Promise<void>((_resolve, reject) => {
-          rejectCopy = reject;
-        }),
-    );
+    .mockReturnValueOnce(lateCopy.promise);
   vi.stubGlobal("navigator", { clipboard: { writeText } });
   await render({ content: "```\ncode\n```" });
   vi.useFakeTimers();
   try {
-    const copy = container.querySelector<HTMLButtonElement>(
-      '[aria-label="editor.copyCode"]',
-    )!;
+    const copy = button("editor.copyCode", container);
     await act(async () => copy.click());
     expect(copy.getAttribute("aria-label")).toBe("editor.codeCopied");
     await act(async () => {
@@ -641,8 +585,9 @@ it("resets the copy confirmation and ignores a late failure after changing notes
     });
     expect(copy.getAttribute("aria-label")).toBe("editor.copyCode");
     await act(async () => copy.click());
+    expect(writeText).toHaveBeenCalledTimes(2);
     await render({ documentId: "B", content: "Another note" });
-    await act(async () => rejectCopy(new Error("Denied")));
+    await act(async () => lateCopy.reject(new Error("Denied")));
     expect(getNotifications()).toEqual([]);
     expect(view().state.sliceDoc()).toBe("Another note");
   } finally {
@@ -684,11 +629,7 @@ it.each([true, false])(
     const content = "```\nkeep\n```";
     const onContentChange = vi.fn();
     await render({ content, onContentChange });
-    await act(async () =>
-      container
-        .querySelector<HTMLButtonElement>('[aria-label="editor.copyCode"]')!
-        .click(),
-    );
+    await act(async () => button("editor.copyCode", container).click());
     expect(getNotifications()).toEqual([
       expect.objectContaining({
         message: "editor.copyCodeError",
@@ -741,11 +682,7 @@ it.each(["Backspace", "Delete"])(
     expect(editor.hasFocus).toBe(true);
     expect(editor.contentDOM.textContent).not.toContain(image);
     expect(onContentChange).not.toHaveBeenCalled();
-    await act(async () => {
-      editor.contentDOM.dispatchEvent(
-        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
-      );
-    });
+    await act(async () => keydown(editor.contentDOM, key));
     expect(editor.state.sliceDoc()).toBe("Before\n\n\n\nAfter");
     expect(container.querySelector(".cm-md-image")).toBeNull();
     expect(onContentChange).toHaveBeenCalledTimes(1);
@@ -766,9 +703,7 @@ it.each(["Enter", " "])(
     const widget = container.querySelector<HTMLElement>(".cm-md-image-select")!;
     await act(async () => {
       widget.focus();
-      widget.dispatchEvent(
-        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
-      );
+      keydown(widget, key);
     });
     expect(widget.getAttribute("aria-pressed")).toBe("true");
     expect(view().hasFocus).toBe(true);
@@ -835,21 +770,13 @@ it("opens a double-clicked or keyboard-selected image in a dismissible preview",
   expect(dialog.querySelector("img")?.src).toBe(
     "https://example.com/photo.png",
   );
-  await act(async () => {
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-  });
+  await act(async () => keydown(document, "Escape", {}));
   expect(document.querySelector('[role="dialog"]')).toBeNull();
 
   const enter = (target: HTMLElement) =>
     act(async () => {
       target.focus();
-      target.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "Enter",
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
+      keydown(target, "Enter");
     });
   await enter(container.querySelector<HTMLElement>(".cm-md-image-select")!);
   expect(document.querySelector('[role="dialog"]')).toBeNull();
@@ -859,9 +786,7 @@ it("opens a double-clicked or keyboard-selected image in a dismissible preview",
   ).toBe("https://example.com/photo.png");
   expect(view().state.sliceDoc()).toBe(content);
 
-  await act(async () => {
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-  });
+  await act(async () => keydown(document, "Escape", {}));
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   await render({ content, readOnly: true });
   act(() => view().dispatch({ selection: { anchor: content.length } }));
@@ -893,20 +818,9 @@ it("saves a resized image through onContentChange and restores its size when reo
   handle.setPointerCapture = vi.fn();
   handle.hasPointerCapture = () => false;
   await act(async () => {
-    for (const [type, clientX] of [
-      ["pointerdown", 400],
-      ["pointermove", 390],
-      ["pointerup", 390],
-    ] as const) {
-      const event = new MouseEvent(type, {
-        clientX,
-        button: 0,
-        bubbles: true,
-        cancelable: true,
-      });
-      Object.defineProperty(event, "pointerId", { value: 1 });
-      handle[`on${type}`]?.call(handle, event as PointerEvent);
-    }
+    pointer(handle, "pointerdown", 400);
+    pointer(handle, "pointermove", 390);
+    pointer(handle, "pointerup", 390);
   });
   geometry.mockRestore();
   const saved = content.replace("width=400", "width=390");
@@ -1008,9 +922,7 @@ it("applies toolbar formatting to the selection saved before clicking", async ()
   await render({ content: "Hello", mode: "preview" });
   const editor = view();
   await act(async () => editor.dispatch({ selection: { anchor: 0, head: 5 } }));
-  const bold = container.querySelector<HTMLButtonElement>(
-    '[aria-label="editor.command.bold"]',
-  )!;
+  const bold = button("editor.command.bold", container);
   await act(async () => {
     bold.dispatchEvent(new Event("pointerdown", { bubbles: true }));
     bold.click();
@@ -1027,15 +939,10 @@ it("formats the focused implicit third cell without saving on focus, in one undo
   const changed = vi.fn();
   await render({ content, onContentChange: changed });
   const editor = view();
-  const cells = () => [
-    ...container.querySelectorAll<HTMLInputElement>(".cm-md-table-cell"),
-  ];
-  await act(async () => cells()[5].focus());
+  await act(async () => tableCells()[5].focus());
   expect(changed).not.toHaveBeenCalled();
   expect(editor.state.sliceDoc()).toBe(content);
-  const bold = container.querySelector<HTMLButtonElement>(
-    '[aria-label="editor.command.bold"]',
-  )!;
+  const bold = button("editor.command.bold", container);
   await act(async () => {
     bold.dispatchEvent(new Event("pointerdown", { bubbles: true }));
     bold.focus();
@@ -1044,7 +951,7 @@ it("formats the focused implicit third cell without saving on focus, in one undo
   expect(editor.state.sliceDoc()).toBe(
     content.replace("| x |", "| x |  | **** |"),
   );
-  expect(cells().map((cell) => cell.value)).toEqual([
+  expect(tableCells().map((cell) => cell.value)).toEqual([
     "a",
     "b",
     "c",
@@ -1067,32 +974,24 @@ it.each([false, true])(
     const changed = vi.fn();
     await render({ content, onContentChange: changed });
     const editor = view();
-    const cells = () => [
-      ...container.querySelectorAll<HTMLInputElement>(".cm-md-table-cell"),
-    ];
-    await act(async () => cells()[5].focus());
-    const trigger = container.querySelector<HTMLButtonElement>(
-      '[aria-label="editor.toolbar.title"]',
-    )!;
+    await act(async () => tableCells()[5].focus());
+    const trigger = button("editor.toolbar.title", container);
     await pointerClick(trigger);
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     const strikeOption = toolCheckbox(dialog, "strike");
     await pointerClick(strikeOption);
-    await act(async () => textButton(dialog, "editor.toolbar.done").click());
+    await act(async () => button("editor.toolbar.done", dialog).click());
     expect(document.activeElement).toBe(trigger);
     expect(editor.state.sliceDoc()).toBe(content);
     expect(undoDepth(editor.state)).toBe(0);
     expect(changed).not.toHaveBeenCalled();
     if (abandon) await act(async () => editor.focus());
-    const strike = container.querySelector<HTMLButtonElement>(
-      '[aria-label="editor.command.strike"]',
-    )!;
-    await pointerClick(strike);
+    await pointerClick(button("editor.command.strike", container));
     expect(editor.state.sliceDoc()).toBe(
       abandon ? content + "~~~~" : content.replace("| x |", "| x |  | ~~~~ |"),
     );
     if (!abandon)
-      expect(cells().map((cell) => cell.value)).toEqual([
+      expect(tableCells().map((cell) => cell.value)).toEqual([
         "a",
         "b",
         "c",
@@ -1113,11 +1012,8 @@ it.each([false, true])(
 it("keeps inline Markdown formatting inside a displayed table", async () => {
   const content = "| a | b |\n| - | - |\n| x | y |";
   await render({ content });
-  const input =
-    container.querySelectorAll<HTMLInputElement>(".cm-md-table-cell")[2];
-  const bold = container.querySelector<HTMLButtonElement>(
-    '[aria-label="editor.command.bold"]',
-  )!;
+  const input = tableCells()[2];
+  const bold = button("editor.command.bold", container);
   await act(async () => {
     input.focus();
     input.setSelectionRange(0, 1);
@@ -1127,7 +1023,7 @@ it("keeps inline Markdown formatting inside a displayed table", async () => {
     bold.click();
   });
   expect(view().state.sliceDoc()).toBe(content.replace("| x |", "| **x** |"));
-  expect(container.querySelectorAll(".cm-md-table-cell")).toHaveLength(4);
+  expect(tableCells()).toHaveLength(4);
   expect(input.value).toBe("**x**");
   expect(input.nextElementSibling!.querySelector("strong")?.textContent).toBe(
     "x",
@@ -1137,13 +1033,9 @@ it("keeps inline Markdown formatting inside a displayed table", async () => {
 it("drops the implicit target when leaving the toolbar for normal editing at the same position", async () => {
   const content = "| a | b | c |\n| - | - | - |\n| x |";
   await render({ content });
-  const bold = container.querySelector<HTMLButtonElement>(
-    '[aria-label="editor.command.bold"]',
-  )!;
+  const bold = button("editor.command.bold", container);
   await act(async () => {
-    container
-      .querySelectorAll<HTMLInputElement>(".cm-md-table-cell")[5]
-      .focus();
+    tableCells()[5].focus();
     bold.focus();
     view().focus();
     bold.focus();
@@ -1155,13 +1047,9 @@ it("drops the implicit target when leaving the toolbar for normal editing at the
 it("drops the toolbar's implicit target when external content changes at the same positions", async () => {
   const content = "| a | b | c |\n| - | - | - |\n| x |";
   await render({ content });
-  const bold = container.querySelector<HTMLButtonElement>(
-    '[aria-label="editor.command.bold"]',
-  )!;
+  const bold = button("editor.command.bold", container);
   await act(async () => {
-    container
-      .querySelectorAll<HTMLInputElement>(".cm-md-table-cell")[5]
-      .focus();
+    tableCells()[5].focus();
     bold.focus();
   });
   const next = content.replace("x", "y");
@@ -1175,15 +1063,8 @@ it.each(["text", "document", "source", "note"])(
   async (destination) => {
     const content = "| a | b | c |\n| - | - | - |\n| x |\n\nAfter";
     await render({ content });
-    await act(async () =>
-      container
-        .querySelectorAll<HTMLInputElement>(".cm-md-table-cell")[5]
-        .focus(),
-    );
-    const bold = () =>
-      container.querySelector<HTMLButtonElement>(
-        '[aria-label="editor.command.bold"]',
-      )!;
+    await act(async () => tableCells()[5].focus());
+    const bold = () => button("editor.command.bold", container);
     if (destination === "document") {
       await act(async () => bold().focus());
       await render({ content: content.replace("x", "y") });
@@ -1232,13 +1113,9 @@ it("exposes essential tools by default, enables every command and applies a bloc
     expect(checkbox.checked).toBe(defaultTools.some((tool) => tool === action));
     if (!checkbox.checked) await act(async () => checkbox.click());
   }
-  await act(async () => textButton(dialog, "editor.toolbar.done").click());
+  await act(async () => button("editor.toolbar.done", dialog).click());
   expect(document.querySelector('[role="dialog"]')).toBeNull();
-  expect(
-    [...toolbar.querySelectorAll("button")].map((button) =>
-      button.getAttribute("aria-label"),
-    ),
-  ).toEqual(expectedToolbarLabels(actions));
+  expect(toolbarLabels(toolbar)).toEqual(expectedToolbarLabels(actions));
   const editor = view();
   await act(async () => editor.dispatch({ selection: { anchor: 0, head: 5 } }));
   const heading = await chooseBlockStyle("heading2");
@@ -1248,17 +1125,8 @@ it("exposes essential tools by default, enables every command and applies a bloc
     undo(editor);
   });
   expect(editor.state.sliceDoc()).toBe("Hello");
-  const picker = vi
-    .spyOn(
-      container.querySelector<HTMLInputElement>('input[type="file"]')!,
-      "click",
-    )
-    .mockImplementation(() => {});
-  await act(async () =>
-    toolbar
-      .querySelector<HTMLButtonElement>('[aria-label="editor.command.image"]')!
-      .click(),
-  );
+  const picker = stubImagePicker();
+  await act(async () => button("editor.command.image", toolbar).click());
   expect(picker).toHaveBeenCalledOnce();
   picker.mockRestore();
 });
@@ -1267,42 +1135,20 @@ it("changes block style with the keyboard, preserves selection and follows curso
   await render({ content: "Hello\n\nOther\n\n###### Hidden" });
   const editor = view();
   await act(async () => editor.dispatch({ selection: { anchor: 0, head: 5 } }));
-  const trigger = container.querySelector<HTMLButtonElement>(
-    '[aria-label="editor.toolbar.headings"]',
-  )!;
+  const trigger = button("editor.toolbar.headings", container);
   await act(async () => {
     trigger.focus();
-    trigger.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "ArrowDown",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    keydown(trigger, "ArrowDown");
   });
   const selected = document.querySelector<HTMLElement>(
     '[role="option"][aria-selected="true"]',
   )!;
   await act(async () => {
     selected.focus();
-    selected.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "ArrowDown",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    keydown(selected, "ArrowDown");
   });
   expect(document.activeElement?.textContent).toBe("editor.command.heading1");
-  await act(async () =>
-    document.activeElement!.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Enter",
-        bubbles: true,
-        cancelable: true,
-      }),
-    ),
-  );
+  await act(async () => keydown(document.activeElement!, "Enter"));
   expect(editor.state.sliceDoc()).toBe("# Hello\n\nOther\n\n###### Hidden");
   expect(editor.state.selection.main.from).toBe(0);
   expect(editor.state.selection.main.to).toBe(7);
@@ -1326,9 +1172,7 @@ it("changes block style with the keyboard, preserves selection and follows curso
   ].find((item) => item.textContent === "editor.command.heading6")!;
   expect(unavailable.getAttribute("aria-disabled")).toBe("true");
   await act(async () =>
-    document.activeElement!.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-    ),
+    keydown(document.activeElement!, "Escape", { bubbles: true }),
   );
   await act(async () =>
     editor.dispatch({
@@ -1342,39 +1186,21 @@ it("keeps an implicit table cell while navigating and dismissing the block-style
   const content = "| a | b | c |\n| - | - | - |\n| x |";
   await render({ content });
   const editor = view();
-  await act(async () =>
-    container
-      .querySelectorAll<HTMLInputElement>(".cm-md-table-cell")[5]
-      .focus(),
-  );
-  const trigger = container.querySelector<HTMLButtonElement>(
-    '[aria-label="editor.toolbar.headings"]',
-  )!;
+  await act(async () => tableCells()[5].focus());
+  const trigger = button("editor.toolbar.headings", container);
   await pointerClick(trigger);
   const option = document.querySelector<HTMLElement>(
     '[role="option"][aria-selected="true"]',
   )!;
   await act(async () => {
     option.focus();
-    option.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "ArrowDown",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    keydown(option, "ArrowDown");
   });
   await act(async () =>
-    document.activeElement!.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-    ),
+    keydown(document.activeElement!, "Escape", { bubbles: true }),
   );
   expect(document.activeElement).toBe(trigger);
-  await pointerClick(
-    container.querySelector<HTMLButtonElement>(
-      '[aria-label="editor.command.bold"]',
-    )!,
-  );
+  await pointerClick(button("editor.command.bold", container));
   expect(editor.state.sliceDoc()).toBe(
     content.replace("| x |", "| x |  | **** |"),
   );
@@ -1403,14 +1229,13 @@ it.each([
     await render({ content });
     await act(async () => view().dispatch({ selection: { anchor, head } }));
     expect(
-      container
-        .querySelector(`[aria-label="editor.command.${action}"]`)
-        ?.getAttribute("aria-pressed"),
+      button(`editor.command.${action}`, container).getAttribute(
+        "aria-pressed",
+      ),
     ).toBe(String(pressed));
-    expect(
-      container.querySelector('[aria-label="editor.toolbar.headings"]')
-        ?.textContent,
-    ).toBe("editor.command.paragraph");
+    expect(button("editor.toolbar.headings", container).textContent).toBe(
+      "editor.command.paragraph",
+    );
   },
 );
 
@@ -1429,18 +1254,14 @@ it("activates only the task list button on checkboxes and restores ordinary list
     await act(async () =>
       view().dispatch({ selection: { anchor: content.indexOf(text) + 1 } }),
     );
-    for (const action of ["bullet", "numbered", "task"]) {
-      const button = container.querySelector(
-        `[aria-label="editor.command.${action}"]`,
-      )!;
-      expect(button.getAttribute("aria-pressed")).toBe(
-        String(action === expected),
-      );
-    }
+    for (const action of ["bullet", "numbered", "task"])
+      expect(
+        button(`editor.command.${action}`, container).getAttribute(
+          "aria-pressed",
+        ),
+      ).toBe(String(action === expected));
     expect(
-      container
-        .querySelector('[aria-label="editor.command.bold"]')
-        ?.getAttribute("aria-pressed"),
+      button("editor.command.bold", container).getAttribute("aria-pressed"),
     ).toBe(String(text === "pending"));
   }
 });
@@ -1466,24 +1287,19 @@ it("adds and removes tools immediately without changing the document, selection 
   );
   await act(async () => toolCheckbox(dialog, "code").click());
   expect(toolCheckbox(dialog, "code").checked).toBe(true);
-  expect(toolbarLabels()).toEqual(
-    expectedToolbarLabels([
-      "italic",
-      "code",
-      "link",
-      "heading1",
-      "heading2",
-      "bullet",
-      "numbered",
-      "task",
-      "image",
-    ]),
+  const tools = [...defaultTools.filter((tool) => tool !== "bold"), "code"];
+  expect(toolbarLabels()).toEqual(expectedToolbarLabels(tools));
+  // An added tool takes its fixed slot, not the end of the stored list.
+  const order = [...container.querySelectorAll('[role="toolbar"] button')].map(
+    (item) => item.getAttribute("aria-label"),
   );
-  expect(JSON.parse(window.localStorage.getItem(toolbarStorageKey)!)).toEqual([
-    ...defaultTools.filter((tool) => tool !== "bold"),
-    "code",
-  ]);
-  await act(async () => textButton(dialog, "editor.toolbar.done").click());
+  expect(order.indexOf("editor.command.code")).toBeLessThan(
+    order.indexOf("editor.command.link"),
+  );
+  expect(JSON.parse(window.localStorage.getItem(toolbarStorageKey)!)).toEqual(
+    tools,
+  );
+  await act(async () => button("editor.toolbar.done", dialog).click());
   expect(view()).toBe(editor);
   expect(editor.state.doc).toBe(doc);
   expect(editor.state.selection.eq(selection)).toBe(true);
@@ -1504,17 +1320,10 @@ it("persists customized tools across notes, source/preview and a full remount", 
   const dialog = await customizeToolbar();
   await act(async () => toolCheckbox(dialog, "italic").click());
   await act(async () => toolCheckbox(dialog, "table").click());
-  await act(async () => textButton(dialog, "editor.toolbar.done").click());
+  await act(async () => button("editor.toolbar.done", dialog).click());
   const labels = expectedToolbarLabels([
-    "bold",
-    "link",
-    "heading1",
-    "heading2",
-    "bullet",
-    "numbered",
-    "task",
+    ...defaultTools.filter((tool) => tool !== "italic"),
     "table",
-    "image",
   ]);
   expect(toolbarLabels()).toEqual(labels);
   await render({ documentId: "B", content: "Other note" });
@@ -1540,7 +1349,7 @@ it("allows removing every tool, reopening an empty toolbar and resetting the sav
     await act(async () => toolCheckbox(dialog, tool).click());
   expect(toolbarLabels()).toEqual([]);
   expect(window.localStorage.getItem(toolbarStorageKey)).toBe("[]");
-  await act(async () => textButton(dialog, "editor.toolbar.done").click());
+  await act(async () => button("editor.toolbar.done", dialog).click());
   await render({ mode: "source", onContentChange: changed });
   await render({ onContentChange: changed });
   expect(toolbarLabels()).toEqual([]);
@@ -1550,7 +1359,7 @@ it("allows removing every tool, reopening an empty toolbar and resetting the sav
       ...dialog.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
     ].every((input) => !input.checked),
   ).toBe(true);
-  const reset = textButton(dialog, "editor.toolbar.reset");
+  const reset = button("editor.toolbar.reset", dialog);
   await act(async () => reset.click());
   expect(toolbarLabels()).toEqual(expectedToolbarLabels(defaultTools));
   expect(JSON.parse(window.localStorage.getItem(toolbarStorageKey)!)).toEqual(
@@ -1570,9 +1379,7 @@ it.each(["Escape", "outside", "close", "done"])(
   "dismisses toolbar customization with %s and restores trigger focus",
   async (method) => {
     await render();
-    const trigger = container.querySelector<HTMLButtonElement>(
-      '[aria-label="editor.toolbar.title"]',
-    )!;
+    const trigger = button("editor.toolbar.title", container);
     const dialog = await customizeToolbar();
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(dialog.contains(document.activeElement)).toBe(true);
@@ -1582,20 +1389,14 @@ it.each(["Escape", "outside", "close", "done"])(
     expect(document.querySelector('[role="dialog"]')).toBe(dialog);
     await act(async () => {
       if (method === "Escape")
-        document.activeElement!.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-        );
+        keydown(document.activeElement!, "Escape", { bubbles: true });
       else if (method === "outside")
         dialog.parentElement!.dispatchEvent(
           new MouseEvent("pointerdown", { bubbles: true }),
         );
       else if (method === "close")
-        dialog
-          .querySelector<HTMLButtonElement>(
-            '[aria-label="editor.toolbar.close"]',
-          )!
-          .click();
-      else textButton(dialog, "editor.toolbar.done").click();
+        button("editor.toolbar.close", dialog).click();
+      else button("editor.toolbar.done", dialog).click();
     });
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
@@ -1681,15 +1482,8 @@ it("drags the toolbar without activating tools and preserves simple and keyboard
     clientWidth: { value: 300 },
     scrollWidth: { value: 800 },
   });
-  const image = toolbar.querySelector<HTMLButtonElement>(
-    '[aria-label="editor.command.image"]',
-  )!;
-  const picker = vi
-    .spyOn(
-      container.querySelector<HTMLInputElement>('input[type="file"]')!,
-      "click",
-    )
-    .mockImplementation(() => {});
+  const image = button("editor.command.image", toolbar);
+  const picker = stubImagePicker();
   function mouse(
     target: EventTarget,
     type: string,

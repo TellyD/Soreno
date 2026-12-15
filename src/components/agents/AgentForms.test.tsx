@@ -9,6 +9,7 @@ import type {
   AgentProject,
   AgentProjectDirectory,
   AgentProjectLinearLink,
+  SshBrowseResult,
   SshConnection,
 } from "../../domain/agentSessions";
 import { AgentProjectForm, AgentProjectGroupForm } from "./AgentForms";
@@ -18,10 +19,7 @@ import { button } from "../ui/testButton";
 import { setInputValue } from "../ui/testInput";
 import { deferred } from "../../testing/deferred";
 
-const i18n = vi.hoisted(() => ({ language: "fr" }));
-vi.mock("../../i18n", () => ({
-  useI18n: () => ({ locale: i18n.language === "fr" ? "fr-FR" : "en-US" }),
-}));
+vi.mock("../../i18n", () => ({ useI18n: () => ({ locale: "fr-FR" }) }));
 vi.mock("../../settings", () => ({
   useAppSettings: () => ({ settings: { projectInitialIconsEnabled: true } }),
 }));
@@ -68,6 +66,26 @@ const localProject: AgentProject = {
   path: "",
   environment: { kind: "local", distribution: null },
 };
+const sshConnection = (
+  overrides: Partial<SshConnection> = {},
+): SshConnection => ({
+  host: "server.example",
+  user: null,
+  port: null,
+  identityFile: null,
+  hostKey: null,
+  ...overrides,
+});
+const sshProject = (
+  ssh: Partial<SshConnection> = {},
+  project: Partial<AgentProject> = {},
+): AgentProject => ({
+  id: "ssh",
+  name: "Remote",
+  path: "/srv/app",
+  environment: { kind: "ssh", distribution: null, ssh: sshConnection(ssh) },
+  ...project,
+});
 let container: HTMLDivElement;
 let root: Root;
 let onSave: Mock;
@@ -77,7 +95,6 @@ let onCancel: Mock;
 
 beforeEach(() => {
   vi.clearAllMocks();
-  i18n.language = "fr";
   vi.mocked(api.discoverAgentEnvironments).mockResolvedValue({
     localLabel: "Linux",
     distributions: ["Ubuntu", "Debian"],
@@ -148,17 +165,12 @@ function expectNotification(message: string, tone = "error") {
     expect.objectContaining({ message, tone }),
   );
 }
-function options(text: string) {
+async function toggleOptions(text: string) {
   const summary = [...document.querySelectorAll<HTMLElement>("summary")].find(
     (item) => item.textContent === text,
   );
   if (!summary) throw new Error(`Missing options: ${text}`);
-  return summary.parentElement as HTMLDetailsElement;
-}
-async function toggleOptions(text: string) {
-  const details = options(text);
-  await act(async () => details.querySelector("summary")!.click());
-  return details;
+  await act(async () => summary.click());
 }
 function field(label: string) {
   const labelElement = [...document.querySelectorAll("label")].find(
@@ -217,6 +229,62 @@ function selectedPath() {
     )?.textContent ?? ""
   );
 }
+function label(text: string) {
+  return [...document.querySelectorAll("label")].find(
+    (item) => item.textContent === text,
+  )!;
+}
+function labelCheckbox(text: string) {
+  return label(text).querySelector<HTMLElement>('[role="checkbox"]')!;
+}
+function dispatchKey(
+  target: HTMLElement,
+  type: "keydown" | "keyup",
+  key: string,
+) {
+  target.dispatchEvent(
+    new KeyboardEvent(type, { key, bubbles: true, cancelable: true }),
+  );
+}
+async function pressEnter(target: HTMLElement) {
+  await act(async () => {
+    target.focus();
+    dispatchKey(target, "keydown", "Enter");
+    await Promise.resolve();
+  });
+}
+async function selectSshBatch(names: string[], groupName: string) {
+  await act(async () => label("Sélectionner plusieurs projets").click());
+  await act(async () => {
+    for (const name of names)
+      document
+        .querySelector<HTMLElement>(`[aria-label="Sélectionner ${name}"]`)!
+        .closest<HTMLElement>("label")!
+        .click();
+  });
+  await act(async () =>
+    labelCheckbox("Regrouper les projets sélectionnés").click(),
+  );
+  await input("Nom du groupe", groupName);
+  await click(`Sélectionner ${names.length} projets`);
+}
+async function renderSshFields(id: string, connection: SshConnection) {
+  const props = {
+    id,
+    path: "",
+    disabled: false,
+    interactionLockRef: { current: false },
+    onBusyChange: vi.fn(),
+    onConnectionChange: vi.fn(),
+    onPathChange: vi.fn(),
+  };
+  const rerender = (next: SshConnection) =>
+    act(async () =>
+      root.render(<SshProjectFields {...props} connection={next} />),
+    );
+  await rerender(connection);
+  return { ...props, rerender };
+}
 
 it("disables the visible group checkboxes while busy", async () => {
   await act(async () =>
@@ -270,22 +338,11 @@ it("shows the selected project count", async () => {
 });
 
 it("keeps every group project on the same SSH machine when keys differ", async () => {
-  const sshProject = (id: string, identityFile: string): AgentProject => ({
-    id,
-    name: id,
-    path: `/srv/${id}`,
-    environment: {
-      kind: "ssh",
-      distribution: null,
-      ssh: {
-        host: "server.example",
-        user: "dev",
-        port: 22,
-        identityFile,
-        hostKey: null,
-      },
-    },
-  });
+  const project = (id: string, identityFile: string) =>
+    sshProject(
+      { user: "dev", port: 22, identityFile },
+      { id, name: id, path: `/srv/${id}` },
+    );
   const save = vi.fn();
   await act(async () =>
     root.render(
@@ -297,7 +354,7 @@ it("keeps every group project on the same SSH machine when keys differ", async (
           groupProjectId: null,
           collapsed: false,
         }}
-        projects={[sshProject("one", "/keys/a"), sshProject("two", "/keys/b")]}
+        projects={[project("one", "/keys/a"), project("two", "/keys/b")]}
         busy={false}
         onCancel={onCancel}
         onSave={save}
@@ -661,26 +718,15 @@ it("keeps local folder selection available when WSL discovery fails", async () =
 });
 
 it("saves visible SSH settings", async () => {
-  const sshProject: AgentProject = {
-    id: "ssh",
-    name: "Remote",
-    path: "/srv/app",
-    environment: {
-      kind: "ssh",
-      distribution: null,
-      ssh: {
-        host: "server.example",
-        user: "dev",
-        port: 2222,
-        identityFile: "/keys/old",
-        hostKey: null,
-      },
-    },
-  };
-  await render(sshProject);
+  const project = sshProject({
+    user: "dev",
+    port: 2222,
+    identityFile: "/keys/old",
+  });
+  await render(project);
   await click("Enregistrer");
   expect(onSave).toHaveBeenCalledWith(
-    expect.objectContaining({ environment: sshProject.environment }),
+    expect.objectContaining({ environment: project.environment }),
     null,
     null,
   );
@@ -690,23 +736,7 @@ it("saves visible SSH settings", async () => {
 });
 
 it("keeps invalid SSH ports visible and prevents saving", async () => {
-  const sshProject: AgentProject = {
-    id: "ssh",
-    name: "Remote",
-    path: "/srv/app",
-    environment: {
-      kind: "ssh",
-      distribution: null,
-      ssh: {
-        host: "server.example",
-        user: null,
-        port: 70000,
-        identityFile: null,
-        hostKey: null,
-      },
-    },
-  };
-  await render(sshProject);
+  await render(sshProject({ port: 70000 }));
   expect(field("Port (facultatif)").closest("details")).toBeNull();
   await click("Enregistrer");
   expect(field("Port (facultatif)").validity.rangeOverflow).toBe(true);
@@ -716,23 +746,7 @@ it("keeps invalid SSH ports visible and prevents saving", async () => {
 it("locks SSH fields while choosing an identity and restores focus", async () => {
   const pending = deferred<string | null>();
   vi.mocked(api.pickAgentSshIdentity).mockReturnValue(pending.promise);
-  const sshProject: AgentProject = {
-    id: "ssh",
-    name: "Remote",
-    path: "/srv/app",
-    environment: {
-      kind: "ssh",
-      distribution: null,
-      ssh: {
-        host: "server.example",
-        user: null,
-        port: null,
-        identityFile: null,
-        hostKey: null,
-      },
-    },
-  };
-  await render(sshProject);
+  await render(sshProject());
   await click("Choisir la clé…");
   expect(field("Port (facultatif)").disabled).toBe(true);
   expect(field("Utilisateur (facultatif)").disabled).toBe(true);
@@ -752,8 +766,6 @@ it("derives a new SSH project name from its selected folder", async () => {
   await choose("SSH");
   await input("Hôte ou alias OpenSSH", "server.example");
   await click("Choisir un dossier…");
-  expect(button("Retour")).toBeTruthy();
-
   await click("Retour");
   expect(document.querySelector(".agent-ssh-browser")).toBeNull();
   expect(selectedPath()).toBe("");
@@ -785,39 +797,15 @@ it("blocks Enter on SSH batch checkboxes while preserving Space", async () => {
   const form = document.querySelector("form")!;
   const submitted = vi.fn((event: Event) => event.preventDefault());
   form.addEventListener("submit", submitted);
-  const multiple = [...document.querySelectorAll("label")]
-    .find((label) => label.textContent === "Sélectionner plusieurs projets")!
-    .querySelector<HTMLElement>('[role="checkbox"]')!;
+  const multiple = labelCheckbox("Sélectionner plusieurs projets");
 
-  await act(async () => {
-    multiple.focus();
-    multiple.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Enter",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-    await Promise.resolve();
-  });
+  await pressEnter(multiple);
   expect(submitted).not.toHaveBeenCalled();
   expect(multiple.getAttribute("aria-checked")).toBe("false");
 
   await act(async () => {
-    multiple.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: " ",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-    multiple.dispatchEvent(
-      new KeyboardEvent("keyup", {
-        key: " ",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    dispatchKey(multiple, "keydown", " ");
+    dispatchKey(multiple, "keyup", " ");
   });
   expect(multiple.getAttribute("aria-checked")).toBe("true");
   await act(async () =>
@@ -825,23 +813,9 @@ it("blocks Enter on SSH batch checkboxes while preserving Space", async () => {
       .querySelector<HTMLElement>('[aria-label="Sélectionner crawler"]')!
       .click(),
   );
-  const group = [...document.querySelectorAll("label")]
-    .find(
-      (label) => label.textContent === "Regrouper les projets sélectionnés",
-    )!
-    .querySelector<HTMLElement>('[role="checkbox"]')!;
+  const group = labelCheckbox("Regrouper les projets sélectionnés");
 
-  await act(async () => {
-    group.focus();
-    group.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Enter",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-    await Promise.resolve();
-  });
+  await pressEnter(group);
   expect(submitted).not.toHaveBeenCalled();
   expect(group.getAttribute("aria-checked")).toBe("false");
 });
@@ -858,72 +832,22 @@ it("keeps batch project and group IDs stable across selections", async () => {
   await render(null);
   await choose("SSH");
   await input("Hôte ou alias OpenSSH", "server.example");
+  // Both phases run on the same mounted form, reopening the browser in reverse order.
   await click("Choisir un dossier…");
-  await act(async () =>
-    [...document.querySelectorAll("label")]
-      .find((label) => label.textContent === "Sélectionner plusieurs projets")!
-      .click(),
-  );
-  await act(async () => {
-    document
-      .querySelector<HTMLElement>('[aria-label="Sélectionner crawler"]')!
-      .closest<HTMLElement>("label")!
-      .click();
-    document
-      .querySelector<HTMLElement>('[aria-label="Sélectionner api"]')!
-      .closest<HTMLElement>("label")!
-      .click();
-  });
-  await act(async () =>
-    [...document.querySelectorAll("label")]
-      .find(
-        (label) => label.textContent === "Regrouper les projets sélectionnés",
-      )!
-      .querySelector<HTMLElement>('[role="checkbox"]')!
-      .click(),
-  );
-  await input("Nom du groupe", "Services");
-  await click("Sélectionner 2 projets");
+  await selectSshBatch(["crawler", "api"], "Services");
   expect(selectedPath()).toBe("2 projets");
   await click("Enregistrer");
 
   await click("Choisir un dossier…");
-  await act(async () =>
-    [...document.querySelectorAll("label")]
-      .find((label) => label.textContent === "Sélectionner plusieurs projets")!
-      .click(),
-  );
-  await act(async () => {
-    document
-      .querySelector<HTMLElement>('[aria-label="Sélectionner api"]')!
-      .closest<HTMLElement>("label")!
-      .click();
-    document
-      .querySelector<HTMLElement>('[aria-label="Sélectionner crawler"]')!
-      .closest<HTMLElement>("label")!
-      .click();
-  });
-  await act(async () =>
-    [...document.querySelectorAll("label")]
-      .find(
-        (label) => label.textContent === "Regrouper les projets sélectionnés",
-      )!
-      .querySelector<HTMLElement>('[role="checkbox"]')!
-      .click(),
-  );
-  await input("Nom du groupe", "Backends");
-  await click("Sélectionner 2 projets");
+  await selectSshBatch(["api", "crawler"], "Backends");
   await click("Enregistrer");
 
   expect(onSave).not.toHaveBeenCalled();
   expect(onSaveMany).toHaveBeenCalledTimes(2);
-  const [firstProjects, firstName, firstGroupId] = onSaveMany.mock.calls[0] as [
-    AgentProject[],
-    string | null,
-    string,
-  ];
-  const [secondProjects, secondName, secondGroupId] = onSaveMany.mock
-    .calls[1] as [AgentProject[], string | null, string];
+  const [
+    [firstProjects, firstName, firstGroupId],
+    [secondProjects, secondName, secondGroupId],
+  ] = onSaveMany.mock.calls as [AgentProject[], string | null, string][];
   expect(firstProjects).toEqual([
     expect.objectContaining({
       id: expect.any(String),
@@ -971,42 +895,21 @@ it("retries the exact pinned browse after unknown-host confirmation fails", asyn
       parentPath: "/home/dev",
       directories: [],
     });
-  await render({
-    id: "ssh",
-    name: "Remote",
-    path: "/srv/requested",
-    environment: {
-      kind: "ssh",
-      distribution: null,
-      ssh: {
-        host: " server.example ",
-        user: " dev ",
-        port: null,
-        identityFile: null,
-        hostKey: null,
-      },
-    },
-  });
+  await render(
+    sshProject(
+      { host: " server.example ", user: " dev " },
+      { path: "/srv/requested" },
+    ),
+  );
   await click("Choisir un dossier…");
 
+  const normalized = sshConnection({ host: "server.example", user: "dev" });
   expect(api.browseAgentSsh).toHaveBeenNthCalledWith(
     1,
-    {
-      host: "server.example",
-      user: "dev",
-      port: null,
-      identityFile: null,
-      hostKey: null,
-    },
+    normalized,
     "/srv/requested",
   );
-  expect(api.scanAgentSshHost).toHaveBeenCalledWith({
-    host: "server.example",
-    user: "dev",
-    port: null,
-    identityFile: null,
-    hostKey: null,
-  });
+  expect(api.scanAgentSshHost).toHaveBeenCalledWith(normalized);
   expect(getNotifications()).toEqual([]);
   expect(container.textContent).toContain("Serveur : dev@server.example");
   expect(container.textContent).toContain("SHA256:verified");
@@ -1016,13 +919,7 @@ it("retries the exact pinned browse after unknown-host confirmation fails", asyn
 
   await click("Faire confiance et continuer");
 
-  const trustedConnection = {
-    host: "server.example",
-    user: "dev",
-    port: null,
-    identityFile: null,
-    hostKey: key,
-  };
+  const trustedConnection = { ...normalized, hostKey: key };
   expect(api.browseAgentSsh).toHaveBeenLastCalledWith(
     trustedConnection,
     "/srv/requested",
@@ -1106,26 +1003,7 @@ it.each([
     const pinned = message.includes("pinned.example")
       ? "ssh-ed25519 PINNED"
       : null;
-    await act(async () =>
-      root.render(
-        <SshProjectFields
-          id="unsafe"
-          connection={{
-            host: "server.example",
-            user: null,
-            port: null,
-            identityFile: null,
-            hostKey: pinned,
-          }}
-          path=""
-          disabled={false}
-          interactionLockRef={{ current: false }}
-          onBusyChange={vi.fn()}
-          onConnectionChange={vi.fn()}
-          onPathChange={vi.fn()}
-        />,
-      ),
-    );
+    await renderSshFields("unsafe", sshConnection({ hostKey: pinned }));
     await click("Choisir un dossier…");
 
     expect(api.scanAgentSshHost).not.toHaveBeenCalled();
@@ -1173,19 +1051,17 @@ it("derives clone names", async () => {
 });
 
 it("reuses a project SSH connection to browse known_hosts and clone without mandatory pinning", async () => {
-  const connection: SshConnection = {
+  const connection = sshConnection({
     host: "build.example",
     user: "builder",
     port: 2222,
     identityFile: "/keys/build",
-    hostKey: null,
-  };
-  const remote = {
+  });
+  const remote = sshProject(connection, {
     id: "remote",
     name: "Build server",
     path: "/srv/current",
-    environment: { kind: "ssh" as const, distribution: null, ssh: connection },
-  };
+  });
   vi.mocked(api.browseAgentSsh)
     .mockResolvedValueOnce({
       path: "/srv",
@@ -1228,22 +1104,10 @@ it("reuses a project SSH connection to browse known_hosts and clone without mand
 
 it("keeps the host field while typing a host matching a project connection", async () => {
   await renderClone([
-    {
-      id: "prod",
-      name: "Prod",
-      path: "/srv/prod",
-      environment: {
-        kind: "ssh",
-        distribution: null,
-        ssh: {
-          host: "prod",
-          user: null,
-          port: null,
-          identityFile: null,
-          hostKey: null,
-        },
-      },
-    },
+    sshProject(
+      { host: "prod" },
+      { id: "prod", name: "Prod", path: "/srv/prod" },
+    ),
   ]);
   await choose("SSH");
   await chooseField("Connexion SSH", "Nouvelle connexion SSH");
@@ -1254,22 +1118,8 @@ it("keeps the host field while typing a host matching a project connection", asy
 });
 
 it("preselects the first known SSH connection for a new project without a folder", async () => {
-  const remote = (id: string): AgentProject => ({
-    id,
-    name: id,
-    path: `/srv/${id}`,
-    environment: {
-      kind: "ssh",
-      distribution: null,
-      ssh: {
-        host: `${id}.example`,
-        user: null,
-        port: null,
-        identityFile: null,
-        hostKey: null,
-      },
-    },
-  });
+  const remote = (id: string) =>
+    sshProject({ host: `${id}.example` }, { id, name: id, path: `/srv/${id}` });
   const projects = [remote("alpha"), remote("beta")];
   await render(null, false, projects);
   await choose("SSH");
@@ -1278,29 +1128,15 @@ it("preselects the first known SSH connection for a new project without a folder
 });
 
 it("unpins trust when the SSH target changes and blocks save or environment races during a request", async () => {
-  const pending = deferred<{
-    path: string;
-    parentPath: string | null;
-    directories: [];
-  }>();
+  const pending = deferred<SshBrowseResult>();
   vi.mocked(api.browseAgentSsh).mockReturnValue(pending.promise);
-  const sshProject: AgentProject = {
-    id: "ssh",
-    name: "Remote",
-    path: "/srv/app",
-    environment: {
-      kind: "ssh",
-      distribution: null,
-      ssh: {
-        host: "old.example",
-        user: "dev",
-        port: null,
-        identityFile: null,
-        hostKey: "ssh-ed25519 PINNED",
-      },
-    },
-  };
-  await render(sshProject);
+  await render(
+    sshProject({
+      host: "old.example",
+      user: "dev",
+      hostKey: "ssh-ed25519 PINNED",
+    }),
+  );
   await input("Utilisateur (facultatif)", "other");
   expect(container.textContent).not.toContain("Identité du serveur confirmée");
   await click("Choisir un dossier…");
@@ -1340,23 +1176,15 @@ it("updates SSH authentication for an existing project while its sessions lock t
   vi.mocked(api.scanAgentSshHost).mockResolvedValue([
     { key: newKey, fingerprint: "SHA256:new" },
   ]);
-  const sshProject: AgentProject = {
-    id: "ssh",
-    name: "Remote",
-    path: "/srv/app",
-    environment: {
-      kind: "ssh",
-      distribution: null,
-      ssh: {
-        host: "server.example",
-        user: "dev",
-        port: 22,
-        identityFile: "/keys/old",
-        hostKey: oldKey,
-      },
-    },
-  };
-  await render(sshProject, true);
+  await render(
+    sshProject({
+      user: "dev",
+      port: 22,
+      identityFile: "/keys/old",
+      hostKey: oldKey,
+    }),
+    true,
+  );
   expect(field("Hôte ou alias OpenSSH").disabled).toBe(true);
   expect(field("Utilisateur (facultatif)").disabled).toBe(true);
   expect(field("Port (facultatif)").disabled).toBe(true);
@@ -1401,33 +1229,10 @@ it("ignores unknown-host discovery after only the external pin changes", async (
   );
   const pending = deferred<{ key: string; fingerprint: string }[]>();
   vi.mocked(api.scanAgentSshHost).mockReturnValue(pending.promise);
-  const first: SshConnection = {
-    host: "stale.example",
-    user: null,
-    port: null,
-    identityFile: null,
-    hostKey: null,
-  };
-  const second = { ...first, hostKey: "ssh-ed25519 EXTERNAL" };
-  const interactionLockRef = { current: false };
-  const onConnectionChange = vi.fn();
-  const props = {
-    id: "stale-pin",
-    path: "",
-    projects: [],
-    disabled: false,
-    interactionLockRef,
-    onBusyChange: vi.fn(),
-    onConnectionChange,
-    onPathChange: vi.fn(),
-  };
-  await act(async () =>
-    root.render(<SshProjectFields {...props} connection={first} />),
-  );
-  await act(async () => button("Choisir un dossier…").click());
-  await act(async () =>
-    root.render(<SshProjectFields {...props} connection={second} />),
-  );
+  const first = sshConnection({ host: "stale.example" });
+  const fields = await renderSshFields("stale-pin", first);
+  await click("Choisir un dossier…");
+  await fields.rerender({ ...first, hostKey: "ssh-ed25519 EXTERNAL" });
   await act(async () =>
     pending.resolve([
       { key: "ssh-ed25519 STALE", fingerprint: "SHA256:stale" },
@@ -1435,46 +1240,19 @@ it("ignores unknown-host discovery after only the external pin changes", async (
   );
 
   expect(container.textContent).not.toContain("SHA256:stale");
-  expect(onConnectionChange).not.toHaveBeenCalled();
+  expect(fields.onConnectionChange).not.toHaveBeenCalled();
 });
 
 it("ignores a stale SSH browse response after the connection target changes", async () => {
-  const pending = deferred<{
-    path: string;
-    parentPath: string | null;
-    directories: [];
-  }>();
+  const pending = deferred<SshBrowseResult>();
   vi.mocked(api.browseAgentSsh).mockReturnValue(pending.promise);
-  const first: SshConnection = {
-    host: "old.example",
-    user: null,
-    port: null,
-    identityFile: null,
-    hostKey: null,
-  };
-  const second: SshConnection = { ...first, host: "new.example" };
-  const interactionLockRef = { current: false };
-  const onPathChange = vi.fn();
-  const props = {
-    id: "stale",
-    path: "",
-    projects: [],
-    disabled: false,
-    interactionLockRef,
-    onBusyChange: vi.fn(),
-    onConnectionChange: vi.fn(),
-    onPathChange,
-  };
-  await act(async () =>
-    root.render(<SshProjectFields {...props} connection={first} />),
-  );
-  await act(async () => button("Choisir un dossier…").click());
-  await act(async () =>
-    root.render(<SshProjectFields {...props} connection={second} />),
-  );
+  const first = sshConnection({ host: "old.example" });
+  const fields = await renderSshFields("stale", first);
+  await click("Choisir un dossier…");
+  await fields.rerender({ ...first, host: "new.example" });
   await act(async () =>
     pending.resolve({ path: "/old", parentPath: "/", directories: [] }),
   );
-  expect(onPathChange).not.toHaveBeenCalled();
+  expect(fields.onPathChange).not.toHaveBeenCalled();
   expect(container.textContent).not.toContain("/old");
 });

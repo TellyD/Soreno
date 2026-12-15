@@ -1,18 +1,6 @@
 use super::*;
 
 #[cfg(windows)]
-#[derive(Debug)]
-struct NoopKiller;
-#[cfg(windows)]
-impl ChildKiller for NoopKiller {
-    fn kill(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-    fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
-        Box::new(Self)
-    }
-}
-#[cfg(windows)]
 #[test]
 fn exited_wsl_cleanup_is_retried_before_runtime_identity_is_discarded() {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,14 +14,6 @@ fn exited_wsl_cleanup_is_retried_before_runtime_identity_is_discarded() {
             exit_code: Some(0),
             ..Output::default()
         }),
-        grid: Mutex::new(None),
-        writer: Mutex::new(None),
-        size: Mutex::new(size(80, 24).unwrap()),
-        master: Mutex::new(None),
-        killer: Mutex::new(Box::new(NoopKiller)),
-        remote_clipboard: None,
-        local_attachment_directory: Mutex::new(None),
-        remote_sidecar_generation: None,
         wsl: Some(WslRun {
             distribution: String::new(),
             directory: String::new(),
@@ -46,7 +26,7 @@ fn exited_wsl_cleanup_is_retried_before_runtime_identity_is_discarded() {
         // A successful retry proves stop did not signal this invalid handle
         // after observing that the main process had already exited.
         process_handle: 0,
-        keeps_history: false,
+        ..test_runtime("")
     });
     lock(&state.store)
         .unwrap()

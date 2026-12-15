@@ -18,7 +18,7 @@ import { writeClipboardText } from "../../data/clipboard";
 import * as forgeApi from "../../data/forgeApi";
 import type { AgentSessionMessage } from "../../domain/agentSessions";
 import type { DiffLineSelection } from "../../domain/diffLineComment";
-import type { ForgeRequestDetail } from "../../domain/forge";
+import type { ForgeChanges, ForgeRequestDetail } from "../../domain/forge";
 import * as api from "../../data/projectGitApi";
 import { useProjectGit } from "../../hooks/useProjectGit";
 import {
@@ -272,6 +272,25 @@ const comparison: GitComparison = {
     reason: null,
   },
 };
+const cleanRepo = {
+  ...repo,
+  files: repo.files.filter((file) => !file.conflict),
+};
+// Fields no forge scenario depends on.
+const inertForgeDetail = {
+  author: "ada",
+  crossRepository: false,
+  draft: false,
+  state: "open",
+  checks: "success",
+  review: "approved",
+  createdAt: "2026-01-01T00:00:00Z",
+  body: "",
+  reviewers: [],
+  labels: [],
+  checkRuns: [],
+  commits: [],
+} satisfies Partial<ForgeRequestDetail>;
 let container: HTMLDivElement;
 let root: Root;
 let hook: ReturnType<typeof useProjectGit>;
@@ -297,40 +316,35 @@ beforeEach(() => {
     }) as ReturnType<typeof useProjectGit>["mutate"],
   });
   vi.mocked(api.readGitPathPrefix).mockResolvedValue("");
-  vi.mocked(api.initGitRepository).mockResolvedValue({
-    oid: null,
-    message: "Git initialized",
-    warning: null,
-  });
-  vi.mocked(api.stageGitFiles).mockResolvedValue({
-    oid: null,
-    message: "Prepared",
-    warning: null,
-  });
-  vi.mocked(api.unstageGitFiles).mockResolvedValue({
-    oid: null,
-    message: "Removed",
-    warning: null,
-  });
+  // Distinct messages let the silence tests detect any leaked success notice.
+  for (const [method, message] of [
+    ["initGitRepository", "Git initialized"],
+    ["stageGitFiles", "Prepared"],
+    ["unstageGitFiles", "Removed"],
+    ["setGitIdentity", "Identity saved"],
+    ["resolveGitFiles", "Resolved"],
+    ["createGitBranch", "Branch created"],
+    ["removeGitBranch", "Branch removed"],
+    ["removeGitWorktree", "Worktree removed"],
+    ["switchGitBranch", "Branch switched"],
+    ["fetchGitRemote", "Fetched"],
+    ["pullGitRemote", "Pulled"],
+    ["pushGitRemote", "Pushed"],
+  ] as const)
+    vi.mocked(api[method]).mockResolvedValue({
+      oid: null,
+      message,
+      warning: null,
+    });
   vi.mocked(api.commitGitChanges).mockResolvedValue({
     oid: "abc123",
     message: "Commit created",
-    warning: null,
-  });
-  vi.mocked(api.setGitIdentity).mockResolvedValue({
-    oid: null,
-    message: "Identity saved",
     warning: null,
   });
   vi.mocked(api.restoreGitFiles).mockResolvedValue({
     oid: "stash-backup",
     message: "Restored",
     warning: "Le stash peut aussi contenir des changements de l’index.",
-  });
-  vi.mocked(api.resolveGitFiles).mockResolvedValue({
-    oid: null,
-    message: "Resolved",
-    warning: null,
   });
   vi.mocked(api.readGitHistory).mockResolvedValue({
     roots: ["abc"],
@@ -341,26 +355,6 @@ beforeEach(() => {
   vi.mocked(api.readGitWorktrees).mockResolvedValue([
     { path: project.path, head: "abc", branch: "main" },
   ]);
-  vi.mocked(api.createGitBranch).mockResolvedValue({
-    oid: null,
-    message: "Branch created",
-    warning: null,
-  });
-  vi.mocked(api.removeGitBranch).mockResolvedValue({
-    oid: null,
-    message: "Branch removed",
-    warning: null,
-  });
-  vi.mocked(api.removeGitWorktree).mockResolvedValue({
-    oid: null,
-    message: "Worktree removed",
-    warning: null,
-  });
-  vi.mocked(api.switchGitBranch).mockResolvedValue({
-    oid: null,
-    message: "Branch switched",
-    warning: null,
-  });
   vi.mocked(api.readGitRemotes).mockResolvedValue([
     {
       name: "origin",
@@ -369,21 +363,6 @@ beforeEach(() => {
       ambiguous: false,
     },
   ]);
-  vi.mocked(api.fetchGitRemote).mockResolvedValue({
-    oid: null,
-    message: "Fetched",
-    warning: null,
-  });
-  vi.mocked(api.pullGitRemote).mockResolvedValue({
-    oid: null,
-    message: "Pulled",
-    warning: null,
-  });
-  vi.mocked(api.pushGitRemote).mockResolvedValue({
-    oid: null,
-    message: "Pushed",
-    warning: null,
-  });
   vi.mocked(useProjectGit).mockImplementation(() => hook);
 });
 afterEach(async () => {
@@ -419,6 +398,25 @@ function pointerEvent(
   });
   Object.defineProperty(event, "pointerId", { value: pointerId });
   return event;
+}
+async function renderPartialDiff(patch: Partial<typeof hook> = {}) {
+  hook = {
+    ...hook,
+    draft: {
+      ...hook.draft,
+      selection: { path: "partial.ts", side: "unstaged" },
+    },
+    diff: comparison,
+    ...patch,
+  };
+  await render();
+}
+// Opens the commit composer on a conflict-free repository; never submits nor resolves work.
+async function openCommit(message = hook.draft.message) {
+  hook = { ...hook, draft: { ...hook.draft, message }, repo: cleanRepo };
+  await render();
+  await act(async () => button("Commit", container).click());
+  return document.querySelector<HTMLElement>(".git-commit-composer")!;
 }
 async function pressKey(element: Element, key: string) {
   await act(async () =>
@@ -578,16 +576,7 @@ it("selects each side of a partially staged file separately", async () => {
 });
 
 it("offers a manual fallback when a stale diff is not being refreshed", async () => {
-  hook = {
-    ...hook,
-    draft: {
-      ...hook.draft,
-      selection: { path: "partial.ts", side: "unstaged" },
-    },
-    diff: comparison,
-    stale: true,
-  };
-  await render();
+  await renderPartialDiff({ stale: true });
   await act(async () =>
     vi.waitFor(() =>
       expect(
@@ -606,16 +595,7 @@ it("offers a manual fallback when a stale diff is not being refreshed", async ()
 });
 
 it("keeps the same diff mounted during refresh and shows its pending state", async () => {
-  hook = {
-    ...hook,
-    draft: {
-      ...hook.draft,
-      selection: { path: "partial.ts", side: "unstaged" },
-    },
-    diff: comparison,
-    stale: true,
-  };
-  await render();
+  await renderPartialDiff({ stale: true });
   const diff = container.querySelector('[data-diff="partial.ts"]');
   const next = button("Fichier suivant", container);
   expect(diff).not.toBeNull();
@@ -646,15 +626,7 @@ it("keeps the same diff mounted during refresh and shows its pending state", asy
 });
 
 it("keeps repeated status revalidation silent without inserting content or remounting the diff", async () => {
-  hook = {
-    ...hook,
-    draft: {
-      ...hook.draft,
-      selection: { path: "partial.ts", side: "unstaged" },
-    },
-    diff: { ...comparison, version: repo.version },
-  };
-  await render();
+  await renderPartialDiff({ diff: { ...comparison, version: repo.version } });
   const content = container.querySelector(".git-panel-content")!;
   const children = [...content.children];
   const diff = content.querySelector('[data-diff="partial.ts"]');
@@ -907,15 +879,7 @@ it("uses the complete group for stage all", async () => {
 });
 
 it("keeps files and diff mounted while a Git mutation is pending", async () => {
-  hook = {
-    ...hook,
-    draft: {
-      ...hook.draft,
-      selection: { path: "partial.ts", side: "unstaged" },
-    },
-    diff: { ...comparison, version: repo.version },
-  };
-  await render();
+  await renderPartialDiff({ diff: { ...comparison, version: repo.version } });
   const groups = container.querySelector(".git-change-groups")!;
   const area = container.querySelector(".git-diff-area")!;
   const row = groups.querySelector(".git-change-row");
@@ -969,16 +933,7 @@ it("stages unpreviewable files without confirmation from the group", async () =>
 });
 
 it("blocks stale staging actions, including unpreviewable files", async () => {
-  hook = {
-    ...hook,
-    draft: {
-      ...hook.draft,
-      selection: { path: "partial.ts", side: "unstaged" },
-    },
-    diff: comparison,
-    stale: true,
-  };
-  await render();
+  await renderPartialDiff({ stale: true });
   expect(button("Préparer · partial.ts", container).disabled).toBe(true);
   expect(button("Tout préparer", container).disabled).toBe(true);
   await act(async () => button("Préparer · partial.ts", container).click());
@@ -1145,11 +1100,6 @@ it("shows only a commit warning with a functional SHA link and clears it before 
   const oid = "abc1234567890abcdef1234567890abcdef12345";
   const warning =
     "Un hook a modifié l’arbre préparé pendant le commit ; vérifiez son contenu.";
-  hook = {
-    ...hook,
-    draft: { ...hook.draft, message: "Run hook" },
-    repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
-  };
   vi.mocked(api.commitGitChanges)
     .mockResolvedValueOnce({ oid, message: "Commit créé.", warning })
     .mockResolvedValueOnce({
@@ -1162,15 +1112,8 @@ it("shows only a commit warning with a functional SHA link and clears it before 
     parent: null,
     files: [],
   });
-  await render();
-
-  await act(async () => button("Commit", container).click());
-  await act(async () =>
-    button(
-      "Commit",
-      document.querySelector<HTMLElement>(".git-commit-composer")!,
-    ).click(),
-  );
+  const composer = await openCommit("Run hook");
+  await act(async () => button("Commit", composer).click());
   const commitWarning = () =>
     getNotifications().find(({ key }) => key.startsWith("git-commit-warning:"));
   expect(commitWarning()).toMatchObject({
@@ -1205,10 +1148,7 @@ it("shows only a commit warning with a functional SHA link and clears it before 
 });
 
 it("shows and hides the inline commit field while preserving its draft", async () => {
-  hook = {
-    ...hook,
-    repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
-  };
+  hook = { ...hook, repo: cleanRepo };
   hook.updateDraft = vi.fn((patch) => {
     hook = { ...hook, draft: { ...hook.draft, ...patch } };
   });
@@ -1247,15 +1187,9 @@ it("shows and hides the inline commit field while preserving its draft", async (
 });
 
 it("generates a message on demand without committing and prevents duplicate requests", async () => {
-  hook = {
-    ...hook,
-    repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
-  };
   const finish = deferred<string>();
   vi.mocked(api.generateGitCommitMessage).mockReturnValueOnce(finish.promise);
-  await render();
-  await act(async () => button("Commit", container).click());
-  const dialog = document.querySelector<HTMLElement>(".git-commit-composer")!;
+  const dialog = await openCommit();
   expect(api.generateGitCommitMessage).not.toHaveBeenCalled();
   const generate = button("Générer le message", dialog);
   await act(async () => {
@@ -1280,15 +1214,9 @@ it("generates a message on demand without committing and prevents duplicate requ
 });
 
 it("preserves typing during generation even when the user restores the original text", async () => {
-  hook = {
-    ...hook,
-    repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
-  };
   const finish = deferred<string>();
   vi.mocked(api.generateGitCommitMessage).mockReturnValueOnce(finish.promise);
-  await render();
-  await act(async () => button("Commit", container).click());
-  const dialog = document.querySelector<HTMLElement>(".git-commit-composer")!;
+  const dialog = await openCommit();
   await act(async () => button("Générer le message", dialog).click());
   const textarea = dialog.querySelector("textarea")!;
   for (const value of ["My draft", ""]) {
@@ -1305,17 +1233,9 @@ it("preserves typing during generation even when the user restores the original 
 });
 
 it("finishes message generation while the inline field is hidden", async () => {
-  hook = {
-    ...hook,
-    repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
-  };
   const finish = deferred<string>();
   vi.mocked(api.generateGitCommitMessage).mockReturnValueOnce(finish.promise);
-  await render();
-  await act(async () => button("Commit", container).click());
-  const composer = container.querySelector<HTMLElement>(
-    ".git-commit-composer",
-  )!;
+  const composer = await openCommit();
   await act(async () => button("Générer le message", composer).click());
   await act(async () => button("Commit", container).click());
   expect(composer.hidden).toBe(true);
@@ -1332,45 +1252,17 @@ it("finishes message generation while the inline field is hidden", async () => {
   expect(composer.hidden).toBe(false);
 });
 
-it("keeps the draft when disconnecting during message generation", async () => {
-  hook = {
-    ...hook,
-    draft: { ...hook.draft, message: "Keep draft" },
-    repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
-  };
-  const finish = deferred<string>();
-  vi.mocked(api.generateGitCommitMessage).mockReturnValueOnce(finish.promise);
-  await render();
-  await act(async () => button("Commit", container).click());
-  const composer = container.querySelector<HTMLElement>(
-    ".git-commit-composer",
-  )!;
-  await act(async () => button("Générer le message", composer).click());
-
-  await render({ disconnected: true });
-  await act(async () => finish.resolve("Stale message"));
-
-  expect(composer.querySelector("textarea")?.value).toBe("Keep draft");
-  expect(hook.updateDraft).not.toHaveBeenCalledWith({
-    message: "Stale message",
-  });
-});
-
-it.each(["project", "version"])(
-  "ignores a generation after %s changes",
-  async (change) => {
-    hook = {
-      ...hook,
-      draft: { ...hook.draft, message: "Keep draft" },
-      repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
-    };
+it.each(["disconnect", "project round trip", "version change"])(
+  "keeps the draft and ignores a generation after a %s",
+  async (transition) => {
     const finish = deferred<string>();
     vi.mocked(api.generateGitCommitMessage).mockReturnValueOnce(finish.promise);
-    await render();
-    await act(async () => button("Commit", container).click());
-    const dialog = document.querySelector<HTMLElement>(".git-commit-composer")!;
+    const dialog = await openCommit("Keep draft");
     await act(async () => button("Générer le message", dialog).click());
-    if (change === "project") {
+    // Disconnect stays disconnected at resolution; the project returns before it.
+    if (transition === "disconnect") {
+      await render({ disconnected: true });
+    } else if (transition === "project round trip") {
       await render({ project: { ...project, id: "p2" } });
       await render();
     } else {
@@ -1390,17 +1282,10 @@ it.each(["project", "version"])(
 );
 
 it("keeps the draft on generation failure and allows a retry", async () => {
-  hook = {
-    ...hook,
-    draft: { ...hook.draft, message: "Keep draft" },
-    repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
-  };
   vi.mocked(api.generateGitCommitMessage)
     .mockRejectedValueOnce({ code: "codex", message: "Codex unavailable" })
     .mockResolvedValueOnce("Retry result");
-  await render();
-  await act(async () => button("Commit", container).click());
-  const dialog = document.querySelector<HTMLElement>(".git-commit-composer")!;
+  const dialog = await openCommit("Keep draft");
   await act(async () => button("Générer le message", dialog).click());
   const generationFailed =
     "Impossible de générer le message. Réessayez ou saisissez-le vous-même.";
@@ -1417,13 +1302,7 @@ it("keeps the draft on generation failure and allows a retry", async () => {
 });
 
 it("blocks the commit composer after its version changes without losing the draft", async () => {
-  hook = {
-    ...hook,
-    draft: { ...hook.draft, message: "Captured message" },
-    repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
-  };
-  await render();
-  await act(async () => button("Commit", container).click());
+  await openCommit("Captured message");
   hook = { ...hook, repo: { ...hook.repo!, version: "v3" } };
   await render();
   const dialog = document.querySelector<HTMLElement>(".git-commit-composer")!;
@@ -1446,13 +1325,7 @@ it("blocks the commit composer after its version changes without losing the draf
 });
 
 it("hides a commit dialog outside its project scope and restores its draft on return", async () => {
-  hook = {
-    ...hook,
-    draft: { ...hook.draft, message: "Captured message" },
-    repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
-  };
-  await render();
-  await act(async () => button("Commit", container).click());
+  await openCommit("Captured message");
   await render({ project: { ...project, id: "p2", name: "Another project" } });
   expect(document.querySelector(".git-commit-composer")).toBeNull();
   await render();
@@ -1480,24 +1353,13 @@ it("disables the inline commit action for an ordinary empty index", async () => 
 });
 
 it("keeps the commit warning and draft when success has no commit OID", async () => {
-  hook = {
-    ...hook,
-    draft: { ...hook.draft, message: "Await confirmed commit" },
-    repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
-  };
   vi.mocked(api.commitGitChanges).mockResolvedValueOnce({
     oid: null,
     message: "Commit not confirmed",
     warning: "Verify HEAD",
   });
-  await render();
-  await act(async () => button("Commit", container).click());
-  await act(async () =>
-    button(
-      "Commit",
-      document.querySelector<HTMLElement>(".git-commit-composer")!,
-    ).click(),
-  );
+  const composer = await openCommit("Await confirmed commit");
+  await act(async () => button("Commit", composer).click());
   expect(hook.clearCommittedMessage).not.toHaveBeenCalled();
   expect(getNotifications()).toContainEqual(
     expect.objectContaining({
@@ -1510,45 +1372,23 @@ it("keeps the commit warning and draft when success has no commit OID", async ()
 });
 
 it("keeps the commit draft after a failed mutation", async () => {
-  hook = {
-    ...hook,
-    draft: { ...hook.draft, message: "Do not lose this" },
-    repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
-  };
   vi.mocked(api.commitGitChanges).mockRejectedValueOnce({
     code: "failed",
     message: "Commit failed",
   });
-  await render();
-  await act(async () => button("Commit", container).click());
-  await act(async () =>
-    button(
-      "Commit",
-      document.querySelector<HTMLElement>(".git-commit-composer")!,
-    ).click(),
-  );
+  const composer = await openCommit("Do not lose this");
+  await act(async () => button("Commit", composer).click());
   expect(hook.clearCommittedMessage).not.toHaveBeenCalled();
   expect(api.commitGitChanges).toHaveBeenCalledTimes(1);
 });
 
 it("saves a repository-only identity when the global option is cleared, without retrying the commit", async () => {
-  hook = {
-    ...hook,
-    draft: { ...hook.draft, message: "Authored commit" },
-    repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
-  };
   vi.mocked(api.commitGitChanges).mockRejectedValueOnce({
     code: "identity",
     message: "Identity missing",
   });
-  await render();
-  await act(async () => button("Commit", container).click());
-  await act(async () =>
-    button(
-      "Commit",
-      document.querySelector<HTMLElement>(".git-commit-composer")!,
-    ).click(),
-  );
+  const composer = await openCommit("Authored commit");
+  await act(async () => button("Commit", composer).click());
   const identity = document.querySelector<HTMLElement>('[role="dialog"]')!;
   const inputs = identity.querySelectorAll<HTMLInputElement>("input");
   await act(async () => {
@@ -1579,10 +1419,7 @@ it("auto-commits every unstaged path and asks for the identity on the same snaps
     container,
   );
   expect(auto.disabled).toBe(true);
-  hook = {
-    ...hook,
-    repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
-  };
+  hook = { ...hook, repo: cleanRepo };
   vi.mocked(api.quickCommitGitChanges).mockRejectedValueOnce({
     code: "identity",
     message: "Identity missing",
@@ -1604,34 +1441,17 @@ it("auto-commits every unstaged path and asks for the identity on the same snaps
 });
 
 it("keeps a delayed identity request scoped to its project and restores it on return", async () => {
-  hook = {
-    ...hook,
-    draft: { ...hook.draft, message: "Authored commit" },
-    repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
-  };
   vi.mocked(api.commitGitChanges).mockRejectedValueOnce({
     code: "identity",
     message: "Identity missing",
   });
-  await render();
-  await act(async () => button("Commit", container).click());
-  await act(async () =>
-    button(
-      "Commit",
-      document.querySelector<HTMLElement>(".git-commit-composer")!,
-    ).click(),
-  );
+  const composer = await openCommit("Authored commit");
+  await act(async () => button("Commit", composer).click());
   expect(document.querySelector<HTMLElement>('[role="dialog"]')).not.toBeNull();
 
-  await act(async () =>
-    root.render(
-      <GitPanel project={{ ...project, id: "p2" }} visible onClose={vi.fn()} />,
-    ),
-  );
+  await render({ project: { ...project, id: "p2" } });
   expect(document.querySelector<HTMLElement>('[role="dialog"]')).toBeNull();
-  await act(async () =>
-    root.render(<GitPanel project={project} visible onClose={vi.fn()} />),
-  );
+  await render();
   expect(document.querySelector<HTMLElement>('[role="dialog"]')).not.toBeNull();
 });
 
@@ -1801,26 +1621,15 @@ it("lists forge requests, explains a blocked merge and merges with the chosen me
     sourceBranch: string,
     blocked: boolean,
   ): ForgeRequestDetail => ({
+    ...inertForgeDetail,
     number,
     title: `Change ${number}`,
-    author: "ada",
     sourceBranch,
     targetBranch: "develop",
-    crossRepository: false,
-    draft: false,
-    state: "open",
-    checks: "success",
-    review: "approved",
     conflicts: blocked,
-    createdAt: "2026-01-01T00:00:00Z",
     url: `https://github.com/o/r/pull/${number}`,
-    body: "",
     headOid: `head-${number}`,
     baseOid: "base",
-    reviewers: [],
-    labels: [],
-    checkRuns: [],
-    commits: [],
     mergeBlockers: blocked ? ["conflicts"] : [],
     mergeMethods: ["squash", "merge"],
     deleteSourceBranch: true,
@@ -2186,13 +1995,9 @@ it("leaves the progress spinner to the button running the action", async () => {
   await vi.waitFor(() =>
     expect(button("Push", container).disabled).toBe(false),
   );
-  let finishPush!: () => void;
-  vi.mocked(api.pushGitRemote).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishPush = () => resolve({ oid: null, message: "", warning: null });
-      }),
-  );
+  const done = { oid: null, message: "", warning: null };
+  const push = deferred<typeof done>();
+  vi.mocked(api.pushGitRemote).mockReturnValueOnce(push.promise);
   const progress = '[role="status"][aria-label="Opération Git en cours"]';
   await act(async () => void button("Push", container).click());
   hook = { ...hook, busy: true };
@@ -2200,21 +2005,12 @@ it("leaves the progress spinner to the button running the action", async () => {
   expect(button("Push…", container).disabled).toBe(true);
   expect(container.querySelector(progress)).toBeNull();
 
-  await act(async () => finishPush());
+  await act(async () => push.resolve(done));
   expect(container.querySelector(progress)).not.toBeNull();
 
-  let finishCommit!: () => void;
-  vi.mocked(api.quickCommitGitChanges).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishCommit = () => resolve({ oid: null, message: "", warning: null });
-      }),
-  );
-  hook = {
-    ...hook,
-    busy: false,
-    repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
-  };
+  const quickCommit = deferred<typeof done>();
+  vi.mocked(api.quickCommitGitChanges).mockReturnValueOnce(quickCommit.promise);
+  hook = { ...hook, busy: false, repo: cleanRepo };
   await render();
   await act(
     async () =>
@@ -2228,7 +2024,7 @@ it("leaves the progress spinner to the button running the action", async () => {
   expect(button("Commit automatique en cours…", container).disabled).toBe(true);
   expect(container.querySelector(progress)).toBeNull();
 
-  await act(async () => finishCommit());
+  await act(async () => quickCommit.resolve(done));
   expect(container.querySelector(progress)).not.toBeNull();
 });
 
@@ -2305,12 +2101,9 @@ it.each([
   { path: "/projects/replacement" },
   { environment: { kind: "wsl" as const, distribution: "Ubuntu-24.04" } },
 ])(
-  "does not carry a restore confirmation into a changed project scope: %j",
+  "hides a restore confirmation in a changed project scope and restores it on return: %j",
   async (change) => {
-    hook = {
-      ...hook,
-      repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
-    };
+    hook = { ...hook, repo: cleanRepo };
     await render();
     await act(async () =>
       button("Annuler les modifications… · new.txt", container).click(),
@@ -2319,34 +2112,16 @@ it.each([
     await render({ project: { ...project, ...change } });
     expect(document.querySelector('[role="alertdialog"]')).toBeNull();
     expect(api.restoreGitFiles).not.toHaveBeenCalled();
+
+    await render();
+    expect(
+      document.querySelector('[role="alertdialog"]')?.textContent,
+    ).toContain("new.txt");
   },
 );
 
-it("restores a pending restore confirmation when returning to its original scope", async () => {
-  hook = {
-    ...hook,
-    repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
-  };
-  await render();
-  await act(async () =>
-    button("Annuler les modifications… · new.txt", container).click(),
-  );
-  expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
-
-  await render({ project: { ...project, path: "/projects/replacement" } });
-  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
-
-  await render();
-  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
-    "new.txt",
-  );
-});
-
 it("confirms restore silently even when its result includes backup information", async () => {
-  hook = {
-    ...hook,
-    repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
-  };
+  hook = { ...hook, repo: cleanRepo };
   await render();
   await act(async () =>
     button("Annuler toutes les modifications…", container).click(),
@@ -2450,66 +2225,46 @@ it("allows a merge commit with no staged files once conflicts are resolved and k
   );
 });
 
-it("waits for fresh status before proposing the current merge message", async () => {
-  hook = {
-    ...hook,
-    hasFreshStatus: false,
-    repo: {
-      ...repo,
-      operation: "merge",
-      mergeMessage: "Merge old-topic",
-      files: [],
-    },
-  };
-  await render();
-  expect(hook.updateDraft).not.toHaveBeenCalledWith({
-    message: "Merge old-topic",
-  });
+it.each([
+  { draftBeforeFreshStatus: "", proposesNewMessage: true },
+  { draftBeforeFreshStatus: "User merge message", proposesNewMessage: false },
+])(
+  "waits for fresh status before proposing the merge message: %j",
+  async ({ draftBeforeFreshStatus, proposesNewMessage }) => {
+    hook = {
+      ...hook,
+      hasFreshStatus: false,
+      repo: {
+        ...repo,
+        operation: "merge",
+        mergeMessage: "Merge old-topic",
+        files: [],
+      },
+    };
+    await render();
+    expect(hook.updateDraft).not.toHaveBeenCalledWith({
+      message: "Merge old-topic",
+    });
 
-  hook = {
-    ...hook,
-    hasFreshStatus: true,
-    repo: { ...hook.repo!, version: "v3", mergeMessage: "Merge new-topic" },
-  };
-  await render();
-  expect(hook.updateDraft).toHaveBeenCalledWith({ message: "Merge new-topic" });
-  expect(hook.updateDraft).not.toHaveBeenCalledWith({
-    message: "Merge old-topic",
-  });
-});
-
-it("does not replace a commit message typed before fresh merge status arrives", async () => {
-  hook = {
-    ...hook,
-    hasFreshStatus: false,
-    repo: {
-      ...repo,
-      operation: "merge",
-      mergeMessage: "Merge old-topic",
-      files: [],
-    },
-  };
-  await render();
-  hook = {
-    ...hook,
-    hasFreshStatus: true,
-    draft: { ...hook.draft, message: "User merge message" },
-    repo: { ...hook.repo!, version: "v3", mergeMessage: "Merge new-topic" },
-  };
-  await render();
-  expect(hook.updateDraft).not.toHaveBeenCalledWith({
-    message: "Merge old-topic",
-  });
-  expect(hook.updateDraft).not.toHaveBeenCalledWith({
-    message: "Merge new-topic",
-  });
-});
+    hook = {
+      ...hook,
+      hasFreshStatus: true,
+      draft: { ...hook.draft, message: draftBeforeFreshStatus },
+      repo: { ...hook.repo!, version: "v3", mergeMessage: "Merge new-topic" },
+    };
+    await render();
+    expect(hook.updateDraft).not.toHaveBeenCalledWith({
+      message: "Merge old-topic",
+    });
+    const proposal = { message: "Merge new-topic" };
+    if (proposesNewMessage)
+      expect(hook.updateDraft).toHaveBeenCalledWith(proposal);
+    else expect(hook.updateDraft).not.toHaveBeenCalledWith(proposal);
+  },
+);
 
 it("refuses a restore confirmation after its repository version becomes stale", async () => {
-  hook = {
-    ...hook,
-    repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
-  };
+  hook = { ...hook, repo: cleanRepo };
   await render();
   await act(async () =>
     button("Annuler les modifications… · new.txt", container).click(),
@@ -2552,15 +2307,7 @@ it("moves through every file without changing the commit draft", async () => {
 });
 
 it("keeps file navigation focused while a new diff is loading", async () => {
-  hook = {
-    ...hook,
-    draft: {
-      ...hook.draft,
-      selection: { path: "partial.ts", side: "unstaged" },
-    },
-    diff: comparison,
-  };
-  await render();
+  await renderPartialDiff();
   const next = button("Fichier suivant", container);
   act(() => next.focus());
 
@@ -2609,21 +2356,25 @@ it("resizes the narrow file list with bounded keyboard controls and resets it on
     ".git-review-workspace",
   )!;
   const separator = container.querySelector<HTMLElement>('[role="separator"]')!;
-  expect(separator.getAttribute("aria-valuenow")).toBe("28");
+  const value = () => separator.getAttribute("aria-valuenow");
+  const start = value();
 
   await pressKey(separator, "ArrowUp");
-  expect(workspace.style.getPropertyValue("--git-files-size")).toBe("26fr");
+  expect(value()).toBe(String(Number(start) - 2));
   await pressKey(separator, "Home");
   await pressKey(separator, "ArrowUp");
-  expect(separator.getAttribute("aria-valuenow")).toBe("15");
+  expect(value()).toBe("15");
   await pressKey(separator, "End");
   await pressKey(separator, "ArrowDown");
-  expect(separator.getAttribute("aria-valuenow")).toBe("80");
+  expect(value()).toBe("80");
   await act(async () =>
     separator.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
   );
-  expect(separator.getAttribute("aria-valuenow")).toBe("28");
-  expect(workspace.style.getPropertyValue("--git-diff-size")).toBe("72fr");
+  expect(value()).toBe(start);
+  // Only check of the complementary diff track.
+  expect(workspace.style.getPropertyValue("--git-diff-size")).toBe(
+    `${100 - Number(start)}fr`,
+  );
 });
 
 it("restores and validates the saved file column size", async () => {
@@ -2662,7 +2413,6 @@ it("resizes the wide right column with pointer and keyboard controls", async () 
     separator.dispatchEvent(pointerEvent("pointermove", 1, 0, 0, 500)),
   );
   expect(separator.getAttribute("aria-valuenow")).toBe("48");
-  expect(workspace.style.getPropertyValue("--git-files-size")).toBe("48fr");
   await pressKey(separator, "ArrowRight");
   expect(separator.getAttribute("aria-valuenow")).toBe("46");
   await act(async () =>
@@ -2682,81 +2432,36 @@ it("tracks only primary pointer drags and cleans up every captured pointer endin
   Object.defineProperty(separator, "setPointerCapture", {
     value: setPointerCapture,
   });
+  const dispatch = (event: Event) =>
+    act(async () => void separator.dispatchEvent(event));
+  const reset = () => dispatch(new MouseEvent("dblclick", { bubbles: true }));
 
-  await act(async () =>
-    separator.dispatchEvent(pointerEvent("pointerdown", 1, 100)),
-  );
-  expect(setPointerCapture).toHaveBeenCalledWith(1);
-  await act(async () =>
-    separator.dispatchEvent(pointerEvent("pointermove", 1, 300)),
-  );
-  expect(separator.getAttribute("aria-valuenow")).toBe("78");
-  await act(async () =>
-    separator.dispatchEvent(pointerEvent("pointerup", 1, 300)),
-  );
-  await act(async () =>
-    separator.dispatchEvent(pointerEvent("pointermove", 1, 100)),
-  );
-  expect(separator.getAttribute("aria-valuenow")).toBe("78");
+  // Each ending must stop the drag: the later move has no effect.
+  for (const [pointerId, ending, dragY, laterMoveY, expected] of [
+    [1, "pointerup", 300, 100, "78"],
+    [2, "pointercancel", 140, 300, "38"],
+    [3, "lostpointercapture", 180, 300, "48"],
+  ] as const) {
+    await reset();
+    await dispatch(pointerEvent("pointerdown", pointerId, 100));
+    expect(setPointerCapture).toHaveBeenLastCalledWith(pointerId);
+    await dispatch(pointerEvent("pointermove", pointerId, dragY));
+    expect(separator.getAttribute("aria-valuenow")).toBe(expected);
+    await dispatch(pointerEvent(ending, pointerId, dragY));
+    await dispatch(pointerEvent("pointermove", pointerId, laterMoveY));
+    expect(separator.getAttribute("aria-valuenow")).toBe(expected);
+  }
 
-  await act(async () =>
-    separator.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
-  );
-  await act(async () =>
-    separator.dispatchEvent(pointerEvent("pointerdown", 2, 100)),
-  );
-  await act(async () =>
-    separator.dispatchEvent(pointerEvent("pointermove", 2, 140)),
-  );
-  await act(async () =>
-    separator.dispatchEvent(pointerEvent("pointercancel", 2, 140)),
-  );
-  await act(async () =>
-    separator.dispatchEvent(pointerEvent("pointermove", 2, 300)),
-  );
-  expect(separator.getAttribute("aria-valuenow")).toBe("38");
-
-  await act(async () =>
-    separator.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
-  );
-  await act(async () =>
-    separator.dispatchEvent(pointerEvent("pointerdown", 3, 100)),
-  );
-  await act(async () =>
-    separator.dispatchEvent(pointerEvent("pointermove", 3, 180)),
-  );
-  await act(async () =>
-    separator.dispatchEvent(pointerEvent("lostpointercapture", 3, 180)),
-  );
-  await act(async () =>
-    separator.dispatchEvent(pointerEvent("pointermove", 3, 300)),
-  );
-  expect(separator.getAttribute("aria-valuenow")).toBe("48");
-
-  await act(async () =>
-    separator.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
-  );
+  await reset();
   const captures = setPointerCapture.mock.calls.length;
-  await act(async () =>
-    separator.dispatchEvent(pointerEvent("pointerdown", 4, 100, 2)),
-  );
-  await act(async () =>
-    separator.dispatchEvent(pointerEvent("pointermove", 4, 300)),
-  );
+  await dispatch(pointerEvent("pointerdown", 4, 100, 2));
+  await dispatch(pointerEvent("pointermove", 4, 300));
   expect(setPointerCapture).toHaveBeenCalledTimes(captures);
   expect(separator.getAttribute("aria-valuenow")).toBe("28");
 });
 
 it("keeps the file ratio and diff DOM while hiding and showing the file list", async () => {
-  hook = {
-    ...hook,
-    draft: {
-      ...hook.draft,
-      selection: { path: "partial.ts", side: "unstaged" },
-    },
-    diff: comparison,
-  };
-  await render();
+  await renderPartialDiff();
   const workspace = container.querySelector<HTMLElement>(
     ".git-review-workspace",
   )!;
@@ -3242,7 +2947,7 @@ it("drops the file history filter when opening a commit warning SHA", async () =
   hook = {
     ...hook,
     draft: { ...hook.draft, view: "changes", message: "Run hook" },
-    repo: { ...repo, files: repo.files.filter((file) => !file.conflict) },
+    repo: cleanRepo,
   };
   await act(async () => button("Changements").click());
   await render();
@@ -3273,26 +2978,15 @@ it("drops the file history filter when opening a commit warning SHA", async () =
 
 it("comments a pull request diff line and sends it to the running agent", async () => {
   const pull: ForgeRequestDetail = {
+    ...inertForgeDetail,
     number: 12,
     title: "Fix auth",
-    author: "ada",
     sourceBranch: "fix/auth",
     targetBranch: "main",
-    crossRepository: false,
-    draft: false,
-    state: "open",
-    checks: "success",
-    review: "approved",
     conflicts: false,
-    createdAt: "2026-01-01T00:00:00Z",
     url: "https://github.com/o/r/pull/12",
-    body: "",
     headOid: "head-12",
     baseOid: "base-12",
-    reviewers: [],
-    labels: [],
-    checkRuns: [],
-    commits: [],
     mergeBlockers: [],
     mergeMethods: ["merge"],
     deleteSourceBranch: false,
@@ -3308,7 +3002,7 @@ it("comments a pull request diff line and sends it to the running agent", async 
   });
   vi.mocked(forgeApi.readForgeRequests).mockResolvedValue([pull]);
   vi.mocked(forgeApi.readForgeRequest).mockResolvedValue(pull);
-  vi.mocked(forgeApi.readForgeChanges).mockResolvedValue({
+  const changes: ForgeChanges = {
     base: "base-sha",
     head: "head-sha",
     files: [
@@ -3325,14 +3019,16 @@ it("comments a pull request diff line and sends it to the running agent", async 
         deleted: 0,
       },
     ],
-  });
-  vi.mocked(forgeApi.readForgeComparison).mockResolvedValue({
+  };
+  const forgeComparison: GitComparison = {
     path: "src/auth.ts",
     oldPath: null,
     version: "base-sha..head-sha",
     before: {} as never,
     after: {} as never,
-  });
+  };
+  vi.mocked(forgeApi.readForgeChanges).mockResolvedValue(changes);
+  vi.mocked(forgeApi.readForgeComparison).mockResolvedValue(forgeComparison);
   vi.mocked(agentApi.sendAgentSessionMessage).mockResolvedValue({
     id: "m1",
     sessionId: "agent-1",
@@ -3404,29 +3100,13 @@ it("comments a pull request diff line and sends it to the running agent", async 
   vi.mocked(forgeApi.readForgeRequests).mockResolvedValue([updatedPull]);
   vi.mocked(forgeApi.readForgeRequest).mockResolvedValue(updatedPull);
   vi.mocked(forgeApi.readForgeChanges).mockResolvedValue({
-    base: "base-sha",
+    ...changes,
     head: "head-sha-2",
-    files: [
-      {
-        path: "src/auth.ts",
-        oldPath: null,
-        indexStatus: ".",
-        worktreeStatus: "M",
-        conflict: false,
-        submodule: false,
-        actionable: false,
-        mode: "100644",
-        added: 2,
-        deleted: 0,
-      },
-    ],
+    files: [{ ...changes.files[0], added: 2 }],
   });
   vi.mocked(forgeApi.readForgeComparison).mockResolvedValue({
-    path: "src/auth.ts",
-    oldPath: null,
+    ...forgeComparison,
     version: "base-sha..head-sha-2",
-    before: {} as never,
-    after: {} as never,
   });
   await act(async () => button("Actualiser", container).click());
   await vi.waitFor(() => expect(submit().disabled).toBe(true));

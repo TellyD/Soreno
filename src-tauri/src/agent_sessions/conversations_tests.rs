@@ -40,6 +40,30 @@ fn fixture(root: &Path, executable: &str) -> (Connection, AgentProject, AgentSes
     session_saved(&db, None, &session).unwrap();
     (db, project, session)
 }
+fn launched(
+    root: &Path,
+    links: &Path,
+    executable: &str,
+) -> (Connection, AgentProject, AgentSession, ConversationRecord) {
+    let (db, project, session) = fixture(root, executable);
+    prepare_launch(&db, links, &session, &project, None, &[]).unwrap();
+    let record = get(&db, &session.id).unwrap().unwrap();
+    (db, project, session, record)
+}
+fn hook(event: &str, session_id: &str, cwd: &str) -> serde_json::Value {
+    serde_json::json!({
+        "hook_event_name": event, "session_id": session_id, "transcript_path": null, "cwd": cwd,
+    })
+}
+fn envelope(
+    record: &ConversationRecord,
+    provider: &str,
+    payload: serde_json::Value,
+) -> serde_json::Value {
+    serde_json::json!({
+        "version": 1, "runId": record.run_id, "provider": provider, "payload": payload,
+    })
+}
 fn observe(record: &ConversationRecord, provider: &str, id: &str, file: &Path, name: &str) {
     std::fs::write(
         record.metadata_path.as_ref().unwrap(),
@@ -257,10 +281,7 @@ fn missing_remote_sidecar_is_distinct_from_an_invalid_file_type() {
 #[test]
 fn cached_ssh_reconcile_links_valid_sidecar_without_verifying_history() {
     let root = root("cached-ssh-link");
-    let links = root.join("links");
-    let (db, mut project, session) = fixture(&root, "pi");
-    prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-    let record = get(&db, &session.id).unwrap().unwrap();
+    let (db, mut project, session, record) = launched(&root, &root.join("links"), "pi");
     let id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     observe(
         &record,
@@ -328,13 +349,9 @@ fn remote_sidecar_pair(
     .unwrap()
 }
 
-#[test]
-fn remote_sidecar_sync_replaces_a_stale_working_state() {
-    let root = root("remote-working-refresh");
-    let links = root.join("links");
-    let (db, mut project, session) = fixture(&root, "claude");
-    prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-    let mut record = get(&db, &session.id).unwrap().unwrap();
+/// Prepared locally before switching the project to SSH, so no real SSH access happens.
+fn remote_launched(root: &Path) -> (AgentProject, ConversationRecord) {
+    let (_, mut project, _, mut record) = launched(root, &root.join("links"), "claude");
     record.remote_metadata_path = Some("/home/me/metadata.json".into());
     project.environment = AgentEnvironment {
         kind: "ssh".into(),
@@ -347,37 +364,31 @@ fn remote_sidecar_sync_replaces_a_stale_working_state() {
             host_key: None,
         }),
     };
-    let payload = |event: &str| {
-        serde_json::json!({
-            "hook_event_name": event,
-            "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-            "transcript_path": null,
-            "cwd": root
-        })
+    (project, record)
+}
+
+#[test]
+fn remote_sidecar_sync_replaces_a_stale_working_state() {
+    let root = root("remote-working-refresh");
+    let (project, record) = remote_launched(&root);
+    let report = |event: &str| {
+        let id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        envelope(&record, "claude", hook(event, id, root.to_str().unwrap()))
     };
     let (mut parser, sync) = remote_sidecar_pair(&record, &project, Arc::new(Mutex::new(0)));
-    let working = serde_json::json!({
-        "version": 1,
-        "runId": record.run_id,
-        "provider": "claude",
-        "payload": payload("UserPromptSubmit")
-    });
     assert!(parser
-        .push(&osc(record.run_id.as_deref().unwrap(), &working))
+        .push(&osc(
+            record.run_id.as_deref().unwrap(),
+            &report("UserPromptSubmit")
+        ))
         .is_empty());
     let generation = sync.capture_generation_if_working().unwrap().unwrap();
 
-    let stopped = serde_json::json!({
-        "version": 1,
-        "runId": record.run_id,
-        "provider": "claude",
-        "payload": payload("Stop")
-    });
-    sync.install_if_generation(generation, stopped.to_string().as_bytes())
+    sync.install_if_generation(generation, report("Stop").to_string().as_bytes())
         .unwrap();
     assert!(sync.capture_generation_if_working().unwrap().is_none());
     assert_eq!(
-        parse_sidecar(&std::fs::read(record.metadata_path.unwrap()).unwrap())
+        parse_sidecar(&std::fs::read(record.metadata_path.as_ref().unwrap()).unwrap())
             .unwrap()
             .working,
         Some(false)
@@ -388,38 +399,16 @@ fn remote_sidecar_sync_replaces_a_stale_working_state() {
 #[test]
 fn remote_sidecar_sync_does_not_replace_a_new_osc_generation() {
     let root = root("remote-working-race");
-    let links = root.join("links");
-    let (db, mut project, session) = fixture(&root, "claude");
-    prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-    let mut record = get(&db, &session.id).unwrap().unwrap();
-    record.remote_metadata_path = Some("/home/me/metadata.json".into());
-    project.environment = AgentEnvironment {
-        kind: "ssh".into(),
-        distribution: None,
-        ssh: Some(crate::ssh::SshConnection {
-            host: "example.test".into(),
-            user: None,
-            port: None,
-            identity_file: None,
-            host_key: None,
-        }),
-    };
-    let payload = |event: &str| {
-        serde_json::json!({
-            "hook_event_name": event,
-            "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-            "transcript_path": null,
-            "cwd": root
-        })
+    let (project, record) = remote_launched(&root);
+    let report = |event: &str| {
+        let id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        envelope(&record, "claude", hook(event, id, root.to_str().unwrap()))
     };
     let (mut parser, sync) = remote_sidecar_pair(&record, &project, Arc::new(Mutex::new(0)));
-    let working = serde_json::json!({
-        "version": 1,
-        "runId": record.run_id,
-        "provider": "claude",
-        "payload": payload("UserPromptSubmit")
-    });
-    let working_osc = osc(record.run_id.as_deref().unwrap(), &working);
+    let working_osc = osc(
+        record.run_id.as_deref().unwrap(),
+        &report("UserPromptSubmit"),
+    );
     assert!(parser.push(&working_osc).is_empty());
     let stale_generation = sync.capture_generation_if_working().unwrap().unwrap();
     assert!(parser.push(&working_osc).is_empty());
@@ -428,16 +417,10 @@ fn remote_sidecar_sync_does_not_replace_a_new_osc_generation() {
         Some(stale_generation)
     );
 
-    let stopped = serde_json::json!({
-        "version": 1,
-        "runId": record.run_id,
-        "provider": "claude",
-        "payload": payload("Stop")
-    });
-    sync.install_if_generation(stale_generation, stopped.to_string().as_bytes())
+    sync.install_if_generation(stale_generation, report("Stop").to_string().as_bytes())
         .unwrap();
     assert_eq!(
-        parse_sidecar(&std::fs::read(record.metadata_path.unwrap()).unwrap())
+        parse_sidecar(&std::fs::read(record.metadata_path.as_ref().unwrap()).unwrap())
             .unwrap()
             .working,
         Some(true)
@@ -448,37 +431,13 @@ fn remote_sidecar_sync_does_not_replace_a_new_osc_generation() {
 #[test]
 fn remote_sidecar_refresh_with_identical_bytes_is_not_a_new_report() {
     let root = root("remote-identical-refresh");
-    let links = root.join("links");
-    let (db, mut project, session) = fixture(&root, "claude");
-    prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-    let mut record = get(&db, &session.id).unwrap().unwrap();
-    record.remote_metadata_path = Some("/home/me/metadata.json".into());
-    project.environment = AgentEnvironment {
-        kind: "ssh".into(),
-        distribution: None,
-        ssh: Some(crate::ssh::SshConnection {
-            host: "example.test".into(),
-            user: None,
-            port: None,
-            identity_file: None,
-            host_key: None,
-        }),
-    };
+    let (project, record) = remote_launched(&root);
     let (_, sync) = remote_sidecar_pair(&record, &project, Arc::new(Mutex::new(0)));
     let path = PathBuf::from(record.metadata_path.as_ref().unwrap());
     let sidecar = |event: &str| {
-        serde_json::to_vec(&serde_json::json!({
-            "version": 1,
-            "runId": record.run_id,
-            "provider": "claude",
-            "payload": {
-                "hook_event_name": event,
-                "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-                "transcript_path": null,
-                "cwd": root
-            }
-        }))
-        .unwrap()
+        let id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        let report = envelope(&record, "claude", hook(event, id, root.to_str().unwrap()));
+        serde_json::to_vec(&report).unwrap()
     };
     let run_id = record.run_id.as_deref().unwrap();
     store_sidecar(&path, run_id, Some("claude"), &sidecar("UserPromptSubmit")).unwrap();
@@ -508,39 +467,15 @@ fn remote_sidecar_refresh_with_identical_bytes_is_not_a_new_report() {
 #[test]
 fn attach_reuses_generation_and_rejects_the_previous_sync_response() {
     let root = root("remote-attach-race");
-    let links = root.join("links");
-    let (db, mut project, session) = fixture(&root, "claude");
-    prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-    let mut record = get(&db, &session.id).unwrap().unwrap();
-    record.remote_metadata_path = Some("/home/me/metadata.json".into());
-    project.environment = AgentEnvironment {
-        kind: "ssh".into(),
-        distribution: None,
-        ssh: Some(crate::ssh::SshConnection {
-            host: "example.test".into(),
-            user: None,
-            port: None,
-            identity_file: None,
-            host_key: None,
-        }),
-    };
-    let payload = |event: &str| {
-        serde_json::json!({
-            "hook_event_name": event,
-            "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-            "transcript_path": null,
-            "cwd": root
-        })
+    let (project, record) = remote_launched(&root);
+    let report = |event: &str| {
+        let id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        envelope(&record, "claude", hook(event, id, root.to_str().unwrap()))
     };
     let generation = Arc::new(Mutex::new(0));
     let (mut old_parser, old_sync) =
         remote_sidecar_pair(&record, &project, Arc::clone(&generation));
-    let working = serde_json::json!({
-        "version": 1,
-        "runId": record.run_id,
-        "provider": "claude",
-        "payload": payload("UserPromptSubmit")
-    });
+    let working = report("UserPromptSubmit");
     assert!(old_parser
         .push(&osc(record.run_id.as_deref().unwrap(), &working))
         .is_empty());
@@ -553,17 +488,11 @@ fn attach_reuses_generation_and_rejects_the_previous_sync_response() {
         .push(&osc(record.run_id.as_deref().unwrap(), &working))
         .is_empty());
 
-    let stopped = serde_json::json!({
-        "version": 1,
-        "runId": record.run_id,
-        "provider": "claude",
-        "payload": payload("Stop")
-    });
     old_sync
-        .install_if_generation(stale_generation, stopped.to_string().as_bytes())
+        .install_if_generation(stale_generation, report("Stop").to_string().as_bytes())
         .unwrap();
     assert_eq!(
-        parse_sidecar(&std::fs::read(record.metadata_path.unwrap()).unwrap())
+        parse_sidecar(&std::fs::read(record.metadata_path.as_ref().unwrap()).unwrap())
             .unwrap()
             .working,
         Some(true)
@@ -709,13 +638,7 @@ fn design_launch_arguments_pass_launch_validation_on_resume() {
 fn observe_hook(record: &ConversationRecord, provider: &str, payload: serde_json::Value) {
     std::fs::write(
         record.metadata_path.as_ref().unwrap(),
-        serde_json::json!({
-            "version": 1,
-            "runId": record.run_id,
-            "provider": provider,
-            "payload": payload,
-        })
-        .to_string(),
+        envelope(record, provider, payload).to_string(),
     )
     .unwrap();
 }
@@ -885,17 +808,11 @@ fn claude_and_codex_hooks_report_live_turn_activity() {
     for (provider, stop_event) in [("claude", "StopFailure"), ("codex", "Stop")] {
         let case_root = root.join(provider);
         std::fs::create_dir(&case_root).unwrap();
-        let (db, project, session) = fixture(&case_root, provider);
-        prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-        let record = get(&db, &session.id).unwrap().unwrap();
+        let (db, project, session, record) = launched(&case_root, &links, provider);
         let payload = |event: &str| {
-            serde_json::json!({
-                "hook_event_name": event,
-                "session_id": id,
-                "transcript_path": null,
-                "cwd": project.path,
-                "source": if event == "SessionStart" { Some("startup") } else { None }
-            })
+            let mut payload = hook(event, id, &project.path);
+            payload["source"] = (event == "SessionStart").then_some("startup").into();
+            payload
         };
 
         observe_hook(&record, provider, payload("SessionStart"));
@@ -1061,10 +978,7 @@ fn run_posix_hook(
 #[test]
 fn unwritable_hook_outputs_never_block_the_agent() {
     let root = root("hook-unwritable");
-    let links = root.join("links");
-    let (db, project, session) = fixture(&root, "claude");
-    prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-    let record = get(&db, &session.id).unwrap().unwrap();
+    let (_, project, _, record) = launched(&root, &root.join("links"), "claude");
     let missing = root.join("missing");
     let missing_metadata = missing.join("metadata.json");
     let missing_terminal = missing.join("tty");
@@ -1096,7 +1010,7 @@ fn unwritable_hook_outputs_never_block_the_agent() {
                 command,
                 &record,
                 provider,
-                payload,
+                payload.clone(),
                 Some(&missing_terminal),
                 &[],
             );
@@ -1110,11 +1024,7 @@ fn unwritable_hook_outputs_never_block_the_agent() {
                 &format!("{{ trap '' XFSZ; ulimit -f 0; {command}; }}"),
                 &record,
                 provider,
-                serde_json::json!({
-                    "hook_event_name": event,
-                    "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-                    "cwd": project.path,
-                }),
+                payload,
                 None,
                 &[],
             );
@@ -1138,18 +1048,10 @@ fn unwritable_hook_outputs_never_block_the_agent() {
 #[test]
 fn compact_session_start_preserves_active_turn_and_updates_identity() {
     let root = root("hook-activity");
-    let links = root.join("links");
-    let (db, project, session) = fixture(&root, "claude");
-    prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-    let record = get(&db, &session.id).unwrap().unwrap();
+    let (_, project, _, record) = launched(&root, &root.join("links"), "claude");
     let id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     let payload = |event: &str, source: Option<&str>| {
-        let mut payload = serde_json::json!({
-            "hook_event_name": event,
-            "session_id": id,
-            "transcript_path": null,
-            "cwd": project.path,
-        });
+        let mut payload = hook(event, id, &project.path);
         if let Some(source) = source {
             payload["source"] = source.into();
         }
@@ -1165,44 +1067,18 @@ fn compact_session_start_preserves_active_turn_and_updates_identity() {
         None,
         &[],
     );
-    run_posix_hook(
-        &commands[2],
-        &record,
-        "claude",
-        payload("UserPromptSubmit", None),
-        None,
-        &[],
-    );
-    let working =
-        parse_sidecar(&std::fs::read(record.metadata_path.as_ref().unwrap()).unwrap()).unwrap();
-    assert_eq!(working.working, Some(true));
-    assert_eq!(working.source.as_deref(), Some("startup"));
-
-    run_posix_hook(
-        &commands[0],
-        &record,
-        "claude",
-        payload("SessionStart", Some("compact")),
-        None,
-        &[],
-    );
-    let compact =
-        parse_sidecar(&std::fs::read(record.metadata_path.as_ref().unwrap()).unwrap()).unwrap();
-    assert_eq!(compact.working, Some(true));
-    assert_eq!(compact.source.as_deref(), Some("compact"));
-
-    run_posix_hook(
-        &commands[3],
-        &record,
-        "claude",
-        payload("Stop", None),
-        None,
-        &[],
-    );
-    let idle =
-        parse_sidecar(&std::fs::read(record.metadata_path.as_ref().unwrap()).unwrap()).unwrap();
-    assert_eq!(idle.working, Some(false));
-    assert_eq!(idle.source.as_deref(), Some("compact"));
+    for (command, event, source, working, retained) in [
+        (2, "UserPromptSubmit", None, true, "startup"),
+        (0, "SessionStart", Some("compact"), true, "compact"),
+        (3, "Stop", None, false, "compact"),
+    ] {
+        let payload = payload(event, source);
+        run_posix_hook(&commands[command], &record, "claude", payload, None, &[]);
+        let sidecar =
+            parse_sidecar(&std::fs::read(record.metadata_path.as_ref().unwrap()).unwrap()).unwrap();
+        assert_eq!(sidecar.working, Some(working), "{event}");
+        assert_eq!(sidecar.source.as_deref(), Some(retained), "{event}");
+    }
 
     let stop_with = |task_type: &str, description: &str| {
         let mut stop = payload("Stop", None);
@@ -1225,20 +1101,13 @@ fn compact_session_start_preserves_active_turn_and_updates_identity() {
 #[test]
 fn hooks_publish_bounded_turns_and_awaited_replies() {
     let root = root("hook-turns");
-    let links = root.join("links");
-    let (db, project, session) = fixture(&root, "codex");
-    prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-    let record = get(&db, &session.id).unwrap().unwrap();
+    let (db, project, session, record) = launched(&root, &root.join("links"), "codex");
     let osc_path = root.join("hook.osc");
     let payload = |event: &str, message: Option<&str>| {
-        serde_json::json!({
-            "hook_event_name": event,
-            "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-            "transcript_path": null,
-            "cwd": project.path,
-            "source": if event == "SessionStart" { Some("startup") } else { None },
-            "last_assistant_message": message,
-        })
+        let mut payload = hook(event, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", &project.path);
+        payload["source"] = (event == "SessionStart").then_some("startup").into();
+        payload["last_assistant_message"] = message.into();
+        payload
     };
     let commands = hook_commands(false);
     let stop = |message: &str| {
@@ -1345,18 +1214,11 @@ fn hooks_publish_bounded_turns_and_awaited_replies() {
 fn session_end_preserves_a_start_transition_until_reconcile() {
     let root = root("hook-transition");
     let links = root.join("links");
-    let (db, project, session) = fixture(&root, "claude");
-    prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-    let first = get(&db, &session.id).unwrap().unwrap();
+    let (db, project, session, first) = launched(&root, &links, "claude");
     let first_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     let second_id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
     let payload = |event: &str, id: &str, source: Option<&str>| {
-        let mut payload = serde_json::json!({
-            "hook_event_name": event,
-            "session_id": id,
-            "transcript_path": null,
-            "cwd": project.path,
-        });
+        let mut payload = hook(event, id, &project.path);
         if let Some(source) = source {
             payload["source"] = source.into();
         }
@@ -1401,19 +1263,12 @@ fn session_end_preserves_a_start_transition_until_reconcile() {
 
     let first_end_root = root.join("first-end");
     std::fs::create_dir(&first_end_root).unwrap();
-    let (end_db, end_project, end_session) = fixture(&first_end_root, "codex");
-    prepare_launch(&end_db, &links, &end_session, &end_project, None, &[]).unwrap();
-    let first_end = get(&end_db, &end_session.id).unwrap().unwrap();
+    let (end_db, end_project, end_session, first_end) = launched(&first_end_root, &links, "codex");
     run_posix_hook(
         &commands[1],
         &first_end,
         "codex",
-        serde_json::json!({
-            "hook_event_name": "SessionEnd",
-            "session_id": first_id,
-            "transcript_path": null,
-            "cwd": end_project.path,
-        }),
+        hook("SessionEnd", first_id, &end_project.path),
         None,
         &[],
     );
@@ -1433,19 +1288,12 @@ fn session_end_preserves_a_start_transition_until_reconcile() {
 #[test]
 fn child_agent_hooks_do_not_replace_root_metadata() {
     let root = root("child-hooks");
-    let links = root.join("links");
-    let (db, project, session) = fixture(&root, "claude");
-    prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-    let record = get(&db, &session.id).unwrap().unwrap();
+    let (_, project, _, record) = launched(&root, &root.join("links"), "claude");
     let command = &hook_commands(false)[0];
     let payload = |id: &str| {
-        serde_json::json!({
-            "hook_event_name": "SessionStart",
-            "session_id": id,
-            "transcript_path": null,
-            "cwd": project.path,
-            "source": "startup"
-        })
+        let mut payload = hook("SessionStart", id, &project.path);
+        payload["source"] = "startup".into();
+        payload
     };
     run_posix_hook(
         command,
@@ -1577,17 +1425,9 @@ fn claude_and_codex_hooks_link_ids_and_prepare_exact_resume_commands() {
         }
 
         let record = get(&db, &session.id).unwrap().unwrap();
-        observe_hook(
-            &record,
-            provider,
-            serde_json::json!({
-                "hook_event_name": "SessionStart",
-                "session_id": id,
-                "transcript_path": null,
-                "cwd": project.path,
-                "source": "startup"
-            }),
-        );
+        let mut startup = hook("SessionStart", id, &project.path);
+        startup["source"] = "startup".into();
+        observe_hook(&record, provider, startup);
         reconcile(&db, &session, &project, false).unwrap();
         let conversation = fields(&db, &session).unwrap().conversation.unwrap();
         assert_eq!(conversation.session_id, id);
@@ -1602,17 +1442,10 @@ fn claude_and_codex_hooks_link_ids_and_prepare_exact_resume_commands() {
 
         // Stopped before its first message: no transcript, so no resume.
         let record = get(&db, &session.id).unwrap().unwrap();
-        observe_hook(
-            &record,
-            provider,
-            serde_json::json!({
-                "hook_event_name": "SessionStart",
-                "session_id": id,
-                "transcript_path": case_root.join(format!("{id}.jsonl")),
-                "cwd": project.path,
-                "source": "resume"
-            }),
-        );
+        let mut resume = hook("SessionStart", id, &project.path);
+        resume["transcript_path"] = serde_json::json!(case_root.join(format!("{id}.jsonl")));
+        resume["source"] = "resume".into();
+        observe_hook(&record, provider, resume);
         reconcile(&db, &session, &project, false).unwrap();
         assert!(fields(&db, &session).unwrap().conversation.is_some());
         let fresh = prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
@@ -1662,17 +1495,9 @@ fn initial_prompt_is_appended_only_to_a_launch_starting_a_new_conversation() {
         assert_eq!(separated.args[separated.args.len() - 2..], ["--", prompt]);
         assert_eq!(separated.args.iter().filter(|arg| *arg == "--").count(), 1);
 
-        observe_hook(
-            &get(&db, &session.id).unwrap().unwrap(),
-            provider,
-            serde_json::json!({
-                "hook_event_name": "SessionStart",
-                "session_id": id,
-                "transcript_path": null,
-                "cwd": project.path,
-                "source": "startup"
-            }),
-        );
+        let mut startup = hook("SessionStart", id, &project.path);
+        startup["source"] = "startup".into();
+        observe_hook(&get(&db, &session.id).unwrap().unwrap(), provider, startup);
         reconcile(&db, &session, &project, false).unwrap();
         let mut resumed = prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
         assert_eq!(
@@ -1690,20 +1515,10 @@ fn interrupted_exact_hook_resume_without_sidecar_preserves_link() {
     for provider in ["claude", "codex"] {
         let root = root(&format!("{provider}-interrupted-resume"));
         let links = root.join("links");
-        let (db, project, session) = fixture(&root, provider);
-        prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-        let first = get(&db, &session.id).unwrap().unwrap();
-        observe_hook(
-            &first,
-            provider,
-            serde_json::json!({
-                "hook_event_name": "SessionStart",
-                "session_id": id,
-                "transcript_path": null,
-                "cwd": project.path,
-                "source": "startup"
-            }),
-        );
+        let (db, project, session, first) = launched(&root, &links, provider);
+        let mut startup = hook("SessionStart", id, &project.path);
+        startup["source"] = "startup".into();
+        observe_hook(&first, provider, startup);
         reconcile(&db, &session, &project, false).unwrap();
 
         prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
@@ -1742,21 +1557,14 @@ fn interrupted_exact_hook_resume_without_sidecar_preserves_link() {
 #[test]
 fn hook_payload_rejects_a_relative_working_directory() {
     let root = root("hook-cwd");
-    let links = root.join("links");
-    let (db, project, session) = fixture(&root, "claude");
-    prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-    let record = get(&db, &session.id).unwrap().unwrap();
-    observe_hook(
-        &record,
-        "claude",
-        serde_json::json!({
-            "hook_event_name": "SessionStart",
-            "session_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
-            "transcript_path": null,
-            "cwd": "relative",
-            "source": "startup"
-        }),
+    let (db, project, session, record) = launched(&root, &root.join("links"), "claude");
+    let mut payload = hook(
+        "SessionStart",
+        "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        "relative",
     );
+    payload["source"] = "startup".into();
+    observe_hook(&record, "claude", payload);
     reconcile(&db, &session, &project, false).unwrap();
     assert!(fields(&db, &session)
         .unwrap()
@@ -1849,22 +1657,12 @@ fn unrequested_resume_replaces_startup_identity_but_exact_resume_does_not() {
     for provider in ["claude", "codex"] {
         let root = root(&format!("{provider}-resume-transition"));
         let links = root.join("links");
-        let (db, project, session) = fixture(&root, provider);
-        prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-        let first_run = get(&db, &session.id).unwrap().unwrap();
+        let (db, project, session, first_run) = launched(&root, &links, provider);
         assert!(first_run.requested_session_id.is_none());
         let write = |record: &ConversationRecord, id: &str, source: &str| {
-            observe_hook(
-                record,
-                provider,
-                serde_json::json!({
-                    "hook_event_name": "SessionStart",
-                    "session_id": id,
-                    "transcript_path": null,
-                    "cwd": project.path,
-                    "source": source
-                }),
-            );
+            let mut payload = hook("SessionStart", id, &project.path);
+            payload["source"] = source.into();
+            observe_hook(record, provider, payload);
         };
         let startup = "11111111-1111-4111-8111-111111111111";
         let resumed = "22222222-2222-4222-8222-222222222222";
@@ -1917,21 +1715,11 @@ fn unrequested_resume_replaces_startup_identity_but_exact_resume_does_not() {
 fn hook_identity_changes_require_clear_or_fork() {
     let root = root("hook-identity");
     let links = root.join("links");
-    let (db, project, session) = fixture(&root, "claude");
-    prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-    let record = get(&db, &session.id).unwrap().unwrap();
+    let (db, project, session, record) = launched(&root, &links, "claude");
     let write = |record: &ConversationRecord, id: &str, source: &str| {
-        observe_hook(
-            record,
-            "claude",
-            serde_json::json!({
-                "hook_event_name": "SessionStart",
-                "session_id": id,
-                "transcript_path": null,
-                "cwd": project.path,
-                "source": source
-            }),
-        );
+        let mut payload = hook("SessionStart", id, &project.path);
+        payload["source"] = source.into();
+        observe_hook(record, "claude", payload);
     };
     let first = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
     write(&record, first, "startup");
@@ -1963,17 +1751,9 @@ fn hook_identity_changes_require_clear_or_fork() {
     prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
     let ended = get(&db, &session.id).unwrap().unwrap();
     let ended_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-    observe_hook(
-        &ended,
-        "claude",
-        serde_json::json!({
-            "hook_event_name": "SessionEnd",
-            "session_id": ended_id,
-            "transcript_path": null,
-            "cwd": project.path,
-            "reason": "clear"
-        }),
-    );
+    let mut end = hook("SessionEnd", ended_id, &project.path);
+    end["reason"] = "clear".into();
+    observe_hook(&ended, "claude", end);
     reconcile(&db, &session, &project, false).unwrap();
     let rejected_end = fields(&db, &session).unwrap();
     assert_eq!(
@@ -1985,12 +1765,11 @@ fn hook_identity_changes_require_clear_or_fork() {
     observe_hook(
         &ended,
         "claude",
-        serde_json::json!({
-            "hook_event_name": "SessionEnd",
-            "session_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
-            "transcript_path": null,
-            "cwd": project.path
-        }),
+        hook(
+            "SessionEnd",
+            "ffffffff-ffff-4fff-8fff-ffffffffffff",
+            &project.path,
+        ),
     );
     reconcile(&db, &session, &project, false).unwrap();
     assert_eq!(
@@ -2026,18 +1805,11 @@ fn hook_identity_changes_require_clear_or_fork() {
 
     let first_end_root = root.join("first-session-end");
     std::fs::create_dir(&first_end_root).unwrap();
-    let (end_db, end_project, end_session) = fixture(&first_end_root, "codex");
-    prepare_launch(&end_db, &links, &end_session, &end_project, None, &[]).unwrap();
-    let first_end = get(&end_db, &end_session.id).unwrap().unwrap();
+    let (end_db, end_project, end_session, first_end) = launched(&first_end_root, &links, "codex");
     observe_hook(
         &first_end,
         "codex",
-        serde_json::json!({
-            "hook_event_name": "SessionEnd",
-            "session_id": ended_id,
-            "transcript_path": null,
-            "cwd": end_project.path
-        }),
+        hook("SessionEnd", ended_id, &end_project.path),
     );
     reconcile(&end_db, &end_session, &end_project, false).unwrap();
     assert_eq!(
@@ -2062,7 +1834,7 @@ fn omp_history_requires_a_native_title_slot_or_legacy_session_header() {
         session_file: Some(file.to_string_lossy().into()),
         name: None,
     };
-    let (_, project, _) = fixture(&root, "omp");
+    let project = local_project("project", "Project", &root);
     history(&file, "omp", id);
     verify_history(&project, &conversation).unwrap();
 
@@ -2120,9 +1892,7 @@ fn omp_new_launch_appends_the_last_config_overlay_before_separator() {
 fn rollback_restores_the_post_reconcile_record_exactly() {
     let root = root("rollback");
     let links = root.join("links");
-    let (db, project, session) = fixture(&root, "pi");
-    prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-    let record = get(&db, &session.id).unwrap().unwrap();
+    let (db, project, session, record) = launched(&root, &links, "pi");
     let id = "88888888-8888-4888-8888-888888888888";
     let file = root.join("history.jsonl");
     history(&file, "pi", id);
@@ -2206,9 +1976,7 @@ fn active_pending_run_defers_missing_link_and_identical_reconcile_is_noop() {
 fn empty_history_is_not_linked_and_restarts_as_a_new_conversation() {
     let root = root("empty-history");
     let links = root.join("links");
-    let (db, project, session) = fixture(&root, "pi");
-    prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-    let record = get(&db, &session.id).unwrap().unwrap();
+    let (db, project, session, record) = launched(&root, &links, "pi");
     observe(
         &record,
         "pi",
@@ -2232,9 +2000,7 @@ fn empty_history_is_not_linked_and_restarts_as_a_new_conversation() {
 fn missing_verified_history_remains_an_explicit_error() {
     let root = root("deleted-history");
     let links = root.join("links");
-    let (db, project, session) = fixture(&root, "pi");
-    prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-    let record = get(&db, &session.id).unwrap().unwrap();
+    let (db, project, session, record) = launched(&root, &links, "pi");
     let file = root.join("history.jsonl");
     let id = "77777777-7777-4777-8777-777777777777";
     history(&file, "pi", id);
@@ -2252,10 +2018,7 @@ fn missing_verified_history_remains_an_explicit_error() {
 #[test]
 fn reconcile_reports_only_valid_live_working_state() {
     let root = root("working");
-    let links = root.join("links");
-    let (db, project, session) = fixture(&root, "pi");
-    prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
-    let record = get(&db, &session.id).unwrap().unwrap();
+    let (db, project, session, record) = launched(&root, &root.join("links"), "pi");
     let id = "99999999-9999-4999-8999-999999999999";
     let file = root.join("history.jsonl");
     history(&file, "pi", id);
@@ -2393,9 +2156,7 @@ fn lifecycle_preserves_links_and_blocks_invalid_sidecars_and_headers() {
 fn omp_existing_and_parallel_agents_get_exact_resume_arguments_and_unique_runs() {
     let root = root("argv");
     let links = root.join("links");
-    let (db, project, omp) = fixture(&root, "omp");
-    prepare_launch(&db, &links, &omp, &project, None, &[]).unwrap();
-    let record = get(&db, &omp.id).unwrap().unwrap();
+    let (db, project, omp, record) = launched(&root, &links, "omp");
     let id = "33333333-3333-4333-8333-333333333333";
     let file = root.join("omp.jsonl");
     history(&file, "omp", id);
@@ -2467,36 +2228,34 @@ fn omp_existing_and_parallel_agents_get_exact_resume_arguments_and_unique_runs()
 fn conversation_reference_and_name_survive_reopen() {
     let root = root("reopen");
     let db_path = root.join("agents.sqlite");
-    let links = root.join("links");
-    let project;
-    let session;
+    let project = local_project("project", "Project", &root);
+    let session = AgentSession {
+        id: "agent".into(),
+        project_id: project.id.clone(),
+        name: "Pi".into(),
+        custom_name: None,
+        kind: "terminal".into(),
+        service_id: None,
+        working_directory: None,
+        executable: "pi".into(),
+        args: Vec::new(),
+        created_at: "2026-01-01T00:00:00Z".into(),
+        favorite: false,
+        design: false,
+        env: Default::default(),
+    };
     {
+        // Closed before any reconciliation: the launch stays pending with an unread sidecar.
         let db = Connection::open(&db_path).unwrap();
         db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE agent_sessions (id TEXT PRIMARY KEY, data TEXT NOT NULL);").unwrap();
         initialize(&db).unwrap();
-        project = local_project("project", "Project", &root);
-        session = AgentSession {
-            id: "agent".into(),
-            project_id: project.id.clone(),
-            name: "Pi".into(),
-            custom_name: None,
-            kind: "terminal".into(),
-            service_id: None,
-            working_directory: None,
-            executable: "pi".into(),
-            args: Vec::new(),
-            created_at: "2026-01-01T00:00:00Z".into(),
-            favorite: false,
-            design: false,
-            env: Default::default(),
-        };
         db.execute(
             "INSERT INTO agent_sessions(id,data) VALUES (?1,?2)",
             params![session.id, serde_json::to_string(&session).unwrap()],
         )
         .unwrap();
         session_saved(&db, None, &session).unwrap();
-        prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
+        prepare_launch(&db, &root.join("links"), &session, &project, None, &[]).unwrap();
         let record = get(&db, &session.id).unwrap().unwrap();
         let id = "44444444-4444-4444-8444-444444444444";
         let file = root.join("pi.jsonl");
@@ -2583,9 +2342,7 @@ fn history_directory(label: &str, count: u64) -> PathBuf {
 #[test]
 fn local_history_pages_the_newest_files_first_within_bounds() {
     let directory = history_directory("history-local", 205);
-    let project_root = root("history-local-project");
-    let (_, mut project, _) = fixture(&project_root, "omp");
-    project.path = directory.to_string_lossy().into();
+    let project = local_project("project", "Project", &directory);
     let page = |offset, limit| {
         let (files, more) =
             history_files(&project, directory.to_str().unwrap(), offset, limit).unwrap();
@@ -2620,7 +2377,6 @@ fn local_history_pages_the_newest_files_first_within_bounds() {
         Ok((files, false)) if files.is_empty()
     ));
     std::fs::remove_dir_all(directory.parent().unwrap()).unwrap();
-    std::fs::remove_dir_all(project_root).unwrap();
 }
 
 #[cfg(unix)]
@@ -2665,7 +2421,7 @@ fn remote_history_script_pages_newest_first() {
 #[test]
 fn deleting_a_history_removes_its_artifacts_and_backups_only() {
     let project_root = root("history-delete-project");
-    let (_, project, _) = fixture(&project_root, "omp");
+    let project = local_project("project", "Project", &project_root);
     let populated = |label: &str| {
         let directory = root(label);
         for name in ["a", "ab"] {

@@ -11,6 +11,7 @@ import type {
   GitComparison,
   GitContent,
   GitRepository,
+  GitSide,
 } from "../domain/projectGit";
 import { deferred } from "../testing/deferred";
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
@@ -89,19 +90,17 @@ function Harness({
   renderedLoadings.push(state.loading);
   return null;
 }
-async function render(
-  id = "a",
-  visible = true,
-  onMutation?: (projectId?: string, branch?: string | null) => void,
-) {
-  await act(async () =>
-    root.render(<Harness id={id} visible={visible} onMutation={onMutation} />),
-  );
+async function render(props: Partial<Parameters<typeof Harness>[0]> = {}) {
+  await act(async () => root.render(<Harness id="a" visible {...props} />));
+}
+async function select(path: string, side: GitSide = "unstaged") {
+  await act(async () => state.updateDraft({ selection: { path, side } }));
 }
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.useFakeTimers();
-  vi.clearAllMocks();
+  vi.resetAllMocks();
+  vi.restoreAllMocks();
   vi.mocked(api.readGitRepository).mockResolvedValue(repository("1"));
   renderedDiffs = [];
   renderedLoadings = [];
@@ -118,9 +117,9 @@ it("reports loading synchronously on mount and project changes until each first 
   const readA = deferred<GitRepository>();
   const readB = deferred<GitRepository>();
   vi.mocked(api.readGitRepository)
-    .mockImplementationOnce(() => readA.promise)
-    .mockImplementationOnce(() => readB.promise);
-  await render("a");
+    .mockReturnValueOnce(readA.promise)
+    .mockReturnValueOnce(readB.promise);
+  await render();
   expect(renderedLoadings[0]).toBe(true);
   expect(state.loading).toBe(true);
   expect(state.repo).toBeNull();
@@ -128,7 +127,7 @@ it("reports loading synchronously on mount and project changes until each first 
   expect(state.loading).toBe(false);
 
   const firstBRender = renderedLoadings.length;
-  await render("b");
+  await render({ id: "b" });
   expect(renderedLoadings[firstBRender]).toBe(true);
   expect(state.loading).toBe(true);
   expect(state.repo).toBeNull();
@@ -139,9 +138,7 @@ it("reports loading synchronously on mount and project changes until each first 
 it.each([false, true])(
   "handles a missing project before loading and after clearing selection (visible=%s)",
   async (visible) => {
-    await act(async () =>
-      root.render(<Harness id={undefined} visible={visible} />),
-    );
+    await render({ id: undefined, visible });
     expect(state.repo).toBeNull();
     expect(state.diff).toBeNull();
     expect(state.stale).toBe(false);
@@ -151,13 +148,9 @@ it.each([false, true])(
 
     vi.mocked(api.readGitComparison).mockResolvedValueOnce(comparison("a.ts"));
     await render();
-    await act(async () =>
-      state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-    );
+    await select("a.ts");
     expect(state.diff?.path).toBe("a.ts");
-    await act(async () =>
-      root.render(<Harness id={undefined} visible={visible} />),
-    );
+    await render({ id: undefined, visible });
     await act(async () => vi.advanceTimersByTimeAsync(3000));
     expect(state.repo).toBeNull();
     expect(state.diff).toBeNull();
@@ -173,12 +166,12 @@ it("polls only while visible and preserves each project's draft", async () => {
   await act(async () => state.updateDraft({ message: "reviewed" }));
   await act(async () => vi.advanceTimersByTimeAsync(3000));
   expect(api.readGitRepository).toHaveBeenCalledTimes(2);
-  await render("a", false);
+  await render({ visible: false });
   await act(async () => vi.advanceTimersByTimeAsync(9000));
   expect(api.readGitRepository).toHaveBeenCalledTimes(2);
-  await render("b");
+  await render({ id: "b" });
   expect(state.draft.message).toBe("");
-  await render("a");
+  await render();
   expect(state.draft.message).toBe("reviewed");
 });
 it.each([
@@ -194,10 +187,9 @@ it.each([
   [
     "an oversized status",
     () =>
-      vi.mocked(api.readGitRepository).mockRejectedValue({
-        code: "outputTooLarge",
-        message: "La sortie Git dépasse la limite de 8 Mio.",
-      }),
+      vi
+        .mocked(api.readGitRepository)
+        .mockRejectedValue({ code: "outputTooLarge" }),
   ],
 ])(
   "pauses automatic refresh after %s until an explicit refresh clears it",
@@ -230,16 +222,7 @@ it("forces a cached truncated status to be read again when the panel reopens", a
     truncated: true,
   });
   const show = (visible: boolean) =>
-    act(async () =>
-      root.render(
-        <Harness
-          id="a"
-          visible={visible}
-          readCache={cache}
-          readScope="scope"
-        />,
-      ),
-    );
+    render({ visible, readCache: cache, readScope: "scope" });
   await show(true);
   expect(state.autoRefreshPaused).toBe(true);
   await show(false);
@@ -256,11 +239,7 @@ it("rereads a cached truncated scope after another scope paused", async () => {
     truncated: true,
   });
   const show = (id: string) =>
-    act(async () =>
-      root.render(
-        <Harness id={id} visible readCache={cache} readScope={`scope-${id}`} />,
-      ),
-    );
+    render({ id, readCache: cache, readScope: `scope-${id}` });
   await show("a");
   await show("b");
   await show("a");
@@ -270,7 +249,6 @@ it("rereads a cached truncated scope after another scope paused", async () => {
 it("stops loading after dismissing an oversized first read", async () => {
   vi.mocked(api.readGitRepository).mockRejectedValue({
     code: "outputTooLarge",
-    message: "La sortie Git dépasse la limite de 8 Mio.",
   });
   await render();
   expect(state.autoRefreshPaused).toBe(true);
@@ -280,20 +258,13 @@ it("stops loading after dismissing an oversized first read", async () => {
 });
 it("shows a persisted SSH snapshot while revalidating it immediately", async () => {
   const freshRead = deferred<GitRepository>();
-  vi.mocked(api.readGitRepository).mockImplementationOnce(
-    () => freshRead.promise,
-  );
-  await act(async () =>
-    root.render(
-      <Harness
-        id="ssh"
-        visible
-        readScope="scope"
-        environmentKind="ssh"
-        initialRepository={repository("persisted")}
-      />,
-    ),
-  );
+  vi.mocked(api.readGitRepository).mockReturnValueOnce(freshRead.promise);
+  await render({
+    id: "ssh",
+    readScope: "scope",
+    environmentKind: "ssh",
+    initialRepository: repository("persisted"),
+  });
   expect(state.repo?.version).toBe("persisted");
   expect(state.hasFreshStatus).toBe(false);
   expect(state.revalidating).toBe(true);
@@ -310,18 +281,17 @@ it("preserves Git state while suspended and forces a hidden refresh on resume", 
   vi.mocked(api.readGitComparison).mockResolvedValueOnce(
     comparison("a.ts", "1", "kept"),
   );
-  const view = (suspended: boolean) => (
-    <Harness
-      id="ssh"
-      visible={!suspended}
-      readCache={cache}
-      readScope="scope"
-      environmentKind="ssh"
-      suspended={suspended}
-    />
-  );
+  const show = (suspended: boolean, visible = !suspended) =>
+    render({
+      id: "ssh",
+      visible,
+      readCache: cache,
+      readScope: "scope",
+      environmentKind: "ssh",
+      suspended,
+    });
 
-  await act(async () => root.render(view(false)));
+  await show(false);
   await act(async () =>
     state.updateDraft({
       message: "keep draft",
@@ -336,12 +306,8 @@ it("preserves Git state while suspended and forces a hidden refresh on resume", 
 
   const statusRead = deferred<GitRepository>();
   const comparisonRead = deferred<GitComparison>();
-  vi.mocked(api.readGitRepository).mockImplementationOnce(
-    () => statusRead.promise,
-  );
-  vi.mocked(api.readGitComparison).mockImplementationOnce(
-    () => comparisonRead.promise,
-  );
+  vi.mocked(api.readGitRepository).mockReturnValueOnce(statusRead.promise);
+  vi.mocked(api.readGitComparison).mockReturnValueOnce(comparisonRead.promise);
   let pendingStatus!: Promise<void>;
   let pendingComparison!: Promise<void>;
   await act(async () => {
@@ -349,7 +315,7 @@ it("preserves Git state while suspended and forces a hidden refresh on resume", 
     pendingComparison = state.loadComparison();
     await Promise.resolve();
   });
-  await act(async () => root.render(view(true)));
+  await show(true);
   await act(async () => {
     statusRead.resolve(repository("ignored"));
     comparisonRead.resolve(comparison("a.ts", "ignored", "ignored"));
@@ -376,18 +342,7 @@ it("preserves Git state while suspended and forces a hidden refresh on resume", 
   expect(work).not.toHaveBeenCalled();
 
   vi.mocked(api.readGitRepository).mockResolvedValueOnce(repository("2"));
-  await act(async () =>
-    root.render(
-      <Harness
-        id="ssh"
-        visible={false}
-        readCache={cache}
-        readScope="scope"
-        environmentKind="ssh"
-        suspended={false}
-      />,
-    ),
-  );
+  await show(false, false);
   expect(api.readGitRepository).toHaveBeenCalledTimes(repositoryReads + 1);
   expect(state.repo?.version).toBe("2");
   expect(state.error).toBeNull();
@@ -397,21 +352,20 @@ it("revalidates a hidden SSH snapshot once after disconnecting and reconnecting"
   const firstRead = deferred<GitRepository>();
   const secondRead = deferred<GitRepository>();
   vi.mocked(api.readGitRepository)
-    .mockImplementationOnce(() => firstRead.promise)
-    .mockImplementationOnce(() => secondRead.promise);
-  const view = (id: string | undefined) => (
-    <Harness
-      id={id}
-      visible={false}
-      readScope={id ? "scope" : undefined}
-      environmentKind="ssh"
-      initialRepository={repository("persisted")}
-    />
-  );
+    .mockReturnValueOnce(firstRead.promise)
+    .mockReturnValueOnce(secondRead.promise);
+  const show = (id: string | undefined) =>
+    render({
+      id,
+      visible: false,
+      readScope: id ? "scope" : undefined,
+      environmentKind: "ssh",
+      initialRepository: repository("persisted"),
+    });
 
-  await act(async () => root.render(view(undefined)));
+  await show(undefined);
   expect(api.readGitRepository).not.toHaveBeenCalled();
-  await act(async () => root.render(view("ssh")));
+  await show("ssh");
   expect(state.repo?.version).toBe("persisted");
   expect(state.hasFreshStatus).toBe(false);
   expect(api.readGitRepository).toHaveBeenCalledOnce();
@@ -419,9 +373,9 @@ it("revalidates a hidden SSH snapshot once after disconnecting and reconnecting"
   expect(state.repo?.version).toBe("fresh");
   expect(state.hasFreshStatus).toBe(true);
 
-  await act(async () => root.render(view(undefined)));
+  await show(undefined);
   expect(state.hasFreshStatus).toBe(false);
-  await act(async () => root.render(view("ssh")));
+  await show("ssh");
   expect(api.readGitRepository).toHaveBeenCalledTimes(2);
   expect(state.hasFreshStatus).toBe(false);
   await act(async () => vi.advanceTimersByTimeAsync(30_000));
@@ -433,11 +387,7 @@ it("revalidates a hidden SSH snapshot once after disconnecting and reconnecting"
 });
 
 it("prefetches a hidden project once without starting its polling loop", async () => {
-  await act(async () =>
-    root.render(
-      <Harness id="ssh-hidden" visible={false} environmentKind="ssh" />,
-    ),
-  );
+  await render({ id: "ssh-hidden", visible: false, environmentKind: "ssh" });
   expect(api.readGitRepository).toHaveBeenCalledOnce();
   expect(state.repo?.version).toBe("1");
   await act(async () => vi.advanceTimersByTimeAsync(30_000));
@@ -445,9 +395,7 @@ it("prefetches a hidden project once without starting its polling loop", async (
 });
 
 it("polls SSH repositories less often without delaying the initial read", async () => {
-  await act(async () =>
-    root.render(<Harness id="ssh" visible environmentKind="ssh" />),
-  );
+  await render({ id: "ssh", environmentKind: "ssh" });
   expect(api.readGitRepository).toHaveBeenCalledTimes(1);
   await act(async () => vi.advanceTimersByTimeAsync(9_999));
   expect(api.readGitRepository).toHaveBeenCalledTimes(1);
@@ -459,39 +407,14 @@ it("reuses scoped status synchronously on A to B to A and isolates a changed pat
   vi.mocked(api.readGitRepository).mockImplementation(async () =>
     repository(String(vi.mocked(api.readGitRepository).mock.calls.length)),
   );
-  await act(async () =>
-    root.render(
-      <Harness
-        id="same"
-        visible
-        readCache={cache}
-        readScope='["same","/a","local",null]'
-      />,
-    ),
-  );
+  const show = (readScope: string) =>
+    render({ id: "same", readCache: cache, readScope });
+  await show('["same","/a","local",null]');
   expect(state.repo?.version).toBe("1");
-  await act(async () =>
-    root.render(
-      <Harness
-        id="same"
-        visible
-        readCache={cache}
-        readScope='["same","/b","wsl","Ubuntu"]'
-      />,
-    ),
-  );
+  await show('["same","/b","wsl","Ubuntu"]');
   expect(state.repo?.version).toBe("2");
   const renderCount = renderedLoadings.length;
-  await act(async () =>
-    root.render(
-      <Harness
-        id="same"
-        visible
-        readCache={cache}
-        readScope='["same","/a","local",null]'
-      />,
-    ),
-  );
+  await show('["same","/a","local",null]');
   expect(renderedLoadings[renderCount]).toBe(false);
   expect(state.repo?.version).toBe("1");
   expect(api.readGitRepository).toHaveBeenCalledTimes(2);
@@ -503,9 +426,7 @@ it("reports a branch read only when the repository was actually read", async () 
     ...repository("cached"),
     branch: "stale",
   }));
-  await act(async () =>
-    root.render(<Harness id="a" visible readCache={cache} readScope="scope" />),
-  );
+  await render({ readCache: cache, readScope: "scope" });
   expect(api.readGitRepository).not.toHaveBeenCalled();
   expect(state.repo?.version).toBe("cached");
   expect(state.hasFreshStatus).toBe(true);
@@ -525,9 +446,7 @@ it("invalidates mutable reads and increments revision after an explicit same-ver
   const cache = createGitReadCache();
   const scope = "scope";
   await cache.read(scope, gitReadKeys.branches, async () => ["cached"]);
-  await act(async () =>
-    root.render(<Harness id="a" visible readCache={cache} readScope={scope} />),
-  );
+  await render({ readCache: cache, readScope: scope });
   expect(state.revision).toBe(0);
   await act(async () => state.refresh());
   expect(cache.peek(scope, gitReadKeys.branches)).toBeUndefined();
@@ -540,9 +459,7 @@ it("does not invalidate mutable reads or increment revision during normal pollin
   const cache = createGitReadCache();
   const scope = "scope";
   await cache.read(scope, gitReadKeys.branches, async () => ["cached"]);
-  await act(async () =>
-    root.render(<Harness id="a" visible readCache={cache} readScope={scope} />),
-  );
+  await render({ readCache: cache, readScope: scope });
   await act(async () => vi.advanceTimersByTimeAsync(3000));
   expect(cache.peek(scope, gitReadKeys.branches)).toEqual(["cached"]);
   expect(api.readGitRepository).toHaveBeenCalledTimes(2);
@@ -551,26 +468,16 @@ it("does not invalidate mutable reads or increment revision during normal pollin
 
 it("does not publish an explicit refresh completed for an old scope", async () => {
   const cache = createGitReadCache();
-  await act(async () =>
-    root.render(
-      <Harness id="same" visible readCache={cache} readScope="scope-a" />,
-    ),
-  );
+  await render({ id: "same", readCache: cache, readScope: "scope-a" });
   const oldRead = deferred<GitRepository>();
-  vi.mocked(api.readGitRepository).mockImplementationOnce(
-    () => oldRead.promise,
-  );
+  vi.mocked(api.readGitRepository).mockReturnValueOnce(oldRead.promise);
   let pending!: Promise<void>;
   await act(async () => {
     pending = state.refresh();
     await Promise.resolve();
   });
   vi.mocked(api.readGitRepository).mockResolvedValue(repository("scope-b"));
-  await act(async () =>
-    root.render(
-      <Harness id="same" visible readCache={cache} readScope="scope-b" />,
-    ),
-  );
+  await render({ id: "same", readCache: cache, readScope: "scope-b" });
   await act(async () => {
     oldRead.resolve(repository("1"));
     await pending;
@@ -582,51 +489,32 @@ it("does not publish an explicit refresh completed for an old scope", async () =
 it("invalidates mutable scoped reads before and after a failed mutation", async () => {
   const cache = createGitReadCache();
   const scope = "scope";
-  await cache.read(scope, gitReadKeys.branches, async () => ["before"]);
-  await cache.read(
-    scope,
-    gitReadKeys.history("head", 50),
-    async () => "before",
-  );
-  await cache.read(
-    scope,
-    gitReadKeys.commitDetail("mutable"),
-    async () => "before",
-  );
-  await cache.read(
-    scope,
-    gitReadKeys.commitComparison("mutable", "a.ts"),
-    async () => "before",
-  );
-  await act(async () =>
-    root.render(<Harness id="a" visible readCache={cache} readScope={scope} />),
-  );
+  const seeded: [string, unknown][] = [
+    [gitReadKeys.branches, ["before"]],
+    [gitReadKeys.history("head", 50), "before"],
+    [gitReadKeys.commitDetail("mutable"), "before"],
+    [gitReadKeys.commitComparison("mutable", "a.ts"), "before"],
+  ];
+  for (const [key, value] of seeded)
+    await cache.read(scope, key, async () => value);
+  await render({ readCache: cache, readScope: scope });
   await act(async () =>
     state.mutate(async () => {
       await cache.read(scope, gitReadKeys.remotes, async () => ["during"]);
       throw new Error("failed");
     }),
   );
-  expect(cache.peek(scope, gitReadKeys.branches)).toBeUndefined();
+  for (const [key] of seeded) expect(cache.peek(scope, key)).toBeUndefined();
   expect(cache.peek(scope, gitReadKeys.remotes)).toBeUndefined();
-  expect(cache.peek(scope, gitReadKeys.history("head", 50))).toBeUndefined();
-  expect(
-    cache.peek(scope, gitReadKeys.commitDetail("mutable")),
-  ).toBeUndefined();
-  expect(
-    cache.peek(scope, gitReadKeys.commitComparison("mutable", "a.ts")),
-  ).toBeUndefined();
   expect(cache.peek(scope, gitReadKeys.repository)).toEqual(repository("1"));
   expect(state.error?.message).toBe("failed");
 });
 
 it("ignores delayed status from a previous project", async () => {
   const oldStatus = deferred<GitRepository>();
-  vi.mocked(api.readGitRepository).mockImplementationOnce(
-    () => oldStatus.promise,
-  );
-  await render("a");
-  await render("b");
+  vi.mocked(api.readGitRepository).mockReturnValueOnce(oldStatus.promise);
+  await render();
+  await render({ id: "b" });
   await act(async () => oldStatus.resolve(repository("old-a")));
   expect(state.repo?.version).toBe("1");
 });
@@ -635,9 +523,7 @@ it("reloads the selected diff once when polling finds a new repository version",
     async (_id, path, _side, version) => comparison(path, version, version),
   );
   await render();
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
   expect(api.readGitComparison).toHaveBeenLastCalledWith(
     "a",
     "a.ts",
@@ -661,31 +547,30 @@ it("reloads the selected diff once when polling finds a new repository version",
 });
 it("keeps the newest diff when repository versions change faster than comparison responses", async () => {
   let repositoryVersion = "1";
-  let resolveVersionTwo!: (value: GitComparison) => void;
+  const versionTwo = deferred<GitComparison>();
   vi.mocked(api.readGitRepository).mockImplementation(async () =>
     repository(repositoryVersion),
   );
   vi.mocked(api.readGitComparison).mockImplementation(
-    async (_id, path, _side, version) => {
-      if (version === "2")
-        return new Promise((resolve) => {
-          resolveVersionTwo = resolve;
-        });
-      return comparison(path, version, version);
-    },
+    async (_id, path, _side, version) =>
+      version === "2" ? versionTwo.promise : comparison(path, version, version),
   );
   await render();
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
 
   repositoryVersion = "2";
   await act(async () => vi.advanceTimersByTimeAsync(3000));
+  expect(api.readGitComparison).toHaveBeenLastCalledWith(
+    "a",
+    "a.ts",
+    "unstaged",
+    "2",
+  );
   expect(state.diff?.version).toBe("1");
   repositoryVersion = "3";
   await act(async () => vi.advanceTimersByTimeAsync(3000));
   expect(state.diff?.version).toBe("3");
-  await act(async () => resolveVersionTwo(comparison("a.ts", "2", "late")));
+  await act(async () => versionTwo.resolve(comparison("a.ts", "2", "late")));
   expect(state.diff?.version).toBe("3");
   expect(
     vi.mocked(api.readGitComparison).mock.calls.map((call) => call[3]),
@@ -694,26 +579,18 @@ it("keeps the newest diff when repository versions change faster than comparison
 it("reloads comparisons only when the selection changes or reload is explicit", async () => {
   const firstComparison = deferred<GitComparison>();
   vi.mocked(api.readGitComparison)
-    .mockImplementationOnce(() => firstComparison.promise)
+    .mockReturnValueOnce(firstComparison.promise)
     .mockImplementation(async (_id, path) => comparison(path, "1", "hello"));
   await render();
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
+  await select("a.ts");
   expect(api.readGitComparison).toHaveBeenCalledTimes(1);
   await act(async () =>
     firstComparison.resolve(comparison("a.ts", "1", "hello")),
   );
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
   expect(api.readGitComparison).toHaveBeenCalledTimes(1);
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "staged" } }),
-  );
+  await select("a.ts", "staged");
   expect(api.readGitComparison).toHaveBeenNthCalledWith(
     2,
     "a",
@@ -735,16 +612,10 @@ it("reuses a same-version file synchronously when revisiting it", async () => {
     comparison(path, "1", `${side}:${path}`),
   );
   await render();
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
-  await act(async () =>
-    state.updateDraft({ selection: { path: "b.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
+  await select("b.ts");
   const renderCount = renderedDiffs.length;
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
   expect(renderedDiffs[renderCount]?.before.text).toBe("unstaged:a.ts");
   expect(state.diff?.before.text).toBe("unstaged:a.ts");
   expect(api.readGitComparison).toHaveBeenCalledTimes(2);
@@ -753,15 +624,11 @@ it("isolates project caches even when repository versions and paths match", asyn
   vi.mocked(api.readGitComparison).mockImplementation(async (id, path) =>
     comparison(path, "1", id),
   );
-  await render("a");
-  await act(async () =>
-    state.updateDraft({ selection: { path: "same.ts", side: "unstaged" } }),
-  );
-  await render("b");
+  await render();
+  await select("same.ts");
+  await render({ id: "b" });
   const renderCount = renderedDiffs.length;
-  await act(async () =>
-    state.updateDraft({ selection: { path: "same.ts", side: "unstaged" } }),
-  );
+  await select("same.ts");
   expect(renderedDiffs[renderCount]).toBeNull();
   expect(state.diff?.before.text).toBe("b");
   expect(api.readGitComparison).toHaveBeenCalledTimes(2);
@@ -771,22 +638,14 @@ it("shows a stale cached revisit while revalidating it", async () => {
     comparison(path, "1", `old:${path}`),
   );
   await render();
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
-  await act(async () =>
-    state.updateDraft({ selection: { path: "b.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
+  await select("b.ts");
   vi.mocked(api.readGitRepository).mockResolvedValue(repository("2"));
   await act(async () => vi.advanceTimersByTimeAsync(3000));
   const freshComparison = deferred<GitComparison>();
-  vi.mocked(api.readGitComparison).mockImplementationOnce(
-    () => freshComparison.promise,
-  );
+  vi.mocked(api.readGitComparison).mockReturnValueOnce(freshComparison.promise);
   const renderCount = renderedDiffs.length;
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
   expect(renderedDiffs[renderCount]?.before.text).toBe("old:a.ts");
   expect(state.diff?.before.text).toBe("old:a.ts");
   expect(state.stale).toBe(true);
@@ -808,13 +667,9 @@ it("forces explicit comparison refreshes while retaining the old diff pending", 
     comparison("a.ts", "1", "old"),
   );
   await render();
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
   const freshComparison = deferred<GitComparison>();
-  vi.mocked(api.readGitComparison).mockImplementationOnce(
-    () => freshComparison.promise,
-  );
+  vi.mocked(api.readGitComparison).mockReturnValueOnce(freshComparison.promise);
   let pending!: Promise<void>;
   await act(async () => {
     pending = state.loadComparison();
@@ -834,9 +689,7 @@ it("clears stale-path refreshes from cache and permits a same-click retry", asyn
     comparison("a.ts", "1", "old"),
   );
   await render();
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
   vi.mocked(api.readGitComparison).mockRejectedValueOnce({
     code: "stalePath",
     message: "File disappeared",
@@ -849,9 +702,7 @@ it("clears stale-path refreshes from cache and permits a same-click retry", asyn
   vi.mocked(api.readGitComparison).mockResolvedValueOnce(
     comparison("a.ts", "1", "restored"),
   );
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
   expect(api.readGitComparison).toHaveBeenCalledTimes(3);
   expect(state.diff?.before.text).toBe("restored");
 });
@@ -860,9 +711,7 @@ it("re-reads the status without an error when a newer status drops the selection
     .mockResolvedValueOnce(comparison("a.ts", "1", "version one"))
     .mockRejectedValueOnce({ code: "stalePath", message: "File disappeared" });
   await render();
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
   expect(state.diff?.before.text).toBe("version one");
 
   vi.mocked(api.readGitRepository).mockResolvedValue(repository("2"));
@@ -882,9 +731,7 @@ it("retains the current diff after a transport error and permits a same-click re
     comparison("a.ts", "1", "old"),
   );
   await render();
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
   vi.mocked(api.readGitComparison).mockRejectedValueOnce({
     message: "SSH connection lost",
   });
@@ -895,26 +742,17 @@ it("retains the current diff after a transport error and permits a same-click re
   vi.mocked(api.readGitComparison).mockResolvedValueOnce(
     comparison("a.ts", "1", "fresh"),
   );
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
   expect(api.readGitComparison).toHaveBeenCalledTimes(3);
   expect(state.diff?.before.text).toBe("fresh");
 });
 it("retries a failed comparison on the next version without duplicating the active read", async () => {
-  let resolveRetry!: () => void;
+  const retry = deferred<GitComparison>();
   vi.mocked(api.readGitComparison)
     .mockRejectedValueOnce({ message: "Diff failed" })
-    .mockImplementationOnce(
-      (_id, path, _side, version) =>
-        new Promise((resolve) => {
-          resolveRetry = () => resolve(comparison(path, version));
-        }),
-    );
+    .mockReturnValueOnce(retry.promise);
   await render();
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
   expect(state.diff).toBe(null);
   expect(state.error?.message).toBe("Diff failed");
 
@@ -929,21 +767,17 @@ it("retries a failed comparison on the next version without duplicating the acti
     "unstaged",
     "2",
   );
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
   expect(api.readGitComparison).toHaveBeenCalledTimes(2);
 
-  await act(async () => resolveRetry());
+  await act(async () => retry.resolve(comparison("a.ts", "2")));
   expect(state.diff?.version).toBe("2");
 });
 it("publishes a successful mutation only after its status read and skips branch invalidation on the same branch", async () => {
   const onMutation = vi.fn();
-  await render("a", true, onMutation);
+  await render({ onMutation });
   const mutationRead = deferred<GitRepository>();
-  vi.mocked(api.readGitRepository).mockImplementationOnce(
-    () => mutationRead.promise,
-  );
+  vi.mocked(api.readGitRepository).mockReturnValueOnce(mutationRead.promise);
   let pending!: Promise<unknown>;
   await act(async () => {
     pending = state.mutate(() => Promise.resolve("done"));
@@ -963,7 +797,7 @@ it("publishes a successful mutation only after its status read and skips branch 
 it("publishes the fresh branch after status confirms it changed", async () => {
   const events: string[] = [];
   const onMutation = vi.fn(() => events.push("callback"));
-  await render("a", true, onMutation);
+  await render({ onMutation });
   vi.mocked(api.readGitRepository).mockImplementationOnce(async () => {
     events.push("status");
     return { ...repository("2"), branch: "feature" };
@@ -977,14 +811,14 @@ it("publishes the fresh branch after status confirms it changed", async () => {
 });
 it("falls back to branch invalidation after navigation or a failed post-mutation read", async () => {
   const onMutation = vi.fn();
-  await render("a", true, onMutation);
+  await render({ onMutation });
   const mutation = deferred<void>();
   let pending!: Promise<unknown>;
   await act(async () => {
     pending = state.mutate(() => mutation.promise);
   });
   vi.mocked(api.readGitRepository).mockResolvedValue(repository("project-b"));
-  await render("b", true, onMutation);
+  await render({ id: "b", onMutation });
   await act(async () => {
     mutation.resolve();
     await pending;
@@ -1019,32 +853,30 @@ it("locks every mutation after close preparation until cancellation without repo
   expect(work).toHaveBeenCalledOnce();
 });
 it("clears only the captured project's unchanged committed message", async () => {
-  await render("a");
+  await render();
   await act(async () => state.updateDraft({ message: "committed" }));
   const clearA = state.clearCommittedMessage;
   await act(async () => state.updateDraft({ message: "new draft" }));
   await act(async () => clearA("committed"));
   expect(state.draft.message).toBe("new draft");
-  await render("b");
+  await render({ id: "b" });
   await act(async () => state.updateDraft({ message: "project b" }));
   await act(async () => clearA("new draft"));
   expect(state.draft.message).toBe("project b");
-  await render("a");
+  await render();
   expect(state.draft.message).toBe("");
 });
 it("loads a selection deferred by a mutation once while retaining project selections", async () => {
   vi.mocked(api.readGitComparison).mockImplementation(
     async (_id, path, _side, version) => comparison(path, version),
   );
-  await render("a");
+  await render();
   const mutation = deferred<void>();
   let pending!: Promise<unknown>;
   await act(async () => {
     pending = state.mutate(() => mutation.promise);
   });
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
   expect(api.readGitComparison).not.toHaveBeenCalled();
   await act(async () => {
     mutation.resolve();
@@ -1057,21 +889,17 @@ it("loads a selection deferred by a mutation once while retaining project select
     "1",
   );
   expect(state.diff?.path).toBe("a.ts");
-  await render("b");
-  await act(async () =>
-    state.updateDraft({ selection: { path: "b.ts", side: "staged" } }),
-  );
-  await render("a");
+  await render({ id: "b" });
+  await select("b.ts", "staged");
+  await render();
   expect(state.draft.selection).toEqual({ path: "a.ts", side: "unstaged" });
 });
 it("waits for a mutation to finish before reloading the same selection", async () => {
   vi.mocked(api.readGitComparison).mockImplementation(
     async (_id, path, _side, version) => comparison(path, version, version),
   );
-  await render("a");
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
+  await render();
+  await select("a.ts");
   const mutation = deferred<void>();
   let pending!: Promise<unknown>;
   await act(async () => {
@@ -1098,16 +926,14 @@ it("does not read a hidden comparison and reloads it after reopening", async () 
     async (_id, path, _side, version) => comparison(path, version, version),
   );
   await render();
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
-  await render("a", false);
+  await select("a.ts");
+  await render({ visible: false });
   vi.mocked(api.readGitRepository).mockResolvedValue(repository("2"));
   await act(async () => vi.advanceTimersByTimeAsync(6000));
   expect(api.readGitRepository).toHaveBeenCalledTimes(1);
   expect(api.readGitComparison).toHaveBeenCalledTimes(1);
 
-  await render("a", true);
+  await render();
   expect(api.readGitComparison).toHaveBeenCalledTimes(2);
   expect(api.readGitComparison).toHaveBeenLastCalledWith(
     "a",
@@ -1120,13 +946,8 @@ it("does not read a hidden comparison and reloads it after reopening", async () 
 it("serializes clicks and preserves errors and draft after an uncertain mutation", async () => {
   await render();
   await act(async () => state.updateDraft({ message: "keep" }));
-  let reject!: (reason: unknown) => void;
-  const work = vi.fn(
-    () =>
-      new Promise((_, fail) => {
-        reject = fail;
-      }),
-  );
+  const mutation = deferred<never>();
+  const work = vi.fn(() => mutation.promise);
   let first!: Promise<unknown>;
   await act(async () => {
     first = state.mutate(work);
@@ -1136,7 +957,7 @@ it("serializes clicks and preserves errors and draft after an uncertain mutation
   });
   expect(work).toHaveBeenCalledTimes(1);
   await act(async () => {
-    reject({ message: "timeout", uncertain: true });
+    mutation.reject({ message: "timeout", uncertain: true });
     await first;
   });
   expect(state.error?.uncertain).toBe(true);
@@ -1149,9 +970,9 @@ it("keeps ordinary mutation failures through refresh and project navigation", as
     state.mutate(() => Promise.reject({ message: "Hook refused" })),
   );
   expect(state.error?.message).toBe("Hook refused");
-  await render("b");
+  await render({ id: "b" });
   expect(state.error).toBe(null);
-  await render("a");
+  await render();
   expect(state.error?.message).toBe("Hook refused");
   await act(async () => state.dismissError());
   expect(state.error).toBe(null);
@@ -1194,56 +1015,34 @@ it("preserves mutation and read diagnostics until each one is resolved", async (
 });
 it("retains a mutation error for its source project if navigation occurs during the operation", async () => {
   await render();
-  let reject!: (reason: unknown) => void;
+  const mutation = deferred<never>();
+  const work = vi.fn(() => mutation.promise);
   let pending!: Promise<unknown>;
   await act(async () => {
-    pending = state.mutate(
-      () =>
-        new Promise((_, fail) => {
-          reject = fail;
-        }),
-    );
+    pending = state.mutate(work);
   });
-  await render("b");
+  expect(work).toHaveBeenCalledOnce();
+  await render({ id: "b" });
   await act(async () => {
-    reject({ message: "Source failed" });
+    mutation.reject({ message: "Source failed" });
     await pending;
   });
   expect(state.error).toBe(null);
-  await render("a");
+  await render();
   expect(state.error?.message).toBe("Source failed");
 });
 it("ignores delayed comparisons after selection changes and clears deleted-file previews", async () => {
   const goneComparison = deferred<GitComparison>();
-  vi.mocked(api.readGitComparison).mockImplementationOnce(
-    () => goneComparison.promise,
-  );
+  vi.mocked(api.readGitComparison).mockReturnValueOnce(goneComparison.promise);
   await render();
-  await act(async () =>
-    state.updateDraft({ selection: { path: "gone.ts", side: "unstaged" } }),
-  );
+  await select("gone.ts");
   vi.mocked(api.readGitComparison).mockRejectedValue({
     code: "stalePath",
     message: "File disappeared",
   });
+  await select("next.ts");
   await act(async () =>
-    state.updateDraft({ selection: { path: "next.ts", side: "unstaged" } }),
-  );
-  const content = {
-    text: "old",
-    oid: null,
-    size: 3,
-    mode: "100644",
-    reason: null,
-  };
-  await act(async () =>
-    goneComparison.resolve({
-      path: "gone.ts",
-      oldPath: null,
-      version: "1",
-      before: content,
-      after: content,
-    }),
+    goneComparison.resolve(comparison("gone.ts", "1", "old")),
   );
   expect(state.diff).toBe(null);
   expect(state.error).toBeNull();
@@ -1253,41 +1052,29 @@ it("invalidates the origin project's comparison cache before a failed mutation",
     comparison(path),
   );
   await render();
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
-  await act(async () =>
-    state.updateDraft({ selection: { path: "b.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
+  await select("b.ts");
   await act(async () =>
     state.mutate(() => Promise.reject({ message: "Rejected" })),
   );
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
   expect(api.readGitComparison).toHaveBeenCalledTimes(3);
 });
 it("does not cache a late response from an abandoned selection", async () => {
   const lateComparison = deferred<GitComparison>();
   vi.mocked(api.readGitComparison)
-    .mockImplementationOnce(() => lateComparison.promise)
+    .mockReturnValueOnce(lateComparison.promise)
     .mockImplementation(async (_id, path) =>
       comparison(path, "1", `fresh:${path}`),
     );
   await render();
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
-  await act(async () =>
-    state.updateDraft({ selection: { path: "b.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
+  await select("b.ts");
   await act(async () =>
     lateComparison.resolve(comparison("a.ts", "1", "late")),
   );
   const renderCount = renderedDiffs.length;
-  await act(async () =>
-    state.updateDraft({ selection: { path: "a.ts", side: "unstaged" } }),
-  );
+  await select("a.ts");
   expect(renderedDiffs[renderCount]).toBeNull();
   expect(api.readGitComparison).toHaveBeenCalledTimes(3);
   expect(state.diff?.before.text).toBe("fresh:a.ts");

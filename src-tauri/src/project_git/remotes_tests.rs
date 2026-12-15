@@ -8,7 +8,7 @@ use crate::project_git::{
 };
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
-use std::{path::PathBuf, process::Command};
+use std::path::PathBuf;
 
 struct Repositories {
     root: PathBuf,
@@ -45,28 +45,11 @@ impl Repositories {
             &["remote", "add", "origin", bare.to_str().unwrap()],
         );
         Self::git_at(&root, &seed, &["push", "-qu", "origin", &main]);
-        Self::git_at(
-            &root,
-            &root,
-            &[
-                "clone",
-                "-q",
-                bare.to_str().unwrap(),
-                local.to_str().unwrap(),
-            ],
-        );
-        Self::git_at(
-            &root,
-            &root,
-            &[
-                "clone",
-                "-q",
-                bare.to_str().unwrap(),
-                peer.to_str().unwrap(),
-            ],
-        );
-        Self::configure(&root, &local);
-        Self::configure(&root, &peer);
+        for clone in [&local, &peer] {
+            let (from, to) = (bare.to_str().unwrap(), clone.to_str().unwrap());
+            Self::git_at(&root, &root, &["clone", "-q", from, to]);
+            Self::configure(&root, clone);
+        }
         let sessions = AgentSessions::open(&root.join("app-data")).unwrap();
         sessions
             .save_project(local_project("project", "Project", &local))
@@ -99,9 +82,36 @@ impl Repositories {
     }
 
     fn commit(&self, directory: &Path, content: &str, message: &str) {
-        std::fs::write(directory.join("tracked"), content).unwrap();
-        self.git(directory, &["add", "tracked"]);
+        self.commit_file(directory, "tracked", content, message);
+    }
+
+    fn commit_file(&self, directory: &Path, path: &str, content: &str, message: &str) {
+        std::fs::write(directory.join(path), content).unwrap();
+        self.git(directory, &["add", path]);
         self.git(directory, &["commit", "-qm", message]);
+    }
+
+    fn identity(&self) {
+        self.git(&self.local, &["config", "user.name", "Soreno Test"]);
+        self.git(
+            &self.local,
+            &["config", "user.email", "test@soreno.invalid"],
+        );
+    }
+
+    fn pull(&self, expected_url: String, rebase: bool) -> Result<GitMutationResult, GitError> {
+        pull(
+            &self.sessions,
+            "project",
+            "origin".into(),
+            expected_url,
+            &self.version(),
+            rebase,
+        )
+    }
+
+    fn read_local(&self, path: &str) -> String {
+        std::fs::read_to_string(self.local.join(path)).unwrap()
     }
 
     fn project(&self) -> AgentProject {
@@ -204,31 +214,11 @@ fn fetches_publishes_and_fast_forwards_without_inherited_side_effects() {
         temp.git(&temp.local, &["rev-parse", "refs/heads/unrelated"]),
         unrelated
     );
-    assert!(
-        Command::new("git")
-            .args([
-                "-C",
-                temp.local.to_str().unwrap(),
-                "show-ref",
-                "--verify",
-                "refs/tags/not-fetched"
-            ])
-            .output()
-            .unwrap()
-            .status
-            .success()
-            == false
-    );
+    assert!(temp
+        .git(&temp.local, &["tag", "--list", "not-fetched"])
+        .is_empty());
 
-    pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        url.clone(),
-        &temp.version(),
-        false,
-    )
-    .unwrap();
+    temp.pull(url.clone(), false).unwrap();
     assert_eq!(
         temp.git(&temp.local, &["rev-parse", "HEAD"]),
         temp.git(&temp.peer, &["rev-parse", "HEAD"])
@@ -255,7 +245,7 @@ fn fetches_publishes_and_fast_forwards_without_inherited_side_effects() {
         "origin/published"
     );
     assert_eq!(
-        std::fs::read_to_string(temp.local.join(".gitignore")).unwrap(),
+        temp.read_local(".gitignore"),
         "ignored.txt\nlocal fetch and push change\n"
     );
 }
@@ -285,20 +275,9 @@ fn pull_succeeds_while_an_agent_session_is_running() {
     temp.commit(&temp.peer, "remote\n", "remote change");
     temp.git(&temp.peer, &["push", "-q", "origin", &temp.main]);
 
-    pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        temp.remote_url(),
-        &temp.version(),
-        false,
-    )
-    .unwrap();
+    temp.pull(temp.remote_url(), false).unwrap();
 
-    assert_eq!(
-        std::fs::read_to_string(temp.local.join("tracked")).unwrap(),
-        "remote\n"
-    );
+    assert_eq!(temp.read_local("tracked"), "remote\n");
     assert_eq!(
         crate::agent_sessions::tests::terminal(&temp.sessions, "session")
             .unwrap()
@@ -314,117 +293,58 @@ fn pull_succeeds_when_equal_or_ahead_without_moving_head() {
     let temp = Repositories::new("equal-ahead");
     let url = temp.remote_url();
     let equal_head = temp.git(&temp.local, &["rev-parse", "HEAD"]);
-    pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        url.clone(),
-        &temp.version(),
-        false,
-    )
-    .unwrap();
+    temp.pull(url.clone(), false).unwrap();
     assert_eq!(temp.git(&temp.local, &["rev-parse", "HEAD"]), equal_head);
 
     temp.commit(&temp.local, "local ahead\n", "local ahead");
     let ahead_head = temp.git(&temp.local, &["rev-parse", "HEAD"]);
-    pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        url,
-        &temp.version(),
-        false,
-    )
-    .unwrap();
+    temp.pull(url, false).unwrap();
     assert_eq!(temp.git(&temp.local, &["rev-parse", "HEAD"]), ahead_head);
 }
 
 #[test]
 fn pull_rebases_diverged_commits_onto_the_validated_upstream() {
     let temp = Repositories::new("rebase-success");
-    temp.git(&temp.local, &["config", "user.name", "Soreno Test"]);
-    temp.git(
-        &temp.local,
-        &["config", "user.email", "test@soreno.invalid"],
-    );
-    std::fs::write(temp.local.join("local"), "local\n").unwrap();
-    temp.git(&temp.local, &["add", "local"]);
-    temp.git(&temp.local, &["commit", "-qm", "local"]);
+    temp.identity();
+    temp.commit_file(&temp.local, "local", "local\n", "local");
     let previous_head = temp.git(&temp.local, &["rev-parse", "HEAD"]);
     std::fs::write(temp.local.join("ignored.txt"), "unrelated ignored\n").unwrap();
     temp.git(&temp.local, &["config", "commit.gpgSign", "true"]);
     temp.git(&temp.local, &["config", "gpg.program", "false"]);
 
-    std::fs::write(temp.peer.join("remote"), "remote\n").unwrap();
-    temp.git(&temp.peer, &["add", "remote"]);
-    temp.git(&temp.peer, &["commit", "-qm", "remote"]);
+    temp.commit_file(&temp.peer, "remote", "remote\n", "remote");
     temp.git(&temp.peer, &["push", "-q", "origin", &temp.main]);
     let remote_head = temp.git(&temp.peer, &["rev-parse", "HEAD"]);
 
-    pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        temp.remote_url(),
-        &temp.version(),
-        true,
-    )
-    .unwrap();
+    temp.pull(temp.remote_url(), true).unwrap();
 
     assert_ne!(temp.git(&temp.local, &["rev-parse", "HEAD"]), previous_head);
     assert_eq!(temp.git(&temp.local, &["rev-parse", "HEAD^"]), remote_head);
-    assert_eq!(
-        std::fs::read_to_string(temp.local.join("local")).unwrap(),
-        "local\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(temp.local.join("remote")).unwrap(),
-        "remote\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(temp.local.join("ignored.txt")).unwrap(),
-        "unrelated ignored\n"
-    );
+    assert_eq!(temp.read_local("local"), "local\n");
+    assert_eq!(temp.read_local("remote"), "remote\n");
+    assert_eq!(temp.read_local("ignored.txt"), "unrelated ignored\n");
     assert_eq!(repository(&temp.project()).unwrap().operation, None);
 }
 
 #[test]
 fn pull_rebase_ignores_injected_instruction_format_lines() {
     let temp = Repositories::new("rebase-instruction-format");
-    temp.git(&temp.local, &["config", "user.name", "Soreno Test"]);
-    temp.git(
+    temp.identity();
+    temp.commit_file(
         &temp.local,
-        &["config", "user.email", "test@soreno.invalid"],
-    );
-    std::fs::write(temp.local.join("local"), "local\n").unwrap();
-    temp.git(&temp.local, &["add", "local"]);
-    temp.git(
-        &temp.local,
-        &[
-            "commit",
-            "-qm",
-            "safe subject\n\nexec touch rebase-injected",
-        ],
+        "local",
+        "local\n",
+        "safe subject\n\nexec touch rebase-injected",
     );
     temp.git(
         &temp.local,
         &["config", "rebase.instructionFormat", "%s%n%b"],
     );
 
-    std::fs::write(temp.peer.join("remote"), "remote\n").unwrap();
-    temp.git(&temp.peer, &["add", "remote"]);
-    temp.git(&temp.peer, &["commit", "-qm", "remote"]);
+    temp.commit_file(&temp.peer, "remote", "remote\n", "remote");
     temp.git(&temp.peer, &["push", "-q", "origin", &temp.main]);
 
-    pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        temp.remote_url(),
-        &temp.version(),
-        true,
-    )
-    .unwrap();
+    temp.pull(temp.remote_url(), true).unwrap();
 
     assert!(!temp.local.join("rebase-injected").exists());
     assert_eq!(repository(&temp.project()).unwrap().operation, None);
@@ -433,32 +353,16 @@ fn pull_rebase_ignores_injected_instruction_format_lines() {
 #[test]
 fn pull_rebase_does_not_update_other_branches() {
     let temp = Repositories::new("rebase-update-refs");
-    temp.git(&temp.local, &["config", "user.name", "Soreno Test"]);
-    temp.git(
-        &temp.local,
-        &["config", "user.email", "test@soreno.invalid"],
-    );
-    std::fs::write(temp.local.join("local"), "local\n").unwrap();
-    temp.git(&temp.local, &["add", "local"]);
-    temp.git(&temp.local, &["commit", "-qm", "local"]);
+    temp.identity();
+    temp.commit_file(&temp.local, "local", "local\n", "local");
     let local_head = temp.git(&temp.local, &["rev-parse", "HEAD"]);
     temp.git(&temp.local, &["branch", "also-local"]);
     temp.git(&temp.local, &["config", "rebase.updateRefs", "true"]);
 
-    std::fs::write(temp.peer.join("remote"), "remote\n").unwrap();
-    temp.git(&temp.peer, &["add", "remote"]);
-    temp.git(&temp.peer, &["commit", "-qm", "remote"]);
+    temp.commit_file(&temp.peer, "remote", "remote\n", "remote");
     temp.git(&temp.peer, &["push", "-q", "origin", &temp.main]);
 
-    pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        temp.remote_url(),
-        &temp.version(),
-        true,
-    )
-    .unwrap();
+    temp.pull(temp.remote_url(), true).unwrap();
 
     assert_eq!(
         temp.git(&temp.local, &["rev-parse", "refs/heads/also-local"]),
@@ -471,27 +375,16 @@ fn pull_aborts_a_conflicting_rebase_without_local_loss() {
     let temp = Repositories::new("rebase-conflict");
     temp.commit(&temp.local, "local\n", "local");
     let before = local_state(&temp.project()).unwrap();
-    let local_content = std::fs::read_to_string(temp.local.join("tracked")).unwrap();
+    let local_content = temp.read_local("tracked");
 
     temp.commit(&temp.peer, "remote\n", "remote");
     temp.git(&temp.peer, &["push", "-q", "origin", &temp.main]);
-    let error = pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        temp.remote_url(),
-        &temp.version(),
-        true,
-    )
-    .unwrap_err();
+    let error = temp.pull(temp.remote_url(), true).unwrap_err();
 
     assert_eq!(error.code, "rebaseConflict");
     assert_eq!(error.uncertain, None);
     assert!(local_state(&temp.project()).is_ok_and(|state| state == before));
-    assert_eq!(
-        std::fs::read_to_string(temp.local.join("tracked")).unwrap(),
-        local_content
-    );
+    assert_eq!(temp.read_local("tracked"), local_content);
     assert_eq!(repository(&temp.project()).unwrap().operation, None);
 }
 
@@ -514,15 +407,7 @@ fn pull_aborts_a_conflicting_rebase_with_reference_transaction_hook_disabled() {
     permissions.set_mode(0o755);
     std::fs::set_permissions(&hook, permissions).unwrap();
 
-    let error = pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        temp.remote_url(),
-        &temp.version(),
-        true,
-    )
-    .unwrap_err();
+    let error = temp.pull(temp.remote_url(), true).unwrap_err();
 
     assert_eq!(error.code, "rebaseConflict");
     assert_eq!(error.uncertain, None);
@@ -533,28 +418,16 @@ fn pull_aborts_a_conflicting_rebase_with_reference_transaction_hook_disabled() {
 #[test]
 fn pull_restores_a_non_conflicting_rebase_failure_without_reporting_a_conflict() {
     let temp = Repositories::new("rebase-non-conflict-failure");
-    std::fs::write(temp.local.join("local"), "local\n").unwrap();
-    temp.git(&temp.local, &["add", "local"]);
-    temp.git(&temp.local, &["commit", "-qm", "local"]);
+    temp.commit_file(&temp.local, "local", "local\n", "local");
     let before = local_state(&temp.project()).unwrap();
 
-    std::fs::write(temp.peer.join("remote"), "remote\n").unwrap();
-    temp.git(&temp.peer, &["add", "remote"]);
-    temp.git(&temp.peer, &["commit", "-qm", "remote"]);
+    temp.commit_file(&temp.peer, "remote", "remote\n", "remote");
     temp.git(&temp.peer, &["push", "-q", "origin", &temp.main]);
     temp.git(&temp.local, &["config", "user.useConfigOnly", "true"]);
     temp.git(&temp.local, &["config", "user.name", ""]);
     temp.git(&temp.local, &["config", "user.email", ""]);
 
-    let error = pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        temp.remote_url(),
-        &temp.version(),
-        true,
-    )
-    .unwrap_err();
+    let error = temp.pull(temp.remote_url(), true).unwrap_err();
 
     assert_eq!(error.code, "failed");
     assert!(error.message.contains("identity"));
@@ -564,59 +437,33 @@ fn pull_restores_a_non_conflicting_rebase_failure_without_reporting_a_conflict()
 }
 
 #[test]
-fn pull_rebase_rejects_a_dirty_worktree_before_fetch() {
-    let temp = Repositories::new("rebase-dirty");
-    temp.commit(&temp.peer, "remote\n", "remote");
-    temp.git(&temp.peer, &["push", "-q", "origin", &temp.main]);
-    let tracking = format!("refs/remotes/origin/{}", temp.main);
-    let tracking_head = temp.git(&temp.local, &["rev-parse", &tracking]);
-    std::fs::write(temp.local.join("tracked"), "dirty\n").unwrap();
-
-    let error = pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        temp.remote_url(),
-        &temp.version(),
-        true,
-    )
-    .unwrap_err();
-
-    assert_eq!(error.code, "dirty");
-    assert_eq!(
-        temp.git(&temp.local, &["rev-parse", &tracking]),
-        tracking_head
-    );
-    assert_eq!(
-        std::fs::read_to_string(temp.local.join("tracked")).unwrap(),
-        "dirty\n"
-    );
-}
-
-#[test]
-fn pull_rebase_rejects_hidden_index_changes_before_fetch() {
-    for (label, flag) in [
-        ("assume-unchanged", "--assume-unchanged"),
-        ("skip-worktree", "--skip-worktree"),
+fn pull_rebase_rejects_dirty_and_hidden_index_changes_before_fetch() {
+    for (label, flag, contents) in [
+        ("rebase-dirty", None, "dirty\n"),
+        (
+            "assume-unchanged",
+            Some("--assume-unchanged"),
+            "hidden local\n",
+        ),
+        ("skip-worktree", Some("--skip-worktree"), "hidden local\n"),
     ] {
         let temp = Repositories::new(label);
         temp.commit(&temp.peer, "remote\n", "remote");
         temp.git(&temp.peer, &["push", "-q", "origin", &temp.main]);
         let tracking = format!("refs/remotes/origin/{}", temp.main);
         let tracking_head = temp.git(&temp.local, &["rev-parse", &tracking]);
-        temp.git(&temp.local, &["update-index", flag, "tracked"]);
-        std::fs::write(temp.local.join("tracked"), "hidden local\n").unwrap();
-        assert!(repository(&temp.project()).unwrap().files.is_empty());
+        if let Some(flag) = flag {
+            temp.git(&temp.local, &["update-index", flag, "tracked"]);
+        }
+        std::fs::write(temp.local.join("tracked"), contents).unwrap();
+        if flag.is_some() {
+            assert!(
+                repository(&temp.project()).unwrap().files.is_empty(),
+                "{label}"
+            );
+        }
 
-        let error = pull(
-            &temp.sessions,
-            "project",
-            "origin".into(),
-            temp.remote_url(),
-            &temp.version(),
-            true,
-        )
-        .unwrap_err();
+        let error = temp.pull(temp.remote_url(), true).unwrap_err();
 
         assert_eq!(error.code, "dirty", "{label}");
         assert_eq!(
@@ -624,20 +471,14 @@ fn pull_rebase_rejects_hidden_index_changes_before_fetch() {
             tracking_head,
             "{label}"
         );
-        assert_eq!(
-            std::fs::read_to_string(temp.local.join("tracked")).unwrap(),
-            "hidden local\n",
-            "{label}"
-        );
+        assert_eq!(temp.read_local("tracked"), contents, "{label}");
     }
 }
 
 #[test]
 fn pull_fast_forwards_while_preserving_compatible_local_changes() {
     let temp = Repositories::new("dirty-fast-forward");
-    std::fs::write(temp.peer.join("remote"), "remote\n").unwrap();
-    temp.git(&temp.peer, &["add", "remote"]);
-    temp.git(&temp.peer, &["commit", "-qm", "remote file"]);
+    temp.commit_file(&temp.peer, "remote", "remote\n", "remote file");
     temp.git(&temp.peer, &["push", "-q", "origin", &temp.main]);
 
     std::fs::write(temp.local.join("tracked"), "staged local\n").unwrap();
@@ -650,15 +491,7 @@ fn pull_fast_forwards_while_preserving_compatible_local_changes() {
     std::fs::write(temp.local.join("untracked"), "untracked local\n").unwrap();
     let staged = temp.git(&temp.local, &["diff", "--cached", "--", "tracked"]);
 
-    pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        temp.remote_url(),
-        &temp.version(),
-        false,
-    )
-    .unwrap();
+    temp.pull(temp.remote_url(), false).unwrap();
 
     assert_eq!(
         temp.git(&temp.local, &["rev-parse", "HEAD"]),
@@ -668,83 +501,58 @@ fn pull_fast_forwards_while_preserving_compatible_local_changes() {
         temp.git(&temp.local, &["diff", "--cached", "--", "tracked"]),
         staged
     );
+    assert_eq!(temp.read_local("tracked"), "staged local\n");
     assert_eq!(
-        std::fs::read_to_string(temp.local.join("tracked")).unwrap(),
-        "staged local\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(temp.local.join(".gitignore")).unwrap(),
+        temp.read_local(".gitignore"),
         "ignored.txt\nunstaged local\n"
     );
-    assert_eq!(
-        std::fs::read_to_string(temp.local.join("untracked")).unwrap(),
-        "untracked local\n"
-    );
+    assert_eq!(temp.read_local("untracked"), "untracked local\n");
 }
 
 #[test]
 fn pull_rejects_tracked_and_untracked_collisions_without_local_loss() {
-    let tracked = Repositories::new("tracked-collision");
-    tracked.commit(&tracked.peer, "remote\n", "remote change");
-    tracked.git(&tracked.peer, &["push", "-q", "origin", &tracked.main]);
-    std::fs::write(tracked.local.join("tracked"), "staged local\n").unwrap();
-    tracked.git(&tracked.local, &["add", "tracked"]);
-    std::fs::write(tracked.local.join("tracked"), "unstaged local\n").unwrap();
-    let head = tracked.git(&tracked.local, &["rev-parse", "HEAD"]);
-    let index = tracked.git(&tracked.local, &["ls-files", "--stage"]);
-    assert_eq!(
-        pull(
-            &tracked.sessions,
-            "project",
-            "origin".into(),
-            tracked.remote_url(),
-            &tracked.version(),
-            false,
-        )
-        .unwrap_err()
-        .code,
-        "failed"
-    );
-    assert_eq!(tracked.git(&tracked.local, &["rev-parse", "HEAD"]), head);
-    assert_eq!(tracked.git(&tracked.local, &["ls-files", "--stage"]), index);
-    assert_eq!(
-        std::fs::read_to_string(tracked.local.join("tracked")).unwrap(),
-        "unstaged local\n"
-    );
+    for (label, path, message, staged, worktree) in [
+        (
+            "tracked-collision",
+            "tracked",
+            "remote change",
+            Some("staged local\n"),
+            "unstaged local\n",
+        ),
+        (
+            "untracked-collision",
+            "collision",
+            "remote collision",
+            None,
+            "local\n",
+        ),
+    ] {
+        let temp = Repositories::new(label);
+        temp.commit_file(&temp.peer, path, "remote\n", message);
+        temp.git(&temp.peer, &["push", "-q", "origin", &temp.main]);
+        if let Some(staged) = staged {
+            std::fs::write(temp.local.join(path), staged).unwrap();
+            temp.git(&temp.local, &["add", path]);
+        }
+        std::fs::write(temp.local.join(path), worktree).unwrap();
+        let head = temp.git(&temp.local, &["rev-parse", "HEAD"]);
+        let index = temp.git(&temp.local, &["ls-files", "--stage"]);
 
-    let untracked = Repositories::new("untracked-collision");
-    std::fs::write(untracked.peer.join("collision"), "remote\n").unwrap();
-    untracked.git(&untracked.peer, &["add", "collision"]);
-    untracked.git(&untracked.peer, &["commit", "-qm", "remote collision"]);
-    untracked.git(&untracked.peer, &["push", "-q", "origin", &untracked.main]);
-    std::fs::write(untracked.local.join("collision"), "local\n").unwrap();
-    let head = untracked.git(&untracked.local, &["rev-parse", "HEAD"]);
-    let index = untracked.git(&untracked.local, &["ls-files", "--stage"]);
-    assert_eq!(
-        pull(
-            &untracked.sessions,
-            "project",
-            "origin".into(),
-            untracked.remote_url(),
-            &untracked.version(),
-            false,
-        )
-        .unwrap_err()
-        .code,
-        "failed"
-    );
-    assert_eq!(
-        untracked.git(&untracked.local, &["rev-parse", "HEAD"]),
-        head
-    );
-    assert_eq!(
-        untracked.git(&untracked.local, &["ls-files", "--stage"]),
-        index
-    );
-    assert_eq!(
-        std::fs::read_to_string(untracked.local.join("collision")).unwrap(),
-        "local\n"
-    );
+        let error = temp.pull(temp.remote_url(), false).unwrap_err();
+
+        assert_eq!(error.code, "failed", "{label}");
+        assert_eq!(
+            temp.git(&temp.local, &["rev-parse", "HEAD"]),
+            head,
+            "{label}"
+        );
+        assert_eq!(
+            temp.git(&temp.local, &["ls-files", "--stage"]),
+            index,
+            "{label}"
+        );
+        assert_eq!(temp.read_local(path), worktree, "{label}");
+    }
 }
 
 #[test]
@@ -757,23 +565,12 @@ fn pull_rebase_rejects_ignored_collisions_without_local_loss() {
     temp.git(&temp.peer, &["push", "-q", "origin", &temp.main]);
 
     let head = temp.git(&temp.local, &["rev-parse", "HEAD"]);
-    let error = pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        temp.remote_url(),
-        &temp.version(),
-        true,
-    )
-    .unwrap_err();
+    let error = temp.pull(temp.remote_url(), true).unwrap_err();
 
     assert_eq!(error.code, "dirty");
     assert_eq!(temp.git(&temp.local, &["rev-parse", "HEAD"]), head);
     assert_eq!(repository(&temp.project()).unwrap().operation, None);
-    assert_eq!(
-        std::fs::read_to_string(temp.local.join("ignored.txt")).unwrap(),
-        "local bytes\n"
-    );
+    assert_eq!(temp.read_local("ignored.txt"), "local bytes\n");
 }
 
 #[test]
@@ -782,28 +579,20 @@ fn pull_rebase_rejects_an_ignored_file_above_an_upstream_path() {
     std::fs::write(temp.local.join(".git/info/exclude"), "dir\n").unwrap();
     std::fs::write(temp.local.join("dir"), "local bytes\n").unwrap();
     std::fs::create_dir(temp.peer.join("dir")).unwrap();
-    std::fs::write(temp.peer.join("dir/file"), "remote bytes\n").unwrap();
-    temp.git(&temp.peer, &["add", "dir/file"]);
-    temp.git(&temp.peer, &["commit", "-qm", "track nested file"]);
+    temp.commit_file(
+        &temp.peer,
+        "dir/file",
+        "remote bytes\n",
+        "track nested file",
+    );
     temp.git(&temp.peer, &["push", "-q", "origin", &temp.main]);
 
     let head = temp.git(&temp.local, &["rev-parse", "HEAD"]);
-    let error = pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        temp.remote_url(),
-        &temp.version(),
-        true,
-    )
-    .unwrap_err();
+    let error = temp.pull(temp.remote_url(), true).unwrap_err();
 
     assert_eq!(error.code, "dirty");
     assert_eq!(temp.git(&temp.local, &["rev-parse", "HEAD"]), head);
-    assert_eq!(
-        std::fs::read_to_string(temp.local.join("dir")).unwrap(),
-        "local bytes\n"
-    );
+    assert_eq!(temp.read_local("dir"), "local bytes\n");
 }
 
 #[test]
@@ -816,38 +605,21 @@ fn pull_rebase_rejects_ignored_paths_touched_only_by_intermediate_local_commits(
     temp.git(&temp.local, &["commit", "-qm", "remove ignored path"]);
     std::fs::write(temp.local.join("ignored.txt"), "local bytes\n").unwrap();
 
-    std::fs::write(temp.peer.join("remote"), "remote\n").unwrap();
-    temp.git(&temp.peer, &["add", "remote"]);
-    temp.git(&temp.peer, &["commit", "-qm", "remote"]);
+    temp.commit_file(&temp.peer, "remote", "remote\n", "remote");
     temp.git(&temp.peer, &["push", "-q", "origin", &temp.main]);
 
     let head = temp.git(&temp.local, &["rev-parse", "HEAD"]);
-    let error = pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        temp.remote_url(),
-        &temp.version(),
-        true,
-    )
-    .unwrap_err();
+    let error = temp.pull(temp.remote_url(), true).unwrap_err();
 
     assert_eq!(error.code, "dirty");
     assert_eq!(temp.git(&temp.local, &["rev-parse", "HEAD"]), head);
-    assert_eq!(
-        std::fs::read_to_string(temp.local.join("ignored.txt")).unwrap(),
-        "local bytes\n"
-    );
+    assert_eq!(temp.read_local("ignored.txt"), "local bytes\n");
 }
 
 #[test]
 fn pull_rebase_disables_directory_renames_that_target_an_ignored_file() {
     let temp = Repositories::new("rebase-directory-renames");
-    temp.git(&temp.local, &["config", "user.name", "Soreno Test"]);
-    temp.git(
-        &temp.local,
-        &["config", "user.email", "test@soreno.invalid"],
-    );
+    temp.identity();
     std::fs::create_dir_all(temp.peer.join("old-dir")).unwrap();
     std::fs::create_dir_all(temp.peer.join("new-dir")).unwrap();
     std::fs::write(temp.peer.join("old-dir/base"), "base\n").unwrap();
@@ -855,15 +627,7 @@ fn pull_rebase_disables_directory_renames_that_target_an_ignored_file() {
     temp.git(&temp.peer, &["add", "old-dir/base", "new-dir/keep"]);
     temp.git(&temp.peer, &["commit", "-qm", "add directories"]);
     temp.git(&temp.peer, &["push", "-q", "origin", &temp.main]);
-    pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        temp.remote_url(),
-        &temp.version(),
-        false,
-    )
-    .unwrap();
+    temp.pull(temp.remote_url(), false).unwrap();
 
     std::fs::write(temp.local.join("old-dir/ignored.txt"), "committed\n").unwrap();
     temp.git(&temp.local, &["add", "-f", "old-dir/ignored.txt"]);
@@ -874,34 +638,16 @@ fn pull_rebase_disables_directory_renames_that_target_an_ignored_file() {
     std::fs::write(temp.local.join("new-dir/ignored.txt"), "local bytes\n").unwrap();
     temp.git(&temp.local, &["config", "merge.directoryRenames", "true"]);
 
-    pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        temp.remote_url(),
-        &temp.version(),
-        true,
-    )
-    .unwrap();
+    temp.pull(temp.remote_url(), true).unwrap();
 
-    assert_eq!(
-        std::fs::read_to_string(temp.local.join("new-dir/ignored.txt")).unwrap(),
-        "local bytes\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(temp.local.join("old-dir/ignored.txt")).unwrap(),
-        "committed\n"
-    );
+    assert_eq!(temp.read_local("new-dir/ignored.txt"), "local bytes\n");
+    assert_eq!(temp.read_local("old-dir/ignored.txt"), "committed\n");
 }
 
 #[test]
 fn pull_rebase_ignores_rebase_merges_config_and_preserves_ignored_files() {
     let temp = Repositories::new("rebase-merges");
-    temp.git(&temp.local, &["config", "user.name", "Soreno Test"]);
-    temp.git(
-        &temp.local,
-        &["config", "user.email", "test@soreno.invalid"],
-    );
+    temp.identity();
     std::fs::write(temp.peer.join("ignored.txt"), "old tracked bytes\n").unwrap();
     temp.git(&temp.peer, &["add", "-f", "ignored.txt"]);
     temp.git(&temp.peer, &["commit", "-qm", "add old ignored path"]);
@@ -909,50 +655,24 @@ fn pull_rebase_ignores_rebase_merges_config_and_preserves_ignored_files() {
     temp.git(&temp.peer, &["rm", "-q", "ignored.txt"]);
     temp.git(&temp.peer, &["commit", "-qm", "remove old ignored path"]);
     temp.git(&temp.peer, &["push", "-q", "origin", &temp.main]);
-    pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        temp.remote_url(),
-        &temp.version(),
-        false,
-    )
-    .unwrap();
+    temp.pull(temp.remote_url(), false).unwrap();
 
     temp.git(&temp.local, &["switch", "-qc", "side", &old_base]);
-    std::fs::write(temp.local.join("side"), "side\n").unwrap();
-    temp.git(&temp.local, &["add", "side"]);
-    temp.git(&temp.local, &["commit", "-qm", "side"]);
+    temp.commit_file(&temp.local, "side", "side\n", "side");
     temp.git(&temp.local, &["switch", "-q", &temp.main]);
     temp.git(
         &temp.local,
         &["merge", "--no-ff", "-qm", "merge side", "side"],
     );
-    std::fs::write(temp.peer.join("remote"), "remote\n").unwrap();
-    temp.git(&temp.peer, &["add", "remote"]);
-    temp.git(&temp.peer, &["commit", "-qm", "remote"]);
+    temp.commit_file(&temp.peer, "remote", "remote\n", "remote");
     temp.git(&temp.peer, &["push", "-q", "origin", &temp.main]);
     std::fs::write(temp.local.join("ignored.txt"), "local bytes\n").unwrap();
     temp.git(&temp.local, &["config", "rebase.rebaseMerges", "true"]);
 
-    pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        temp.remote_url(),
-        &temp.version(),
-        true,
-    )
-    .unwrap();
+    temp.pull(temp.remote_url(), true).unwrap();
 
-    assert_eq!(
-        std::fs::read_to_string(temp.local.join("ignored.txt")).unwrap(),
-        "local bytes\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(temp.local.join("side")).unwrap(),
-        "side\n"
-    );
+    assert_eq!(temp.read_local("ignored.txt"), "local bytes\n");
+    assert_eq!(temp.read_local("side"), "side\n");
 }
 
 #[test]
@@ -977,29 +697,16 @@ fn pull_rebase_checks_roots_even_when_log_show_root_is_disabled() {
     temp.git(&temp.local, &["commit", "-qm", "merge unrelated root"]);
     std::fs::write(temp.local.join("ignored.txt"), "local bytes\n").unwrap();
     temp.git(&temp.local, &["config", "log.showRoot", "false"]);
-    std::fs::write(temp.peer.join("remote"), "remote\n").unwrap();
-    temp.git(&temp.peer, &["add", "remote"]);
-    temp.git(&temp.peer, &["commit", "-qm", "remote"]);
+    temp.commit_file(&temp.peer, "remote", "remote\n", "remote");
     temp.git(&temp.peer, &["push", "-q", "origin", &temp.main]);
     let head = temp.git(&temp.local, &["rev-parse", "HEAD"]);
 
-    let error = pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        temp.remote_url(),
-        &temp.version(),
-        true,
-    )
-    .unwrap_err();
+    let error = temp.pull(temp.remote_url(), true).unwrap_err();
 
     assert_eq!(error.code, "dirty");
     assert_eq!(temp.git(&temp.local, &["rev-parse", "HEAD"]), head);
     assert_eq!(repository(&temp.project()).unwrap().operation, None);
-    assert_eq!(
-        std::fs::read_to_string(temp.local.join("ignored.txt")).unwrap(),
-        "local bytes\n"
-    );
+    assert_eq!(temp.read_local("ignored.txt"), "local bytes\n");
 }
 
 #[test]
@@ -1021,16 +728,7 @@ fn rejects_noncanonical_upstream_mapping_and_remote_vcs_before_fetch() {
         ],
     );
     assert_eq!(
-        pull(
-            &temp.sessions,
-            "project",
-            "origin".into(),
-            url.clone(),
-            &temp.version(),
-            false,
-        )
-        .unwrap_err()
-        .code,
+        temp.pull(url.clone(), false).unwrap_err().code,
         "wrongUpstream"
     );
     assert_eq!(temp.git(&temp.local, &["rev-parse", &tracking]), before);
@@ -1059,7 +757,7 @@ fn rejects_diverged_stale_and_non_fast_forward_operations_without_local_loss() {
     temp.git(&temp.peer, &["push", "-q", "origin", &temp.main]);
     let head = temp.git(&temp.local, &["rev-parse", "HEAD"]);
     let index = temp.git(&temp.local, &["ls-files", "--stage"]);
-    let tracked = std::fs::read_to_string(temp.local.join("tracked")).unwrap();
+    let tracked = temp.read_local("tracked");
     let remote_head = temp.git(
         &temp.bare,
         &["rev-parse", &format!("refs/heads/{}", temp.main)],
@@ -1094,23 +792,12 @@ fn rejects_diverged_stale_and_non_fast_forward_operations_without_local_loss() {
         tracking_head
     );
 
-    let error = pull(
-        &temp.sessions,
-        "project",
-        "origin".into(),
-        url.clone(),
-        &temp.version(),
-        false,
-    )
-    .unwrap_err();
+    let error = temp.pull(url.clone(), false).unwrap_err();
     assert_eq!(error.code, "diverged");
     assert_eq!(error.uncertain, None);
     assert_eq!(temp.git(&temp.local, &["rev-parse", "HEAD"]), head);
     assert_eq!(temp.git(&temp.local, &["ls-files", "--stage"]), index);
-    assert_eq!(
-        std::fs::read_to_string(temp.local.join("tracked")).unwrap(),
-        tracked
-    );
+    assert_eq!(temp.read_local("tracked"), tracked);
 
     temp.git(
         &temp.local,

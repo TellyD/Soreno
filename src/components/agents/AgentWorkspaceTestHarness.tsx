@@ -942,8 +942,7 @@ async function check(label: string) {
   if (!checkbox) throw new Error(`Missing checkbox: ${label}`);
   await act(async () => checkbox.click());
 }
-async function choose(label: string, option: string) {
-  await click(label);
+async function chooseOption(option: string) {
   const element = [
     ...document.querySelectorAll<HTMLElement>('[role="option"]'),
   ].find((item) => item.textContent === option)!;
@@ -951,6 +950,10 @@ async function choose(label: string, option: string) {
     element.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
     element.click();
   });
+}
+async function choose(label: string, option: string) {
+  await click(label);
+  await chooseOption(option);
 }
 async function context(name: string, keyboard = false) {
   const target = button(name, container);
@@ -1291,22 +1294,7 @@ const servicesManifest = {
 };
 
 function enableProjectServices(existingSession = true) {
-  statusBarContainer = document.createElement("div");
-  document.body.append(statusBarContainer);
-  data.projects[0] = {
-    ...project,
-    environment: {
-      kind: "ssh",
-      distribution: null,
-      ssh: {
-        host: "remote.example",
-        user: "dev",
-        port: 2222,
-        identityFile: null,
-        hostKey: null,
-      },
-    },
-  };
+  sshStatusHost();
   if (existingSession) {
     data.sessions.push({
       id: "service-api",
@@ -1411,6 +1399,32 @@ function addTask() {
     },
   ];
 }
+/** Task « feat/x » with its selected « Task agent » session (no status). */
+function selectTaskAgent(kind?: "conversation") {
+  enableTaskGroup();
+  addTask();
+  data.sessions.push({
+    ...session,
+    id: "task-agent",
+    projectId: "task-t1",
+    name: "Task agent",
+    ...(kind && { executable: "omp-conversation", kind }),
+  });
+  rememberSelection("task-agent", "task-t1");
+}
+/** Saves the workspace selection that the next render restores passively. */
+function rememberSelection(sessionId: string | null, projectId = "p1") {
+  localStorage.setItem(
+    "soreno.agents.selection.v1",
+    JSON.stringify({ projectId, sessionId }),
+  );
+}
+/** A Git panel host in the document, removed after each test. */
+function addGitPanelContainer() {
+  gitPanelContainer = document.createElement("div");
+  document.body.append(gitPanelContainer);
+  return gitPanelContainer;
+}
 function servicesToggle() {
   const toggle = [...statusBarContainer.querySelectorAll("button")].find(
     (item) => item.textContent?.startsWith("Services "),
@@ -1469,6 +1483,7 @@ export {
   input,
   check,
   choose,
+  chooseOption,
   context,
   action,
   escape,
@@ -1493,11 +1508,14 @@ export {
   enableProjectServices,
   enableTaskGroup,
   addTask,
+  selectTaskAgent,
+  rememberSelection,
   servicesToggle,
   toggleServices,
   setData,
   setSidebarContainer,
   setGitPanelContainer,
+  addGitPanelContainer,
   notificationMessages,
   retryFromNotification,
 };

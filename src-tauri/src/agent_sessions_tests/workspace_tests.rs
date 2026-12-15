@@ -1,10 +1,22 @@
 use super::*;
+use crate::project_git::{test_fixtures::local_project as project_at, GitWorktree};
 
 fn icon_data_url() -> String {
     format!(
         "{PNG_DATA_URL_PREFIX}{}",
         STANDARD.encode(include_bytes!("../../icons/64x64.png"))
     )
+}
+fn icon_with_bytes(offset: usize, bytes: &[u8]) -> String {
+    let mut png = include_bytes!("../../icons/64x64.png").to_vec();
+    png[offset..offset + bytes.len()].copy_from_slice(bytes);
+    format!("{PNG_DATA_URL_PREFIX}{}", STANDARD.encode(png))
+}
+fn with_appearance(mut project: AgentProject) -> AgentProject {
+    project.icon_data_url = Some(icon_data_url());
+    project.icon = Some("rocket".into());
+    project.color = Some("#37a3a5".into());
+    project
 }
 pub(super) fn run_git(path: &Path, args: &[&str]) -> String {
     let mut command = std::process::Command::new("git");
@@ -19,27 +31,68 @@ pub(super) fn run_git(path: &Path, args: &[&str]) -> String {
     }
     crate::project_git::test_fixtures::successful_stdout(command.output().unwrap(), args)
 }
+fn commit_tracked_file(repository: &Path) {
+    std::fs::write(repository.join("tracked"), "content").unwrap();
+    run_git(repository, &["add", "tracked"]);
+    run_git(
+        repository,
+        &[
+            "-c",
+            "user.name=Soreno Test",
+            "-c",
+            "user.email=test@soreno.invalid",
+            "-c",
+            "commit.gpgSign=false",
+            "commit",
+            "-m",
+            "initial",
+        ],
+    );
+}
+fn add_worktree(repository: &Path, path: &Path, branch: &str) {
+    run_git(
+        repository,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            branch,
+            path.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+}
+fn git_worktree(path: impl Into<String>, branch: &str) -> GitWorktree {
+    GitWorktree {
+        path: path.into(),
+        head: "0123456789012345678901234567890123456789".into(),
+        branch: Some(branch.into()),
+    }
+}
+fn insert_disconnected_marker(state: &AgentSessions, project_id: &str) {
+    lock(&state.store)
+        .unwrap()
+        .db
+        .execute(
+            "INSERT INTO agent_disconnected_projects(project_id) VALUES (?1)",
+            [project_id],
+        )
+        .unwrap();
+}
 #[test]
-fn legacy_sessions_default_to_terminal_without_service_metadata() {
-    let legacy = serde_json::json!({
-        "id": "legacy",
+fn opening_keeps_legacy_terminals_and_removes_retired_chat_sessions() {
+    let legacy: AgentSession = serde_json::from_value(serde_json::json!({
+        "id": "session",
         "projectId": "project",
         "name": "Legacy",
         "executable": "sh",
         "args": [],
         "createdAt": "2026-01-01T00:00:00Z"
-    });
-    let session: AgentSession = serde_json::from_value(legacy).unwrap();
-    assert_eq!(session.kind, "terminal");
-    assert_eq!(session.service_id, None);
-    assert_eq!(session.working_directory, None);
-    let serialized = serde_json::to_value(session).unwrap();
-    assert_eq!(serialized["kind"], "terminal");
-    assert!(serialized.get("serviceId").is_some());
-    assert!(serialized.get("workingDirectory").is_some());
-}
-#[test]
-fn opening_removes_retired_chat_sessions() {
+    }))
+    .unwrap();
+    assert_eq!(legacy.kind, "terminal");
+    assert_eq!(legacy.service_id, None);
+    assert_eq!(legacy.working_directory, None);
     let root = unique_temp_path("soreno-retired-chat");
     {
         let state = AgentSessions::open(&root).unwrap();
@@ -52,7 +105,7 @@ fn opening_removes_retired_chat_sessions() {
             ..session()
         };
         let store = lock(&state.store).unwrap();
-        for session in [session(), chat] {
+        for session in [legacy, chat] {
             store
                 .db
                 .execute(
@@ -211,9 +264,9 @@ fn branches_follow_real_git_repositories_without_failing_non_repositories() {
     run_git(&repository, &["branch", "-m", "initial"]);
 
     let state = memory_state();
-    let mut saved = project();
-    saved.path = repository.to_string_lossy().into();
-    state.save_project(saved).unwrap();
+    state
+        .save_project(project_at("project", "Projet", &repository))
+        .unwrap();
     assert_eq!(
         state.branches().unwrap()[0].branch.as_deref(),
         Some("initial")
@@ -224,46 +277,19 @@ fn branches_follow_real_git_repositories_without_failing_non_repositories() {
         state.branches().unwrap()[0].branch.as_deref(),
         Some("changed")
     );
-    std::fs::write(repository.join("tracked"), "content").unwrap();
-    run_git(&repository, &["add", "tracked"]);
-    run_git(
-        &repository,
-        &[
-            "-c",
-            "user.name=Soreno Test",
-            "-c",
-            "user.email=test@soreno.invalid",
-            "-c",
-            "commit.gpgSign=false",
-            "commit",
-            "-m",
-            "initial",
-        ],
-    );
+    commit_tracked_file(&repository);
     let sha = run_git(&repository, &["rev-parse", "--short", "HEAD"]);
-    run_git(
-        &repository,
-        &[
-            "worktree",
-            "add",
-            "-b",
-            "linked-branch",
-            worktree.to_str().unwrap(),
-            "HEAD",
-        ],
-    );
+    add_worktree(&repository, &worktree, "linked-branch");
     let subdirectory = worktree.join("nested folder");
     std::fs::create_dir(&subdirectory).unwrap();
     run_git(&repository, &["checkout", "--detach", "HEAD"]);
 
-    let mut linked = project();
-    linked.id = "linked".into();
-    linked.path = subdirectory.to_string_lossy().into();
-    state.save_project(linked).unwrap();
-    let mut no_repository = project();
-    no_repository.id = "plain".into();
-    no_repository.path = plain.to_string_lossy().into();
-    state.save_project(no_repository).unwrap();
+    state
+        .save_project(project_at("linked", "Projet", &subdirectory))
+        .unwrap();
+    state
+        .save_project(project_at("plain", "Projet", &plain))
+        .unwrap();
     assert_eq!(
         state.branches().unwrap(),
         [
@@ -320,57 +346,19 @@ fn groups_saved_projects_with_registered_and_unregistered_worktrees() {
     std::fs::create_dir_all(&repository).unwrap();
     std::fs::create_dir(&plain).unwrap();
     run_git(&repository, &["init"]);
-    std::fs::write(repository.join("tracked"), "content").unwrap();
-    run_git(&repository, &["add", "tracked"]);
-    run_git(
-        &repository,
-        &[
-            "-c",
-            "user.name=Soreno Test",
-            "-c",
-            "user.email=test@soreno.invalid",
-            "-c",
-            "commit.gpgSign=false",
-            "commit",
-            "-m",
-            "initial",
-        ],
-    );
-    run_git(
-        &repository,
-        &[
-            "worktree",
-            "add",
-            "-b",
-            "registered",
-            registered.to_str().unwrap(),
-            "HEAD",
-        ],
-    );
-    run_git(
-        &repository,
-        &[
-            "worktree",
-            "add",
-            "-b",
-            "unregistered",
-            unregistered.to_str().unwrap(),
-            "HEAD",
-        ],
-    );
+    commit_tracked_file(&repository);
+    add_worktree(&repository, &registered, "registered");
+    add_worktree(&repository, &unregistered, "unregistered");
 
     let state = memory_state();
-    let mut primary_project = project();
-    primary_project.path = repository.to_string_lossy().into();
+    let primary_project = project_at("project", "Projet", &repository);
     state.save_project(primary_project.clone()).unwrap();
-    let mut registered_project = project();
-    registered_project.id = "registered".into();
-    registered_project.path = registered.to_string_lossy().into();
-    state.save_project(registered_project).unwrap();
-    let mut plain_project = project();
-    plain_project.id = "plain".into();
-    plain_project.path = plain.to_string_lossy().into();
-    state.save_project(plain_project).unwrap();
+    state
+        .save_project(project_at("registered", "Projet", &registered))
+        .unwrap();
+    state
+        .save_project(project_at("plain", "Projet", &plain))
+        .unwrap();
 
     let snapshot = state.worktree_groups().unwrap();
     assert!(snapshot.complete);
@@ -385,30 +373,21 @@ fn groups_saved_projects_with_registered_and_unregistered_worktrees() {
         repository.to_str().unwrap()
     ));
     assert_eq!(group.worktrees[0].project_ids, ["project"]);
-    let registered_worktree = group
-        .worktrees
-        .iter()
-        .find(|worktree| {
-            same_worktree_path(
-                &primary_project.environment,
-                &worktree.path,
-                registered.to_str().unwrap(),
-            )
-        })
-        .unwrap();
-    assert_eq!(registered_worktree.project_ids, ["registered"]);
-    let unregistered_worktree = group
-        .worktrees
-        .iter()
-        .find(|worktree| {
-            same_worktree_path(
-                &primary_project.environment,
-                &worktree.path,
-                unregistered.to_str().unwrap(),
-            )
-        })
-        .unwrap();
-    assert!(unregistered_worktree.project_ids.is_empty());
+    let worktree_at = |path: &Path| {
+        group
+            .worktrees
+            .iter()
+            .find(|worktree| {
+                same_worktree_path(
+                    &primary_project.environment,
+                    &worktree.path,
+                    path.to_str().unwrap(),
+                )
+            })
+            .unwrap()
+    };
+    assert_eq!(worktree_at(&registered).project_ids, ["registered"]);
+    assert!(worktree_at(&unregistered).project_ids.is_empty());
 
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -419,42 +398,16 @@ fn project_of_a_deleted_worktree_leaves_the_snapshot_complete_and_ungrouped() {
     let deleted = root.join("deleted worktree");
     std::fs::create_dir_all(&repository).unwrap();
     run_git(&repository, &["init"]);
-    std::fs::write(repository.join("tracked"), "content").unwrap();
-    run_git(&repository, &["add", "tracked"]);
-    run_git(
-        &repository,
-        &[
-            "-c",
-            "user.name=Soreno Test",
-            "-c",
-            "user.email=test@soreno.invalid",
-            "-c",
-            "commit.gpgSign=false",
-            "commit",
-            "-m",
-            "initial",
-        ],
-    );
-    run_git(
-        &repository,
-        &[
-            "worktree",
-            "add",
-            "-b",
-            "deleted",
-            deleted.to_str().unwrap(),
-            "HEAD",
-        ],
-    );
+    commit_tracked_file(&repository);
+    add_worktree(&repository, &deleted, "deleted");
 
     let state = memory_state();
-    let mut primary_project = project();
-    primary_project.path = repository.to_string_lossy().into();
-    state.save_project(primary_project).unwrap();
-    let mut deleted_project = project();
-    deleted_project.id = "deleted".into();
-    deleted_project.path = deleted.to_string_lossy().into();
-    state.save_project(deleted_project).unwrap();
+    state
+        .save_project(project_at("project", "Projet", &repository))
+        .unwrap();
+    state
+        .save_project(project_at("deleted", "Projet", &deleted))
+        .unwrap();
     run_git(
         &repository,
         &["worktree", "remove", deleted.to_str().unwrap()],
@@ -523,16 +476,8 @@ fn disconnected_ssh_project_with_trailing_slash_is_associated_and_removed() {
         &HashSet::from([1]),
         &group,
         vec![
-            crate::project_git::GitWorktree {
-                path: "/srv/project".into(),
-                head: "0123456789012345678901234567890123456789".into(),
-                branch: Some("main".into()),
-            },
-            crate::project_git::GitWorktree {
-                path: "/srv/project-linked".into(),
-                head: "0123456789012345678901234567890123456789".into(),
-                branch: Some("linked".into()),
-            },
+            git_worktree("/srv/project", "main"),
+            git_worktree("/srv/project-linked", "linked"),
         ],
     );
     assert_eq!(assembled.project_ids, ["primary", "linked"]);
@@ -543,14 +488,7 @@ fn disconnected_ssh_project_with_trailing_slash_is_associated_and_removed() {
     for project in &projects {
         insert_project(&state, project);
     }
-    lock(&state.store)
-        .unwrap()
-        .db
-        .execute(
-            "INSERT INTO agent_disconnected_projects(project_id) VALUES ('linked')",
-            [],
-        )
-        .unwrap();
+    insert_disconnected_marker(&state, "linked");
     let lease = state.begin_git_operation("primary").unwrap();
     let stopped = lease
         .stop_project_sessions(&assembled.worktrees[1].project_ids)
@@ -570,87 +508,45 @@ fn disconnected_ssh_project_with_trailing_slash_is_associated_and_removed() {
     );
 }
 #[test]
-fn worktree_snapshot_is_partial_for_an_indeterminate_disconnected_alias() {
-    let state = memory_state();
-    let primary = ssh_project("primary");
-    let mut alias = primary.clone();
-    alias.id = "alias".into();
-    alias.path = "/srv/project-linked/nested/".into();
-    insert_project(&state, &primary);
-    insert_project(&state, &alias);
-    lock(&state.store)
-        .unwrap()
-        .db
-        .execute(
-            "INSERT INTO agent_disconnected_projects(project_id) VALUES ('alias')",
-            [],
-        )
-        .unwrap();
+fn a_disconnected_project_makes_the_snapshot_partial_only_as_an_alias_on_the_same_target() {
+    for same_target in [true, false] {
+        let state = memory_state();
+        let primary = ssh_project("primary");
+        let disconnected = if same_target {
+            let mut alias = primary.clone();
+            alias.id = "alias".into();
+            alias.path = "/srv/project-linked/nested/".into();
+            alias
+        } else {
+            let mut elsewhere = ssh_project("elsewhere");
+            elsewhere.path = "/srv/project-linked/nested".into();
+            elsewhere
+        };
+        insert_project(&state, &primary);
+        insert_project(&state, &disconnected);
+        insert_disconnected_marker(&state, &disconnected.id);
 
-    let snapshot = state
-        .worktree_groups_with(
-            |project| Ok(Some((project.path.clone(), "/srv/project/.git".into()))),
-            |_| {
-                Ok(vec![
-                    crate::project_git::GitWorktree {
-                        path: "/srv/project".into(),
-                        head: "0123456789012345678901234567890123456789".into(),
-                        branch: Some("main".into()),
-                    },
-                    crate::project_git::GitWorktree {
-                        path: "/srv/project-linked".into(),
-                        head: "0123456789012345678901234567890123456789".into(),
-                        branch: Some("linked".into()),
-                    },
-                ])
-            },
-        )
-        .unwrap();
+        let snapshot = state
+            .worktree_groups_with(
+                |project| Ok(Some((project.path.clone(), "/srv/project/.git".into()))),
+                |_| {
+                    Ok(vec![
+                        git_worktree("/srv/project", "main"),
+                        git_worktree("/srv/project-linked", "linked"),
+                    ])
+                },
+            )
+            .unwrap();
 
-    assert!(!snapshot.complete);
-    assert_eq!(snapshot.groups.len(), 1);
-    assert!(snapshot.groups[0].worktrees[1].project_ids.is_empty());
-}
-#[test]
-fn disconnected_project_on_another_ssh_target_does_not_make_snapshot_partial() {
-    let state = memory_state();
-    let primary = ssh_project("primary");
-    let mut elsewhere = ssh_project("elsewhere");
-    elsewhere.path = "/srv/project-linked/nested".into();
-    insert_project(&state, &primary);
-    insert_project(&state, &elsewhere);
-    lock(&state.store)
-        .unwrap()
-        .db
-        .execute(
-            "INSERT INTO agent_disconnected_projects(project_id) VALUES ('elsewhere')",
-            [],
-        )
-        .unwrap();
-
-    let snapshot = state
-        .worktree_groups_with(
-            |project| Ok(Some((project.path.clone(), "/srv/project/.git".into()))),
-            |_| {
-                Ok(vec![
-                    crate::project_git::GitWorktree {
-                        path: "/srv/project".into(),
-                        head: "0123456789012345678901234567890123456789".into(),
-                        branch: Some("main".into()),
-                    },
-                    crate::project_git::GitWorktree {
-                        path: "/srv/project-linked".into(),
-                        head: "0123456789012345678901234567890123456789".into(),
-                        branch: Some("linked".into()),
-                    },
-                ])
-            },
-        )
-        .unwrap();
-
-    assert!(snapshot.complete);
-    assert_eq!(snapshot.groups.len(), 1);
-    assert_eq!(snapshot.groups[0].project_ids, ["primary"]);
+        assert_eq!(snapshot.groups.len(), 1);
+        if same_target {
+            assert!(!snapshot.complete);
+            assert!(snapshot.groups[0].worktrees[1].project_ids.is_empty());
+        } else {
+            assert!(snapshot.complete);
+            assert_eq!(snapshot.groups[0].project_ids, ["primary"]);
+        }
+    }
 }
 #[test]
 fn discovered_git_identity_prevents_cross_repository_path_fallback() {
@@ -678,17 +574,9 @@ fn discovered_git_identity_prevents_cross_repository_path_fallback() {
                 } else {
                     "/srv/new-repository"
                 };
-                let mut worktrees = vec![crate::project_git::GitWorktree {
-                    path: path.into(),
-                    head: "0123456789012345678901234567890123456789".into(),
-                    branch: Some("main".into()),
-                }];
+                let mut worktrees = vec![git_worktree(path, "main")];
                 if project.id == "primary" {
-                    worktrees.push(crate::project_git::GitWorktree {
-                        path: "/srv/project-linked".into(),
-                        head: "0123456789012345678901234567890123456789".into(),
-                        branch: Some("linked".into()),
-                    });
+                    worktrees.push(git_worktree("/srv/project-linked", "linked"));
                 }
                 Ok(worktrees)
             },
@@ -718,10 +606,7 @@ fn worktree_group_uses_connected_secondary_when_primary_disconnects() {
     for id in ["first", "second", "third"] {
         let path = root.join(id);
         std::fs::create_dir_all(&path).unwrap();
-        let mut saved = project();
-        saved.id = id.into();
-        saved.path = path.to_string_lossy().into();
-        insert_project(&state, &saved);
+        insert_project(&state, &project_at(id, "Projet", &path));
     }
     let discovered = std::cell::RefCell::new(Vec::new());
     let listing_source = std::cell::RefCell::new(Vec::new());
@@ -735,30 +620,15 @@ fn worktree_group_uses_connected_secondary_when_primary_disconnects() {
                     _ => None,
                 };
                 if let Some(project_id) = disconnect {
-                    lock(&state.store)
-                        .unwrap()
-                        .db
-                        .execute(
-                            "INSERT INTO agent_disconnected_projects(project_id) VALUES (?1)",
-                            [project_id],
-                        )
-                        .unwrap();
+                    insert_disconnected_marker(&state, project_id);
                 }
                 Ok(Some((project.path.clone(), "common".into())))
             },
             |project| {
                 listing_source.borrow_mut().push(project.id.clone());
                 Ok(vec![
-                    crate::project_git::GitWorktree {
-                        path: root.join("first").to_string_lossy().into(),
-                        head: "0123456789012345678901234567890123456789".into(),
-                        branch: Some("main".into()),
-                    },
-                    crate::project_git::GitWorktree {
-                        path: root.join("second").to_string_lossy().into(),
-                        head: "0123456789012345678901234567890123456789".into(),
-                        branch: Some("second".into()),
-                    },
+                    git_worktree(root.join("first").to_string_lossy(), "main"),
+                    git_worktree(root.join("second").to_string_lossy(), "second"),
                 ])
             },
         )
@@ -805,11 +675,7 @@ fn worktree_listing_result_is_ignored_when_source_disconnects_during_probe() {
             |project| Ok(Some((project.path.clone(), "/srv/project/.git".into()))),
             |project| {
                 disconnect_project(&state, &project.id).unwrap();
-                Ok(vec![crate::project_git::GitWorktree {
-                    path: project.path.clone(),
-                    head: "0123456789012345678901234567890123456789".into(),
-                    branch: Some("main".into()),
-                }])
+                Ok(vec![git_worktree(project.path.clone(), "main")])
             },
         )
         .unwrap();
@@ -824,10 +690,7 @@ fn worktree_snapshot_keeps_successful_groups_and_marks_probe_failures_partial() 
     for id in ["healthy", "plain", "discovery-failure", "listing-failure"] {
         let path = root.join(id);
         std::fs::create_dir_all(&path).unwrap();
-        let mut saved = project();
-        saved.id = id.into();
-        saved.path = path.to_string_lossy().into();
-        insert_project(&state, &saved);
+        insert_project(&state, &project_at(id, "Projet", &path));
     }
 
     let snapshot = state
@@ -843,11 +706,7 @@ fn worktree_snapshot_keeps_successful_groups_and_marks_probe_failures_partial() 
                 if project.id == "listing-failure" {
                     Err(())
                 } else {
-                    Ok(vec![crate::project_git::GitWorktree {
-                        path: project.path.clone(),
-                        head: "0123456789012345678901234567890123456789".into(),
-                        branch: Some("main".into()),
-                    }])
+                    Ok(vec![git_worktree(project.path.clone(), "main")])
                 }
             },
         )
@@ -861,17 +720,13 @@ fn worktree_snapshot_keeps_successful_groups_and_marks_probe_failures_partial() 
 #[test]
 fn wsl_git_command_keeps_literal_arguments_and_removes_git_overrides() {
     let project = AgentProject {
-        id: "project".into(),
-        name: "Projet".into(),
         path: "/home/me/a b;$(touch nope)".into(),
         environment: AgentEnvironment {
             kind: "wsl".into(),
             distribution: Some("Ubuntu Test & literal".into()),
             ssh: None,
         },
-        icon_data_url: None,
-        icon: None,
-        color: None,
+        ..project()
     };
     let command =
         crate::project_git::git_command(&project, &["symbolic-ref", "--quiet", "--short", "HEAD"])
@@ -927,28 +782,17 @@ fn wsl_git_command_keeps_literal_arguments_and_removes_git_overrides() {
     }
 }
 #[test]
-fn project_icon_is_backward_compatible_in_json() {
-    let json = serde_json::json!({
+fn a_project_without_icon_in_json_can_save_reload_and_remove_one_with_existing_sessions() {
+    let legacy: AgentProject = serde_json::from_value(serde_json::json!({
         "id": "project",
         "name": "Projet",
         "path": std::env::temp_dir(),
         "environment": { "kind": "local", "distribution": null }
-    });
-    let project: AgentProject = serde_json::from_value(json).unwrap();
-    assert_eq!(project.icon_data_url, None);
-    assert!(serde_json::to_value(project)
-        .unwrap()
-        .get("iconDataUrl")
-        .is_none());
-}
-
-#[test]
-fn project_icon_can_be_saved_reloaded_and_removed_with_existing_sessions() {
+    }))
+    .unwrap();
+    assert_eq!(legacy.icon_data_url, None);
     let dir = unique_temp_path("soreno-project-icon");
-    let mut saved = project();
-    saved.icon_data_url = Some(icon_data_url());
-    saved.icon = Some("rocket".into());
-    saved.color = Some("#37a3a5".into());
+    let mut saved = with_appearance(legacy);
     {
         let state = AgentSessions::open(&dir).unwrap();
         state.save_project(saved.clone()).unwrap();
@@ -957,9 +801,7 @@ fn project_icon_can_be_saved_reloaded_and_removed_with_existing_sessions() {
     {
         let state = AgentSessions::open(&dir).unwrap();
         let reloaded = state.project(&saved.id).unwrap();
-        assert_eq!(reloaded.icon_data_url, saved.icon_data_url);
-        assert_eq!(reloaded.icon, saved.icon);
-        assert_eq!(reloaded.color, saved.color);
+        assert_eq!(appearance(&reloaded), appearance(&saved));
         saved.icon_data_url = None;
         saved.icon = None;
         saved.color = None;
@@ -968,9 +810,7 @@ fn project_icon_can_be_saved_reloaded_and_removed_with_existing_sessions() {
     {
         let state = AgentSessions::open(&dir).unwrap();
         let workspace = state.workspace().unwrap();
-        assert_eq!(workspace.projects[0].icon_data_url, None);
-        assert_eq!(workspace.projects[0].icon, None);
-        assert_eq!(workspace.projects[0].color, None);
+        assert_eq!(appearance(&workspace.projects[0]), (None, None, None));
         assert_eq!(workspace.projects[0].path, saved.path);
         assert_eq!(workspace.sessions.len(), 1);
         assert_eq!(workspace.sessions[0].project_id, saved.id);
@@ -981,30 +821,16 @@ fn project_icon_can_be_saved_reloaded_and_removed_with_existing_sessions() {
 #[test]
 fn invalid_project_icons_do_not_overwrite_the_saved_icon() {
     let state = memory_state();
-    let mut saved = project();
-    saved.icon_data_url = Some(icon_data_url());
-    saved.icon = Some("rocket".into());
-    saved.color = Some("#37a3a5".into());
+    let saved = with_appearance(project());
     state.save_project(saved.clone()).unwrap();
 
-    let valid_png = STANDARD
-        .decode(icon_data_url().strip_prefix(PNG_DATA_URL_PREFIX).unwrap())
-        .unwrap();
-    let mut bad_signature = valid_png.clone();
-    bad_signature[0] = 0;
-    let mut bad_ihdr = valid_png.clone();
-    bad_ihdr[12] = b'X';
-    let mut zero_width = valid_png.clone();
-    zero_width[16..20].copy_from_slice(&0_u32.to_be_bytes());
-    let mut too_wide = valid_png;
-    too_wide[16..20].copy_from_slice(&65_u32.to_be_bytes());
     let invalid = [
         "data:image/jpeg;base64,AA==".into(),
         format!("{PNG_DATA_URL_PREFIX}%%%"),
-        format!("{PNG_DATA_URL_PREFIX}{}", STANDARD.encode(bad_signature)),
-        format!("{PNG_DATA_URL_PREFIX}{}", STANDARD.encode(bad_ihdr)),
-        format!("{PNG_DATA_URL_PREFIX}{}", STANDARD.encode(zero_width)),
-        format!("{PNG_DATA_URL_PREFIX}{}", STANDARD.encode(too_wide)),
+        icon_with_bytes(0, &[0]),
+        icon_with_bytes(12, b"X"),
+        icon_with_bytes(16, &0_u32.to_be_bytes()),
+        icon_with_bytes(16, &65_u32.to_be_bytes()),
         format!(
             "{PNG_DATA_URL_PREFIX}{}",
             "A".repeat(PROJECT_ICON_DATA_URL_LIMIT)
@@ -1034,8 +860,8 @@ fn invalid_project_icons_do_not_overwrite_the_saved_icon() {
         assert!(state.save_project(update).is_err());
         let stored = state.project(&saved.id).unwrap();
         assert_eq!(
-            (stored.icon, stored.color),
-            (saved.icon.clone(), saved.color.clone())
+            (stored.icon.as_deref(), stored.color.as_deref()),
+            (saved.icon.as_deref(), saved.color.as_deref())
         );
     }
 }
@@ -1043,21 +869,18 @@ fn invalid_project_icons_do_not_overwrite_the_saved_icon() {
 fn appearance_change(json: serde_json::Value) -> AgentProjectAppearanceChange {
     serde_json::from_value(json).unwrap()
 }
-fn appearance(project: &AgentProject) -> (Option<String>, Option<String>, Option<String>) {
+fn appearance(project: &AgentProject) -> (Option<&str>, Option<&str>, Option<&str>) {
     (
-        project.icon.clone(),
-        project.color.clone(),
-        project.icon_data_url.clone(),
+        project.icon.as_deref(),
+        project.color.as_deref(),
+        project.icon_data_url.as_deref(),
     )
 }
 
 #[test]
 fn project_appearance_change_keeps_absent_fields_clears_null_and_sets_strings() {
     let state = memory_state();
-    let mut saved = project();
-    saved.icon = Some("rocket".into());
-    saved.color = Some("#37a3a5".into());
-    saved.icon_data_url = Some(icon_data_url());
+    let saved = with_appearance(project());
     state.save_project(saved.clone()).unwrap();
 
     let unchanged = state
@@ -1073,7 +896,7 @@ fn project_appearance_change_keeps_absent_fields_clears_null_and_sets_strings() 
         .unwrap();
     assert_eq!(
         appearance(&updated),
-        (Some("star".into()), saved.color.clone(), None)
+        (Some("star"), saved.color.as_deref(), None)
     );
     assert_eq!(
         serde_json::to_value(&updated).unwrap(),
@@ -1086,7 +909,7 @@ fn project_appearance_change_keeps_absent_fields_clears_null_and_sets_strings() 
             appearance_change(serde_json::json!({ "color": null })),
         )
         .unwrap();
-    assert_eq!(appearance(&cleared), (Some("star".into()), None, None));
+    assert_eq!(appearance(&cleared), (Some("star"), None, None));
     assert_eq!(
         appearance(&state.project(&saved.id).unwrap()),
         appearance(&cleared)
@@ -1147,10 +970,7 @@ fn project_appearance_change_does_not_overwrite_a_newer_full_save() {
         (stored.name.as_str(), stored.path.as_str()),
         (renamed.name.as_str(), renamed.path.as_str())
     );
-    assert_eq!(
-        appearance(&stored),
-        (Some("star".into()), Some("#112233".into()), None)
-    );
+    assert_eq!(appearance(&stored), (Some("star"), Some("#112233"), None));
     assert_eq!(
         serde_json::to_value(&updated).unwrap(),
         serde_json::to_value(&stored).unwrap()

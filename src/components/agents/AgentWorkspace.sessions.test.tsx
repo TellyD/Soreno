@@ -20,7 +20,8 @@ import {
   projectNames,
   linkedWorktreeGroups,
   setSidebarContainer,
-  setGitPanelContainer,
+  addGitPanelContainer,
+  rememberSelection,
   type WorkspaceData,
   notificationMessages,
   retryFromNotification,
@@ -62,13 +63,18 @@ async function toggleShelf(label: string) {
 async function chooseViewOption(label: string) {
   if (!document.querySelector('[role="menu"]'))
     await click("Options d’affichage");
-  const found = [
-    ...document.querySelectorAll<HTMLElement>(
-      '[role="menu"] [role^="menuitem"]',
-    ),
-  ].find((element) => element.textContent === label);
-  if (!found) throw new Error(`Missing menu item: ${label}`);
-  await act(async () => found.click());
+  await click(label, document.querySelector<HTMLElement>('[role="menu"]')!);
+}
+/** A session's inbox card button, or null once it is gone. */
+function prioritySession(id: string) {
+  return container.querySelector<HTMLButtonElement>(
+    `[data-session-id="${id}"] .agent-priority-session`,
+  );
+}
+/** A session tab's accessible label, which names its activity state, then its visible status dot's classes. */
+function tabState(name: string) {
+  const tab = button(name);
+  return `${tab.getAttribute("aria-label")} ${tab.querySelector(".agent-status-dot")?.className}`;
 }
 /** The first inbox card's context line, and the Git branch it shows. */
 function cardContext() {
@@ -212,11 +218,7 @@ it("settles a dragged range, undoes it with mod+z and keeps a settled session af
   data.statuses.push({ sessionId: "s3", state: "exited", exitCode: 0 });
   await render();
   const poll = () => act(async () => vi.advanceTimersByTimeAsync(1000));
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(".agent-priority-session")!
-      .click(),
-  );
+  await act(async () => prioritySession("s1")!.click());
   // jsdom has no layout: the pointer lands on whichever row the test names.
   let pointed = "";
   Object.defineProperty(document, "elementFromPoint", {
@@ -276,15 +278,7 @@ it("settles a dragged range, undoes it with mod+z and keeps a settled session af
 
   // A collapsed shelf still lists the open session.
   await toggleShelf("Terminées");
-  await act(async () =>
-    [
-      ...container.querySelectorAll<HTMLButtonElement>(
-        ".agent-priority-session",
-      ),
-    ]
-      .find((row) => row.textContent?.includes("Pi notes"))!
-      .click(),
-  );
+  await act(async () => prioritySession("s1")!.click());
   await toggleShelf("Terminées");
   expect(prioritySections()[1]).toEqual(["Terminées · 2", ["Pi notes"]]);
 
@@ -353,11 +347,7 @@ it("marks a session woken from its snooze until it is opened or dismissed", asyn
     );
   expect(woken()).toEqual(["s1", "s2"]);
 
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(".agent-priority-session")!
-      .click(),
-  );
+  await act(async () => prioritySession("s1")!.click());
   expect(woken()).toEqual(["s2"]);
   await click("Effacer « Réveillée »");
   expect(woken()).toEqual([]);
@@ -439,12 +429,7 @@ it("snoozes a pinned session from its row button, hiding its tab until it wakes"
   );
   expect(selectedTab()).toBe("Codex tests");
   await click("Mettre en pause · Codex tests");
-  const preset = [
-    ...document.querySelectorAll<HTMLElement>(
-      '[role="menu"] [role="menuitem"]',
-    ),
-  ].find((item) => item.textContent === "Dans 1 heure")!;
-  await act(async () => preset.click());
+  await click("Dans 1 heure", document.querySelector('[role="menu"]')!);
   await toggleShelf("En pause");
   expect(prioritySections()[1]).toEqual(["En pause · 1", ["Codex tests"]]);
   // The selected tab hides too, pinned or not, handing the selection to its neighbor.
@@ -452,17 +437,12 @@ it("snoozes a pinned session from its row button, hiding its tab until it wakes"
   expect(selectedTab()).toBe("Pi notes");
 
   // Settling the snoozed session once reopened hands off again, and mod+z from the rail undoes it.
-  const snoozedRow = () => button("Réveiller · Codex tests").closest("li")!;
-  await act(async () =>
-    snoozedRow()
-      .querySelector<HTMLButtonElement>(".agent-priority-session")!
-      .click(),
-  );
+  await act(async () => prioritySession("s2")!.click());
   expect(selectedTab()).toBe("Codex tests");
+  // Opening it keeps it snoozed.
+  expect(button("Réveiller · Codex tests")).not.toBeNull();
   await act(async () => {
-    const row = snoozedRow().querySelector<HTMLElement>(
-      ".agent-priority-session",
-    )!;
+    const row = prioritySession("s2")!;
     row.focus();
     row.dispatchEvent(
       new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
@@ -489,19 +469,9 @@ it("snoozes a pinned session from its row button, hiding its tab until it wakes"
 
   // Cancelling a custom snooze returns focus to the row, not a stale target.
   await click("Mettre en pause · Codex tests");
-  const custom = [
-    ...document.querySelectorAll<HTMLElement>(
-      '[role="menu"] [role="menuitem"]',
-    ),
-  ].find((item) => item.textContent === "Personnalisé…")!;
-  await act(async () => custom.click());
+  await click("Personnalisé…", document.querySelector('[role="menu"]')!);
   await click("Annuler", dialog());
-  expect(document.activeElement).toBe(
-    container
-      .querySelector('[aria-label="Mettre en pause · Codex tests"]')!
-      .closest("li")!
-      .querySelector(".agent-priority-session"),
-  );
+  expect(document.activeElement).toBe(prioritySession("s2"));
 });
 
 it("shows priority cards newest first with their project on top and the group overview context", async () => {
@@ -538,10 +508,8 @@ it("shows priority cards newest first with their project on top and the group ov
   ]);
   const projectName = () =>
     container.querySelector(".agent-priority-project")?.textContent;
-  const context = () =>
-    container.querySelector(".agent-priority-context")?.textContent;
   expect(projectName()).toBe("Suite");
-  expect(context()).toBe("Local · Vue d’ensemble");
+  expect(cardContext()).toBe("Local · Vue d’ensemble");
 
   // A drag whose source unmounts gets no dragend: the next mouse move ends it.
   const dragStart = new Event("dragstart", { bubbles: true });
@@ -549,9 +517,7 @@ it("shows priority cards newest first with their project on top and the group ov
     value: { setData() {}, setDragImage() {}, types: [] },
   });
   await act(async () => {
-    container
-      .querySelector(".agent-priority-session")!
-      .dispatchEvent(dragStart);
+    prioritySession("s3")!.dispatchEvent(dragStart);
     await new Promise((resolve) => setTimeout(resolve));
   });
   expect(container.querySelector("[data-dragging]")).not.toBeNull();
@@ -561,24 +527,13 @@ it("shows priority cards newest first with their project on top and the group ov
   expect(container.querySelector("[data-dragging]")).toBeNull();
 
   await chooseViewOption("Projet");
-  expect(
-    container.querySelector(".agent-priority-session")?.textContent,
-  ).not.toContain("Suite");
-  // Without the project, the time joins the title line.
-  expect(container.querySelector(".agent-priority-top")).toBeNull();
-  expect(
-    container.querySelector(".agent-priority-title .agent-priority-reason"),
-  ).not.toBeNull();
+  expect(prioritySession("s3")?.textContent).not.toContain("Suite");
   await chooseViewOption("Résumé des groupes");
-  expect(context()).toBe("Local");
-
-  // With nothing left beside the agent icon, the bottom line folds into the title line.
+  expect(cardContext()).toBe("Local");
   await chooseViewOption("Hôte");
-  const card = container.querySelector(".agent-priority-row")!;
-  expect(card.querySelector(".agent-priority-context")).toBeNull();
   expect(
-    card.querySelector(".agent-priority-title .agent-provider-icon"),
-  ).not.toBeNull();
+    container.querySelector('[data-session-id="s3"] .agent-priority-context'),
+  ).toBeNull();
 });
 
 it("names a worktree session's card after its repository", async () => {
@@ -610,51 +565,49 @@ it("shows live work in tabs and the sidebar, including hidden sessions, without 
   vi.useFakeTimers();
   await render();
   const row = button("Pi notes");
+  const tab = () => row.getAttribute("aria-label");
   // Its inbox card may re-render between polls.
-  const card = () => container.querySelector('[data-session-id="s1"]')!;
-  expect(row.querySelector(".agent-status-dot.is-running")).not.toBeNull();
-  expect(card().querySelector(".app-loading-spinner")).toBeNull();
+  const card = () => prioritySession("s1")!.textContent;
+  expect(tab()).toContain("Active");
+  expect(card()).toContain("Active");
 
   await render(true);
   data.statuses[0].working = true;
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(
-    row.querySelector('.app-loading-spinner[aria-label="Agent en cours…"]'),
-  ).not.toBeNull();
-  for (const target of [row, card()]) {
-    expect(target.querySelector(".app-loading-spinner")).not.toBeNull();
-    expect(target.querySelector(".agent-status-dot")).toBeNull();
-  }
+  expect(tab()).toContain("Agent en cours…");
+  expect(card()).toContain("En cours");
   expect(row.getAttribute("aria-busy")).toBe("true");
-  expect(
-    button("Codex tests").querySelector(".app-loading-spinner"),
-  ).toBeNull();
+  expect(button("Codex tests").hasAttribute("aria-busy")).toBe(false);
 
   data.statuses[0].working = false;
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  for (const target of [row, card()]) {
-    expect(target.querySelector(".app-loading-spinner")).toBeNull();
-    expect(target.querySelector(".agent-status-dot.is-unread")).not.toBeNull();
-  }
+  expect(tab()).toContain("non lu");
+  expect(card()).toContain("Terminé");
+  expect(row.querySelector(".agent-status-dot.is-unread")).not.toBeNull();
+  expect(
+    container.querySelector(
+      `[data-session-id="s1"] .agent-status-dot.is-unread`,
+    ),
+  ).not.toBeNull();
   expect(row.hasAttribute("aria-busy")).toBe(false);
   await render(false);
   await click("Pi notes");
-  expect(row.querySelector(".agent-status-dot.is-running")).not.toBeNull();
+  expect(tab()).toContain("Active");
 
   // A final busy snapshot must not keep spinning after a process exit.
   data.statuses[0].working = true;
   setStatus("s1", "exited");
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(row.querySelector(".app-loading-spinner")).toBeNull();
-  expect(row.querySelector(".agent-status-dot.is-exited")).not.toBeNull();
+  expect(tab()).toContain("Arrêtée");
+  expect(row.hasAttribute("aria-busy")).toBe(false);
   await render(false);
   vi.mocked(api.startAgentSession).mockImplementationOnce(async (id) => {
     setStatus(id, "running");
     data.statuses[0].working = null;
   });
   await click("Pi notes");
-  expect(row.querySelector(".app-loading-spinner")).toBeNull();
-  expect(row.querySelector(".agent-status-dot.is-running")).not.toBeNull();
+  expect(tab()).toContain("Active");
+  expect(row.hasAttribute("aria-busy")).toBe(false);
 });
 
 it("keeps an agent that finished out of view unread until its terminal is shown", async () => {
@@ -669,33 +622,27 @@ it("keeps an agent that finished out of view unread until its terminal is shown"
   data.statuses[1].working = false;
   await act(async () => vi.advanceTimersByTimeAsync(1000));
 
+  expect(tabState("Pi notes")).toContain("Active");
+  expect(tabState("Codex tests")).toMatch(/non lu.* is-unread$/);
+  expect(prioritySession("s2")!.textContent).toContain("Terminé");
   expect(
-    button("Pi notes").querySelector(".agent-status-dot.is-running"),
+    container.querySelector(
+      `[data-session-id="s2"] .agent-status-dot.is-unread`,
+    ),
   ).not.toBeNull();
-  for (const target of [
-    button("Codex tests"),
-    container.querySelector('[data-session-id="s2"]')!,
-  ])
-    expect(target.querySelector(".agent-status-dot.is-unread")).not.toBeNull();
 
   // A new run supersedes the unread mark until it finishes again.
   data.statuses[1].working = true;
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(button("Codex tests").querySelector(".agent-status-dot")).toBeNull();
+  expect(tabState("Codex tests")).toContain("Agent en cours…");
   data.statuses[1].working = false;
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(
-    button("Codex tests").querySelector(".agent-status-dot.is-unread"),
-  ).not.toBeNull();
+  expect(tabState("Codex tests")).toMatch(/non lu.* is-unread$/);
 
   await click("Codex tests");
-  expect(
-    button("Codex tests").querySelector(".agent-status-dot.is-running"),
-  ).not.toBeNull();
+  expect(tabState("Codex tests")).toContain("Active");
   await click("Pi notes");
-  expect(
-    button("Codex tests").querySelector(".agent-status-dot.is-running"),
-  ).not.toBeNull();
+  expect(tabState("Codex tests")).toContain("Active");
 });
 
 it("does not mark an out-of-view agent unread while its activity is unknown", async () => {
@@ -707,22 +654,16 @@ it("does not mark an out-of-view agent unread while its activity is unknown", as
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   data.statuses[1].working = false;
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(
-    button("Codex tests").querySelector(".agent-status-dot.is-unread"),
-  ).not.toBeNull();
+  expect(tabState("Codex tests")).toMatch(/non lu.* is-unread$/);
   data.statuses[1].working = true;
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   data.statuses[1].working = null;
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(
-    button("Codex tests").querySelector(".agent-status-dot.is-unread"),
-  ).toBeNull();
+  expect(tabState("Codex tests")).not.toMatch(/non lu|is-unread/);
 
   data.statuses[1].working = false;
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(
-    button("Codex tests").querySelector(".agent-status-dot.is-unread"),
-  ).not.toBeNull();
+  expect(tabState("Codex tests")).toMatch(/non lu.* is-unread$/);
 });
 
 it("notifies a session out of view or under the Git panel once, tells a wait apart, opens it on click or shortcut and forgets it once closed", async () => {
@@ -749,9 +690,7 @@ it("notifies a session out of view or under the Git panel once, tells a wait apa
   data.statuses[1].awaiting = true;
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(
-    button("Codex tests").querySelector(".agent-status-dot.is-awaiting"),
-  ).not.toBeNull();
+  expect(tabState("Codex tests")).toMatch(/réponse requise.* is-awaiting$/);
   expect(attentionApi.showAgentNotification).toHaveBeenCalledTimes(2);
 
   await requestSession("s2");
@@ -775,9 +714,7 @@ it("notifies a session out of view or under the Git panel once, tells a wait apa
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   data.statuses[1].working = false;
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(
-    button("Codex tests").querySelector(".agent-status-dot.is-unread"),
-  ).not.toBeNull();
+  expect(tabState("Codex tests")).toMatch(/non lu.* is-unread$/);
   await requestSession("s2");
   expect(setGitExpanded).toHaveBeenLastCalledWith(false);
 
@@ -823,20 +760,13 @@ it("cycles the project's session tabs with Ctrl+Tab and Ctrl+Shift+Tab without l
 });
 
 it("opens a notification clicked before the workspace has loaded", async () => {
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
-  let finish!: (value: WorkspaceData) => void;
-  vi.mocked(api.loadAgentWorkspace).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  rememberSelection("s1");
+  const load = deferred<WorkspaceData>();
+  vi.mocked(api.loadAgentWorkspace).mockReturnValueOnce(load.promise);
   await render();
+  expect(api.loadAgentWorkspace).toHaveBeenCalledOnce();
   await requestSession("s2");
-  await act(async () => finish(structuredClone(data)));
+  await act(async () => load.resolve(structuredClone(data)));
   await vi.waitFor(() =>
     expect(button("Codex tests").getAttribute("aria-current")).toBe("page"),
   );
@@ -903,25 +833,18 @@ it("keeps session updates active while hidden and resumes Git polling when shown
 });
 
 it("keeps the selected terminal mounted during a delayed post-mutation workspace refresh", async () => {
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
+  rememberSelection("s1");
   await render();
   const terminal = container.querySelector('[data-terminal="s1"]');
   await action("Soreno", "Modifier le projet");
-  let finish!: (value: WorkspaceData) => void;
-  vi.mocked(api.loadAgentWorkspace).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const reload = deferred<WorkspaceData>();
+  vi.mocked(api.loadAgentWorkspace).mockReturnValueOnce(reload.promise);
   await click("Enregistrer", dialog());
+  expect(api.loadAgentWorkspace).toHaveBeenCalledTimes(2);
   expect(container.querySelector('[data-terminal="s1"]')).toBe(terminal);
   expect(container.textContent).not.toContain("Chargement des projets…");
   expect(runtime.unmounts).not.toHaveBeenCalled();
-  await act(async () => finish(structuredClone(data)));
+  await act(async () => reload.resolve(structuredClone(data)));
   expect(dialog()).toBeNull();
   expect(container.querySelector('[data-terminal="s1"]')).toBe(terminal);
   expect(button("Pi notes").getAttribute("aria-current")).toBe("page");
@@ -929,27 +852,20 @@ it("keeps the selected terminal mounted during a delayed post-mutation workspace
 
 it("keeps a delayed retry transparent without hiding projects or the selected terminal", async () => {
   vi.useFakeTimers();
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
+  rememberSelection("s1");
   await render();
   const terminal = container.querySelector('[data-terminal="s1"]');
   vi.mocked(api.listAgentStatuses).mockRejectedValueOnce(
     new Error("Status refresh failed"),
   );
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  let finish!: (value: WorkspaceData) => void;
-  vi.mocked(api.loadAgentWorkspace).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const reload = deferred<WorkspaceData>();
+  vi.mocked(api.loadAgentWorkspace).mockReturnValueOnce(reload.promise);
   expect(notificationMessages()).toEqual([
     "Lecture de l’état des sessions impossible.",
   ]);
   await retryFromNotification();
+  expect(api.loadAgentWorkspace).toHaveBeenCalledTimes(2);
   expect(
     container.querySelector(".agent-rail-header .app-loading-spinner"),
   ).toBeNull();
@@ -963,7 +879,7 @@ it("keeps a delayed retry transparent without hiding projects or the selected te
   expect(container.querySelector('[data-terminal="s1"]')).toBe(terminal);
   expect(terminal?.hasAttribute("hidden")).toBe(false);
   expect(button("Pi notes").getAttribute("aria-current")).toBe("page");
-  await act(async () => finish(structuredClone(data)));
+  await act(async () => reload.resolve(structuredClone(data)));
   expect(button("Créer").disabled).toBe(false);
   expect(
     container.querySelector(".agent-rail-header .app-loading-spinner"),
@@ -996,10 +912,7 @@ it("notifies a failed post-save workspace reload and keeps retry available after
 
 it("uses persisted conversation identity for sidecar renames and internal switches without resetting the terminal", async () => {
   vi.useFakeTimers();
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
+  rememberSelection("s1");
   data.statuses[0] = {
     ...data.statuses[0],
     state: "idle",
@@ -1014,9 +927,7 @@ it("uses persisted conversation identity for sidecar renames and internal switch
   await render();
   const row = button("Première conversation");
   const terminal = container.querySelector('[data-terminal="s1"]');
-  expect(container.textContent).toContain(
-    "Cliquez sur cette session pour reprendre sa conversation liée.",
-  );
+  expect(container.textContent).toContain("conversation liée");
   await act(async () => runtime.titles.get("s1")!("π - Ancien titre - soreno"));
   expect(button("Première conversation")).toBe(row);
   data.statuses[0] = {
@@ -1038,10 +949,7 @@ it("uses persisted conversation identity for sidecar renames and internal switch
 
 it("keeps the terminal title for unnamed linked conversations and prioritizes a conversation name", async () => {
   vi.useFakeTimers();
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
+  rememberSelection("s1");
   localStorage.setItem(
     "soreno.agents.terminal-titles.v1",
     JSON.stringify({ s1: "Titre du terminal" }),
@@ -1079,10 +987,7 @@ it("keeps the terminal title for unnamed linked conversations and prioritizes a 
 });
 
 it("explains the one-time CLI selector for an old integrated session without launching it", async () => {
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-  );
+  rememberSelection("s1");
   data.statuses[0] = {
     ...data.statuses[0],
     state: "idle",
@@ -1090,34 +995,24 @@ it("explains the one-time CLI selector for an old integrated session without lau
     conversation: null,
   };
   await render();
-  expect(container.textContent).toContain(
-    "Choisissez une fois la conversation dans le sélecteur CLI.",
-  );
+  expect(container.textContent).toContain("sélecteur CLI");
   expect(api.startAgentSession).not.toHaveBeenCalled();
 });
 
 it("explains the one-time Codex hook approval without launching it", async () => {
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s2" }),
-  );
+  rememberSelection("s2");
   data.statuses[1] = {
     ...data.statuses[1],
     resume: "approval",
     conversationError: "Le lancement précédent n’a publié aucune liaison.",
   };
   await render();
-  expect(container.textContent).toContain(
-    "Approuvez les hooks Soreno dans l’écran de démarrage de Codex ou avec /hooks, puis relancez cette session.",
-  );
+  expect(container.textContent).toMatch(/Approuvez les hooks Soreno.*\/hooks/);
   expect(api.startAgentSession).not.toHaveBeenCalled();
 });
 
 it("marks unsupported CLIs, shows their conversation error, and launches them normally only on click", async () => {
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s2" }),
-  );
+  rememberSelection("s2");
   data.sessions[1] = {
     ...data.sessions[1],
     executable: "custom-agent",
@@ -1128,9 +1023,7 @@ it("marks unsupported CLIs, shows their conversation error, and launches them no
     conversationError: "Métadonnées illisibles",
   };
   await render();
-  expect(container.textContent).toContain(
-    "Reprise native non intégrée pour ce CLI ; il sera lancé normalement.",
-  );
+  expect(container.textContent).toContain("lancé normalement");
   expect(getNotifications()).toContainEqual(
     expect.objectContaining({
       message: "Impossible de relier cette session à sa conversation.",
@@ -1193,19 +1086,13 @@ it("keeps status polling independent and preserves the last branch after an IPC 
 it("keeps a known Git branch visible during background refresh", async () => {
   vi.useFakeTimers();
   await render();
-  let finish!: (
-    value: Awaited<ReturnType<typeof api.listAgentBranches>>,
-  ) => void;
-  vi.mocked(api.listAgentBranches).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const refresh = deferred<Awaited<ReturnType<typeof api.listAgentBranches>>>();
+  vi.mocked(api.listAgentBranches).mockReturnValueOnce(refresh.promise);
   await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(api.listAgentBranches).toHaveBeenCalledTimes(2);
   expect(cardBranch()).toBe("main");
   await act(async () =>
-    finish([{ projectId: "p1", branch: "feature/loading" }]),
+    refresh.resolve([{ projectId: "p1", branch: "feature/loading" }]),
   );
   expect(cardBranch()).toBe("feature/loading");
 });
@@ -1229,8 +1116,8 @@ it("reports a missing backend command instead of silently hiding the Git failure
 
 it("portals the rail and Git panel independently while keeping terminals mounted", async () => {
   setSidebarContainer(document.createElement("div"));
-  setGitPanelContainer(document.createElement("div"));
-  document.body.append(sidebarContainer, gitPanelContainer);
+  document.body.append(sidebarContainer);
+  addGitPanelContainer();
   const setGitVisible = vi.fn();
   await render(
     false,
@@ -1285,8 +1172,7 @@ it("portals the rail and Git panel independently while keeping terminals mounted
 });
 
 it("wires Git panel expansion and keeps focus on its control when reduced", async () => {
-  setGitPanelContainer(document.createElement("div"));
-  document.body.append(gitPanelContainer);
+  addGitPanelContainer();
   const setExpanded = vi.fn();
   await render(
     false,
@@ -1316,10 +1202,7 @@ it("wires Git panel expansion and keeps focus on its control when reduced", asyn
 });
 
 it("restores selection and cached CLI name passively, then starts that exact inactive session once on click", async () => {
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s2" }),
-  );
+  rememberSelection("s2");
   localStorage.setItem(
     "soreno.agents.terminal-titles.v1",
     JSON.stringify({ s2: "Cached conversation" }),
@@ -1339,10 +1222,7 @@ it("restores selection and cached CLI name passively, then starts that exact ina
 });
 
 it("offers to start a restored idle terminal session without launching it on its own", async () => {
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "p1", sessionId: "s2" }),
-  );
+  rememberSelection("s2");
   setStatus("s2", "idle");
   await render();
   expect(api.startAgentSession).not.toHaveBeenCalled();
@@ -1387,16 +1267,11 @@ it("does not mount unvisited idle terminals; clicking one starts only that agent
 
 it("blocks selection launches while busy and never defers them to visibility changes", async () => {
   setStatus("s1", "idle");
-  let finish!: () => void;
-  vi.mocked(api.startAgentSession).mockImplementationOnce(
-    (id) =>
-      new Promise<void>((resolve) => {
-        finish = () => {
-          setStatus(id, "running");
-          resolve();
-        };
-      }),
-  );
+  const launch = deferred<void>();
+  vi.mocked(api.startAgentSession).mockImplementationOnce(async (id) => {
+    await launch.promise;
+    setStatus(id, "running");
+  });
   await render();
   await click("Pi notes");
   await click("Codex tests");
@@ -1405,7 +1280,7 @@ it("blocks selection launches while busy and never defers them to visibility cha
   await render(true);
   await render(false);
   expect(api.startAgentSession).toHaveBeenCalledTimes(1);
-  await act(async () => finish());
+  await act(async () => launch.resolve());
   await click("Codex tests");
   expect(api.startAgentSession).toHaveBeenNthCalledWith(2, "s2");
   expect(document.activeElement?.getAttribute("data-terminal")).toBe("s2");

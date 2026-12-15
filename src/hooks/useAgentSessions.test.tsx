@@ -25,8 +25,6 @@ vi.mock("../data/agentSessionsApi", () => ({
   deleteAgentProject: vi.fn(),
   listBusyServiceSessions: vi.fn(),
   listLiveServiceSessions: vi.fn(),
-  listOrphanRuns: vi.fn(),
-  stopOrphanRuns: vi.fn(),
   refreshRemoteRuns: vi.fn(),
   saveAgentSession: vi.fn(),
   startAgentSession: vi.fn(),
@@ -56,11 +54,48 @@ const status = (
   sessionId: string,
   state: AgentSessionStatus["state"],
 ): AgentSessionStatus => ({ sessionId, state, exitCode: null });
-const localProject = (): AgentWorkspace["projects"][number] => ({
-  id: "project",
-  name: "Project",
-  path: "/tmp/project",
+type Project = AgentWorkspace["projects"][number];
+const localProject = (id = "project", path = `/tmp/${id}`): Project => ({
+  id,
+  name: id,
+  path,
   environment: { kind: "local", distribution: null },
+});
+const sshProject = (id: string): Project => ({
+  id,
+  name: id,
+  path: `/srv/${id}`,
+  environment: {
+    kind: "ssh",
+    distribution: null,
+    ssh: {
+      host: "remote.example",
+      user: null,
+      port: null,
+      identityFile: null,
+      hostKey: null,
+    },
+  },
+});
+/** One repository whose projects each own a checkout on a branch named after them. */
+const ownGroup = (...projects: Project[]): AgentProjectWorktreeGroup => ({
+  repositoryProjectId: projects[0].id,
+  projectIds: projects.map(({ id }) => id),
+  worktrees: projects.map(({ id, path }) => ({
+    path,
+    head: "a".repeat(40),
+    branch: id,
+    projectIds: [id],
+  })),
+});
+const snapshot = (
+  groups: AgentProjectWorktreeGroup[] = [],
+  overrides: Partial<AgentProjectWorktreeSnapshot> = {},
+): AgentProjectWorktreeSnapshot => ({
+  groups,
+  complete: true,
+  missingProjectIds: [],
+  ...overrides,
 });
 
 let root: Root;
@@ -103,13 +138,8 @@ beforeEach(() => {
   );
   vi.mocked(api.listAgentBranches).mockResolvedValue([]);
   vi.mocked(api.listLiveServiceSessions).mockResolvedValue([]);
-  vi.mocked(api.listOrphanRuns).mockResolvedValue([]);
   vi.mocked(api.refreshRemoteRuns).mockResolvedValue();
-  vi.mocked(api.listAgentWorktrees).mockResolvedValue({
-    groups: [],
-    complete: true,
-    missingProjectIds: [],
-  });
+  vi.mocked(api.listAgentWorktrees).mockResolvedValue(snapshot());
   vi.mocked(api.saveAgentSession).mockImplementation(async (saved) => {
     data.sessions = [
       ...data.sessions.filter((item) => item.id !== saved.id),
@@ -211,8 +241,8 @@ it("keeps a Git confirmation for all aliases over a simultaneous first poll only
   data.projects = [project, linked, alias];
   const branches = deferred<AgentProjectBranch[]>();
   vi.mocked(api.listAgentBranches).mockReturnValueOnce(branches.promise);
-  vi.mocked(api.listAgentWorktrees).mockResolvedValue({
-    groups: [
+  vi.mocked(api.listAgentWorktrees).mockResolvedValue(
+    snapshot([
       {
         repositoryProjectId: project.id,
         projectIds: [project.id, linked.id, alias.id],
@@ -223,10 +253,8 @@ it("keeps a Git confirmation for all aliases over a simultaneous first poll only
           projectIds: id === linked.id ? [id, alias.id] : [id],
         })),
       },
-    ],
-    complete: true,
-    missingProjectIds: [],
-  });
+    ]),
+  );
   await renderHook();
 
   act(() => hook.observeBranch(linked.id, "Test", Date.now()));
@@ -269,8 +297,8 @@ it("invalidates Git refs when a panel confirms the worktree branch after a null 
   vi.mocked(api.listAgentBranches)
     .mockResolvedValueOnce([{ projectId: project.id, branch: null }])
     .mockResolvedValue([{ projectId: project.id, branch: "Test" }]);
-  vi.mocked(api.listAgentWorktrees).mockResolvedValue({
-    groups: [
+  vi.mocked(api.listAgentWorktrees).mockResolvedValue(
+    snapshot([
       {
         repositoryProjectId: project.id,
         projectIds: [project.id],
@@ -283,10 +311,8 @@ it("invalidates Git refs when a panel confirms the worktree branch after a null 
           },
         ],
       },
-    ],
-    complete: true,
-    missingProjectIds: [],
-  });
+    ]),
+  );
   await renderHook();
   expect(hook.branches.project).toBeNull();
   const revision = hook.branchRevision;
@@ -315,23 +341,7 @@ it("ignores a Git panel read that started before the shown branch was polled", a
 });
 
 it("keeps a cached dormant branch and settles an unknown one on the backend null", async () => {
-  const remote = (id: string): AgentWorkspace["projects"][number] => ({
-    id,
-    name: id,
-    path: `/srv/${id}`,
-    environment: {
-      kind: "ssh",
-      distribution: null,
-      ssh: {
-        host: "remote.example",
-        user: null,
-        port: null,
-        identityFile: null,
-        hostKey: null,
-      },
-    },
-  });
-  data.projects.push(remote("cached"), remote("unknown"));
+  data.projects.push(sshProject("cached"), sshProject("unknown"));
   data.disconnectedProjectIds = ["cached", "unknown"];
   data.dormantProjectIds = ["cached", "unknown"];
   writeBranchCache(data.projects, { cached: "main" });
@@ -349,39 +359,9 @@ it("keeps a cached dormant branch and settles an unknown one on the backend null
 });
 
 it("keeps the last known worktree grouping of SSH projects relaunched dormant", async () => {
-  data.projects = ["main", "feature"].map((id) => ({
-    id,
-    name: id,
-    path: `/srv/${id}`,
-    environment: {
-      kind: "ssh" as const,
-      distribution: null,
-      ssh: {
-        host: "remote.example",
-        user: null,
-        port: null,
-        identityFile: null,
-        hostKey: null,
-      },
-    },
-  }));
-  const groups: AgentProjectWorktreeGroup[] = [
-    {
-      repositoryProjectId: "main",
-      projectIds: ["main", "feature"],
-      worktrees: ["main", "feature"].map((id) => ({
-        path: `/srv/${id}`,
-        head: "a".repeat(40),
-        branch: id,
-        projectIds: [id],
-      })),
-    },
-  ];
-  vi.mocked(api.listAgentWorktrees).mockResolvedValue({
-    groups,
-    complete: true,
-    missingProjectIds: [],
-  });
+  data.projects = [sshProject("main"), sshProject("feature")];
+  const groups = [ownGroup(...data.projects)];
+  vi.mocked(api.listAgentWorktrees).mockResolvedValue(snapshot(groups));
   await renderHook();
   await act(async () =>
     vi.waitFor(() => expect(hook.worktrees).toEqual(groups)),
@@ -391,11 +371,7 @@ it("keeps the last known worktree grouping of SSH projects relaunched dormant", 
   // Unreachable projects are absent from the backend snapshot.
   data.disconnectedProjectIds = ["main", "feature"];
   data.dormantProjectIds = ["main", "feature"];
-  vi.mocked(api.listAgentWorktrees).mockClear().mockResolvedValue({
-    groups: [],
-    complete: true,
-    missingProjectIds: [],
-  });
+  vi.mocked(api.listAgentWorktrees).mockClear().mockResolvedValue(snapshot());
   root = createRoot(host);
   await renderHook();
   await act(async () =>
@@ -468,12 +444,7 @@ it("keeps the newest of two Git panel reads observed before a render", async () 
 });
 
 it("rejects a Git panel read for one alias that predates another alias's branch", async () => {
-  data.projects = ["p1", "p2"].map((id) => ({
-    id,
-    name: id,
-    path: `/tmp/${id}`,
-    environment: { kind: "local" as const, distribution: null },
-  }));
+  data.projects = [localProject("p1"), localProject("p2")];
   const groups: AgentProjectWorktreeGroup[] = [
     {
       repositoryProjectId: "p1",
@@ -491,11 +462,7 @@ it("rejects a Git panel read for one alias that predates another alias's branch"
   vi.mocked(api.listAgentBranches)
     .mockResolvedValueOnce([{ projectId: "p1", branch: "main" }])
     .mockImplementation(() => new Promise(() => {}));
-  vi.mocked(api.listAgentWorktrees).mockResolvedValue({
-    groups,
-    complete: true,
-    missingProjectIds: [],
-  });
+  vi.mocked(api.listAgentWorktrees).mockResolvedValue(snapshot(groups));
   await renderHook();
   await act(async () =>
     vi.waitFor(() => expect(hook.worktrees).toEqual(groups)),
@@ -530,11 +497,7 @@ it.each(["during", "after"])(
     });
     const finishReads = () => {
       branches.resolve([{ projectId: "project", branch: "old" }]);
-      topology.resolve({
-        groups: [],
-        complete: true,
-        missingProjectIds: ["project"],
-      });
+      topology.resolve(snapshot([], { missingProjectIds: ["project"] }));
     };
     if (timing === "during") await act(async () => finishReads());
     expect(hook.worktreesLoaded).toBe(false);
@@ -597,7 +560,7 @@ it("lets an explicit refresh after external worktree removal replace the mutatio
     const { ok: removed } = await hook.execute(async () => {
       hook.forgetWorktree("project", "/tmp/external");
       branches.resolve([]);
-      topology.resolve({ groups: [], complete: true, missingProjectIds: [] });
+      topology.resolve(snapshot());
     });
     expect(removed).toBe(true);
     hook.refreshBranches();
@@ -627,11 +590,7 @@ it("starts just one worktree read for the new scope while old reads finish", asy
   expect(hook.worktreesLoaded).toBe(true);
   await act(async () => {
     branches.resolve([{ projectId: "project", branch: "old" }]);
-    topology.resolve({
-      groups: [],
-      complete: true,
-      missingProjectIds: ["project"],
-    });
+    topology.resolve(snapshot([], { missingProjectIds: ["project"] }));
     await vi.advanceTimersByTimeAsync(0);
   });
 
@@ -666,7 +625,7 @@ it("coalesces agent turn endings during a topology read into one immediate follo
   expect(api.listAgentBranches).toHaveBeenCalledTimes(1);
 
   await act(async () => {
-    topology.resolve({ groups: [], complete: true, missingProjectIds: [] });
+    topology.resolve(snapshot());
     await vi.advanceTimersByTimeAsync(0);
   });
   expect(api.listAgentWorktrees).toHaveBeenCalledTimes(2);
@@ -725,10 +684,8 @@ it("does not let an older branch poll overwrite a confirmed branch", async () =>
 
 it("restores last known branches at launch only for unchanged project targets", async () => {
   data.projects = ["p1", "p2"].map((id) => ({
-    id,
-    name: id,
-    path: `/tmp/${id}`,
-    environment: { kind: "wsl" as const, distribution: "Ubuntu" },
+    ...localProject(id),
+    environment: { kind: "wsl", distribution: "Ubuntu" },
   }));
   vi.mocked(api.listAgentBranches).mockResolvedValueOnce([
     { projectId: "p1", branch: "main" },
@@ -751,12 +708,7 @@ it("restores last known branches at launch only for unchanged project targets", 
 });
 
 it("restores a confirmed branch for every worktree alias after restart without a new poll", async () => {
-  data.projects = ["p1", "p2", "other"].map((id) => ({
-    id,
-    name: id,
-    path: `/tmp/${id}`,
-    environment: { kind: "local" as const, distribution: null },
-  }));
+  data.projects = ["p1", "p2", "other"].map((id) => localProject(id));
   const groups: AgentProjectWorktreeGroup[] = [
     {
       repositoryProjectId: "p1",
@@ -784,11 +736,7 @@ it("restores a confirmed branch for every worktree alias after restart without a
       { projectId: "other", branch: "other" },
     ])
     .mockImplementation(() => new Promise(() => {}));
-  vi.mocked(api.listAgentWorktrees).mockResolvedValue({
-    groups,
-    complete: true,
-    missingProjectIds: [],
-  });
+  vi.mocked(api.listAgentWorktrees).mockResolvedValue(snapshot(groups));
   await renderHook();
   await act(async () =>
     vi.waitFor(() => expect(hook.worktrees).toEqual(groups)),
@@ -853,22 +801,49 @@ it("creates service sessions and updates a matching session without changing its
   });
 });
 
-it("starts a service group even when other sessions are already running", async () => {
-  data.sessions = [
-    session("api-session", "api"),
-    session("web-session", "web"),
-  ];
-  data.statuses = [status("terminal", "running")];
-  await renderHook();
+it.each([
+  {
+    when: "only unrelated sessions run",
+    statuses: [status("terminal", "running")],
+    saved: [
+      ["api-session", "api"],
+      ["web-session", "web"],
+    ],
+    started: ["api-session", "web-session"],
+  },
+  {
+    when: "a requested service already runs",
+    statuses: [status("api-session", "running"), status("web-session", "idle")],
+    saved: [["web-session", "web"]],
+    started: ["web-session"],
+  },
+])(
+  "starts only the requested services not yet running when $when",
+  async ({ statuses, saved, started }) => {
+    data.sessions = [
+      session("api-session", "api"),
+      session("web-session", "web"),
+    ];
+    data.statuses = [...statuses];
+    await renderHook();
 
-  await act(async () => {
+    await act(async () => {
+      expect(
+        await hook.startServices("project", [service("api"), service("web")]),
+      ).toBe(true);
+    });
+
     expect(
-      await hook.startServices("project", [service("api"), service("web")]),
-    ).toBe(true);
-  });
-
-  expect(api.startAgentSession).toHaveBeenCalledTimes(2);
-});
+      vi
+        .mocked(api.saveAgentSession)
+        .mock.calls.map(([item]) => [item.id, item.serviceId]),
+    ).toEqual(saved);
+    expect(vi.mocked(api.startAgentSession).mock.calls).toEqual(
+      started.map((id) => [id]),
+    );
+    expect(api.stopAgentSession).not.toHaveBeenCalled();
+  },
+);
 
 it("keeps the same session across start, stop, and start without duplicating it", async () => {
   const target = service("api");
@@ -948,30 +923,6 @@ it("starts sequentially, keeps an earlier launch running, and reports a later fa
   expect(api.stopAgentSession).not.toHaveBeenCalled();
   expect(hook.error).toBeInstanceOf(AgentServiceError);
   expect(hook.error).toMatchObject({ failure: "start", serviceLabel: "WEB" });
-});
-
-it("leaves an already-running requested service untouched and starts only the idle one", async () => {
-  data.sessions = [
-    session("api-session", "api"),
-    session("web-session", "web"),
-  ];
-  data.statuses = [
-    status("api-session", "running"),
-    status("web-session", "idle"),
-  ];
-  await renderHook();
-
-  await act(async () => {
-    expect(
-      await hook.startServices("project", [service("api"), service("web")]),
-    ).toBe(true);
-  });
-
-  expect(api.saveAgentSession).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ id: "web-session", serviceId: "web" }),
-  );
-  expect(api.startAgentSession).toHaveBeenCalledExactlyOnceWith("web-session");
-  expect(api.stopAgentSession).not.toHaveBeenCalled();
 });
 
 it("reattaches a service still live on the server without saving its older launch", async () => {
@@ -1153,18 +1104,12 @@ it("exposes pending service keys until a launch finishes", async () => {
   const target = session("service-session", "api");
   data.sessions = [target];
   data.statuses = [status(target.id, "idle")];
-  let finish!: () => void;
-  vi.mocked(api.startAgentSession).mockImplementationOnce(
-    (id) =>
-      new Promise<void>((resolve) => {
-        finish = () => {
-          data.statuses = data.statuses.map((item) =>
-            item.sessionId === id ? { ...item, state: "running" } : item,
-          );
-          resolve();
-        };
-      }),
-  );
+  const release = deferred<void>();
+  const start = vi.mocked(api.startAgentSession).getMockImplementation()!;
+  vi.mocked(api.startAgentSession).mockImplementationOnce(async (id) => {
+    await release.promise;
+    await start(id);
+  });
   await renderHook();
 
   let launch!: Promise<boolean>;
@@ -1172,39 +1117,25 @@ it("exposes pending service keys until a launch finishes", async () => {
     launch = hook.startServices("project", service("api"));
   });
   await act(async () =>
-    vi.waitFor(() =>
-      expect([...hook.pendingServiceKeys]).toEqual(["project\napi"]),
-    ),
+    vi.waitFor(() => {
+      expect([...hook.pendingServiceKeys]).toEqual(["project\napi"]);
+      expect(api.startAgentSession).toHaveBeenCalledExactlyOnceWith(target.id);
+    }),
   );
-  await act(async () => finish());
+  await act(async () => release.resolve());
   await act(async () => expect(await launch).toBe(true));
   expect(hook.pendingServiceKeys.size).toBe(0);
 });
 
 it("reveals an incomplete initial topology while retrying it quickly", async () => {
   vi.useFakeTimers();
-  data.projects = [
-    {
-      id: "project",
-      name: "Project",
-      path: "/projects/project",
-      environment: { kind: "local", distribution: null },
-    },
-  ];
+  data.projects = [localProject("project", "/projects/project")];
   vi.mocked(api.listAgentBranches).mockImplementation(
     () => new Promise(() => {}),
   );
   vi.mocked(api.listAgentWorktrees)
-    .mockResolvedValueOnce({
-      groups: [],
-      complete: false,
-      missingProjectIds: [],
-    })
-    .mockResolvedValueOnce({
-      groups: [],
-      complete: true,
-      missingProjectIds: [],
-    });
+    .mockResolvedValueOnce(snapshot([], { complete: false }))
+    .mockResolvedValueOnce(snapshot());
 
   await renderHook();
   await act(async () =>
@@ -1223,12 +1154,7 @@ it("reveals an incomplete initial topology while retrying it quickly", async () 
 
 it("ignores worktree responses invalidated by optimistic additions and removals", async () => {
   vi.useFakeTimers();
-  const project = {
-    id: "project",
-    name: "Project",
-    path: "/projects/project",
-    environment: { kind: "local" as const, distribution: null },
-  };
+  const project = localProject("project", "/projects/project");
   const baseWorktree = {
     path: project.path,
     head: "a".repeat(40),
@@ -1250,11 +1176,7 @@ it("ignores worktree responses invalidated by optimistic additions and removals"
   > = [];
   data.projects = [project];
   vi.mocked(api.listAgentWorktrees)
-    .mockResolvedValueOnce({
-      groups: [group],
-      complete: true,
-      missingProjectIds: [],
-    })
+    .mockResolvedValueOnce(snapshot([group]))
     .mockImplementation(
       () =>
         new Promise((resolve) => {
@@ -1274,9 +1196,7 @@ it("ignores worktree responses invalidated by optimistic additions and removals"
       createdWorktree,
     ),
   );
-  await act(async () =>
-    finishes[0]({ groups: [group], complete: true, missingProjectIds: [] }),
-  );
+  await act(async () => finishes[0](snapshot([group])));
 
   expect(hook.worktrees[0].worktrees).toContainEqual({
     ...createdWorktree,
@@ -1286,8 +1206,8 @@ it("ignores worktree responses invalidated by optimistic additions and removals"
   await act(async () => vi.advanceTimersByTimeAsync(5000));
   act(() => hook.forgetWorktree(project.id, createdWorktree.path));
   await act(async () =>
-    finishes[1]({
-      groups: [
+    finishes[1](
+      snapshot([
         {
           ...group,
           projectIds: [project.id, "created-project"],
@@ -1296,22 +1216,15 @@ it("ignores worktree responses invalidated by optimistic additions and removals"
             { ...createdWorktree, projectIds: ["created-project"] },
           ],
         },
-      ],
-      complete: true,
-      missingProjectIds: [],
-    }),
+      ]),
+    ),
   );
 
   expect(hook.worktrees[0].worktrees).toEqual([baseWorktree]);
 });
 
 it("keeps refreshed fallback worktrees after an incomplete scope response", async () => {
-  const project = {
-    id: "one",
-    name: "One",
-    path: "/projects/one",
-    environment: { kind: "local" as const, distribution: null },
-  };
+  const project = localProject("one", "/projects/one");
   const groups: AgentProjectWorktreeGroup[] = [
     {
       repositoryProjectId: project.id,
@@ -1328,23 +1241,14 @@ it("keeps refreshed fallback worktrees after an incomplete scope response", asyn
   ];
   data.projects = [project];
   vi.mocked(api.listAgentWorktrees)
-    .mockResolvedValueOnce({ groups, complete: true, missingProjectIds: [] })
-    .mockResolvedValueOnce({
-      groups: [],
-      complete: false,
-      missingProjectIds: [],
-    });
+    .mockResolvedValueOnce(snapshot(groups))
+    .mockResolvedValueOnce(snapshot([], { complete: false }));
   await renderHook();
   await act(async () =>
     vi.waitFor(() => expect(hook.worktrees).toEqual(groups)),
   );
 
-  data.projects.push({
-    ...project,
-    id: "two",
-    name: "Two",
-    path: "/projects/two",
-  });
+  data.projects.push(localProject("two", "/projects/two"));
   await act(async () =>
     expect((await hook.execute(async () => {})).ok).toBe(true),
   );
@@ -1381,21 +1285,9 @@ it("reconciles successive disjoint partial groups from the same repository", asy
   });
   data.projects = projects;
   vi.mocked(api.listAgentWorktrees)
-    .mockResolvedValueOnce({
-      groups: [group("one")],
-      complete: false,
-      missingProjectIds: [],
-    })
-    .mockResolvedValueOnce({
-      groups: [group("two")],
-      complete: false,
-      missingProjectIds: [],
-    })
-    .mockResolvedValueOnce({
-      groups: [group("three")],
-      complete: false,
-      missingProjectIds: [],
-    });
+    .mockResolvedValueOnce(snapshot([group("one")], { complete: false }))
+    .mockResolvedValueOnce(snapshot([group("two")], { complete: false }))
+    .mockResolvedValueOnce(snapshot([group("three")], { complete: false }));
   await renderHook();
   await act(async () =>
     vi.waitFor(() => expect(hook.worktrees).toEqual([group("one")])),
@@ -1419,13 +1311,8 @@ it("reconciles successive disjoint partial groups from the same repository", asy
 });
 
 it("keeps worktree groups for unchanged targets during a scoped refresh", async () => {
-  const one = {
-    id: "one",
-    name: "One",
-    path: "/projects/one",
-    environment: { kind: "local" as const, distribution: null },
-  };
-  const two = { ...one, id: "two", name: "Two", path: "/projects/two" };
+  const one = localProject("one", "/projects/one");
+  const two = localProject("two", "/projects/two");
   const groups: AgentProjectWorktreeGroup[] = [one, two].map((project) => ({
     repositoryProjectId: project.id,
     projectIds: [project.id],
@@ -1438,18 +1325,11 @@ it("keeps worktree groups for unchanged targets during a scoped refresh", async 
       },
     ],
   }));
-  let finish!: (
-    snapshot: Awaited<ReturnType<typeof api.listAgentWorktrees>>,
-  ) => void;
+  const refresh = deferred<AgentProjectWorktreeSnapshot>();
   data.projects = [one, two];
   vi.mocked(api.listAgentWorktrees)
-    .mockResolvedValueOnce({ groups, complete: true, missingProjectIds: [] })
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
+    .mockResolvedValueOnce(snapshot(groups))
+    .mockReturnValueOnce(refresh.promise);
   await renderHook();
   await act(async () =>
     vi.waitFor(() => expect(hook.worktrees).toEqual(groups)),
@@ -1460,21 +1340,15 @@ it("keeps worktree groups for unchanged targets during a scoped refresh", async 
     expect((await hook.execute(async () => {})).ok).toBe(true),
   );
 
+  expect(api.listAgentWorktrees).toHaveBeenCalledTimes(2);
   expect(hook.worktrees).toEqual([groups[1]]);
   expect(hook.worktreesLoaded).toBe(false);
-  await act(async () =>
-    finish({ groups: [groups[1]], complete: true, missingProjectIds: [] }),
-  );
+  await act(async () => refresh.resolve(snapshot([groups[1]])));
 });
 
 it("drops branches only for deleted or retargeted projects during reload", async () => {
-  const one = {
-    id: "one",
-    name: "One",
-    path: "/projects/one",
-    environment: { kind: "local" as const, distribution: null },
-  };
-  const two = { ...one, id: "two", name: "Two", path: "/projects/two" };
+  const one = localProject("one", "/projects/one");
+  const two = localProject("two", "/projects/two");
   data.projects = [one, two];
   vi.mocked(api.listAgentBranches).mockResolvedValueOnce([
     { projectId: one.id, branch: "one-main" },
@@ -1500,19 +1374,10 @@ it("drops branches only for deleted or retargeted projects during reload", async
 });
 
 it("stops hiding a missing project once its target is edited, before the next poll", async () => {
-  const project = {
-    id: "one",
-    name: "One",
-    path: "/projects/gone",
-    environment: { kind: "local" as const, distribution: null },
-  };
+  const project = localProject("one", "/projects/gone");
   data.projects = [project];
   vi.mocked(api.listAgentWorktrees)
-    .mockResolvedValueOnce({
-      groups: [],
-      complete: true,
-      missingProjectIds: [project.id],
-    })
+    .mockResolvedValueOnce(snapshot([], { missingProjectIds: [project.id] }))
     .mockImplementation(() => new Promise(() => {}));
   await renderHook();
   await act(async () =>
@@ -1530,37 +1395,19 @@ it("stops hiding a missing project once its target is edited, before the next po
 it("deletes worktree projects a reachable repository no longer lists, retrying failures", async () => {
   vi.useFakeTimers();
   const [main, feature, solo, lost] = ["main", "feature", "solo", "lost"].map(
-    (id) => ({
-      id,
-      name: id,
-      path: `/projects/${id}`,
-      environment: { kind: "local" as const, distribution: null },
-    }),
+    (id) => localProject(id, `/projects/${id}`),
   );
   data.projects = [main, feature, solo, lost];
-  const worktree = (project: typeof main) => ({
-    path: project.path,
-    head: "a".repeat(40),
-    branch: project.id,
-    projectIds: [project.id],
-  });
-  const group = (...projects: (typeof main)[]) => ({
-    repositoryProjectId: projects[0].id,
-    projectIds: projects.map(({ id }) => id),
-    worktrees: projects.map(worktree),
-  });
   vi.mocked(api.listAgentWorktrees)
-    .mockResolvedValueOnce({
-      groups: [group(main, feature), group(solo, lost)],
-      complete: true,
-      missingProjectIds: [],
-    })
+    .mockResolvedValueOnce(
+      snapshot([ownGroup(main, feature), ownGroup(solo, lost)]),
+    )
     // The solo repository is unreachable (unmounted volume): no proof of removal.
-    .mockResolvedValue({
-      groups: [group(main)],
-      complete: true,
-      missingProjectIds: [feature.id, solo.id, lost.id],
-    });
+    .mockResolvedValue(
+      snapshot([ownGroup(main)], {
+        missingProjectIds: [feature.id, solo.id, lost.id],
+      }),
+    );
   vi.mocked(api.deleteAgentProject)
     .mockImplementation(async (id) => {
       data.projects = data.projects.filter((project) => project.id !== id);
@@ -1589,40 +1436,22 @@ it("deletes worktree projects a reachable repository no longer lists, retrying f
 
 it("deletes a worktree project whose removal was seen in an incomplete snapshot", async () => {
   vi.useFakeTimers();
-  const [main, feature] = ["main", "feature"].map((id) => ({
-    id,
-    name: id,
-    path: `/projects/${id}`,
-    environment: { kind: "local" as const, distribution: null },
-  }));
+  const [main, feature] = ["main", "feature"].map((id) =>
+    localProject(id, `/projects/${id}`),
+  );
   data.projects = [main, feature];
-  const group = (...projects: (typeof main)[]) => ({
-    repositoryProjectId: main.id,
-    projectIds: projects.map(({ id }) => id),
-    worktrees: projects.map((project) => ({
-      path: project.path,
-      head: "a".repeat(40),
-      branch: project.id,
-      projectIds: [project.id],
-    })),
-  });
   vi.mocked(api.listAgentWorktrees)
-    .mockResolvedValueOnce({
-      groups: [group(main, feature)],
-      complete: true,
-      missingProjectIds: [],
-    })
+    .mockResolvedValueOnce(snapshot([ownGroup(main, feature)]))
     // An unrelated repository probe failed; the merge forgets feature's old path.
-    .mockResolvedValueOnce({
-      groups: [group(main)],
-      complete: false,
-      missingProjectIds: [feature.id],
-    })
-    .mockResolvedValue({
-      groups: [group(main)],
-      complete: true,
-      missingProjectIds: [feature.id],
-    });
+    .mockResolvedValueOnce(
+      snapshot([ownGroup(main)], {
+        complete: false,
+        missingProjectIds: [feature.id],
+      }),
+    )
+    .mockResolvedValue(
+      snapshot([ownGroup(main)], { missingProjectIds: [feature.id] }),
+    );
   vi.mocked(api.deleteAgentProject).mockImplementation(async (id) => {
     data.projects = data.projects.filter((project) => project.id !== id);
   });
@@ -1639,12 +1468,7 @@ it("deletes a worktree project whose removal was seen in an incomplete snapshot"
   expect(api.deleteAgentProject).toHaveBeenCalledExactlyOnceWith(feature.id);
 });
 
-const appearanceProject = {
-  id: "one",
-  name: "One",
-  path: "/projects/one",
-  environment: { kind: "local" as const, distribution: null },
-};
+const appearanceProject = localProject("one", "/projects/one");
 
 it("keeps a confirmed appearance over a workspace reload that started before it", async () => {
   data.projects = [appearanceProject];

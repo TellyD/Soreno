@@ -1,4 +1,4 @@
-use super::test_fixtures::{local_project, successful_stdout};
+use super::test_fixtures::{config_identity_git, local_project, successful_stdout};
 use super::*;
 #[cfg(windows)]
 use crate::agent_sessions::{picker_default_directory, AgentSessions};
@@ -31,14 +31,7 @@ impl TempRepository {
     }
 
     fn git(&self, directory: &Path, args: &[&str]) -> String {
-        let config = self.0.join("config");
-        let output = Command::new("git")
-            .args(["-c", "commit.gpgSign=false", "-C"])
-            .arg(directory)
-            .args(args)
-            .env("HOME", &self.0)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", config)
+        let output = config_identity_git(&self.0, directory, args)
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
             .output()
@@ -55,18 +48,11 @@ impl Drop for TempRepository {
 
 #[test]
 fn wsl_git_uses_a_windows_local_working_directory() {
-    let project = AgentProject {
-        id: "project".into(),
-        name: "Projet".into(),
-        path: "/home/user/project".into(),
-        environment: AgentEnvironment {
-            kind: "wsl".into(),
-            distribution: Some("Ubuntu".into()),
-            ssh: None,
-        },
-        icon_data_url: None,
-        icon: None,
-        color: None,
+    let mut project = local_project("project", "Projet", Path::new("/home/user/project"));
+    project.environment = AgentEnvironment {
+        kind: "wsl".into(),
+        distribution: Some("Ubuntu".into()),
+        ssh: None,
     };
 
     assert_eq!(
@@ -323,17 +309,44 @@ impl Drop for WslRepositoryFixture {
     }
 }
 
+/// Commits through `execute` so the WSL benchmark also goes through the relayed mutation path.
+fn benchmark_commit(project: &AgentProject, message: &str) {
+    execute(
+        project,
+        &[
+            "-c",
+            "user.name=Soreno Benchmark",
+            "-c",
+            "user.email=benchmark@soreno.invalid",
+            "-c",
+            "commit.gpgSign=false",
+            "-c",
+            "core.hooksPath=",
+            "commit",
+            "-qm",
+            message,
+        ],
+        GitOperation::LocalMutation,
+        None,
+    )
+    .unwrap();
+}
+
+fn write_benchmark_files(directory: &Path, prefix: &str) {
+    for index in 0..50 {
+        std::fs::write(
+            directory.join(format!("file-{index:02}.txt")),
+            format!("{prefix}-{index}\n"),
+        )
+        .unwrap();
+    }
+}
+
 #[test]
 #[ignore = "manual isolated latency measurement; opt into WSL with SORENO_TEST_WSL_DISTRO"]
 fn benchmark_repository_and_comparison() {
     fn measure(project: &AgentProject, directory: &Path, label: &str) {
-        for index in 0..50 {
-            std::fs::write(
-                directory.join(format!("file-{index:02}.txt")),
-                format!("base-{index}\n"),
-            )
-            .unwrap();
-        }
+        write_benchmark_files(directory, "base");
         execute(
             project,
             &["add", "--all"],
@@ -341,32 +354,8 @@ fn benchmark_repository_and_comparison() {
             None,
         )
         .unwrap();
-        execute(
-            project,
-            &[
-                "-c",
-                "user.name=Soreno Benchmark",
-                "-c",
-                "user.email=benchmark@soreno.invalid",
-                "-c",
-                "commit.gpgSign=false",
-                "-c",
-                "core.hooksPath=",
-                "commit",
-                "-qm",
-                "Baseline",
-            ],
-            GitOperation::LocalMutation,
-            None,
-        )
-        .unwrap();
-        for index in 0..50 {
-            std::fs::write(
-                directory.join(format!("file-{index:02}.txt")),
-                format!("content-{index}\n"),
-            )
-            .unwrap();
-        }
+        benchmark_commit(project, "Baseline");
+        write_benchmark_files(directory, "content");
         TEST_GIT_COMMANDS.with(|count| count.set(0));
         let started = Instant::now();
         let snapshot = repository(project).unwrap();
@@ -582,36 +571,8 @@ fn benchmark_git_panel_all_reads() {
         value
     }
 
-    fn commit(project: &AgentProject, message: &str) {
-        execute(
-            project,
-            &[
-                "-c",
-                "user.name=Soreno Benchmark",
-                "-c",
-                "user.email=benchmark@soreno.invalid",
-                "-c",
-                "commit.gpgSign=false",
-                "-c",
-                "core.hooksPath=",
-                "commit",
-                "-qm",
-                message,
-            ],
-            GitOperation::LocalMutation,
-            None,
-        )
-        .unwrap();
-    }
-
     fn prepare(project: &AgentProject, directory: &Path) -> String {
-        for index in 0..50 {
-            std::fs::write(
-                directory.join(format!("file-{index:02}.txt")),
-                format!("base-{index}\n"),
-            )
-            .unwrap();
-        }
+        write_benchmark_files(directory, "base");
         execute(
             project,
             &["add", "--all"],
@@ -619,7 +580,7 @@ fn benchmark_git_panel_all_reads() {
             None,
         )
         .unwrap();
-        commit(project, "Baseline");
+        benchmark_commit(project, "Baseline");
         std::fs::write(directory.join("file-00.txt"), "committed-0\n").unwrap();
         execute(
             project,
@@ -628,7 +589,7 @@ fn benchmark_git_panel_all_reads() {
             None,
         )
         .unwrap();
-        commit(project, "Second commit");
+        benchmark_commit(project, "Second commit");
         let head = oid_output(
             &execute(
                 project,
@@ -660,13 +621,7 @@ fn benchmark_git_panel_all_reads() {
             None,
         )
         .unwrap();
-        for index in 0..50 {
-            std::fs::write(
-                directory.join(format!("file-{index:02}.txt")),
-                format!("current-{index}\n"),
-            )
-            .unwrap();
-        }
+        write_benchmark_files(directory, "current");
         head
     }
 
@@ -679,36 +634,17 @@ fn benchmark_git_panel_all_reads() {
         assert_eq!(refreshed.files.len(), 50);
         assert_eq!(refreshed.version, status.version);
 
-        let diff = timed(label, "diff cold", || {
-            preview_comparison(
-                project,
-                "file-00.txt",
-                GitSide::Unstaged,
-                Some(&refreshed.version),
-            )
-        });
-        assert_eq!(diff.before.text.as_deref(), Some("committed-0\n"));
-        assert_eq!(diff.after.text.as_deref(), Some("current-0\n"));
-        let other = timed(label, "diff other", || {
-            preview_comparison(
-                project,
-                "file-01.txt",
-                GitSide::Unstaged,
-                Some(&refreshed.version),
-            )
-        });
-        assert_eq!(other.before.text.as_deref(), Some("base-1\n"));
-        assert_eq!(other.after.text.as_deref(), Some("current-1\n"));
-        let returned = timed(label, "diff return", || {
-            preview_comparison(
-                project,
-                "file-00.txt",
-                GitSide::Unstaged,
-                Some(&refreshed.version),
-            )
-        });
-        assert_eq!(returned.before.text.as_deref(), Some("committed-0\n"));
-        assert_eq!(returned.after.text.as_deref(), Some("current-0\n"));
+        for (phase, path, before, after) in [
+            ("diff cold", "file-00.txt", "committed-0\n", "current-0\n"),
+            ("diff other", "file-01.txt", "base-1\n", "current-1\n"),
+            ("diff return", "file-00.txt", "committed-0\n", "current-0\n"),
+        ] {
+            let diff = timed(label, phase, || {
+                preview_comparison(project, path, GitSide::Unstaged, Some(&refreshed.version))
+            });
+            assert_eq!(diff.before.text.as_deref(), Some(before));
+            assert_eq!(diff.after.text.as_deref(), Some(after));
+        }
 
         let branch_list = timed(label, "branches", || branches(project));
         assert!(branch_list
@@ -796,59 +732,54 @@ fn version_and_failures_are_classified_without_parsing_guesswork_at_call_sites()
     assert_eq!(parse_version("2.35.0"), Some((2, 35, 0)));
     assert_eq!(parse_version("2.x.0"), None);
     assert_eq!(parse_version("2.35"), None);
-    for summary in ["[rejected] (non-fast-forward)", "[rejected] (fetch first)"] {
+    let push_rejected: &[u8] = b"error: failed to push some refs";
+    for (stdout, stderr, expected) in [
+        (
+            b"!\trefs/heads/main:refs/heads/main\t[rejected] (non-fast-forward)\n".as_slice(),
+            push_rejected,
+            "nonFastForward",
+        ),
+        (
+            b"!\trefs/heads/main:refs/heads/main\t[rejected] (fetch first)\n",
+            push_rejected,
+            "nonFastForward",
+        ),
+        (
+            b"!\trefs/heads/main:refs/heads/main\t[rejected] (remote rejected)\n",
+            push_rejected,
+            "failed",
+        ),
+        (
+            b"",
+            b"Updates were rejected because the tip of your current branch is behind its remote counterpart",
+            "nonFastForward",
+        ),
+        (b"", b"operation named non-fast-forward failed", "failed"),
+        (b"fatal: detected dubious ownership", b"", "unsafe"),
+        (b"fatal: not a git repository", b"", "notRepo"),
+        (
+            b"",
+            b"fatal: cannot change to '/missing': No such file or directory",
+            "missingDirectory",
+        ),
+        (
+            b"",
+            b"fatal: cannot change to '/private': Permission denied",
+            "inaccessible",
+        ),
+        (
+            b"",
+            b"fatal: cannot change to '/tmp/No such file or directory/repo': Permission denied",
+            "inaccessible",
+        ),
+    ] {
         assert_eq!(
-            failure_code(
-                format!("!\trefs/heads/main:refs/heads/main\t{summary}\n").as_bytes(),
-                b"error: failed to push some refs"
-            ),
-            "nonFastForward"
+            failure_code(stdout, stderr),
+            expected,
+            "{}",
+            String::from_utf8_lossy(stderr)
         );
     }
-    assert_eq!(
-        failure_code(
-            b"!\trefs/heads/main:refs/heads/main\t[rejected] (remote rejected)\n",
-            b"error: failed to push some refs"
-        ),
-        "failed"
-    );
-    assert_eq!(
-        failure_code(
-            b"",
-            b"Updates were rejected because the tip of your current branch is behind its remote counterpart"
-        ),
-        "nonFastForward"
-    );
-    assert_eq!(
-        failure_code(b"", b"operation named non-fast-forward failed"),
-        "failed"
-    );
-    assert_eq!(
-        failure_code(b"fatal: detected dubious ownership", b""),
-        "unsafe"
-    );
-    assert_eq!(failure_code(b"fatal: not a git repository", b""), "notRepo");
-    assert_eq!(
-        failure_code(
-            b"",
-            b"fatal: cannot change to '/missing': No such file or directory"
-        ),
-        "missingDirectory"
-    );
-    assert_eq!(
-        failure_code(
-            b"",
-            b"fatal: cannot change to '/private': Permission denied"
-        ),
-        "inaccessible"
-    );
-    assert_eq!(
-        failure_code(
-            b"",
-            b"fatal: cannot change to '/tmp/No such file or directory/repo': Permission denied"
-        ),
-        "inaccessible"
-    );
 
     let error = run_command(
         Command::new("soreno-git-command-that-does-not-exist"),
@@ -862,27 +793,19 @@ fn version_and_failures_are_classified_without_parsing_guesswork_at_call_sites()
 
 #[test]
 fn ssh_transport_failures_are_not_classified_as_missing_refs() {
-    assert_eq!(
-        ssh_transport_error_code(
-            "SSH timed out. Check the network and the server before retrying."
+    for (message, expected) in [
+        (
+            "SSH timed out. Check the network and the server before retrying.",
+            "timeout",
         ),
-        "timeout"
-    );
-    assert_eq!(
-        ssh_transport_error_code("OpenSSH unavailable: not found"),
-        "missing"
-    );
-    assert_eq!(
-        ssh_transport_error_code("SSH response too large."),
-        "outputTooLarge"
-    );
-    for message in [
-        "SSH connection interrupted.",
-        "Invalid SSH relay header.",
-        "Could not write to the SSH relay.",
-        "SSH cancellation not confirmed.",
+        ("OpenSSH unavailable: not found", "missing"),
+        ("SSH response too large.", "outputTooLarge"),
+        ("SSH connection interrupted.", "inaccessible"),
+        ("Invalid SSH relay header.", "inaccessible"),
+        ("Could not write to the SSH relay.", "inaccessible"),
+        ("SSH cancellation not confirmed.", "inaccessible"),
     ] {
-        assert_eq!(ssh_transport_error_code(message), "inaccessible");
+        assert_eq!(ssh_transport_error_code(message), expected, "{message}");
     }
 }
 
@@ -907,18 +830,14 @@ fn parses_fast_metadata_without_trimming_paths_and_falls_back_for_extra_lines() 
 
 #[test]
 fn version_cache_is_scoped_by_distribution_and_invalidated_individually() {
-    let project = |distribution: &str| AgentProject {
-        id: "cache-test".into(),
-        name: "Cache test".into(),
-        path: "/unused".into(),
-        environment: AgentEnvironment {
+    let project = |distribution: &str| {
+        let mut project = local_project("cache-test", "Cache test", Path::new("/unused"));
+        project.environment = AgentEnvironment {
             kind: "wsl".into(),
             distribution: Some(distribution.into()),
             ssh: None,
-        },
-        icon_data_url: None,
-        icon: None,
-        color: None,
+        };
+        project
     };
     let first = project("Soreno-Cache-First");
     let second = project("Soreno-Cache-Second");
@@ -946,24 +865,17 @@ fn version_cache_is_scoped_by_distribution_and_invalidated_individually() {
 
 #[test]
 fn version_cache_key_includes_the_complete_ssh_target() {
-    let mut project = AgentProject {
-        id: "ssh-cache".into(),
-        name: "SSH cache".into(),
-        path: "/repository".into(),
-        environment: AgentEnvironment {
-            kind: "ssh".into(),
-            distribution: None,
-            ssh: Some(SshConnection {
-                host: "first.example".into(),
-                user: Some("user".into()),
-                port: Some(22),
-                identity_file: None,
-                host_key: None,
-            }),
-        },
-        icon_data_url: None,
-        icon: None,
-        color: None,
+    let mut project = local_project("ssh-cache", "SSH cache", Path::new("/repository"));
+    project.environment = AgentEnvironment {
+        kind: "ssh".into(),
+        distribution: None,
+        ssh: Some(SshConnection {
+            host: "first.example".into(),
+            user: Some("user".into()),
+            port: Some(22),
+            identity_file: None,
+            host_key: None,
+        }),
     };
     let first = environment_key(&project);
     project.environment.ssh.as_mut().unwrap().host = "second.example".into();
@@ -1069,57 +981,51 @@ fn branch_hint_uses_one_eight_second_budget_without_renewing_a_parent() {
 
 #[test]
 fn branch_hint_only_falls_back_after_a_normal_git_failure_or_empty_output() {
-    let mut failed_calls = 0;
-    let detached = branch_hint_from(|_| {
-        failed_calls += 1;
-        if failed_calls == 1 {
-            Err(GitError::new("failed", "detached HEAD"))
-        } else {
-            Ok(b"abc123\n".to_vec())
-        }
-    })
-    .unwrap();
-    assert_eq!(detached.as_deref(), Some("HEAD @ abc123"));
-    assert_eq!(failed_calls, 2);
-
-    let mut empty_calls = 0;
-    let detached = branch_hint_from(|_| {
-        empty_calls += 1;
-        Ok(if empty_calls == 1 {
-            b"\n".to_vec()
-        } else {
-            b"def456\n".to_vec()
+    for (first, fallback, expected) in [
+        (
+            Err(GitError::new("failed", "detached HEAD")),
+            b"abc123\n".as_slice(),
+            "HEAD @ abc123",
+        ),
+        (Ok(b"\n".to_vec()), b"def456\n", "HEAD @ def456"),
+    ] {
+        let mut calls = 0;
+        let detached = branch_hint_from(|_| {
+            calls += 1;
+            if calls == 1 {
+                first.clone()
+            } else {
+                Ok(fallback.to_vec())
+            }
         })
-    })
-    .unwrap();
-    assert_eq!(detached.as_deref(), Some("HEAD @ def456"));
-    assert_eq!(empty_calls, 2);
+        .unwrap();
+        assert_eq!(detached.as_deref(), Some(expected));
+        assert_eq!(calls, 2);
+    }
 }
 
 #[test]
 fn branch_hint_does_not_retry_uncertain_non_repository_or_malformed_results() {
-    for error in [
-        GitError::command("timeout", "uncertain termination", true),
-        GitError::new("notRepo", "outside repository"),
+    for (first, expected) in [
+        (
+            Err(GitError::command("timeout", "uncertain termination", true)),
+            "timeout",
+        ),
+        (
+            Err(GitError::new("notRepo", "outside repository")),
+            "notRepo",
+        ),
+        (Ok(vec![0xff]), "malformed"),
     ] {
         let mut calls = 0;
-        let returned = branch_hint_from(|_| {
+        let error = branch_hint_from(|_| {
             calls += 1;
-            Err(error.clone())
+            first.clone()
         })
         .unwrap_err();
-        assert_eq!(returned.code, error.code);
+        assert_eq!(error.code, expected);
         assert_eq!(calls, 1);
     }
-
-    let mut calls = 0;
-    let error = branch_hint_from(|_| {
-        calls += 1;
-        Ok(vec![0xff])
-    })
-    .unwrap_err();
-    assert_eq!(error.code, "malformed");
-    assert_eq!(calls, 1);
 }
 
 #[test]
@@ -1303,33 +1209,10 @@ fn command_is_literal_cleans_overrides_and_preserves_user_git_behavior() {
     root.configure(&root.0);
     std::fs::write(root.0.join("tracked"), "original").unwrap();
     root.git(&root.0, &["add", "tracked"]);
-    root.git(
-        &root.0,
-        &[
-            "-c",
-            "user.name=Soreno Test",
-            "-c",
-            "user.email=test@soreno.invalid",
-            "commit",
-            "-m",
-            "original",
-        ],
-    );
+    root.git(&root.0, &["commit", "-m", "original"]);
     let original = root.git(&root.0, &["rev-parse", "HEAD"]);
     let tree = root.git(&root.0, &["rev-parse", "HEAD^{tree}"]);
-    let replacement = root.git(
-        &root.0,
-        &[
-            "-c",
-            "user.name=Soreno Test",
-            "-c",
-            "user.email=test@soreno.invalid",
-            "commit-tree",
-            &tree,
-            "-m",
-            "replacement",
-        ],
-    );
+    let replacement = root.git(&root.0, &["commit-tree", &tree, "-m", "replacement"]);
     root.git(&root.0, &["replace", &original, &replacement]);
     assert_eq!(
         read_text(
@@ -1343,24 +1226,17 @@ fn command_is_literal_cleans_overrides_and_preserves_user_git_behavior() {
 
 #[test]
 fn ssh_command_routes_git_to_the_pinned_target_without_a_local_worktree_path() {
-    let project = AgentProject {
-        id: "ssh".into(),
-        name: "SSH".into(),
-        path: "/srv/a b;$(touch nope)".into(),
-        environment: AgentEnvironment {
-            kind: "ssh".into(),
-            distribution: None,
-            ssh: Some(SshConnection {
-                host: "example.test".into(),
-                user: Some("git".into()),
-                port: Some(2222),
-                identity_file: None,
-                host_key: None,
-            }),
-        },
-        icon_data_url: None,
-        icon: None,
-        color: None,
+    let mut project = local_project("ssh", "SSH", Path::new("/srv/a b;$(touch nope)"));
+    project.environment = AgentEnvironment {
+        kind: "ssh".into(),
+        distribution: None,
+        ssh: Some(SshConnection {
+            host: "example.test".into(),
+            user: Some("git".into()),
+            port: Some(2222),
+            identity_file: None,
+            host_key: None,
+        }),
     };
     let command = git_command(&project, &["status", "--short"]).unwrap();
     assert_eq!(command.get_program(), "ssh");
@@ -1391,24 +1267,17 @@ fn ssh_command_routes_git_to_the_pinned_target_without_a_local_worktree_path() {
 
 #[test]
 fn ssh_unignored_files_respects_a_disconnected_transport() {
-    let project = AgentProject {
-        id: "blocked-search".into(),
-        name: "SSH".into(),
-        path: "/srv/project".into(),
-        environment: AgentEnvironment {
-            kind: "ssh".into(),
-            distribution: None,
-            ssh: Some(SshConnection {
-                host: "blocked-search.invalid".into(),
-                user: Some("git".into()),
-                port: Some(22),
-                identity_file: None,
-                host_key: None,
-            }),
-        },
-        icon_data_url: None,
-        icon: None,
-        color: None,
+    let mut project = local_project("blocked-search", "SSH", Path::new("/srv/project"));
+    project.environment = AgentEnvironment {
+        kind: "ssh".into(),
+        distribution: None,
+        ssh: Some(SshConnection {
+            host: "blocked-search.invalid".into(),
+            user: Some("git".into()),
+            port: Some(22),
+            identity_file: None,
+            host_key: None,
+        }),
     };
     let connection = project.environment.ssh.as_ref().unwrap();
     crate::ssh::block(connection);
@@ -1564,18 +1433,7 @@ fn discovers_subdirectories_bare_repositories_and_linked_worktrees() {
     temp.configure(&repository_path);
     std::fs::write(repository_path.join("tracked"), "content").unwrap();
     temp.git(&repository_path, &["add", "tracked"]);
-    temp.git(
-        &repository_path,
-        &[
-            "-c",
-            "user.name=Soreno Test",
-            "-c",
-            "user.email=test@soreno.invalid",
-            "commit",
-            "-m",
-            "initial",
-        ],
-    );
+    temp.git(&repository_path, &["commit", "-m", "initial"]);
     temp.git(
         &repository_path,
         &["worktree", "add", worktree_path.to_str().unwrap(), "HEAD"],
@@ -1658,18 +1516,7 @@ fn reads_partial_changes_and_versions_real_worktree_content() {
     temp.configure(&root);
     std::fs::write(root.join("file.txt"), "base\r\n").unwrap();
     temp.git(&root, &["add", "file.txt"]);
-    temp.git(
-        &root,
-        &[
-            "-c",
-            "user.name=Soreno Test",
-            "-c",
-            "user.email=test@soreno.invalid",
-            "commit",
-            "-m",
-            "initial",
-        ],
-    );
+    temp.git(&root, &["commit", "-m", "initial"]);
     std::fs::write(root.join("file.txt"), "next\r\n").unwrap();
     temp.git(&root, &["add", "file.txt"]);
     std::fs::write(root.join("file.txt"), "last\r\n").unwrap();
@@ -1715,33 +1562,11 @@ fn reads_unborn_renamed_deleted_special_binary_and_symlink_entries() {
     let staged = comparison(&temp.project(&root), "staged.txt", GitSide::Staged).unwrap();
     assert_eq!(staged.before.text.as_deref(), Some(""));
 
-    temp.git(
-        &root,
-        &[
-            "-c",
-            "user.name=Soreno Test",
-            "-c",
-            "user.email=test@soreno.invalid",
-            "commit",
-            "-m",
-            "initial",
-        ],
-    );
+    temp.git(&root, &["commit", "-m", "initial"]);
     std::fs::write(root.join("deleted.txt"), "delete me\n").unwrap();
     std::fs::write(root.join("file[1].txt"), "literal before\n").unwrap();
     temp.git(&root, &["add", "deleted.txt", "file[1].txt"]);
-    temp.git(
-        &root,
-        &[
-            "-c",
-            "user.name=Soreno Test",
-            "-c",
-            "user.email=test@soreno.invalid",
-            "commit",
-            "-m",
-            "second",
-        ],
-    );
+    temp.git(&root, &["commit", "-m", "second"]);
     temp.git(&root, &["mv", "staged.txt", "renamed é.txt"]);
     std::fs::remove_file(root.join("deleted.txt")).unwrap();
     std::fs::write(root.join("file[1].txt"), "literal after\n").unwrap();
@@ -1895,28 +1720,15 @@ fn real_wsl_repository_round_trip_and_clone_opt_in() {
     let large = comparison(&preview_source, large_path, GitSide::Unstaged).unwrap();
     assert_eq!(large.after.reason.as_deref(), Some("tooLarge"));
 
-    let cold = preview_comparison(
-        &preview_source,
-        path,
-        GitSide::Unstaged,
-        Some(&snapshot.version),
-    )
-    .unwrap();
-    let warm = preview_comparison(
-        &preview_source,
-        path,
-        GitSide::Unstaged,
-        Some(&snapshot.version),
-    )
-    .unwrap();
-    let repeated = preview_comparison(
-        &preview_source,
-        path,
-        GitSide::Unstaged,
-        Some(&snapshot.version),
-    )
-    .unwrap();
-    for preview in [&cold, &warm, &repeated] {
+    // Cold, warm and repeated previews share the same snapshot and caches.
+    for _ in 0..3 {
+        let preview = preview_comparison(
+            &preview_source,
+            path,
+            GitSide::Unstaged,
+            Some(&snapshot.version),
+        )
+        .unwrap();
         assert_eq!(preview.before.text.as_deref(), Some("initial\n"));
         assert_eq!(preview.after.text.as_deref(), Some("changed\n"));
         assert_eq!(preview.version, snapshot.version);
@@ -1994,63 +1806,18 @@ fn reports_merge_conflicts_and_merge_message() {
     temp.configure(&root);
     std::fs::write(root.join("conflict.txt"), "base\n").unwrap();
     temp.git(&root, &["add", "conflict.txt"]);
-    temp.git(
-        &root,
-        &[
-            "-c",
-            "user.name=Soreno Test",
-            "-c",
-            "user.email=test@soreno.invalid",
-            "commit",
-            "-m",
-            "base",
-        ],
-    );
+    temp.git(&root, &["commit", "-m", "base"]);
     let main = temp.git(&root, &["branch", "--show-current"]);
     temp.git(&root, &["checkout", "-b", "side"]);
     std::fs::write(root.join("conflict.txt"), "side\n").unwrap();
     temp.git(&root, &["add", "conflict.txt"]);
-    temp.git(
-        &root,
-        &[
-            "-c",
-            "user.name=Soreno Test",
-            "-c",
-            "user.email=test@soreno.invalid",
-            "commit",
-            "-m",
-            "side",
-        ],
-    );
+    temp.git(&root, &["commit", "-m", "side"]);
     temp.git(&root, &["checkout", &main]);
     std::fs::write(root.join("conflict.txt"), "main\n").unwrap();
     temp.git(&root, &["add", "conflict.txt"]);
-    temp.git(
-        &root,
-        &[
-            "-c",
-            "user.name=Soreno Test",
-            "-c",
-            "user.email=test@soreno.invalid",
-            "commit",
-            "-m",
-            "main",
-        ],
-    );
-    let merge = Command::new("git")
-        .args([
-            "-C",
-            root.to_str().unwrap(),
-            "-c",
-            "user.name=Soreno Test",
-            "-c",
-            "user.email=test@soreno.invalid",
-            "merge",
-            "side",
-        ])
-        .env("HOME", &temp.0)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", temp.0.join("config"))
+    temp.git(&root, &["commit", "-m", "main"]);
+    // The merge must fail, so it bypasses the success-asserting `git` helper.
+    let merge = config_identity_git(&temp.0, &root, &["merge", "side"])
         .output()
         .unwrap();
     assert!(!merge.status.success());

@@ -7,6 +7,8 @@ import { useAutosave } from "./useAutosave";
 import { useNotesController } from "./useNotesController";
 import type { LibraryView } from "../domain/library";
 import type { Note } from "../domain/notes";
+import type { NoteType } from "../domain/noteTypes";
+import { noteType } from "../domain/testNoteType";
 import {
   createNoteKey,
   decryptImage,
@@ -57,15 +59,6 @@ const note = (id: string, content = id): Note => ({
   createdAt: date,
   updatedAt: date,
 });
-const type = (id: string, sortOrder = 0) => ({
-  id,
-  name: id,
-  icon: "File",
-  color: "blue",
-  sortOrder,
-  createdAt: date,
-  updatedAt: date,
-});
 const vault = (id: string) => ({
   id,
   name: id,
@@ -97,7 +90,10 @@ beforeEach(() => {
   commands.set("list_vaults", () => [vault("old"), vault("new")]);
   commands.set("get_active_vault", () => vault("old"));
   commands.set("list_notes", () => [note("A"), note("B")]);
-  commands.set("list_note_types", () => [type("notes"), type("tasks", 1)]);
+  commands.set("list_note_types", () => [
+    noteType("notes", "notes"),
+    noteType("tasks", "tasks", 1),
+  ]);
   commands.set("select_vault", () => ({
     activeVaultId: "new",
     vaults: [vault("old"), vault("new")],
@@ -135,6 +131,47 @@ async function mountAutosave() {
   });
 }
 
+async function mountTrackedOldWorkspace() {
+  const renders: ReturnType<typeof useNotesController>[] = [];
+  const current = await mount(() => {
+    const controller = useNotesController();
+    renders.push(controller);
+    return controller;
+  });
+  await act(async () => {
+    await current().handleSelectNote(note("B"));
+    current().handleSelectView("type:notes");
+    current().setSearchQuery("B");
+  });
+  const previous = {
+    notes: current().notes,
+    noteTypes: current().noteTypes,
+    selectedNote: note("B"),
+    content: "B",
+    activeView: "type:notes",
+    searchQuery: "B",
+  };
+  renders.length = 0;
+  return { current, renders, previous };
+}
+
+/** Archives A while its draft is edited; A's save stays pending. */
+async function mountArchivedDraft() {
+  const archived = deferred<Note>();
+  commands.set("update_note_archived", () => archived.promise);
+  const current = await mount(useNotesController);
+  let archive!: Promise<void>;
+  await act(async () => {
+    archive = current().handleToggleNoteArchived("A", true);
+  });
+  await act(async () => current().handleContentChange("draft A"));
+  await act(async () => {
+    archived.resolve({ ...note("A"), archived: true });
+    await archive;
+  });
+  return current;
+}
+
 describe("workspace persistence", () => {
   it("opens Agents on first launch, then restores the saved workspace", async () => {
     localStorage.removeItem("soreno.workspace.v1");
@@ -164,9 +201,7 @@ describe("revision-aware persistence", () => {
     commands.set("update_note", save);
     const current = await mountAutosave();
     await act(async () => current().handleContentChange("v1"));
-    await act(async () => {
-      vi.advanceTimersByTime(700);
-    });
+    await act(async () => vi.advanceTimersByTime(700));
     let flushed!: Promise<Note | null>;
     await act(async () => {
       flushed = current().flushPendingNote("A");
@@ -211,14 +246,12 @@ describe("revision-aware persistence", () => {
     commands.set("update_note", () => Promise.reject(new Error("offline")));
     const current = await mountAutosave();
     await act(async () => current().handleContentChange("draft"));
-    await act(async () => {
-      await expect(current().flushPendingNote("A")).rejects.toThrow("offline");
-    });
+    await act(async () =>
+      expect(current().flushPendingNote("A")).rejects.toThrow("offline"),
+    );
     expect(current().hasPendingSave("A")).toBe(true);
     commands.set("update_note", () => note("A", "draft"));
-    await act(async () => {
-      await current().flushPendingNote("A");
-    });
+    await act(async () => current().flushPendingNote("A"));
     expect(current().hasPendingSaves()).toBe(false);
   });
 
@@ -229,14 +262,10 @@ describe("revision-aware persistence", () => {
     await act(async () => current().handleContentChange("draft A"));
     await act(async () => current().select("B"));
     await act(async () => current().handleContentChange("draft B"));
-    await act(async () => {
-      vi.advanceTimersByTime(699);
-    });
+    await act(async () => vi.advanceTimersByTime(699));
     expect(save).not.toHaveBeenCalled();
     expect(current().saveState).toBe("saving");
-    await act(async () => {
-      vi.advanceTimersByTime(1);
-    });
+    await act(async () => vi.advanceTimersByTime(1));
     expect(save.mock.calls.map(([args]) => args.id).sort()).toEqual(["A", "B"]);
     expect(current().hasPendingSaves()).toBe(false);
     expect(current().saveState).toBe("saved");
@@ -252,13 +281,9 @@ describe("revision-aware persistence", () => {
     const current = await mountAutosave();
     await act(async () => current().handleContentChange("draft A"));
     await act(async () => current().select("B"));
-    await act(async () => {
-      vi.advanceTimersByTime(700);
-    });
+    await act(async () => vi.advanceTimersByTime(700));
     await act(async () => current().handleContentChange("draft B"));
-    await act(async () => {
-      vi.advanceTimersByTime(700);
-    });
+    await act(async () => vi.advanceTimersByTime(700));
     expect(current().hasPendingSave("A")).toBe(true);
     expect(current().saveState).toBe("error");
     expect(getNotifications()).toEqual([
@@ -271,9 +296,7 @@ describe("revision-aware persistence", () => {
 
     isOffline = false;
     await act(async () => current().select("A"));
-    await act(async () => {
-      vi.advanceTimersByTime(700);
-    });
+    await act(async () => vi.advanceTimersByTime(700));
     expect(current().saveState).toBe("saved");
     expect(getNotifications()).toEqual([]);
   });
@@ -379,17 +402,13 @@ describe("coordinated window close", () => {
       });
       const onCloseCancelled = vi.fn();
       await mount(() => useNotesController({ beforeClose, onCloseCancelled }));
-      await act(async () => {
-        await desktop.close!({ preventDefault: vi.fn() });
-      });
+      await act(async () => desktop.close!({ preventDefault: vi.fn() }));
       expect(desktop.destroy).not.toHaveBeenCalled();
       expect(onCloseCancelled).toHaveBeenCalledOnce();
       if (failure === "throw")
         expect(errorNotifications()).toEqual(["errors.saveNote"]);
       beforeClose.mockResolvedValue(true);
-      await act(async () => {
-        await desktop.close!({ preventDefault: vi.fn() });
-      });
+      await act(async () => desktop.close!({ preventDefault: vi.fn() }));
       expect(desktop.destroy).toHaveBeenCalledOnce();
       expect(onCloseCancelled).toHaveBeenCalledOnce();
     },
@@ -409,17 +428,13 @@ describe("coordinated window close", () => {
         useNotesController({ beforeClose, onCloseCancelled }),
       );
       await act(async () => current().handleContentChange("draft"));
-      await act(async () => {
-        await desktop.close!({ preventDefault: vi.fn() });
-      });
+      await act(async () => desktop.close!({ preventDefault: vi.fn() }));
       expect(onCloseCancelled).toHaveBeenCalledOnce();
       expect(errorNotifications()).toEqual(["errors.saveNote"]);
       expect(desktop.destroy).toHaveBeenCalledTimes(
         failure === "flush" ? 0 : 1,
       );
-      await act(async () => {
-        await desktop.close!({ preventDefault: vi.fn() });
-      });
+      await act(async () => desktop.close!({ preventDefault: vi.fn() }));
       expect(beforeClose).toHaveBeenCalledTimes(2);
       expect(desktop.destroy).toHaveBeenCalledTimes(
         failure === "flush" ? 1 : 2,
@@ -441,9 +456,7 @@ describe("coordinated window close", () => {
     await act(async () => {
       closing = desktop.close!({ preventDefault: vi.fn() });
     });
-    await act(async () => {
-      await desktop.close!({ preventDefault: vi.fn() });
-    });
+    await act(async () => desktop.close!({ preventDefault: vi.fn() }));
     expect(oldCallback).not.toHaveBeenCalled();
     onCloseCancelled = newCallback;
     await act(async () => current().setSearchQuery("rerender"));
@@ -470,9 +483,7 @@ describe("coordinated window close", () => {
     await act(async () => {
       closing = desktop.close!({ preventDefault });
     });
-    await act(async () => {
-      await desktop.close!({ preventDefault });
-    });
+    await act(async () => desktop.close!({ preventDefault }));
     expect(preventDefault).toHaveBeenCalledTimes(2);
     expect(beforeClose).toHaveBeenCalledOnce();
     expect(save).not.toHaveBeenCalled();
@@ -481,14 +492,11 @@ describe("coordinated window close", () => {
       current().handleContentChange("draft during close preparation"),
     );
     await act(async () => preparation.resolve(true));
-    expect(save).toHaveBeenCalledOnce();
-    expect(save.mock.calls[0]).toEqual([
-      {
-        id: "A",
-        title: "draft during close preparation",
-        content: "draft during close preparation",
-      },
-    ]);
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      id: "A",
+      title: "draft during close preparation",
+      content: "draft during close preparation",
+    });
     expect(desktop.destroy).not.toHaveBeenCalled();
     await act(async () => {
       savedNote.resolve(note("A", "draft during close preparation"));
@@ -502,36 +510,17 @@ describe("metadata and vault generations", () => {
   it.each(["list_note_types", "list_notes"])(
     "keeps the old workspace until both lists load, with %s arriving first",
     async (first) => {
-      const renders: ReturnType<typeof useNotesController>[] = [];
-      const current = await mount(() => {
-        const controller = useNotesController();
-        renders.push(controller);
-        return controller;
-      });
-      await act(async () => {
-        await current().handleSelectNote(note("B"));
-        current().handleSelectView("type:notes");
-        current().setSearchQuery("B");
-      });
-      const previous = {
-        notes: current().notes,
-        noteTypes: current().noteTypes,
-        selectedNote: note("B"),
-        content: "B",
-        activeView: "type:notes",
-        searchQuery: "B",
-      };
+      const { current, renders, previous } = await mountTrackedOldWorkspace();
       const loadedNotes = [
         { ...note("fresh", "new vault content"), kind: "fresh-type" },
       ];
-      const loadedTypes = [type("fresh-type")];
+      const loadedTypes = [noteType("fresh-type", "fresh-type")];
       const notes = deferred<Note[]>();
-      const types = deferred<ReturnType<typeof type>[]>();
+      const types = deferred<NoteType[]>();
       const listNotes = vi.fn(() => notes.promise);
       const listTypes = vi.fn(() => types.promise);
       commands.set("list_notes", listNotes);
       commands.set("list_note_types", listTypes);
-      renders.length = 0;
       let switching!: Promise<void>;
       await act(async () => {
         switching = current().handleSelectVault("new");
@@ -582,7 +571,7 @@ describe("metadata and vault generations", () => {
   ])("switches vault from %s to %s", async (view, expected) => {
     const current = await mount(useNotesController);
     await act(async () => current().handleSelectView(view as LibraryView));
-    commands.set("list_note_types", () => [type("fresh")]);
+    commands.set("list_note_types", () => [noteType("fresh", "fresh")]);
     commands.set("list_notes", () => [note("fresh")]);
     await act(async () => current().handleSelectVault("new"));
     expect(current().activeView).toBe(expected);
@@ -591,37 +580,20 @@ describe("metadata and vault generations", () => {
   it.each(["list_note_types", "list_notes", "create_note"])(
     "clears the old workspace before unlocking when %s rejects",
     async (command) => {
-      const renders: ReturnType<typeof useNotesController>[] = [];
-      const current = await mount(() => {
-        const controller = useNotesController();
-        renders.push(controller);
-        return controller;
-      });
-      await act(async () => {
-        await current().handleSelectNote(note("B"));
-        current().handleSelectView("type:notes");
-        current().setSearchQuery("B");
-      });
-      const previous = {
-        notes: current().notes,
-        noteTypes: current().noteTypes,
-        selectedNote: note("B"),
-        content: "B",
-        activeView: "type:notes",
-        searchQuery: "B",
-      };
+      const { current, renders, previous } = await mountTrackedOldWorkspace();
       const failure = deferred<never>();
       const lateNotes = deferred<Note[]>();
-      const lateTypes = deferred<ReturnType<typeof type>[]>();
+      const lateTypes = deferred<NoteType[]>();
       commands.set("list_notes", () =>
         command === "create_note" ? [] : lateNotes.promise,
       );
       commands.set("list_note_types", () =>
-        command === "create_note" ? [type("fresh")] : lateTypes.promise,
+        command === "create_note"
+          ? [noteType("fresh", "fresh")]
+          : lateTypes.promise,
       );
       const failingCommand = vi.fn(() => failure.promise);
       commands.set(command, failingCommand);
-      renders.length = 0;
       let rejected!: Promise<unknown>;
       await act(async () => {
         rejected = expect(current().handleSelectVault("new")).rejects.toThrow(
@@ -657,7 +629,7 @@ describe("metadata and vault generations", () => {
       for (const render of unlocked) expect(render).toMatchObject(cleared);
       await act(async () => {
         lateNotes.resolve([note("late")]);
-        lateTypes.resolve([type("late")]);
+        lateTypes.resolve([noteType("late", "late")]);
       });
       expect(current()).toMatchObject(cleared);
     },
@@ -671,9 +643,7 @@ describe("metadata and vault generations", () => {
     await act(async () => {
       pin = current().handleToggleNotePinned("A", true);
     });
-    await act(async () => {
-      await current().handleSelectNote(note("B"));
-    });
+    await act(async () => current().handleSelectNote(note("B")));
     await act(async () => current().handleContentChange("B new"));
     await act(async () => {
       response.resolve({ ...note("A"), pinned: true });
@@ -735,9 +705,7 @@ describe("metadata and vault generations", () => {
         current().handleSelectView("type:notes");
         current().handleContentChange("unsaved A");
       });
-      await act(async () => {
-        await current().handleChangeNoteType("tasks", id);
-      });
+      await act(async () => current().handleChangeNoteType("tasks", id));
       expect(changeKind).toHaveBeenCalledExactlyOnceWith({ id, kind: "tasks" });
       expect(current().selectedNote?.id).toBe("A");
       expect(current().content).toBe("unsaved A");
@@ -784,16 +752,12 @@ describe("metadata and vault generations", () => {
     await act(async () => {
       switching = current().handleSelectVault("new");
     });
-    await act(async () => {
-      await current().handleChangeNoteType("tasks", "A");
-    });
+    await act(async () => current().handleChangeNoteType("tasks", "A"));
     await act(async () =>
       transition.resolve({ activeVaultId: "new", vaults: [vault("new")] }),
     );
     expect(current().isLoading).toBe(true);
-    await act(async () => {
-      await current().handleChangeNoteType("tasks", "A");
-    });
+    await act(async () => current().handleChangeNoteType("tasks", "A"));
     expect(changeKind).not.toHaveBeenCalled();
     await act(async () => {
       loadedNotes.resolve([note("A", "fresh vault")]);
@@ -818,9 +782,7 @@ describe("metadata and vault generations", () => {
       });
       const current = await mount(useNotesController);
       await act(async () => current().handleContentChange("unsaved A"));
-      await act(async () => {
-        await current().handleChangeNoteType("tasks", "A");
-      });
+      await act(async () => current().handleChangeNoteType("tasks", "A"));
       expect(current().selectedNote).toMatchObject({
         id: "A",
         kind: "notes",
@@ -838,9 +800,7 @@ describe("metadata and vault generations", () => {
       favorite,
     }));
     const current = await mount(useNotesController);
-    await act(async () => {
-      await current().handleToggleNoteFavorite("A", true);
-    });
+    await act(async () => current().handleToggleNoteFavorite("A", true));
     expect(invoke).toHaveBeenCalledWith("update_note_favorite", {
       id: "A",
       favorite: true,
@@ -855,31 +815,23 @@ describe("metadata and vault generations", () => {
     commands.set("update_note_favorite", () => {
       throw new Error("offline");
     });
-    await act(async () => {
-      await current().handleToggleNoteFavorite("A", false);
-    });
+    await act(async () => current().handleToggleNoteFavorite("A", false));
     expect(errorNotifications()).toEqual(["errors.favoriteNote"]);
     expect(current().noteCounts.favorites).toBe(1);
     commands.set("update_note_favorite", ({ id, favorite }) => ({
       ...note(String(id)),
       favorite,
     }));
-    await act(async () => {
-      await current().handleToggleNoteFavorite("A", false);
-    });
+    await act(async () => current().handleToggleNoteFavorite("A", false));
     expect(current().visibleNotes).toEqual([]);
     expect(current().selectedNote).toBeNull();
-    await act(async () => {
-      await current().handleToggleNoteFavorite("A", true);
-    });
+    await act(async () => current().handleToggleNoteFavorite("A", true));
     commands.set("update_note_archived", () => ({
       ...note("A"),
       favorite: true,
       archived: true,
     }));
-    await act(async () => {
-      await current().handleToggleNoteArchived("A", true);
-    });
+    await act(async () => current().handleToggleNoteArchived("A", true));
     expect(current().visibleNotes).toEqual([]);
     expect(current().noteCounts.favorites).toBe(0);
     expect(current().notes.find((item) => item.id === "A")?.favorite).toBe(
@@ -915,31 +867,16 @@ describe("metadata and vault generations", () => {
   });
 
   it("autosaves an edited note after archiving it reselects another note", async () => {
-    const archived = deferred<Note>();
     const save = vi.fn(({ id, content }) => note(String(id), String(content)));
-    commands.set("update_note_archived", () => archived.promise);
     commands.set("update_note", save);
-    const current = await mount(useNotesController);
-    let archive!: Promise<void>;
-    await act(async () => {
-      archive = current().handleToggleNoteArchived("A", true);
-    });
-    await act(async () => current().handleContentChange("draft A"));
-    await act(async () => {
-      archived.resolve({ ...note("A"), archived: true });
-      await archive;
-    });
+    const current = await mountArchivedDraft();
     expect(current().selectedNote?.id).toBe("B");
     expect(current().notes.find((item) => item.id === "A")?.content).toBe(
       "draft A",
     );
-    await act(async () => {
-      vi.advanceTimersByTime(699);
-    });
+    await act(async () => vi.advanceTimersByTime(699));
     expect(save).not.toHaveBeenCalled();
-    await act(async () => {
-      vi.advanceTimersByTime(1);
-    });
+    await act(async () => vi.advanceTimersByTime(1));
     expect(save).toHaveBeenCalledExactlyOnceWith({
       id: "A",
       title: "draft A",
@@ -949,18 +886,7 @@ describe("metadata and vault generations", () => {
   });
 
   it("flushes a pending non-selected note before switching vaults", async () => {
-    const archived = deferred<Note>();
-    commands.set("update_note_archived", () => archived.promise);
-    const current = await mount(useNotesController);
-    let archive!: Promise<void>;
-    await act(async () => {
-      archive = current().handleToggleNoteArchived("A", true);
-    });
-    await act(async () => current().handleContentChange("draft A"));
-    await act(async () => {
-      archived.resolve({ ...note("A"), archived: true });
-      await archive;
-    });
+    const current = await mountArchivedDraft();
     expect(current().selectedNote?.id).toBe("B");
     await act(async () => current().handleContentChange("draft B"));
     const first = deferred<Note>();
@@ -988,13 +914,16 @@ describe("metadata and vault generations", () => {
 
   it("preserves pending note and type creations when deleting an inactive vault", async () => {
     const createdNote = deferred<Note>();
-    const createdType = deferred<ReturnType<typeof type>>();
+    const createdType = deferred<NoteType>();
     const deletedVault = deferred<{
       activeVaultId: string;
       vaults: ReturnType<typeof vault>[];
     }>();
     const listNotes = vi.fn(() => [note("A"), note("B")]);
-    const listTypes = vi.fn(() => [type("notes"), type("tasks", 1)]);
+    const listTypes = vi.fn(() => [
+      noteType("notes", "notes"),
+      noteType("tasks", "tasks", 1),
+    ]);
     commands.set("list_notes", listNotes);
     commands.set("list_note_types", listTypes);
     commands.set("create_note", () => createdNote.promise);
@@ -1002,7 +931,7 @@ describe("metadata and vault generations", () => {
     commands.set("delete_vault", () => deletedVault.promise);
     const current = await mount(useNotesController);
     let creatingNote!: Promise<Note | null>;
-    let creatingType!: Promise<ReturnType<typeof type>>;
+    let creatingType!: Promise<NoteType>;
     await act(async () => {
       creatingNote = current().handleCreateNote();
       creatingType = current().handleCreateNoteType("ideas", "File", "blue");
@@ -1021,7 +950,7 @@ describe("metadata and vault generations", () => {
     await act(async () => {
       createdNote.resolve(note("created note"));
       await creatingNote;
-      createdType.resolve(type("ideas", 2));
+      createdType.resolve(noteType("ideas", "ideas", 2));
       await creatingType;
     });
     expect(current().notes.map((item) => item.id)).toContain("created note");
@@ -1046,9 +975,7 @@ describe("metadata and vault generations", () => {
           : current().handleDeleteNote("A");
       });
       commands.set("list_notes", () => [note("A", "fresh vault")]);
-      await act(async () => {
-        await current().handleSelectVault("new");
-      });
+      await act(async () => current().handleSelectVault("new"));
       await act(async () => current().handleContentChange("fresh draft"));
       await act(async () => {
         if (operation.endsWith("error"))
@@ -1108,9 +1035,7 @@ describe("metadata and vault generations", () => {
     await act(async () => {
       oldCreate = current().handleCreateNote();
     });
-    await act(async () => {
-      await current().handleSelectVault("new");
-    });
+    await act(async () => current().handleSelectVault("new"));
     await act(async () => {
       newCreate = current().handleCreateNote();
     });
@@ -1135,9 +1060,7 @@ describe("metadata and vault generations", () => {
     await act(async () => {
       deleting = current().handleDeleteNote("A");
     });
-    await act(async () => {
-      await current().handleSelectNote(note("B"));
-    });
+    await act(async () => current().handleSelectNote(note("B")));
     await act(async () => current().handleContentChange("B draft"));
     await act(async () => {
       response.resolve();
@@ -1163,9 +1086,7 @@ describe("metadata and vault generations", () => {
             : current().handleToggleNotePinned("A", true);
       });
       commands.set("list_notes", () => [note("A", "fresh vault")]);
-      await act(async () => {
-        await current().handleSelectVault("new");
-      });
+      await act(async () => current().handleSelectVault("new"));
       await act(async () => {
         response.resolve({ ...note("A"), pinned: true, kind: "tasks" });
         await mutation;
@@ -1180,15 +1101,15 @@ describe("metadata and vault generations", () => {
 
   it("preserves concurrent type creation and rename when deletion completes last", async () => {
     const deletion = deferred<void>();
-    const creation = deferred<ReturnType<typeof type>>();
-    const update = deferred<ReturnType<typeof type>>();
+    const creation = deferred<NoteType>();
+    const update = deferred<NoteType>();
     commands.set("delete_note_type", () => deletion.promise);
     commands.set("create_note_type", () => creation.promise);
     commands.set("update_note_type", () => update.promise);
     const current = await mount(useNotesController);
     let deleting!: Promise<void>;
-    let creating!: Promise<ReturnType<typeof type>>;
-    let updating!: Promise<ReturnType<typeof type>>;
+    let creating!: Promise<NoteType>;
+    let updating!: Promise<NoteType>;
     await act(async () => {
       deleting = current().handleDeleteNoteType("tasks");
       creating = current().handleCreateNoteType("ideas", "File", "blue");
@@ -1200,8 +1121,8 @@ describe("metadata and vault generations", () => {
       );
     });
     await act(async () => {
-      update.resolve({ ...type("notes"), name: "Renamed" });
-      creation.resolve(type("ideas", 2));
+      update.resolve({ ...noteType("notes", "notes"), name: "Renamed" });
+      creation.resolve(noteType("ideas", "ideas", 2));
       await Promise.all([creating, updating]);
     });
     await act(async () => {
@@ -1220,9 +1141,9 @@ describe("metadata and vault generations", () => {
     const tasksDeletion = deferred<void>();
     const ideasDeletion = deferred<void>();
     commands.set("list_note_types", () => [
-      type("notes"),
-      type("tasks", 1),
-      type("ideas", 2),
+      noteType("notes", "notes"),
+      noteType("tasks", "tasks", 1),
+      noteType("ideas", "ideas", 2),
     ]);
     commands.set("delete_note_type", ({ id }) =>
       id === "tasks" ? tasksDeletion.promise : ideasDeletion.promise,
@@ -1246,8 +1167,12 @@ describe("metadata and vault generations", () => {
   });
 
   it.each([
-    ["notes", [type("notes"), type("tasks", 1)], "noteTypes.error.deleteUsed"],
-    ["tasks", [type("tasks")], "noteTypes.error.deleteLast"],
+    [
+      "notes",
+      [noteType("notes", "notes"), noteType("tasks", "tasks", 1)],
+      "noteTypes.error.deleteUsed",
+    ],
+    ["tasks", [noteType("tasks", "tasks")], "noteTypes.error.deleteLast"],
   ])(
     "reports why type %s cannot be deleted",
     async (id, noteTypes, message) => {
@@ -1301,14 +1226,16 @@ describe("metadata and vault generations", () => {
           response.reject(new Error("old failure"));
         else
           response.resolve(
-            operation === "reorder" ? [type("stale")] : type("stale"),
+            operation === "reorder"
+              ? [noteType("stale", "stale")]
+              : noteType("stale", "stale"),
           );
         await mutation;
       });
       expect(current().noteTypes).toEqual(before);
       expect(current().activeView).toBe("all");
       expect(errorNotifications()).toEqual([]);
-      commands.set("list_note_types", () => [type("fresh")]);
+      commands.set("list_note_types", () => [noteType("fresh", "fresh")]);
       commands.set("list_notes", () => [note("fresh")]);
       await act(async () => {
         transition.resolve({ activeVaultId: "new", vaults: [vault("new")] });
@@ -1345,9 +1272,7 @@ describe("encrypted notes", () => {
       title: "Secret",
       encryption: "unlocked",
     });
-    await act(async () => {
-      await current().handleSelectNote(secret());
-    });
+    await act(async () => current().handleSelectNote(secret()));
     await act(async () => current().handleContentChange("Secret\n\nedited"));
     await act(async () => current().noteEncryption.lock());
 
@@ -1380,11 +1305,11 @@ describe("encrypted notes", () => {
       stored = stored.filter((item) => item.id !== "S");
     });
     const current = await mount(useNotesController);
-    await act(async () => {
-      await current().handleSelectNote(
+    await act(async () =>
+      current().handleSelectNote(
         current().notes.find((item) => item.id === "A")!,
-      );
-    });
+      ),
+    );
     await act(async () => current().handleContentChange("edited"));
 
     await act(async () => current().noteEncryption.resetPassphrase());

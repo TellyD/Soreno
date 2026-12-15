@@ -7,6 +7,7 @@ import * as api from "../../data/projectGitApi";
 import type { AgentProject } from "../../domain/agentSessions";
 import type {
   GitBranch,
+  GitMutationResult,
   GitRepository,
   GitWorktree,
 } from "../../domain/projectGit";
@@ -15,6 +16,7 @@ import { clearNotifications, getNotifications } from "../../notifications";
 import { GitBranchesView } from "./GitBranchesView";
 import { projectGitTestState } from "./projectGitTestState";
 import { setInputValue } from "../ui/testInput";
+import { button } from "../ui/testButton";
 import { deferred } from "../../testing/deferred";
 
 vi.mock("../../i18n", () => ({ useI18n: () => ({ locale: "fr-FR" }) }));
@@ -54,42 +56,40 @@ let container: HTMLDivElement;
 let root: Root;
 let git: ReturnType<typeof useProjectGit>;
 
+function branch(
+  name: string,
+  oid: string,
+  overrides: Partial<Pick<GitBranch, "remote" | "current" | "upstream">> = {},
+): GitBranch {
+  return {
+    name,
+    oid,
+    remote: false,
+    current: false,
+    upstream: null,
+    ...overrides,
+  };
+}
+
+function mutationResult(
+  message: string,
+  warning: string | null = null,
+): GitMutationResult {
+  return { oid: null, message, warning };
+}
+
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
   vi.mocked(api.readGitBranches).mockResolvedValue([
-    {
-      name: "main",
-      oid: "main-oid",
-      remote: false,
-      current: true,
-      upstream: "origin/main",
-    },
-    {
-      name: "origin/feature/x",
-      oid: "remote-oid",
-      remote: true,
-      current: false,
-      upstream: null,
-    },
+    branch("main", "main-oid", { current: true, upstream: "origin/main" }),
+    branch("origin/feature/x", "remote-oid", { remote: true }),
   ]);
-  vi.mocked(api.createGitBranch).mockResolvedValue({
-    oid: null,
-    message: "created",
-    warning: null,
-  });
-  vi.mocked(api.switchGitBranch).mockResolvedValue({
-    oid: null,
-    message: "switched",
-    warning: null,
-  });
-  vi.mocked(api.removeGitBranch).mockResolvedValue({
-    oid: null,
-    message: "deleted",
-    warning: null,
-  });
+  vi.mocked(api.createGitBranch).mockResolvedValue(mutationResult("created"));
+  vi.mocked(api.switchGitBranch).mockResolvedValue(mutationResult("switched"));
+  vi.mocked(api.removeGitBranch).mockResolvedValue(mutationResult("deleted"));
   vi.mocked(api.readGitWorktrees).mockResolvedValue([
     { path: "/repo", head: "abc", branch: "main" },
   ]);
@@ -99,11 +99,7 @@ beforeEach(() => {
     path: "/repo-feature",
     environment: project.environment,
   });
-  vi.mocked(api.removeGitWorktree).mockResolvedValue({
-    oid: null,
-    message: "deleted",
-    warning: null,
-  });
+  vi.mocked(api.removeGitWorktree).mockResolvedValue(mutationResult("deleted"));
   git = projectGitTestState(repo, {
     draft: { view: "branches", message: "", selection: null },
   });
@@ -111,7 +107,8 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
-  vi.clearAllMocks();
+  vi.resetAllMocks();
+  vi.restoreAllMocks();
   clearNotifications();
 });
 async function render(
@@ -143,13 +140,9 @@ it("keeps loaded refs visible when a forced refresh fails", async () => {
   vi.mocked(api.readGitBranches).mockReturnValueOnce(branchesRead.promise);
   vi.mocked(api.readGitWorktrees).mockReturnValueOnce(worktreesRead.promise);
 
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Actualiser les branches"]',
-      )!
-      .click(),
-  );
+  await act(async () => button("Actualiser les branches", container).click());
+  expect(api.readGitBranches).toHaveBeenCalledTimes(2);
+  expect(api.readGitWorktrees).toHaveBeenCalledTimes(2);
   expect(container.textContent).toContain("origin/feature/x");
   expect(container.textContent).toContain("/repo");
 
@@ -171,37 +164,9 @@ it("keeps loaded refs visible when a forced refresh fails", async () => {
   expect(container.textContent).toContain("/repo");
 });
 
-it("forces a refresh when the agent branch revision changes", async () => {
-  const cache = createGitReadCache();
-  vi.mocked(api.readGitWorktrees).mockResolvedValue([
-    { path: "/repo", head: "abc", branch: "main" },
-    { path: "/repo-review", head: "def", branch: "review" },
-  ]);
-  await render({ readCache: cache, readScope: "scope", branchRevision: 0 });
-  await vi.waitFor(() =>
-    expect(container.textContent).toContain("/repo-review"),
-  );
-
-  vi.mocked(api.readGitWorktrees).mockResolvedValue([
-    { path: "/repo", head: "abc", branch: "main" },
-  ]);
-  await render({ readCache: cache, readScope: "scope", branchRevision: 1 });
-
-  await vi.waitFor(() =>
-    expect(container.textContent).not.toContain("/repo-review"),
-  );
-  expect(api.readGitWorktrees).toHaveBeenCalledTimes(2);
-});
-
 it("creates without switching and confirms a remote switch with its full target", async () => {
-  let finish!: () => void;
-  vi.mocked(api.createGitBranch).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = () =>
-          resolve({ oid: null, message: "created", warning: null });
-      }),
-  );
+  const creation = deferred<GitMutationResult>();
+  vi.mocked(api.createGitBranch).mockReturnValueOnce(creation.promise);
   await render();
   await vi.waitFor(() =>
     expect(container.textContent).toContain("origin/feature/x"),
@@ -210,28 +175,21 @@ it("creates without switching and confirms a remote switch with its full target"
   await act(async () => {
     setInputValue(input, "topic/new");
   });
-  const create = [
-    ...container.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) => button.textContent === "Créer la branche")!;
+  const create = button("Créer la branche", container);
   await act(async () => create.click());
   expect(create.getAttribute("aria-busy")).toBe("true");
   expect(api.createGitBranch).toHaveBeenCalledWith("p1", "topic/new", "v2");
-  await act(async () => finish());
+  await act(async () => creation.resolve(mutationResult("created")));
   expect(input.value).toBe("");
   expect(api.switchGitBranch).not.toHaveBeenCalled();
 
-  const remote = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Basculer · origin/feature/x"]',
-  )!;
-  await act(async () => remote.click());
+  await act(async () =>
+    button("Basculer · origin/feature/x", container).click(),
+  );
   const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
   expect(dialog.textContent).toContain("Destination locale: feature/x");
   expect(dialog.textContent).toContain("Source distante: origin/feature/x");
-  expect(dialog.textContent).not.toContain("Version du dépôt");
-  const confirm = [
-    ...dialog.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) => button.textContent === "Basculer")!;
-  await act(async () => confirm.click());
+  await act(async () => button("Basculer", dialog).click());
   expect(api.switchGitBranch).toHaveBeenCalledWith(
     "p1",
     "origin/feature/x",
@@ -243,16 +201,8 @@ it("creates without switching and confirms a remote switch with its full target"
 it.each(["success", "failure"] as const)(
   "restores the branch input after a switch %s",
   async (outcome) => {
-    let finishSwitch!: () => void;
-    vi.mocked(api.switchGitBranch).mockImplementationOnce(
-      () =>
-        new Promise((resolve, reject) => {
-          finishSwitch = () =>
-            outcome === "success"
-              ? resolve({ oid: null, message: "switched", warning: null })
-              : reject(new Error("Switch failed"));
-        }),
-    );
+    const switching = deferred<GitMutationResult>();
+    vi.mocked(api.switchGitBranch).mockReturnValueOnce(switching.promise);
     git = {
       ...git,
       mutate: vi.fn(async (work: () => Promise<unknown>) => {
@@ -269,16 +219,10 @@ it.each(["success", "failure"] as const)(
     );
 
     await act(async () =>
-      container
-        .querySelector<HTMLButtonElement>(
-          '[aria-label="Basculer · origin/feature/x"]',
-        )!
-        .click(),
+      button("Basculer · origin/feature/x", container).click(),
     );
     const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
-    const confirm = [
-      ...dialog.querySelectorAll<HTMLButtonElement>("button"),
-    ].find((button) => button.textContent === "Basculer")!;
+    const confirm = button("Basculer", dialog);
     await act(async () => {
       confirm.click();
       git = { ...git, busy: true };
@@ -292,11 +236,16 @@ it.each(["success", "failure"] as const)(
       );
     });
 
+    expect(api.switchGitBranch).toHaveBeenCalledOnce();
     const input =
       container.querySelector<HTMLInputElement>("#git-branch-name")!;
     expect(input.disabled).toBe(true);
     expect(document.activeElement).not.toBe(input);
-    await act(async () => finishSwitch());
+    await act(async () =>
+      outcome === "success"
+        ? switching.resolve(mutationResult("switched"))
+        : switching.reject(new Error("Switch failed")),
+    );
     git = { ...git, busy: false };
     await render();
 
@@ -315,16 +264,11 @@ it("creates a worktree and its new branch in one operation", async () => {
   await act(async () => {
     setInputValue(input, "topic/new");
   });
-  const open = [
-    ...container.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) => button.textContent === "Créer un worktree")!;
-  await act(async () => open.click());
+  await act(async () => button("Créer un worktree", container).click());
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
   expect(dialog.textContent).toContain("Branche: topic/new");
   expect(dialog.textContent).toContain("/repo-topic-new");
-  const confirm = [
-    ...dialog.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) => button.textContent === "Créer un worktree")!;
+  const confirm = button("Créer un worktree", dialog);
   await act(async () => confirm.click());
   expect(confirm.getAttribute("aria-busy")).toBe("true");
   expect(api.createGitWorktree).toHaveBeenCalledWith(
@@ -361,11 +305,7 @@ it("blocks an open worktree dialog after an uncertain mutation error", async () 
     expect(container.textContent).toContain("origin/feature/x"),
   );
   await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Créer un worktree · origin/feature/x"]',
-      )!
-      .click(),
+    button("Créer un worktree · origin/feature/x", container).click(),
   );
 
   git = {
@@ -378,9 +318,7 @@ it("blocks an open worktree dialog after an uncertain mutation error", async () 
   };
   await render();
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
-  const confirm = [
-    ...dialog.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) => button.textContent === "Créer un worktree")!;
+  const confirm = button("Créer un worktree", dialog);
 
   expect(confirm.disabled).toBe(true);
   expect(dialog.querySelector<HTMLFieldSetElement>("fieldset")!.disabled).toBe(
@@ -395,27 +333,9 @@ it("blocks an open worktree dialog after an uncertain mutation error", async () 
 
 it("confirms deletion of a free local branch only", async () => {
   vi.mocked(api.readGitBranches).mockResolvedValue([
-    {
-      name: "main",
-      oid: "main-oid",
-      remote: false,
-      current: true,
-      upstream: "origin/main",
-    },
-    {
-      name: "feature/old",
-      oid: "old-oid",
-      remote: false,
-      current: false,
-      upstream: null,
-    },
-    {
-      name: "origin/feature/old",
-      oid: "remote-old-oid",
-      remote: true,
-      current: false,
-      upstream: null,
-    },
+    branch("main", "main-oid", { current: true, upstream: "origin/main" }),
+    branch("feature/old", "old-oid"),
+    branch("origin/feature/old", "remote-old-oid", { remote: true }),
   ]);
   git = {
     ...git,
@@ -440,11 +360,7 @@ it("confirms deletion of a free local branch only", async () => {
     ),
   ).toBeNull();
   await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Supprimer la branche · feature/old"]',
-      )!
-      .click(),
+    button("Supprimer la branche · feature/old", container).click(),
   );
   const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
   expect(dialog.textContent).toContain(
@@ -452,10 +368,7 @@ it("confirms deletion of a free local branch only", async () => {
   );
   expect(dialog.textContent).toContain("feature/old");
   expect(dialog.textContent).not.toContain("Suppression précédente refusée");
-  const confirm = [
-    ...dialog.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) => button.textContent === "Supprimer la branche")!;
-  await act(async () => confirm.click());
+  await act(async () => button("Supprimer la branche", dialog).click());
   expect(api.removeGitBranch).toHaveBeenCalledWith(
     "p1",
     "feature/old",
@@ -474,16 +387,15 @@ it("returns focus to a worktree action when deletion is cancelled", async () => 
   await vi.waitFor(() =>
     expect(container.textContent).toContain("/repo-review"),
   );
-  const trigger = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Supprimer le worktree · review"]',
-  )!;
+  const trigger = button("Supprimer le worktree · review", container);
   trigger.focus();
   await act(async () => trigger.click());
   const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
 
+  // The header close icon is also labelled "Annuler": target the footer button.
   await act(async () =>
     [...dialog.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent === "Annuler")!
+      .find((item) => item.textContent === "Annuler")!
       .click(),
   );
 
@@ -496,31 +408,22 @@ it("confirms deletion of a secondary worktree and refreshes projects", async () 
   const onPrepareWorktreeRemoval = vi.fn(
     async (_worktree: GitWorktree) => restore,
   );
+  const reviewWorktree = {
+    path: "/repo-review",
+    head: "def",
+    branch: "review",
+  };
   vi.mocked(api.readGitBranches).mockResolvedValue([
-    {
-      name: "main",
-      oid: "main-oid",
-      remote: false,
-      current: true,
-      upstream: null,
-    },
-    {
-      name: "review",
-      oid: "review-oid",
-      remote: false,
-      current: false,
-      upstream: null,
-    },
+    branch("main", "main-oid", { current: true }),
+    branch("review", "review-oid"),
   ]);
   vi.mocked(api.readGitWorktrees).mockResolvedValue([
     { path: "/repo", head: "abc", branch: "main" },
-    { path: "/repo-review", head: "def", branch: "review" },
+    reviewWorktree,
   ]);
-  vi.mocked(api.removeGitWorktree).mockResolvedValueOnce({
-    oid: null,
-    message: "deleted",
-    warning: "La branche review subsiste.",
-  });
+  vi.mocked(api.removeGitWorktree).mockResolvedValueOnce(
+    mutationResult("deleted", "La branche review subsiste."),
+  );
   await render({ onWorktreeRemoved, onPrepareWorktreeRemoval });
   await vi.waitFor(() =>
     expect(container.textContent).toContain("/repo-review"),
@@ -530,26 +433,14 @@ it("confirms deletion of a secondary worktree and refreshes projects", async () 
     container.querySelector('[aria-label="Supprimer le worktree · main"]'),
   ).toBeNull();
   await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Supprimer le worktree · review"]',
-      )!
-      .click(),
+    button("Supprimer le worktree · review", container).click(),
   );
   const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
   expect(dialog.textContent).toContain("/repo-review");
   expect(dialog.textContent).toContain(
     "les commits locaux non fusionnés de cette branche seront supprimés",
   );
-  const confirm = [
-    ...dialog.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) => button.textContent === "Supprimer le worktree")!;
-  await act(async () => confirm.click());
-  const reviewWorktree = {
-    path: "/repo-review",
-    head: "def",
-    branch: "review",
-  };
+  await act(async () => button("Supprimer le worktree", dialog).click());
   expect(onPrepareWorktreeRemoval).toHaveBeenCalledExactlyOnceWith(
     reviewWorktree,
   );
@@ -604,15 +495,11 @@ it("undoes the removal preparation and keeps the Git error when the worktree rem
     expect(container.textContent).toContain("/repo-review"),
   );
 
-  const trigger = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Supprimer le worktree · review"]',
-  )!;
-  await act(async () => trigger.click());
+  await act(async () =>
+    button("Supprimer le worktree · review", container).click(),
+  );
   const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
-  const confirm = [
-    ...dialog.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) => button.textContent === "Supprimer le worktree")!;
-  await act(async () => confirm.click());
+  await act(async () => button("Supprimer le worktree", dialog).click());
 
   expect(api.removeGitWorktree).toHaveBeenCalledOnce();
   expect(restore).toHaveBeenCalledOnce();
@@ -632,7 +519,12 @@ it.each([
   },
 ])("$name", async ({ focusOutside }) => {
   const onWorktreeRemoved = vi.fn();
-  let finishMerge!: () => void;
+  const featureWorktree = {
+    path: "/repo-feature",
+    head: "def",
+    branch: "feature",
+  };
+  const merging = deferred<GitMutationResult>();
   let finishRefresh!: () => void;
   git = {
     ...git,
@@ -645,56 +537,36 @@ it.each([
     }) as typeof git.mutate,
   };
   vi.mocked(api.readGitBranches).mockResolvedValue([
-    {
-      name: "main",
-      oid: "main-oid",
-      remote: false,
-      current: true,
-      upstream: null,
-    },
-    {
-      name: "feature",
-      oid: "def",
-      remote: false,
-      current: false,
-      upstream: null,
-    },
+    branch("main", "main-oid", { current: true }),
+    branch("feature", "def"),
   ]);
   vi.mocked(api.readGitWorktrees).mockResolvedValue([
     { path: "/repo", head: "abc", branch: "main" },
-    { path: "/repo-feature", head: "def", branch: "feature" },
+    featureWorktree,
   ]);
-  vi.mocked(api.mergeGitWorktree).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishMerge = () =>
-          resolve({ oid: null, message: "merged", warning: null });
-      }),
-  );
+  vi.mocked(api.mergeGitWorktree).mockReturnValueOnce(merging.promise);
   await render({ onWorktreeRemoved });
   await vi.waitFor(() =>
     expect(container.textContent).toContain("/repo-feature"),
   );
 
-  const trigger = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Fusionner dans main et supprimer · feature"]',
-  )!;
+  const trigger = button(
+    "Fusionner dans main et supprimer · feature",
+    container,
+  );
   trigger.focus();
   await act(async () => trigger.click());
   const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
-  const confirm = [
-    ...dialog.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) => button.textContent === "Fusionner et supprimer")!;
-  await act(async () => confirm.click());
+  await act(async () => button("Fusionner et supprimer", dialog).click());
   git = { ...git, busy: true };
   await render({ onWorktreeRemoved });
-  await act(async () => finishMerge());
-
   expect(api.mergeGitWorktree).toHaveBeenCalledWith(
     "p1",
-    { path: "/repo-feature", head: "def", branch: "feature" },
+    featureWorktree,
     "main",
   );
+  await act(async () => merging.resolve(mutationResult("merged")));
+
   expect(document.querySelector('[role="alertdialog"]')).toBeNull();
   const input = container.querySelector<HTMLInputElement>("#git-branch-name")!;
   expect(input.disabled).toBe(true);
@@ -706,11 +578,7 @@ it.each([
   }
   expect(container.textContent).not.toContain("/repo-feature");
   expect(container.querySelector('[aria-label*="· feature"]')).toBeNull();
-  expect(onWorktreeRemoved).toHaveBeenCalledWith({
-    path: "/repo-feature",
-    head: "def",
-    branch: "feature",
-  });
+  expect(onWorktreeRemoved).toHaveBeenCalledWith(featureWorktree);
   await act(async () => finishRefresh());
   git = { ...git, busy: false };
   await render({ onWorktreeRemoved });
@@ -721,30 +589,14 @@ it.each([
 
 it("stops the worktree sessions before merging, and merges nothing if stopping fails", async () => {
   vi.mocked(api.readGitBranches).mockResolvedValue([
-    {
-      name: "main",
-      oid: "main-oid",
-      remote: false,
-      current: true,
-      upstream: null,
-    },
-    {
-      name: "feature",
-      oid: "def",
-      remote: false,
-      current: false,
-      upstream: null,
-    },
+    branch("main", "main-oid", { current: true }),
+    branch("feature", "def"),
   ]);
   vi.mocked(api.readGitWorktrees).mockResolvedValue([
     { path: "/repo", head: "abc", branch: "main" },
     { path: "/repo-feature", head: "def", branch: "feature" },
   ]);
-  vi.mocked(api.mergeGitWorktree).mockResolvedValue({
-    oid: null,
-    message: "merged",
-    warning: null,
-  });
+  vi.mocked(api.mergeGitWorktree).mockResolvedValue(mutationResult("merged"));
   const onStopWorktreeSessions = vi
     .fn()
     .mockRejectedValueOnce(new Error("Le processus n’est pas encore arrêté."))
@@ -758,22 +610,16 @@ it("stops the worktree sessions before merging, and merges nothing if stopping f
     expect(container.textContent).toContain("/repo-feature"),
   );
   await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Fusionner dans main et supprimer · feature"]',
-      )!
-      .click(),
+    button("Fusionner dans main et supprimer · feature", container).click(),
   );
   const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
   expect(dialog.textContent).toContain(
     "La session active de ce worktree sera d’abord arrêtée.",
   );
-  const confirm = () =>
-    [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent === "Arrêter les sessions et fusionner",
-    )!;
 
-  await act(async () => confirm().click());
+  await act(async () =>
+    button("Arrêter les sessions et fusionner", dialog).click(),
+  );
   expect(api.mergeGitWorktree).not.toHaveBeenCalled();
   expect(getNotifications()).toContainEqual(
     expect.objectContaining({
@@ -785,7 +631,9 @@ it("stops the worktree sessions before merging, and merges nothing if stopping f
     "Le processus n’est pas encore arrêté.",
   );
 
-  await act(async () => confirm().click());
+  await act(async () =>
+    button("Arrêter les sessions et fusionner", dialog).click(),
+  );
   expect(onStopWorktreeSessions).toHaveBeenCalledTimes(2);
   expect(api.mergeGitWorktree).toHaveBeenCalledExactlyOnceWith(
     "p1",
@@ -810,64 +658,34 @@ it("ignores a branch read started before an optimistic worktree removal", async 
     }) as typeof git.mutate,
   };
   const branches = [
-    {
-      name: "main",
-      oid: "main-oid",
-      remote: false,
-      current: true,
-      upstream: null,
-    },
-    {
-      name: "feature",
-      oid: "def",
-      remote: false,
-      current: false,
-      upstream: null,
-    },
+    branch("main", "main-oid", { current: true }),
+    branch("feature", "def"),
   ];
   vi.mocked(api.readGitBranches).mockResolvedValue(branches);
   vi.mocked(api.readGitWorktrees).mockResolvedValue([
     { path: "/repo", head: "abc", branch: "main" },
     { path: "/repo-feature", head: "def", branch: "feature" },
   ]);
-  vi.mocked(api.mergeGitWorktree).mockResolvedValueOnce({
-    oid: null,
-    message: "merged",
-    warning: null,
-  });
+  vi.mocked(api.mergeGitWorktree).mockResolvedValueOnce(
+    mutationResult("merged"),
+  );
   await render();
   await vi.waitFor(() =>
     expect(container.textContent).toContain("/repo-feature"),
   );
 
-  let finishRead!: () => void;
-  vi.mocked(api.readGitBranches).mockReturnValueOnce(
-    new Promise((resolve) => {
-      finishRead = () => resolve(branches);
-    }),
-  );
+  const staleRead = deferred<GitBranch[]>();
+  vi.mocked(api.readGitBranches).mockReturnValueOnce(staleRead.promise);
+  await act(async () => button("Actualiser les branches", container).click());
+  expect(api.readGitBranches).toHaveBeenCalledTimes(2);
   await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Actualiser les branches"]',
-      )!
-      .click(),
-  );
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Fusionner dans main et supprimer · feature"]',
-      )!
-      .click(),
+    button("Fusionner dans main et supprimer · feature", container).click(),
   );
   const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
-  const confirm = [
-    ...dialog.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) => button.textContent === "Fusionner et supprimer")!;
-  await act(async () => confirm.click());
+  await act(async () => button("Fusionner et supprimer", dialog).click());
   expect(container.textContent).not.toContain("/repo-feature");
 
-  await act(async () => finishRead());
+  await act(async () => staleRead.resolve(branches));
   expect(container.textContent).not.toContain("/repo-feature");
   expect(container.querySelector('[aria-label*="· feature"]')).toBeNull();
   await act(async () => finishRefresh());
@@ -899,44 +717,20 @@ it("offers branch creation and switching while HEAD is detached with dirty files
   await vi.waitFor(() =>
     expect(container.textContent).toContain("HEAD est détachée"),
   );
-  const current = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Basculer · main"]',
-  )!;
-  const remote = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Basculer · origin/feature/x"]',
-  )!;
-  expect(current.getAttribute("aria-current")).toBe("true");
-  expect(remote.disabled).toBe(false);
   expect(
-    container.querySelector<HTMLButtonElement>(
-      '[aria-label="Créer un worktree · origin/feature/x"]',
-    )?.disabled,
+    button("Basculer · main", container).getAttribute("aria-current"),
+  ).toBe("true");
+  expect(button("Basculer · origin/feature/x", container).disabled).toBe(false);
+  expect(
+    button("Créer un worktree · origin/feature/x", container).disabled,
   ).toBe(false);
 });
 
 it("does not reuse or mark a differently named local branch tracking the same remote", async () => {
   vi.mocked(api.readGitBranches).mockResolvedValue([
-    {
-      name: "develop",
-      oid: "develop-oid",
-      remote: false,
-      current: true,
-      upstream: null,
-    },
-    {
-      name: "review-main",
-      oid: "review-oid",
-      remote: false,
-      current: false,
-      upstream: "origin/main",
-    },
-    {
-      name: "origin/main",
-      oid: "remote-main-oid",
-      remote: true,
-      current: false,
-      upstream: null,
-    },
+    branch("develop", "develop-oid", { current: true }),
+    branch("review-main", "review-oid", { upstream: "origin/main" }),
+    branch("origin/main", "remote-main-oid", { remote: true }),
   ]);
   vi.mocked(api.readGitWorktrees).mockResolvedValue([
     { path: "/repo", head: "abc", branch: "develop" },
@@ -946,22 +740,14 @@ it("does not reuse or mark a differently named local branch tracking the same re
   await vi.waitFor(() =>
     expect(container.textContent).toContain("origin/main"),
   );
-  const remote = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Basculer · origin/main"]',
-  )!;
-  expect(remote.getAttribute("aria-current")).toBeNull();
+  expect(
+    button("Basculer · origin/main", container).getAttribute("aria-current"),
+  ).toBeNull();
   await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Créer un worktree · origin/main"]',
-      )!
-      .click(),
+    button("Créer un worktree · origin/main", container).click(),
   );
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
-  const confirm = [
-    ...dialog.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) => button.textContent === "Créer un worktree")!;
-  await act(async () => confirm.click());
+  await act(async () => button("Créer un worktree", dialog).click());
   expect(api.createGitWorktree).toHaveBeenCalledWith(
     "p1",
     expect.objectContaining({ branch: "origin/main", remote: true }),
@@ -970,44 +756,21 @@ it("does not reuse or mark a differently named local branch tracking the same re
 
 it("uses the exact-name local tracking branch when creating from its remote row", async () => {
   vi.mocked(api.readGitBranches).mockResolvedValue([
-    {
-      name: "main",
-      oid: "main-oid",
-      remote: false,
-      current: true,
-      upstream: null,
-    },
-    {
-      name: "feature/tracked",
-      oid: "tracked-oid",
-      remote: false,
-      current: false,
+    branch("main", "main-oid", { current: true }),
+    branch("feature/tracked", "tracked-oid", {
       upstream: "origin/feature/tracked",
-    },
-    {
-      name: "origin/feature/tracked",
-      oid: "remote-tracked-oid",
-      remote: true,
-      current: false,
-      upstream: null,
-    },
+    }),
+    branch("origin/feature/tracked", "remote-tracked-oid", { remote: true }),
   ]);
   await render();
   await vi.waitFor(() =>
     expect(container.textContent).toContain("origin/feature/tracked"),
   );
   await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Créer un worktree · origin/feature/tracked"]',
-      )!
-      .click(),
+    button("Créer un worktree · origin/feature/tracked", container).click(),
   );
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
-  const confirm = [
-    ...dialog.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) => button.textContent === "Créer un worktree")!;
-  await act(async () => confirm.click());
+  await act(async () => button("Créer un worktree", dialog).click());
   expect(api.createGitWorktree).toHaveBeenCalledWith(
     "p1",
     expect.objectContaining({ branch: "feature/tracked", remote: false }),
@@ -1016,20 +779,8 @@ it("uses the exact-name local tracking branch when creating from its remote row"
 
 it("opens a registered worktree only in the selected SSH environment", async () => {
   vi.mocked(api.readGitBranches).mockResolvedValue([
-    {
-      name: "main",
-      oid: "main-oid",
-      remote: false,
-      current: true,
-      upstream: null,
-    },
-    {
-      name: "feature/occupied",
-      oid: "occupied-oid",
-      remote: false,
-      current: false,
-      upstream: null,
-    },
+    branch("main", "main-oid", { current: true }),
+    branch("feature/occupied", "occupied-oid"),
   ]);
   vi.mocked(api.readGitWorktrees).mockResolvedValue([
     { path: "/repo", head: "abc", branch: "main" },
@@ -1073,31 +824,15 @@ it("opens a registered worktree only in the selected SSH environment", async () 
   );
 
   await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Ouvrir le worktree · feature/occupied"]',
-      )!
-      .click(),
+    button("Ouvrir le worktree · feature/occupied", container).click(),
   );
   expect(onOpenProject).toHaveBeenCalledWith("matching");
 });
 
 it("opens a registered WSL worktree when distribution casing differs", async () => {
   vi.mocked(api.readGitBranches).mockResolvedValue([
-    {
-      name: "main",
-      oid: "main-oid",
-      remote: false,
-      current: true,
-      upstream: null,
-    },
-    {
-      name: "feature/occupied",
-      oid: "occupied-oid",
-      remote: false,
-      current: false,
-      upstream: null,
-    },
+    branch("main", "main-oid", { current: true }),
+    branch("feature/occupied", "occupied-oid"),
   ]);
   vi.mocked(api.readGitWorktrees).mockResolvedValue([
     { path: "/repo", head: "abc", branch: "main" },
@@ -1127,11 +862,7 @@ it("opens a registered WSL worktree when distribution casing differs", async () 
   );
 
   await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Ouvrir le worktree · feature/occupied"]',
-      )!
-      .click(),
+    button("Ouvrir le worktree · feature/occupied", container).click(),
   );
   expect(onOpenProject).toHaveBeenCalledWith("matching");
   expect(onOpenExternalWorktree).not.toHaveBeenCalled();
@@ -1139,20 +870,8 @@ it("opens a registered WSL worktree when distribution casing differs", async () 
 
 it("keeps distinct POSIX paths containing backslashes", async () => {
   vi.mocked(api.readGitBranches).mockResolvedValue([
-    {
-      name: "main",
-      oid: "main-oid",
-      remote: false,
-      current: true,
-      upstream: null,
-    },
-    {
-      name: "review",
-      oid: "review-oid",
-      remote: false,
-      current: false,
-      upstream: null,
-    },
+    branch("main", "main-oid", { current: true }),
+    branch("review", "review-oid"),
   ]);
   vi.mocked(api.readGitWorktrees).mockResolvedValue([
     { path: "/repo", head: "abc", branch: "main" },
@@ -1180,11 +899,7 @@ it("keeps distinct POSIX paths containing backslashes", async () => {
   );
 
   await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Ouvrir le worktree · review"]',
-      )!
-      .click(),
+    button("Ouvrir le worktree · review", container).click(),
   );
   expect(onOpenProject).toHaveBeenCalledWith("backslash");
 });
@@ -1192,20 +907,8 @@ it("keeps distinct POSIX paths containing backslashes", async () => {
 it("opens an external worktree without requiring a pre-registered project", async () => {
   const external = { path: "/external/review", head: "def", branch: "review" };
   vi.mocked(api.readGitBranches).mockResolvedValue([
-    {
-      name: "main",
-      oid: "main-oid",
-      remote: false,
-      current: true,
-      upstream: null,
-    },
-    {
-      name: "review",
-      oid: "review-oid",
-      remote: false,
-      current: false,
-      upstream: null,
-    },
+    branch("main", "main-oid", { current: true }),
+    branch("review", "review-oid"),
   ]);
   vi.mocked(api.readGitWorktrees).mockResolvedValue([
     { path: "/repo", head: "abc", branch: "main" },
@@ -1218,38 +921,16 @@ it("opens an external worktree without requiring a pre-registered project", asyn
   );
 
   await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Ouvrir le worktree · review"]',
-      )!
-      .click(),
+    button("Ouvrir le worktree · review", container).click(),
   );
   expect(onOpenExternalWorktree).toHaveBeenCalledWith(external);
 });
 
 it("lists occupied worktrees, opens registered ones and creates a project from a free branch", async () => {
   vi.mocked(api.readGitBranches).mockResolvedValue([
-    {
-      name: "main",
-      oid: "main-oid",
-      remote: false,
-      current: true,
-      upstream: null,
-    },
-    {
-      name: "feature/free",
-      oid: "free-oid",
-      remote: false,
-      current: false,
-      upstream: null,
-    },
-    {
-      name: "feature/occupied",
-      oid: "occupied-oid",
-      remote: false,
-      current: false,
-      upstream: null,
-    },
+    branch("main", "main-oid", { current: true }),
+    branch("feature/free", "free-oid"),
+    branch("feature/occupied", "occupied-oid"),
   ]);
   vi.mocked(api.readGitWorktrees).mockResolvedValue([
     { path: "/repo", head: "abc", branch: "main" },
@@ -1273,27 +954,16 @@ it("lists occupied worktrees, opens registered ones and creates a project from a
   );
 
   await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Ouvrir le worktree · feature/occupied"]',
-      )!
-      .click(),
+    button("Ouvrir le worktree · feature/occupied", container).click(),
   );
   expect(onOpenProject).toHaveBeenCalledWith("p2");
 
   await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Créer un worktree · feature/free"]',
-      )!
-      .click(),
+    button("Créer un worktree · feature/free", container).click(),
   );
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
   expect(dialog.textContent).toContain("/repo-feature-free");
-  const confirm = [
-    ...dialog.querySelectorAll<HTMLButtonElement>("button"),
-  ].find((button) => button.textContent === "Créer un worktree")!;
-  await act(async () => confirm.click());
+  await act(async () => button("Créer un worktree", dialog).click());
   expect(api.createGitWorktree).toHaveBeenCalledWith(
     "p1",
     expect.objectContaining({

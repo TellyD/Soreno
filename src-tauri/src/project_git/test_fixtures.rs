@@ -20,9 +20,10 @@ pub(crate) fn local_project(id: &str, name: &str, path: &Path) -> AgentProject {
     }
 }
 
-/// Runs Git isolated in `home`, with the test identity passed as `-c` options.
-pub(super) fn git_with_config_identity(home: &Path, directory: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
+/// Git isolated in `home`, with the test identity passed as `-c` options.
+pub(super) fn config_identity_git(home: &Path, directory: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    command
         .args([
             "-c",
             "user.name=Soreno Test",
@@ -36,9 +37,13 @@ pub(super) fn git_with_config_identity(home: &Path, directory: &Path, args: &[&s
         .args(args)
         .env("HOME", home)
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", home.join("config"))
-        .output()
-        .unwrap();
+        .env("GIT_CONFIG_GLOBAL", home.join("config"));
+    command
+}
+
+/// Runs Git isolated in `home`, with the test identity passed as `-c` options.
+pub(super) fn git_with_config_identity(home: &Path, directory: &Path, args: &[&str]) -> String {
+    let output = config_identity_git(home, directory, args).output().unwrap();
     successful_stdout(output, args)
 }
 

@@ -44,19 +44,61 @@ fn code<T: std::fmt::Debug>(result: Result<T, ProjectFileError>) -> String {
     result.unwrap_err().code
 }
 
+#[track_caller]
+fn assert_contents(path: impl AsRef<std::path::Path>, expected: &str) {
+    let path = path.as_ref();
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        expected,
+        "{}",
+        path.display()
+    );
+}
+
 /// Runs a remote script with the local shell and returns (success, stdout, stderr).
 #[cfg(unix)]
 fn run_script(script: &str) -> (bool, String, String) {
-    let output = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(script)
-        .output()
-        .unwrap();
-    (
-        output.status.success(),
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
+    run_script_with_input(script, b"")
+}
+
+/// Runs a script that must succeed and returns its stdout.
+#[cfg(unix)]
+#[track_caller]
+fn script_ok(script: &str) -> String {
+    script_ok_with_input(script, b"")
+}
+
+#[cfg(unix)]
+#[track_caller]
+fn script_ok_with_input(script: &str, input: &[u8]) -> String {
+    let (ok, stdout, stderr) = run_script_with_input(script, input);
+    assert!(ok, "{stderr}");
+    stdout
+}
+
+/// Runs a script that must fail with `marker` on stderr and returns stderr.
+#[cfg(unix)]
+#[track_caller]
+fn script_err(script: &str, marker: &str) -> String {
+    let (ok, stdout, stderr) = run_script(script);
+    assert!(!ok, "{stdout}");
+    assert!(stderr.contains(marker), "{stderr}");
+    stderr
+}
+
+/// Entries of `dir` named like a case-only rename's temporary entry.
+#[cfg(unix)]
+fn rename_temporaries(dir: &Path) -> impl Iterator<Item = PathBuf> {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".soreno-rename.")
+        })
+        .map(|entry| entry.path())
 }
 
 #[cfg(unix)]
@@ -146,35 +188,23 @@ fn renames_and_moves_files_and_directories() {
         (renamed.path.as_str(), renamed.kind.as_str()),
         ("readme.md", "file")
     );
-    assert_eq!(
-        fs::read_to_string(temp.0.join("readme.md")).unwrap(),
-        "note"
-    );
+    assert_contents(temp.0.join("readme.md"), "note");
     assert!(!temp.0.join("note.md").exists());
 
     let moved = rename(&project, "readme.md", "docs/guide/readme.md").unwrap();
     assert_eq!(moved.path, "docs/guide/readme.md");
-    assert_eq!(
-        fs::read_to_string(temp.0.join("docs/guide/readme.md")).unwrap(),
-        "note"
-    );
+    assert_contents(temp.0.join("docs/guide/readme.md"), "note");
 
     let directory = rename(&project, "src", "lib").unwrap();
     assert_eq!(
         (directory.path.as_str(), directory.kind.as_str()),
         ("lib", "directory")
     );
-    assert_eq!(
-        fs::read_to_string(temp.0.join("lib/inner/a.txt")).unwrap(),
-        "a"
-    );
+    assert_contents(temp.0.join("lib/inner/a.txt"), "a");
 
     assert_eq!(code(rename(&project, "other.md", "lib")), "exists");
     assert_eq!(code(rename(&project, "missing.md", "found.md")), "notFound");
-    assert_eq!(
-        fs::read_to_string(temp.0.join("other.md")).unwrap(),
-        "other"
-    );
+    assert_contents(temp.0.join("other.md"), "other");
 }
 
 #[test]
@@ -240,10 +270,7 @@ fn duplicates_files_and_directories() {
     );
     let second = duplicate(&project, "pkg/run.sh").unwrap();
     assert_eq!(second.path, "pkg/run copy 2.sh");
-    assert_eq!(
-        fs::read_to_string(temp.0.join("pkg/run copy 2.sh")).unwrap(),
-        "#!/bin/sh\n"
-    );
+    assert_contents(temp.0.join("pkg/run copy 2.sh"), "#!/bin/sh\n");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -259,10 +286,7 @@ fn duplicates_files_and_directories() {
         (directory.path.as_str(), directory.kind.as_str()),
         ("pkg copy", "directory")
     );
-    assert_eq!(
-        fs::read_to_string(temp.0.join("pkg copy/src/lib.rs")).unwrap(),
-        "lib"
-    );
+    assert_contents(temp.0.join("pkg copy/src/lib.rs"), "lib");
     assert!(temp.0.join("pkg copy/run copy 2.sh").is_file());
     assert_eq!(duplicate(&project, "pkg").unwrap().path, "pkg copy 2");
     assert_eq!(code(duplicate(&project, "missing")), "notFound");
@@ -300,22 +324,13 @@ fn imports_outside_files_beside_taken_names() {
             ("assets/notes.txt", "file")
         ]
     );
-    assert_eq!(
-        fs::read_to_string(temp.0.join("assets/photo.png")).unwrap(),
-        "old"
-    );
-    assert_eq!(
-        fs::read_to_string(temp.0.join("assets/photo copy.png")).unwrap(),
-        "new"
-    );
+    assert_contents(temp.0.join("assets/photo.png"), "old");
+    assert_contents(temp.0.join("assets/photo copy.png"), "new");
     assert_eq!(
         import_files(&project, "", &sources[1..]).unwrap()[0].path,
         "notes.txt"
     );
-    assert_eq!(
-        fs::read_to_string(outside.0.join("notes.txt")).unwrap(),
-        "notes"
-    );
+    assert_contents(outside.0.join("notes.txt"), "notes");
 
     assert_eq!(
         code(import_files(&project, "missing", &sources)),
@@ -423,10 +438,7 @@ fn refuses_symlink_components_and_keeps_outside_content() {
         1,
         "outside directory must stay untouched"
     );
-    assert_eq!(
-        fs::read_to_string(outside.0.join("secret.txt")).unwrap(),
-        "secret"
-    );
+    assert_contents(outside.0.join("secret.txt"), "secret");
     assert!(temp.0.join("inside.txt").is_file());
     assert!(fs::symlink_metadata(temp.0.join("linked"))
         .unwrap()
@@ -447,10 +459,7 @@ fn deleting_a_directory_removes_inner_links_but_not_their_targets() {
     delete(&temp.project(), "dir").unwrap();
 
     assert!(!temp.0.join("dir").exists());
-    assert_eq!(
-        fs::read_to_string(outside.0.join("secret.txt")).unwrap(),
-        "secret"
-    );
+    assert_contents(outside.0.join("secret.txt"), "secret");
 }
 
 #[cfg(unix)]
@@ -539,10 +548,7 @@ fn portable_implementation_handles_the_main_operations() {
         portable::rename(root, "src/nested/main.rs", "bin/app.rs").unwrap(),
         ProjectFileKind::File
     );
-    assert_eq!(
-        fs::read_to_string(temp.0.join("bin/app.rs")).unwrap(),
-        "fn main() {}"
-    );
+    assert_contents(temp.0.join("bin/app.rs"), "fn main() {}");
     assert_eq!(
         code(portable::rename(root, "bin/app.rs", "assets")),
         "exists"
@@ -562,10 +568,7 @@ fn portable_implementation_handles_the_main_operations() {
         portable::duplicate(root, "bin/app.rs").unwrap(),
         ("app copy 2.rs".into(), ProjectFileKind::File)
     );
-    assert_eq!(
-        fs::read_to_string(temp.0.join("bin/app copy 2.rs")).unwrap(),
-        "fn main() {}"
-    );
+    assert_contents(temp.0.join("bin/app copy 2.rs"), "fn main() {}");
     assert_eq!(
         portable::duplicate(root, "bin").unwrap(),
         ("bin copy".into(), ProjectFileKind::Directory)
@@ -577,10 +580,7 @@ fn portable_implementation_handles_the_main_operations() {
         portable::import(root, "bin/app.rs", &mut file).unwrap(),
         "app copy 3.rs"
     );
-    assert_eq!(
-        fs::read_to_string(temp.0.join("bin/app copy 3.rs")).unwrap(),
-        "fn main() {}"
-    );
+    assert_contents(temp.0.join("bin/app copy 3.rs"), "fn main() {}");
 
     portable::delete(root, "bin/app.rs").unwrap();
     assert!(!temp.0.join("bin/app.rs").exists());
@@ -629,29 +629,24 @@ fn portable_implementation_refuses_links() {
 #[test]
 fn remote_create_script_creates_and_reports_conflicts() {
     let temp = TempProject::new();
-    let (ok, _, stderr) = run_script(&remote_create_script(
+    script_ok(&remote_create_script(
         temp.root(),
         "src/-nested/main.rs",
         ProjectFileKind::File,
     ));
-    assert!(ok, "{stderr}");
     assert!(temp.0.join("src/-nested/main.rs").is_file());
 
-    let (ok, _, stderr) = run_script(&remote_create_script(
+    script_ok(&remote_create_script(
         temp.root(),
         "assets/icons",
         ProjectFileKind::Directory,
     ));
-    assert!(ok, "{stderr}");
     assert!(temp.0.join("assets/icons").is_dir());
 
-    let (ok, _, stderr) = run_script(&remote_create_script(
-        temp.root(),
-        "assets/icons",
-        ProjectFileKind::File,
-    ));
-    assert!(!ok);
-    assert!(stderr.contains("SORENO_FILE_EXISTS"), "{stderr}");
+    script_err(
+        &remote_create_script(temp.root(), "assets/icons", ProjectFileKind::File),
+        "SORENO_FILE_EXISTS",
+    );
 }
 
 #[cfg(unix)]
@@ -662,31 +657,30 @@ fn remote_rename_script_moves_and_reports_conflicts() {
     fs::write(temp.0.join("src/a.txt"), "a").unwrap();
     fs::write(temp.0.join("b.txt"), "b").unwrap();
 
-    let (ok, stdout, stderr) = run_script(&remote_rename_script(
+    let stdout = script_ok(&remote_rename_script(
         temp.root(),
         "src/a.txt",
         "docs/new/a.txt",
     ));
-    assert!(ok, "{stderr}");
     assert_eq!(stdout, "f");
-    assert_eq!(
-        fs::read_to_string(temp.0.join("docs/new/a.txt")).unwrap(),
-        "a"
-    );
+    assert_contents(temp.0.join("docs/new/a.txt"), "a");
 
-    let (ok, stdout, stderr) = run_script(&remote_rename_script(temp.root(), "docs", "lib"));
-    assert!(ok, "{stderr}");
-    assert_eq!(stdout, "d");
+    assert_eq!(
+        script_ok(&remote_rename_script(temp.root(), "docs", "lib")),
+        "d"
+    );
     assert!(temp.0.join("lib/new/a.txt").is_file());
 
-    let (ok, _, stderr) = run_script(&remote_rename_script(temp.root(), "b.txt", "lib"));
-    assert!(!ok);
-    assert!(stderr.contains("SORENO_FILE_EXISTS"), "{stderr}");
-    assert!(temp.0.join("b.txt").is_file());
+    script_err(
+        &remote_rename_script(temp.root(), "b.txt", "lib"),
+        "SORENO_FILE_EXISTS",
+    );
+    assert_contents(temp.0.join("b.txt"), "b");
 
-    let (ok, _, stderr) = run_script(&remote_rename_script(temp.root(), "missing", "x"));
-    assert!(!ok);
-    assert!(stderr.contains("SORENO_FILE_NOT_FOUND"), "{stderr}");
+    script_err(
+        &remote_rename_script(temp.root(), "missing", "x"),
+        "SORENO_FILE_NOT_FOUND",
+    );
 }
 
 #[cfg(unix)]
@@ -696,13 +690,13 @@ fn remote_delete_script_removes_trees_and_reports_missing_targets() {
     fs::create_dir_all(temp.0.join("build/deep")).unwrap();
     fs::write(temp.0.join("build/deep/out.o"), "o").unwrap();
 
-    let (ok, _, stderr) = run_script(&remote_delete_script(temp.root(), "build"));
-    assert!(ok, "{stderr}");
+    script_ok(&remote_delete_script(temp.root(), "build"));
     assert!(!temp.0.join("build").exists());
 
-    let (ok, _, stderr) = run_script(&remote_delete_script(temp.root(), "build"));
-    assert!(!ok);
-    assert!(stderr.contains("SORENO_FILE_NOT_FOUND"), "{stderr}");
+    script_err(
+        &remote_delete_script(temp.root(), "build"),
+        "SORENO_FILE_NOT_FOUND",
+    );
 }
 
 #[cfg(unix)]
@@ -713,30 +707,21 @@ fn remote_duplicate_script_picks_the_first_free_name() {
     fs::write(temp.0.join("pkg/src/lib.rs"), "lib").unwrap();
     fs::write(temp.0.join("pkg/run.sh"), "run").unwrap();
 
-    let (ok, stdout, stderr) = run_script(&remote_duplicate_script(temp.root(), "pkg/run.sh"));
-    assert!(ok, "{stderr}");
+    let stdout = script_ok(&remote_duplicate_script(temp.root(), "pkg/run.sh"));
     assert_eq!(
         parse_remote_duplicate(stdout.as_bytes(), "run.sh").unwrap(),
         ("run copy.sh".into(), ProjectFileKind::File)
     );
-    let (ok, stdout, stderr) = run_script(&remote_duplicate_script(temp.root(), "pkg/run.sh"));
-    assert!(ok, "{stderr}");
+    let stdout = script_ok(&remote_duplicate_script(temp.root(), "pkg/run.sh"));
     assert_eq!(stdout, "f\nrun copy 2.sh");
-    assert_eq!(
-        fs::read_to_string(temp.0.join("pkg/run copy 2.sh")).unwrap(),
-        "run"
-    );
+    assert_contents(temp.0.join("pkg/run copy 2.sh"), "run");
 
-    let (ok, stdout, stderr) = run_script(&remote_duplicate_script(temp.root(), "pkg"));
-    assert!(ok, "{stderr}");
+    let stdout = script_ok(&remote_duplicate_script(temp.root(), "pkg"));
     assert_eq!(
         parse_remote_duplicate(stdout.as_bytes(), "pkg").unwrap(),
         ("pkg copy".into(), ProjectFileKind::Directory)
     );
-    assert_eq!(
-        fs::read_to_string(temp.0.join("pkg copy/src/lib.rs")).unwrap(),
-        "lib"
-    );
+    assert_contents(temp.0.join("pkg copy/src/lib.rs"), "lib");
 
     assert!(parse_remote_duplicate(b"f\n../escape", "run.sh").is_err());
     assert!(parse_remote_duplicate(b"d\nrun copy.sh", "run.sh").is_err());
@@ -750,9 +735,10 @@ fn remote_duplicate_script_reports_exhaustion() {
     for name in duplicate_names("a.txt", false) {
         fs::write(temp.0.join(name), "").unwrap();
     }
-    let (ok, _, stderr) = run_script(&remote_duplicate_script(temp.root(), "a.txt"));
-    assert!(!ok);
-    assert!(stderr.contains("SORENO_FILE_EXISTS"), "{stderr}");
+    script_err(
+        &remote_duplicate_script(temp.root(), "a.txt"),
+        "SORENO_FILE_EXISTS",
+    );
 }
 
 #[cfg(unix)]
@@ -761,45 +747,28 @@ fn remote_import_script_writes_stdin_under_the_first_free_name() {
     let temp = TempProject::new();
     fs::create_dir(temp.0.join("pkg")).unwrap();
 
-    let (ok, stdout, stderr) =
-        run_script_with_input(&remote_import_script(temp.root(), "pkg/a b.png"), b"one");
-    assert!(ok, "{stderr}");
+    let stdout = script_ok_with_input(&remote_import_script(temp.root(), "pkg/a b.png"), b"one");
     assert_eq!(
         parse_remote_import(stdout.as_bytes(), "a b.png").unwrap(),
         "a b.png"
     );
-    let (ok, stdout, stderr) =
-        run_script_with_input(&remote_import_script(temp.root(), "pkg/a b.png"), b"two");
-    assert!(ok, "{stderr}");
+    let stdout = script_ok_with_input(&remote_import_script(temp.root(), "pkg/a b.png"), b"two");
     assert_eq!(stdout, "a b copy.png");
-    assert_eq!(
-        fs::read_to_string(temp.0.join("pkg/a b.png")).unwrap(),
-        "one"
-    );
-    assert_eq!(
-        fs::read_to_string(temp.0.join("pkg/a b copy.png")).unwrap(),
-        "two"
-    );
+    assert_contents(temp.0.join("pkg/a b.png"), "one");
+    assert_contents(temp.0.join("pkg/a b copy.png"), "two");
 
     let outside = TempProject::new();
     fs::write(outside.0.join("target.png"), "outside").unwrap();
     std::os::unix::fs::symlink(outside.0.join("target.png"), temp.0.join("pkg/link.png")).unwrap();
-    let (ok, stdout, stderr) =
-        run_script_with_input(&remote_import_script(temp.root(), "pkg/link.png"), b"three");
-    assert!(ok, "{stderr}");
+    let stdout = script_ok_with_input(&remote_import_script(temp.root(), "pkg/link.png"), b"three");
     assert_eq!(stdout, "link copy.png");
-    assert_eq!(
-        fs::read_to_string(temp.0.join("pkg/link copy.png")).unwrap(),
-        "three"
-    );
-    assert_eq!(
-        fs::read_to_string(outside.0.join("target.png")).unwrap(),
-        "outside"
-    );
+    assert_contents(temp.0.join("pkg/link copy.png"), "three");
+    assert_contents(outside.0.join("target.png"), "outside");
 
-    let (ok, _, stderr) = run_script(&remote_import_script(temp.root(), "missing/a.png"));
-    assert!(!ok);
-    assert!(stderr.contains("SORENO_FILE_NOT_FOUND"), "{stderr}");
+    script_err(
+        &remote_import_script(temp.root(), "missing/a.png"),
+        "SORENO_FILE_NOT_FOUND",
+    );
     assert!(parse_remote_import(b"../a.png", "a.png").is_err());
 }
 
@@ -821,9 +790,7 @@ fn remote_scripts_refuse_links_and_paths_outside_the_root() {
         remote_duplicate_script(temp.root(), "linked/secret.txt"),
         remote_import_script(temp.root(), "linked/new.txt"),
     ] {
-        let (ok, _, stderr) = run_script(&script);
-        assert!(!ok);
-        assert!(stderr.contains("SORENO_FILE_SYMLINK"), "{stderr}");
+        script_err(&script, "SORENO_FILE_SYMLINK");
     }
     assert_eq!(fs::read_dir(&outside.0).unwrap().count(), 1);
     assert!(temp.0.join("inside.txt").is_file());
@@ -838,9 +805,7 @@ fn remote_scripts_refuse_links_and_paths_outside_the_root() {
         1,
     );
     assert!(script.contains(&crate::ssh::quote(outside.root())));
-    let (ok, _, stderr) = run_script(&script);
-    assert!(!ok);
-    assert!(stderr.contains("SORENO_FILE_OUTSIDE"), "{stderr}");
+    script_err(&script, "SORENO_FILE_OUTSIDE");
     assert!(!nested.join("x.txt").exists());
 }
 
@@ -887,35 +852,31 @@ fn remote_scripts_keep_trailing_newlines_in_directory_names() {
     fs::write(temp.0.join("x\n/victim"), "drop").unwrap();
     fs::write(temp.0.join("x\n/source"), "source").unwrap();
 
-    let (ok, _, stderr) = run_script(&remote_delete_script(temp.root(), "x\n/victim"));
-    assert!(ok, "{stderr}");
+    script_ok(&remote_delete_script(temp.root(), "x\n/victim"));
     assert!(!temp.0.join("x\n/victim").exists());
-    assert_eq!(fs::read_to_string(temp.0.join("x/victim")).unwrap(), "keep");
+    assert_contents(temp.0.join("x/victim"), "keep");
 
-    let (ok, stdout, stderr) = run_script(&remote_duplicate_script(temp.root(), "x\n/source"));
-    assert!(ok, "{stderr}");
+    let stdout = script_ok(&remote_duplicate_script(temp.root(), "x\n/source"));
     assert_eq!(stdout, "f\nsource copy");
     assert!(temp.0.join("x\n/source copy").is_file());
     assert!(!temp.0.join("x/source copy").exists());
 
-    let (ok, _, stderr) = run_script(&remote_rename_script(
+    script_ok(&remote_rename_script(
         temp.root(),
         "x\n/source",
         "x\n/renamed",
     ));
-    assert!(ok, "{stderr}");
     assert!(temp.0.join("x\n/renamed").is_file());
     assert!(!temp.0.join("x/renamed").exists());
 
     let root = temp.0.join("r\n");
     fs::create_dir(&root).unwrap();
     fs::create_dir(temp.0.join("r")).unwrap();
-    let (ok, _, stderr) = run_script(&remote_create_script(
+    script_ok(&remote_create_script(
         root.to_str().unwrap(),
         "a.txt",
         ProjectFileKind::File,
     ));
-    assert!(ok, "{stderr}");
     assert!(root.join("a.txt").is_file());
     assert!(!temp.0.join("r/a.txt").exists());
 }
@@ -927,24 +888,21 @@ fn remote_scripts_accept_the_filesystem_root() {
     let real = fs::canonicalize(&temp.0).unwrap();
     let relative = real.to_str().unwrap().trim_start_matches('/').to_owned();
 
-    let (ok, _, stderr) = run_script(&remote_create_script(
+    script_ok(&remote_create_script(
         "/",
         &format!("{relative}/nested/a.txt"),
         ProjectFileKind::File,
     ));
-    assert!(ok, "{stderr}");
     assert!(real.join("nested/a.txt").is_file());
 
-    let (ok, stdout, stderr) = run_script(&remote_rename_script(
+    let stdout = script_ok(&remote_rename_script(
         "/",
         &format!("{relative}/nested/a.txt"),
         &format!("{relative}/b.txt"),
     ));
-    assert!(ok, "{stderr}");
     assert_eq!(stdout, "f");
 
-    let (ok, _, stderr) = run_script(&remote_delete_script("/", &format!("{relative}/b.txt")));
-    assert!(ok, "{stderr}");
+    script_ok(&remote_delete_script("/", &format!("{relative}/b.txt")));
     assert!(!real.join("b.txt").exists());
 }
 
@@ -972,9 +930,7 @@ fn remote_walk_refuses_links_without_creating_directories_outside() {
             .map(|path| remote_guard(temp.root(), path))
             .collect();
         assert!(script.contains(&guards));
-        let (ok, _, stderr) = run_script(&script.replacen(&guards, "", 1));
-        assert!(!ok);
-        assert!(stderr.contains("SORENO_FILE_SYMLINK"), "{stderr}");
+        script_err(&script.replacen(&guards, "", 1), "SORENO_FILE_SYMLINK");
     }
     assert_eq!(fs::read_dir(&outside.0).unwrap().count(), 0);
     assert!(temp.0.join("inside.txt").is_file());
@@ -988,18 +944,17 @@ fn remote_rename_never_overwrites_an_existing_destination() {
     fs::write(temp.0.join("c.txt"), "c").unwrap();
 
     let script = remote_rename_script(temp.root(), "a.txt", "c.txt");
-    let (ok, _, stderr) = run_script(&script);
-    assert!(!ok);
-    assert!(stderr.contains("SORENO_FILE_EXISTS"), "{stderr}");
+    script_err(&script, "SORENO_FILE_EXISTS");
 
     // Destination appearing after the existence check: only `mv -n` stands in the way.
     let check = "if [ -e \"$target\" ] || [ -L \"$target\" ]; then {";
     assert!(script.contains(check));
-    let (ok, _, stderr) = run_script(&script.replacen(check, "if false; then {", 1));
-    assert!(!ok);
-    assert!(stderr.contains("SORENO_FILE_EXISTS"), "{stderr}");
-    assert_eq!(fs::read_to_string(temp.0.join("c.txt")).unwrap(), "c");
-    assert_eq!(fs::read_to_string(temp.0.join("a.txt")).unwrap(), "a");
+    script_err(
+        &script.replacen(check, "if false; then {", 1),
+        "SORENO_FILE_EXISTS",
+    );
+    assert_contents(temp.0.join("c.txt"), "c");
+    assert_contents(temp.0.join("a.txt"), "a");
 }
 
 #[cfg(unix)]
@@ -1019,18 +974,17 @@ fn remote_rename_never_moves_the_source_into_a_directory_at_the_target() {
         .output()
         .is_ok_and(|output| output.status.success());
     if mv_has_target_option {
-        let (ok, _, stderr) = run_script(&script);
-        assert!(!ok);
-        assert!(stderr.contains("SORENO_FILE_EXISTS"), "{stderr}");
-        assert_eq!(fs::read_to_string(temp.0.join("a.txt")).unwrap(), "a");
+        script_err(&script, "SORENO_FILE_EXISTS");
+        assert_contents(temp.0.join("a.txt"), "a");
         assert!(!temp.0.join("d/a.txt").exists());
     }
 
     // Without `mv -T`, the plain `mv -n` fallback is caught by the kind check.
     assert!(script.contains("mv -n -T --"));
-    let (ok, _, stderr) = run_script(&script.replacen("mv -n -T --", "mv -n -@ --", 1));
-    assert!(!ok);
-    assert!(stderr.contains("SORENO_FILE_EXISTS"), "{stderr}");
+    script_err(
+        &script.replacen("mv -n -T --", "mv -n -@ --", 1),
+        "SORENO_FILE_EXISTS",
+    );
 
     // A directory moved into a directory appearing at the target is caught too.
     fs::create_dir(temp.0.join("src")).unwrap();
@@ -1038,9 +992,7 @@ fn remote_rename_never_moves_the_source_into_a_directory_at_the_target() {
     let script = remote_rename_script(temp.root(), "src", "e")
         .replacen(check, "if false; then {", 1)
         .replacen("mv -n -T --", "mv -n -@ --", 1);
-    let (ok, _, stderr) = run_script(&script);
-    assert!(!ok);
-    assert!(stderr.contains("SORENO_FILE_EXISTS"), "{stderr}");
+    script_err(&script, "SORENO_FILE_EXISTS");
 }
 
 #[cfg(unix)]
@@ -1055,22 +1007,16 @@ fn remote_rename_fallback_reports_legitimate_moves_as_success() {
     let fallback = |from, to| {
         let script = remote_rename_script(temp.root(), from, to);
         assert!(script.contains("mv -n -T --"));
-        run_script(&script.replacen("mv -n -T --", "mv -n -@ --", 1))
+        script_ok(&script.replacen("mv -n -T --", "mv -n -@ --", 1))
     };
 
-    let (ok, stdout, stderr) = fallback("a.txt", "moved/b.txt");
-    assert!(ok, "{stderr}");
-    assert_eq!(stdout, "f");
-    assert_eq!(fs::read_to_string(temp.0.join("moved/b.txt")).unwrap(), "a");
+    assert_eq!(fallback("a.txt", "moved/b.txt"), "f");
+    assert_contents(temp.0.join("moved/b.txt"), "a");
 
-    let (ok, stdout, stderr) = fallback("dir", "moved/renamed");
-    assert!(ok, "{stderr}");
-    assert_eq!(stdout, "d");
+    assert_eq!(fallback("dir", "moved/renamed"), "d");
     assert!(temp.0.join("moved/renamed/sub/x").is_file());
 
-    let (ok, stdout, stderr) = fallback("self", "other");
-    assert!(ok, "{stderr}");
-    assert_eq!(stdout, "d");
+    assert_eq!(fallback("self", "other"), "d");
     assert!(temp.0.join("other/self").is_dir());
     assert!(!temp.0.join("self").exists());
 }
@@ -1092,41 +1038,24 @@ fn remote_case_only_rename_without_mv_target_option_goes_through_a_temporary_nam
     // A same-file target (faked: the target name is released) receives the source under its exact name.
     fs::create_dir(temp.0.join("DIR")).unwrap();
     let released = script.replacen(same_file, "rmdir -- \"$target\"", 1);
-    let (ok, stdout, stderr) = run_script(&released);
-    assert!(ok, "{stderr}");
-    assert_eq!(stdout, "d");
+    assert_eq!(script_ok(&released), "d");
     assert!(temp.0.join("DIR/x").is_file());
     assert!(!temp.0.join("DIR/dir").exists());
-    let leftovers = fs::read_dir(&temp.0)
-        .unwrap()
-        .filter(|entry| {
-            entry
-                .as_ref()
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with(".soreno-rename.")
-        })
-        .count();
-    assert_eq!(leftovers, 0);
+    assert_eq!(rename_temporaries(&temp.0).count(), 0);
 
     // A target name that stays distinct (hard links on a case-sensitive host) keeps the source in place.
     fs::write(temp.0.join("a.txt"), "a").unwrap();
     fs::hard_link(temp.0.join("a.txt"), temp.0.join("A.txt")).unwrap();
     let script =
         remote_rename_script(temp.root(), "a.txt", "A.txt").replacen("mv -T --", "mv -@ --", 1);
-    let (ok, _, stderr) = run_script(&script);
-    assert!(!ok);
-    assert!(stderr.contains("SORENO_FILE_EXISTS"), "{stderr}");
-    assert_eq!(fs::read_to_string(temp.0.join("a.txt")).unwrap(), "a");
-    assert_eq!(fs::read_to_string(temp.0.join("A.txt")).unwrap(), "a");
+    script_err(&script, "SORENO_FILE_EXISTS");
+    assert_contents(temp.0.join("a.txt"), "a");
+    assert_contents(temp.0.join("A.txt"), "a");
 
     // A temporary name already taken aborts before anything moves.
     let script = script.replacen("tmp=./.soreno-rename.$$", "tmp=./taken", 1);
     fs::create_dir(temp.0.join("taken")).unwrap();
-    let (ok, _, stderr) = run_script(&script);
-    assert!(!ok);
-    assert!(stderr.contains("SORENO_FILE_EXISTS"), "{stderr}");
+    script_err(&script, "SORENO_FILE_EXISTS");
     assert!(temp.0.join("a.txt").is_file());
     assert_eq!(fs::read_dir(temp.0.join("taken")).unwrap().count(), 0);
 }
@@ -1140,19 +1069,7 @@ fn remote_case_only_rename_restores_the_source_when_the_final_move_does_not_happ
     if fs::read_to_string(temp.0.join("a.txt")).unwrap() == "upper" {
         return; // The faked same-file case below needs a case-sensitive filesystem.
     }
-    let leftovers = || {
-        fs::read_dir(&temp.0)
-            .unwrap()
-            .filter(|entry| {
-                entry
-                    .as_ref()
-                    .unwrap()
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with(".soreno-rename.")
-            })
-            .count()
-    };
+    let leftovers = || rename_temporaries(&temp.0).count();
     let same_file = "[ \"$source\" -ef \"$target\" ]";
     let final_move = "mv -n -- \"$tmp\" \"$target\"";
     let restore = "mv -n -- \"$tmp\" \"$source\"";
@@ -1167,18 +1084,19 @@ fn remote_case_only_rename_restores_the_source_when_the_final_move_does_not_happ
     // A failing final move puts the source back under its name.
     let (ok, _, _) = run_script(&script.replacen(final_move, "false", 1));
     assert!(!ok);
-    assert_eq!(fs::read_to_string(temp.0.join("a.txt")).unwrap(), "a");
+    assert_contents(temp.0.join("a.txt"), "a");
     assert!(!temp.0.join("A.txt").exists());
     assert_eq!(leftovers(), 0);
 
     // A destination appearing just before the final move makes it skip; the source is restored too.
     fs::write(temp.0.join("A.txt"), "upper").unwrap();
     let appear = format!("printf t > \"$target\" && {final_move}");
-    let (ok, _, stderr) = run_script(&script.replacen(final_move, &appear, 1));
-    assert!(!ok);
-    assert!(stderr.contains("SORENO_FILE_EXISTS"), "{stderr}");
-    assert_eq!(fs::read_to_string(temp.0.join("a.txt")).unwrap(), "a");
-    assert_eq!(fs::read_to_string(temp.0.join("A.txt")).unwrap(), "t");
+    script_err(
+        &script.replacen(final_move, &appear, 1),
+        "SORENO_FILE_EXISTS",
+    );
+    assert_contents(temp.0.join("a.txt"), "a");
+    assert_contents(temp.0.join("A.txt"), "t");
     assert_eq!(leftovers(), 0);
 
     // When the restoration fails too, the project-relative temporary name holding the entry is
@@ -1190,11 +1108,9 @@ fn remote_case_only_rename_restores_the_source_when_the_final_move_does_not_happ
             .replacen(final_move, "false", 1)
             .replacen(restore, "false", 1)
     };
-    let (ok, _, stderr) = run_script(&strand(remote_rename_script(temp.root(), "a.txt", "A.txt")));
-    assert!(!ok);
-    assert!(
-        stderr.contains("SORENO_FILE_STRANDED\0.soreno-rename."),
-        "{stderr}"
+    let stderr = script_err(
+        &strand(remote_rename_script(temp.root(), "a.txt", "A.txt")),
+        "SORENO_FILE_STRANDED\0.soreno-rename.",
     );
     assert!(!stderr.contains(temp.root()), "{stderr}");
     let error = crate::project_files::remote::remote_error(50, stderr.as_bytes());
@@ -1208,52 +1124,31 @@ fn remote_case_only_rename_restores_the_source_when_the_final_move_does_not_happ
     assert_eq!(leftovers(), 1);
     assert!(!temp.0.join("a.txt").exists());
 
-    fs::create_dir(temp.0.join("src")).unwrap();
-    fs::write(temp.0.join("src/a.txt"), "nested").unwrap();
-    fs::write(temp.0.join("src/A.txt"), "upper").unwrap();
-    let (ok, _, stderr) = run_script(&strand(remote_rename_script(
-        temp.root(),
-        "src/a.txt",
-        "src/A.txt",
-    )));
-    assert!(!ok);
-    assert!(!stderr.contains(temp.root()), "{stderr}");
-    let error = crate::project_files::remote::remote_error(50, stderr.as_bytes());
-    assert_eq!(error.code, "stranded");
-    assert!(
-        error.message.starts_with("src/.soreno-rename."),
-        "{}",
-        error.message
-    );
-    assert_eq!(
-        fs::read_to_string(temp.0.join(&error.message)).unwrap(),
-        "nested"
-    );
-
-    // A parent name containing a newline is reported in full.
-    let parent = "src\nnested";
-    fs::create_dir(temp.0.join(parent)).unwrap();
-    fs::write(temp.0.join(parent).join("a.txt"), "newline").unwrap();
-    fs::write(temp.0.join(parent).join("A.txt"), "upper").unwrap();
-    let (ok, _, stderr) = run_script(&strand(remote_rename_script(
-        temp.root(),
-        &format!("{parent}/a.txt"),
-        &format!("{parent}/A.txt"),
-    )));
-    assert!(!ok);
-    let error = crate::project_files::remote::remote_error(50, stderr.as_bytes());
-    assert_eq!(error.code, "stranded");
-    assert!(
-        error
-            .message
-            .starts_with(&format!("{parent}/.soreno-rename.")),
-        "{:?}",
-        error.message
-    );
-    assert_eq!(
-        fs::read_to_string(temp.0.join(&error.message)).unwrap(),
-        "newline"
-    );
+    // Nested entries are reported under their parent, a name containing a newline in full.
+    for (parent, contents) in [("src", "nested"), ("src\nnested", "newline")] {
+        fs::create_dir(temp.0.join(parent)).unwrap();
+        fs::write(temp.0.join(parent).join("a.txt"), contents).unwrap();
+        fs::write(temp.0.join(parent).join("A.txt"), "upper").unwrap();
+        let stderr = script_err(
+            &strand(remote_rename_script(
+                temp.root(),
+                &format!("{parent}/a.txt"),
+                &format!("{parent}/A.txt"),
+            )),
+            "SORENO_FILE_STRANDED",
+        );
+        assert!(!stderr.contains(temp.root()), "{stderr}");
+        let error = crate::project_files::remote::remote_error(50, stderr.as_bytes());
+        assert_eq!(error.code, "stranded");
+        assert!(
+            error
+                .message
+                .starts_with(&format!("{parent}/.soreno-rename.")),
+            "{:?}",
+            error.message
+        );
+        assert_contents(temp.0.join(&error.message), contents);
+    }
 }
 
 #[test]
@@ -1295,26 +1190,12 @@ fn remote_case_only_rename_keeps_the_temporary_entry_when_a_directory_takes_the_
         .replacen("mv -T --", "mv -@ --", 1)
         .replacen(final_move, "mkdir -- \"$source\" && false", 1);
 
-    let (ok, _, stderr) = run_script(&script);
-    assert!(!ok);
-    assert!(
-        stderr.contains("SORENO_FILE_STRANDED\0.soreno-rename."),
-        "{stderr}"
-    );
+    script_err(&script, "SORENO_FILE_STRANDED\0.soreno-rename.");
     assert!(temp.0.join("a.txt").is_dir());
     assert_eq!(fs::read_dir(temp.0.join("a.txt")).unwrap().count(), 0);
-    let stranded: Vec<_> = fs::read_dir(&temp.0)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| {
-            path.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with(".soreno-rename.")
-        })
-        .collect();
-    assert_eq!(stranded.len(), 1);
-    assert_eq!(fs::read_to_string(&stranded[0]).unwrap(), "a");
+    let mut stranded = rename_temporaries(&temp.0);
+    assert_contents(stranded.next().unwrap(), "a");
+    assert!(stranded.next().is_none());
 }
 
 #[cfg(unix)]
@@ -1327,12 +1208,13 @@ fn remote_rename_refuses_hard_links_listed_under_both_names() {
     fs::hard_link(temp.0.join(".a"), temp.0.join("sub/c")).unwrap();
 
     for (from, to) in [(".a", ".b"), ("sub/c", ".b"), (".a", "sub/c")] {
-        let (ok, _, stderr) = run_script(&remote_rename_script(temp.root(), from, to));
-        assert!(!ok, "{from} -> {to}");
-        assert!(stderr.contains("SORENO_FILE_EXISTS"), "{stderr}");
+        script_err(
+            &remote_rename_script(temp.root(), from, to),
+            "SORENO_FILE_EXISTS",
+        );
     }
     for name in [".a", ".b", "sub/c"] {
-        assert_eq!(fs::read_to_string(temp.0.join(name)).unwrap(), "a");
+        assert_contents(temp.0.join(name), "a");
     }
 }
 
@@ -1351,17 +1233,10 @@ mod unix_helpers {
         fs::create_dir_all(temp.0.join("copy/locked/inner")).unwrap();
         fs::write(temp.0.join("copy/locked/inner/file.txt"), "f").unwrap();
         fs::write(temp.0.join("copy/locked/file.txt"), "f").unwrap();
-        fs::set_permissions(
-            temp.0.join("copy/locked/inner"),
-            fs::Permissions::from_mode(0o055),
-        )
-        .unwrap();
-        fs::set_permissions(
-            temp.0.join("copy/locked"),
-            fs::Permissions::from_mode(0o055),
-        )
-        .unwrap();
-        fs::set_permissions(temp.0.join("copy"), fs::Permissions::from_mode(0o055)).unwrap();
+        // Deepest first: a locked parent would forbid reaching its children.
+        for path in ["copy/locked/inner", "copy/locked", "copy"] {
+            fs::set_permissions(temp.0.join(path), fs::Permissions::from_mode(0o055)).unwrap();
+        }
         let parent = fs::File::open(&temp.0).unwrap();
 
         let removed = remove_tree(&parent, c"copy", true);
@@ -1613,23 +1488,12 @@ fn remote_duplicate_reserves_its_destination_before_copying() {
     for (path, expected) in [("pkg", "d\npkg copy 2"), ("run.sh", "f\nrun copy 2.sh")] {
         let script = remote_duplicate_script(temp.root(), path);
         assert!(script.contains(check));
-        let (ok, stdout, stderr) = run_script(&script.replacen(check, "", 1));
-        assert!(ok, "{stderr}");
-        assert_eq!(stdout, expected);
+        assert_eq!(script_ok(&script.replacen(check, "", 1)), expected);
     }
-    assert_eq!(
-        fs::read_to_string(temp.0.join("pkg copy 2/.hidden")).unwrap(),
-        "hidden"
-    );
-    assert_eq!(
-        fs::read_to_string(temp.0.join("run copy 2.sh")).unwrap(),
-        "run"
-    );
+    assert_contents(temp.0.join("pkg copy 2/.hidden"), "hidden");
+    assert_contents(temp.0.join("run copy 2.sh"), "run");
     assert_eq!(fs::read_dir(temp.0.join("pkg copy")).unwrap().count(), 1);
-    assert_eq!(
-        fs::read_to_string(temp.0.join("run copy.sh")).unwrap(),
-        "other"
-    );
+    assert_contents(temp.0.join("run copy.sh"), "other");
 
     if unsafe { libc::geteuid() } != 0 {
         use std::os::unix::fs::PermissionsExt;
@@ -1650,13 +1514,8 @@ fn remote_duplicate_reserves_its_destination_before_copying() {
     std::os::unix::fs::symlink(outside.0.join("secret.txt"), temp.0.join("run copy.sh")).unwrap();
     std::os::unix::fs::symlink(outside.0.join("new.txt"), temp.0.join("run copy 3.sh")).unwrap();
     let script = remote_duplicate_script(temp.root(), "run.sh").replacen(check, "", 1);
-    let (ok, stdout, stderr) = run_script(&script);
-    assert!(ok, "{stderr}");
-    assert_eq!(stdout, "f\nrun copy 4.sh");
-    assert_eq!(
-        fs::read_to_string(outside.0.join("secret.txt")).unwrap(),
-        "secret"
-    );
+    assert_eq!(script_ok(&script), "f\nrun copy 4.sh");
+    assert_contents(outside.0.join("secret.txt"), "secret");
     assert!(!outside.0.join("new.txt").exists());
 
     // A reserved directory swapped for a link before the copy is refused.
@@ -1666,9 +1525,10 @@ fn remote_duplicate_reserves_its_destination_before_copying() {
     );
     let script = remote_duplicate_script(temp.root(), "pkg");
     assert!(script.contains("cd -P -- \"$target\""));
-    let (ok, _, stderr) = run_script(&script.replacen("cd -P -- \"$target\"", &swap, 1));
-    assert!(!ok);
-    assert!(stderr.contains("SORENO_FILE_SYMLINK"), "{stderr}");
+    script_err(
+        &script.replacen("cd -P -- \"$target\"", &swap, 1),
+        "SORENO_FILE_SYMLINK",
+    );
     assert_eq!(fs::read_dir(&outside.0).unwrap().count(), 1);
 }
 
@@ -1778,9 +1638,7 @@ fn remote_file_reservations_refuse_existing_non_regular_names() {
     let check = "if [ -e \"$target\" ] || [ -L \"$target\" ]; then continue; fi; ";
     let script = remote_duplicate_script(temp.root(), "run.sh");
     assert!(script.contains(check));
-    let (ok, stdout, stderr) = run_script(&script.replacen(check, "", 1));
-    assert!(!ok, "{stdout}");
-    assert!(stderr.contains("SORENO_FILE_EXISTS"), "{stderr}");
+    script_err(&script.replacen(check, "", 1), "SORENO_FILE_EXISTS");
     assert!(fs::symlink_metadata(temp.0.join("run copy.sh"))
         .unwrap()
         .file_type()
@@ -1794,18 +1652,14 @@ fn remote_file_reservations_refuse_existing_non_regular_names() {
     // A link to a device is refused the same way, before any content is copied.
     fs::remove_file(temp.0.join("run copy.sh")).unwrap();
     std::os::unix::fs::symlink("/dev/null", temp.0.join("run copy.sh")).unwrap();
-    let (ok, stdout, stderr) = run_script(&script.replacen(check, "", 1));
-    assert!(!ok, "{stdout}");
-    assert!(stderr.contains("SORENO_FILE_EXISTS"), "{stderr}");
+    script_err(&script.replacen(check, "", 1), "SORENO_FILE_EXISTS");
 
     // The create walk refuses a link already at the name, so it appears only after every check.
     let check = "if [ -e \"$target\" ] || [ -L \"$target\" ]; then { printf 'SORENO_FILE_EXISTS\\n' >&2; exit 48; }; fi; ";
     let script = remote_create_script(temp.root(), "new.txt", ProjectFileKind::File);
     assert!(script.contains(check));
     let appear = "ln -s /dev/null \"$target\"; ";
-    let (ok, _, stderr) = run_script(&script.replacen(check, appear, 1));
-    assert!(!ok);
-    assert!(stderr.contains("SORENO_FILE_EXISTS"), "{stderr}");
+    script_err(&script.replacen(check, appear, 1), "SORENO_FILE_EXISTS");
     assert!(fs::symlink_metadata(temp.0.join("new.txt"))
         .unwrap()
         .file_type()
@@ -1820,11 +1674,10 @@ fn remote_duplicate_copies_file_content_and_permission_bits() {
     fs::write(temp.0.join("run.sh"), "#!/bin/sh\necho run\n").unwrap();
     fs::set_permissions(temp.0.join("run.sh"), fs::Permissions::from_mode(0o751)).unwrap();
 
-    let (ok, stdout, stderr) = run_script(&remote_duplicate_script(temp.root(), "run.sh"));
-    assert!(ok, "{stderr}");
+    let stdout = script_ok(&remote_duplicate_script(temp.root(), "run.sh"));
     assert_eq!(stdout, "f\nrun copy.sh");
     let copy = temp.0.join("run copy.sh");
-    assert_eq!(fs::read_to_string(&copy).unwrap(), "#!/bin/sh\necho run\n");
+    assert_contents(&copy, "#!/bin/sh\necho run\n");
     assert_eq!(
         fs::metadata(&copy).unwrap().permissions().mode() & 0o7777,
         0o751

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, type ReactNode } from "react";
+import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "../../data/agentConversationApi";
@@ -83,8 +83,25 @@ afterEach(async () => {
   localStorage.clear();
 });
 
-it("stays starting until OMP answers once its plugins are loaded", async () => {
-  let emit = (_record: AgentConversationRecord) => {};
+type Props = ComponentProps<typeof AgentConversation>;
+type Emit = (record: AgentConversationRecord) => void;
+const baseProps: Props = {
+  sessionId: "s1",
+  projectId: "p1",
+  name: "Chat",
+  state: "running",
+  resumable: false,
+  starting: false,
+  visible: true,
+  runRevision: 1,
+  focusRequest: null,
+  onStart: () => {},
+  onRestart: () => {},
+};
+
+/** Mounts one conversation; startup requests stay unanswered until a test responds. */
+async function openConversation(props: Partial<Props> = {}) {
+  let emit: Emit = () => {};
   vi.mocked(api.subscribeAgentConversation).mockImplementation(
     async (_sessionId, onRecord) => {
       emit = onRecord;
@@ -92,23 +109,66 @@ it("stays starting until OMP answers once its plugins are loaded", async () => {
     },
   );
   vi.mocked(api.sendAgentConversationCommand).mockResolvedValue(undefined);
-  await act(async () =>
-    root.render(
-      <AgentConversation
-        sessionId="s1"
-        projectId="p1"
-        name="Chat"
-        state="running"
-        resumable={false}
-        starting={false}
-        visible
-        runRevision={1}
-        focusRequest={null}
-        onStart={() => {}}
-        onRestart={() => {}}
-      />,
-    ),
-  );
+  const sent = () =>
+    vi.mocked(api.sendAgentConversationCommand).mock.calls.map(([, r]) => r);
+  const render = (next: Partial<Props> = {}) =>
+    act(async () =>
+      root.render(<AgentConversation {...baseProps} {...props} {...next} />),
+    );
+  await render();
+  return {
+    emit: (record: AgentConversationRecord) => emit(record),
+    sent,
+    render,
+  };
+}
+
+async function openDialogConversation() {
+  const conversation = await openConversation({ focusRequest: 1 });
+  const render = (visible: boolean) =>
+    conversation.render({ visible, focusRequest: visible ? 1 : null });
+  return { ...conversation, render };
+}
+
+/** Answers exactly the given requests successfully. */
+function respond(
+  emit: Emit,
+  records: AgentConversationRecord[],
+  data: (type: unknown) => unknown = () => ({}),
+) {
+  for (const { id, type } of records)
+    emit({
+      type: "response",
+      id,
+      command: type,
+      success: true,
+      data: data(type),
+    });
+}
+
+const keydown = (
+  target: EventTarget,
+  key: string,
+  init: KeyboardEventInit = {},
+) =>
+  act(async () => {
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true, ...init }),
+    );
+  });
+
+/** Installs files in the picker without resolving their reads or uploads. */
+const choose = async (files: File[]) => {
+  const picker =
+    container.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(picker, "files", { value: files, configurable: true });
+  await act(async () => {
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+};
+
+it("stays starting until OMP answers once its plugins are loaded", async () => {
+  const { emit, sent } = await openConversation();
   const composer = container.querySelector("textarea")!;
   const status = () => container.querySelector('[role="status"]')?.textContent;
   expect(composer.disabled).toBe(true);
@@ -127,78 +187,27 @@ it("stays starting until OMP answers once its plugins are loaded", async () => {
   expect(composer.disabled).toBe(true);
 
   // An OMP older than 18.5 leaves `get_btw_history` unanswered.
-  await act(async () => {
-    for (const [, record] of vi.mocked(api.sendAgentConversationCommand).mock
-      .calls)
-      if (record.type !== "get_btw_history")
-        emit({
-          type: "response",
-          id: record.id,
-          command: record.type,
-          success: true,
-          data: {},
-        });
-  });
+  await act(async () =>
+    respond(
+      emit,
+      sent().filter(({ type }) => type !== "get_btw_history"),
+    ),
+  );
   expect(composer.disabled).toBe(false);
   expect(status()).toBeUndefined();
   expect(container.textContent).toContain(s.emptyTitle);
 });
 
 it("sends other files by path, showing each until done and dropping a cancelled one", async () => {
-  let emit = (_record: AgentConversationRecord) => {};
-  vi.mocked(api.subscribeAgentConversation).mockImplementation(
-    async (_sessionId, onRecord) => {
-      emit = onRecord;
-      return () => {};
-    },
-  );
-  vi.mocked(api.sendAgentConversationCommand).mockResolvedValue(undefined);
   const upload = deferred<string>();
   vi.mocked(attachAgentFile).mockReturnValueOnce(upload.promise);
-  await act(async () =>
-    root.render(
-      <AgentConversation
-        sessionId="s1"
-        projectId="p1"
-        name="Chat"
-        state="running"
-        resumable={false}
-        starting={false}
-        visible
-        runRevision={1}
-        focusRequest={null}
-        onStart={() => {}}
-        onRestart={() => {}}
-      />,
-    ),
-  );
-  await act(async () => {
-    for (const [, record] of vi.mocked(api.sendAgentConversationCommand).mock
-      .calls)
-      emit({
-        type: "response",
-        id: record.id,
-        command: record.type,
-        success: true,
-        data: {},
-      });
-  });
+  const { emit, sent } = await openConversation();
+  await act(async () => respond(emit, sent()));
   const composer = container.querySelector("textarea")!;
-  const picker =
-    container.querySelector<HTMLInputElement>('input[type="file"]')!;
   const video = new File([new Uint8Array(300 * 1024)], "screen.mov", {
     type: "video/quicktime",
   });
   const binary = new File([new Uint8Array(300 * 1024)], "notes.bin");
-  const choose = async (files: File[]) => {
-    Object.defineProperty(picker, "files", {
-      value: files,
-      configurable: true,
-    });
-    await act(async () => {
-      picker.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-  };
   await choose([video, binary]);
   const status = (name: string) =>
     container.querySelector(`[aria-label="${s.attachmentSending(name)}"]`);
@@ -216,16 +225,8 @@ it("sends other files by path, showing each until done and dropping a cancelled 
     );
   expect(status("notes.bin")).toBeNull();
   await act(async () => setInputValue(composer, "bonjour"));
-  await act(async () =>
-    composer.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-    ),
-  );
-  expect(
-    vi
-      .mocked(api.sendAgentConversationCommand)
-      .mock.calls.some(([, record]) => record.type === "prompt"),
-  ).toBe(true);
+  await keydown(composer, "Enter");
+  expect(sent().some(({ type }) => type === "prompt")).toBe(true);
 
   // The cancelled path never reaches the draft, and the other file never goes.
   await act(async () => upload.resolve("'/tmp/a/screen.mov'"));
@@ -262,12 +263,8 @@ it("sends other files by path, showing each until done and dropping a cancelled 
   // jsdom's File has no arrayBuffer().
   text.arrayBuffer = async () => new TextEncoder().encode("abc").buffer;
   await choose([text]);
-  const sends = vi.mocked(api.sendAgentConversationCommand).mock.calls.length;
-  await act(async () =>
-    composer.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-    ),
-  );
+  const sends = sent().length;
+  await keydown(composer, "Enter");
   expect(api.sendAgentConversationCommand).toHaveBeenCalledTimes(sends);
   expect(container.textContent).toContain(s.commandAttachments("/goal"));
   expect(composer.value).toBe("/goal ");
@@ -277,14 +274,6 @@ it("sends other files by path, showing each until done and dropping a cancelled 
 });
 
 it("completes @ mentions and / commands instead of sending", async () => {
-  let emit = (_record: AgentConversationRecord) => {};
-  vi.mocked(api.subscribeAgentConversation).mockImplementation(
-    async (_sessionId, onRecord) => {
-      emit = onRecord;
-      return () => {};
-    },
-  );
-  vi.mocked(api.sendAgentConversationCommand).mockResolvedValue(undefined);
   const files = {
     entries: [
       {
@@ -297,43 +286,12 @@ it("completes @ mentions and / commands instead of sending", async () => {
     truncated: false,
     recentCount: 0,
   };
-  let refreshed = () => {};
-  const refresh = new Promise<typeof files>((resolve) => {
-    refreshed = () => resolve(files);
-  });
+  const refresh = deferred<typeof files>();
   vi.mocked(searchProjectFiles).mockImplementation(async (_p, _q, isRefresh) =>
-    isRefresh ? refresh : files,
+    isRefresh ? refresh.promise : files,
   );
-  const render = (visible: boolean) =>
-    act(async () =>
-      root.render(
-        <AgentConversation
-          sessionId="s1"
-          projectId="p1"
-          name="Chat"
-          state="running"
-          resumable={false}
-          starting={false}
-          visible={visible}
-          runRevision={1}
-          focusRequest={null}
-          onStart={() => {}}
-          onRestart={() => {}}
-        />,
-      ),
-    );
-  await render(true);
-  await act(async () => {
-    for (const [, record] of vi.mocked(api.sendAgentConversationCommand).mock
-      .calls)
-      emit({
-        type: "response",
-        id: record.id,
-        command: record.type,
-        success: true,
-        data: {},
-      });
-  });
+  const { emit, sent, render } = await openConversation();
+  await act(async () => respond(emit, sent()));
   const composer = container.querySelector("textarea")!;
   const type = (value: string, caret: number) =>
     act(async () => {
@@ -349,20 +307,14 @@ it("completes @ mentions and / commands instead of sending", async () => {
   await act(async () => vi.advanceTimersByTimeAsync(100));
   expect(searchProjectFiles).toHaveBeenCalledTimes(1);
   expect(searchProjectFiles).toHaveBeenLastCalledWith("p1", "", true);
-  await act(async () => refreshed());
+  await act(async () => refresh.resolve(files));
   expect(searchProjectFiles).toHaveBeenLastCalledWith("p1", "agfo", false, []);
 
-  const sent = vi.mocked(api.sendAgentConversationCommand).mock.calls.length;
-  await act(async () =>
-    composer.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-    ),
-  );
+  const sends = sent().length;
+  await keydown(composer, "Enter");
   expect(composer.value).toBe('voir @"src/Agent Forms.tsx" ');
   expect(composer.selectionStart).toBe(composer.value.length);
-  expect(vi.mocked(api.sendAgentConversationCommand).mock.calls).toHaveLength(
-    sent,
-  );
+  expect(api.sendAgentConversationCommand).toHaveBeenCalledTimes(sends);
   expect(container.querySelector('[role="listbox"]')).toBeNull();
 
   // A completion before a pasted delimiter must not reopen on the caret it sets.
@@ -373,11 +325,7 @@ it("completes @ mentions and / commands instead of sending", async () => {
   expect(container.querySelector('[role="listbox"]')).not.toBeNull();
   // Focus just before Enter so React first reports the selection during keydown.
   composer.focus();
-  await act(async () =>
-    composer.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-    ),
-  );
+  await keydown(composer, "Enter");
   expect(composer.value).toBe("(@src/AgentForms.tsx)");
   expect(composer.selectionStart).toBe(20);
   await act(async () => {
@@ -388,14 +336,8 @@ it("completes @ mentions and / commands instead of sending", async () => {
   });
   await act(async () => vi.advanceTimersByTimeAsync(100));
   expect(container.querySelector('[role="listbox"]')).toBeNull();
-  await act(async () =>
-    composer.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-    ),
-  );
-  expect(vi.mocked(api.sendAgentConversationCommand).mock.calls).toHaveLength(
-    sent + 1,
-  );
+  await keydown(composer, "Enter");
+  expect(api.sendAgentConversationCommand).toHaveBeenCalledTimes(sends + 1);
 
   // Retyping the completed text is new input: the mention opens again.
   await type("(@src/AgentForms.tsx)", 20);
@@ -408,11 +350,7 @@ it("completes @ mentions and / commands instead of sending", async () => {
     document.dispatchEvent(new Event("selectionchange"));
   });
   await act(async () => vi.advanceTimersByTimeAsync(100));
-  await act(async () =>
-    composer.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-    ),
-  );
+  await keydown(composer, "Enter");
   expect(composer.value).toBe("(@src/AgentForms.tsx)");
   expect(composer.selectionStart).toBe(20);
   await act(async () => composer.blur());
@@ -439,7 +377,7 @@ it("completes @ mentions and / commands instead of sending", async () => {
 
   // `/` in prose lists OMP's skills, except those hidden in settings; choosing one writes its token.
   // A hidden chat leaves the settings' catalog to the one on screen until it is shown again.
-  await render(false);
+  await render({ visible: false });
   localStorage.clear();
   await act(async () =>
     emit({
@@ -452,7 +390,7 @@ it("completes @ mentions and / commands instead of sending", async () => {
     }),
   );
   expect(readChatCommandCatalog()).toEqual([]);
-  await render(true);
+  await render({ visible: true });
   // Settings still list the hidden skill, so it can be shown again.
   expect(readChatCommandCatalog().map(({ name }) => name)).toContain(
     "skill:release-notes",
@@ -461,25 +399,13 @@ it("completes @ mentions and / commands instead of sending", async () => {
   expect(
     container.querySelector('[role="listbox"]')?.getAttribute("aria-label"),
   ).toBe(s.commands);
-  await act(async () =>
-    composer.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-    ),
-  );
+  await keydown(composer, "Enter");
   expect(composer.value).toBe("Lance /skill:soreno-release ");
   expect(container.querySelector('[role="listbox"]')).toBeNull();
 });
 
 it("completes @ mentions of a group overview from its members, under their folder", async () => {
-  let emit = (_record: AgentConversationRecord) => {};
-  vi.mocked(api.subscribeAgentConversation).mockImplementation(
-    async (_sessionId, onRecord) => {
-      emit = onRecord;
-      return () => {};
-    },
-  );
-  vi.mocked(api.sendAgentConversationCommand).mockResolvedValue(undefined);
-  vi.mocked(searchProjectFiles).mockImplementation(async (projectId) => ({
+  const mainRs = async (projectId: string) => ({
     entries: [
       {
         name: "main.rs",
@@ -490,39 +416,16 @@ it("completes @ mentions of a group overview from its members, under their folde
     ],
     truncated: false,
     recentCount: 0,
-  }));
-  await act(async () =>
-    root.render(
-      <AgentConversation
-        sessionId="s1"
-        projectId="group-g1"
-        mentionRoots={[
-          { projectId: "p1", folder: "api" },
-          { projectId: "p2", folder: "web" },
-        ]}
-        name="Chat"
-        state="running"
-        resumable={false}
-        starting={false}
-        visible
-        runRevision={1}
-        focusRequest={null}
-        onStart={() => {}}
-        onRestart={() => {}}
-      />,
-    ),
-  );
-  await act(async () => {
-    for (const [, record] of vi.mocked(api.sendAgentConversationCommand).mock
-      .calls)
-      emit({
-        type: "response",
-        id: record.id,
-        command: record.type,
-        success: true,
-        data: {},
-      });
   });
+  vi.mocked(searchProjectFiles).mockImplementation(mainRs);
+  const { emit, sent } = await openConversation({
+    projectId: "group-g1",
+    mentionRoots: [
+      { projectId: "p1", folder: "api" },
+      { projectId: "p2", folder: "web" },
+    ],
+  });
+  await act(async () => respond(emit, sent()));
   const composer = container.querySelector("textarea")!;
   const type = (value: string) =>
     act(async () => setInputValue(composer, value));
@@ -546,28 +449,13 @@ it("completes @ mentions of a group overview from its members, under their folde
     expect.anything(),
   );
   expect(searchProjectFiles).toHaveBeenLastCalledWith("p2", "mai", false, []);
-  await act(async () =>
-    composer.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-    ),
-  );
+  await keydown(composer, "Enter");
   expect(composer.value).toBe("@web/p2/main.rs ");
 
   // A member whose search fails does not hide the other members' results.
   vi.mocked(searchProjectFiles).mockImplementation(async (projectId) => {
     if (projectId === "p1") throw new Error("missing folder");
-    return {
-      entries: [
-        {
-          name: "main.rs",
-          path: `${projectId}/main.rs`,
-          kind: "file" as const,
-          editable: true,
-        },
-      ],
-      truncated: false,
-      recentCount: 0,
-    };
+    return mainRs(projectId);
   });
   await type("@mai");
   await act(async () => vi.advanceTimersByTimeAsync(100));
@@ -575,31 +463,7 @@ it("completes @ mentions of a group overview from its members, under their folde
 });
 
 it("keeps the goal in the chat after its live reminder disappears", async () => {
-  let emit = (_record: AgentConversationRecord) => {};
-  vi.mocked(api.subscribeAgentConversation).mockImplementation(
-    async (_sessionId, onRecord) => {
-      emit = onRecord;
-      return () => {};
-    },
-  );
-  vi.mocked(api.sendAgentConversationCommand).mockResolvedValue(undefined);
-  await act(async () =>
-    root.render(
-      <AgentConversation
-        sessionId="s1"
-        projectId="p1"
-        name="Chat"
-        state="running"
-        resumable={false}
-        starting={false}
-        visible
-        runRevision={1}
-        focusRequest={null}
-        onStart={() => {}}
-        onRestart={() => {}}
-      />,
-    ),
-  );
+  const { emit } = await openConversation();
   const goal = {
     objective: "Fais un schéma\nPuis vérifie-le",
     status: "active",
@@ -637,39 +501,6 @@ it("keeps the goal in the chat after its live reminder disappears", async () => 
   expect(writeText).toHaveBeenCalledExactlyOnceWith(goal.objective);
 });
 
-async function openDialogConversation() {
-  let emit = (_record: AgentConversationRecord) => {};
-  vi.mocked(api.subscribeAgentConversation).mockImplementation(
-    async (_sessionId, onRecord) => {
-      emit = onRecord;
-      return () => {};
-    },
-  );
-  vi.mocked(api.sendAgentConversationCommand).mockResolvedValue(undefined);
-  const sent = () =>
-    vi.mocked(api.sendAgentConversationCommand).mock.calls.map(([, r]) => r);
-  const render = (visible: boolean) =>
-    act(async () =>
-      root.render(
-        <AgentConversation
-          sessionId="s1"
-          projectId="p1"
-          name="Chat"
-          state="running"
-          resumable={false}
-          starting={false}
-          visible={visible}
-          runRevision={1}
-          focusRequest={visible ? 1 : null}
-          onStart={() => {}}
-          onRestart={() => {}}
-        />,
-      ),
-    );
-  await render(true);
-  return { emit, sent, render };
-}
-
 it("keeps typing out of the composer when OMP withdraws a secret before or after loading", async () => {
   const { emit, sent } = await openDialogConversation();
   const composer = container.querySelector("textarea")!;
@@ -700,16 +531,7 @@ it("keeps typing out of the composer when OMP withdraws a secret before or after
 
   await withdrawSecret("before");
   expect(composer.disabled).toBe(true);
-  await act(async () => {
-    for (const record of sent())
-      emit({
-        type: "response",
-        id: record.id,
-        command: record.type,
-        success: true,
-        data: {},
-      });
-  });
+  await act(async () => respond(emit, sent()));
   expect(composer.disabled).toBe(false);
   expect(document.activeElement).not.toBe(composer);
 
@@ -730,11 +552,7 @@ it("focuses approvals without arming them, preserving text and file drafts", asy
       }),
     );
   const press = (key: string) =>
-    act(async () => {
-      document.activeElement!.dispatchEvent(
-        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
-      );
-    });
+    keydown(document.activeElement!, key, { cancelable: true });
 
   const reopen = async () => {
     // jsdom, unlike a browser, allows focus inside a hidden conversation.
@@ -744,16 +562,11 @@ it("focuses approvals without arming them, preserving text and file drafts", asy
 
   await requestApproval("replayed");
   expect(document.activeElement?.getAttribute("role")).toBe("group");
-  await act(async () => {
-    for (const record of sent())
-      emit({
-        type: "response",
-        id: record.id,
-        command: record.type,
-        success: true,
-        data: record.type === "get_state" ? { isStreaming: true } : {},
-      });
-  });
+  await act(async () =>
+    respond(emit, sent(), (type) =>
+      type === "get_state" ? { isStreaming: true } : {},
+    ),
+  );
   expect(document.activeElement?.getAttribute("role")).toBe("group");
   await press("Escape");
   expect(sent()).toContainEqual({
@@ -837,12 +650,7 @@ it("focuses approvals without arming them, preserving text and file drafts", asy
   const read = deferred<ArrayBuffer>();
   const file = new File(["abc"], "notes.txt", { type: "text/plain" });
   file.arrayBuffer = () => read.promise;
-  const picker =
-    container.querySelector<HTMLInputElement>('input[type="file"]')!;
-  Object.defineProperty(picker, "files", { value: [file] });
-  await act(async () => {
-    picker.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await choose([file]);
   await requestApproval("file");
   expect(document.activeElement).toBe(composer);
   await press("Escape");
@@ -879,53 +687,14 @@ it("focuses approvals without arming them, preserving text and file drafts", asy
 });
 
 it("asks a side question during a turn, streams it apart, stops it and follows it up", async () => {
-  let emit = (_record: AgentConversationRecord) => {};
-  vi.mocked(api.subscribeAgentConversation).mockImplementation(
-    async (_sessionId, onRecord) => {
-      emit = onRecord;
-      return () => {};
-    },
-  );
-  vi.mocked(api.sendAgentConversationCommand).mockResolvedValue(undefined);
-  await act(async () =>
-    root.render(
-      <AgentConversation
-        sessionId="s1"
-        projectId="p1"
-        name="Chat"
-        state="running"
-        resumable={false}
-        starting={false}
-        visible
-        runRevision={1}
-        focusRequest={null}
-        onStart={() => {}}
-        onRestart={() => {}}
-      />,
-    ),
-  );
-  const sent = () =>
-    vi
-      .mocked(api.sendAgentConversationCommand)
-      .mock.calls.map(([, record]) => record);
+  const { emit, sent } = await openConversation();
   await act(async () => {
-    for (const record of sent())
-      emit({
-        type: "response",
-        id: record.id,
-        command: record.type,
-        success: true,
-        data: {},
-      });
+    respond(emit, sent());
     emit({ type: "agent_start" });
   });
   const composer = container.querySelector("textarea")!;
   await act(async () => setInputValue(composer, "/btw Pourquoi ?"));
-  await act(async () =>
-    composer.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-    ),
-  );
+  await keydown(composer, "Enter");
   expect(sent().pop()).toMatchObject({ type: "btw", question: "Pourquoi ?" });
   const record = {
     id: "b1",
@@ -997,25 +766,15 @@ it("asks a side question during a turn, streams it apart, stops it and follows i
   );
   const reload = sent().slice(before);
   expect(reload.map(({ type }) => type)).toContain("get_btw_history");
-  await act(async () => {
-    for (const { id, type } of reload)
-      emit({
-        type: "response",
-        id,
-        command: type,
-        success: true,
-        data:
-          type === "get_btw_history"
-            ? { records: [{ ...record, id: "b0", question: "Avant ?" }] }
-            : {},
-      });
-  });
-  await act(async () => setInputValue(composer, "/btw Encore ?"));
   await act(async () =>
-    composer.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    respond(emit, reload, (type) =>
+      type === "get_btw_history"
+        ? { records: [{ ...record, id: "b0", question: "Avant ?" }] }
+        : {},
     ),
   );
+  await act(async () => setInputValue(composer, "/btw Encore ?"));
+  await keydown(composer, "Enter");
   await act(async () =>
     emit({
       type: "btw_record",
@@ -1035,47 +794,8 @@ it("asks a side question during a turn, streams it apart, stops it and follows i
 });
 
 it("answers permission requests and ask questions in the dock", async () => {
-  let emit = (_record: AgentConversationRecord) => {};
-  vi.mocked(api.subscribeAgentConversation).mockImplementation(
-    async (_sessionId, onRecord) => {
-      emit = onRecord;
-      return () => {};
-    },
-  );
-  vi.mocked(api.sendAgentConversationCommand).mockResolvedValue(undefined);
-  await act(async () =>
-    root.render(
-      <AgentConversation
-        sessionId="s1"
-        projectId="p1"
-        name="Chat"
-        state="running"
-        resumable={false}
-        starting={false}
-        visible
-        runRevision={1}
-        focusRequest={null}
-        onStart={() => {}}
-        onRestart={() => {}}
-      />,
-    ),
-  );
-  const sent = () =>
-    vi
-      .mocked(api.sendAgentConversationCommand)
-      .mock.calls.map(([, record]) => record);
-  const acknowledge = () =>
-    act(async () => {
-      for (const record of sent())
-        emit({
-          type: "response",
-          id: record.id,
-          command: record.type,
-          success: true,
-          data: {},
-        });
-    });
-  await acknowledge();
+  const { emit, sent } = await openConversation();
+  await act(async () => respond(emit, sent()));
   const title = "Publish the report?";
   await act(async () =>
     emit({
@@ -1152,17 +872,20 @@ it("answers permission requests and ask questions in the dock", async () => {
   });
 
   // OMP 18.20.0 walks an `ask` form field by field, re-sending a checkbox list after each toggle.
+  const fruits = {
+    type: "extension_ui_request",
+    method: "select",
+    options: ["Apple", "Pear", "Other (type your own)", "✔ Done selecting"],
+    selectionMarker: "checkbox",
+    markableCount: 3,
+  };
   await act(async () =>
     emit({
-      type: "extension_ui_request",
+      ...fruits,
       id: "ui-field",
-      method: "select",
       title: "Le contexte.\n\n(1 selected) Fruits",
-      options: ["Apple", "Pear", "Other (type your own)", "✔ Done selecting"],
       initialIndex: 0,
-      selectionMarker: "checkbox",
       checkedIndices: [0],
-      markableCount: 3,
     }),
   );
   const field = container.querySelector(".agent-conversation-dock")!;
@@ -1183,27 +906,19 @@ it("answers permission requests and ask questions in the dock", async () => {
   // Base UI ignores Enter on a checkbox; the re-sent list takes it like a click.
   await act(async () =>
     emit({
-      type: "extension_ui_request",
+      ...fruits,
       id: "ui-field-2",
-      method: "select",
       title: "(2 selected) Fruits",
-      options: ["Apple", "Pear", "Other (type your own)", "✔ Done selecting"],
       initialIndex: 1,
-      selectionMarker: "checkbox",
       checkedIndices: [0, 1],
-      markableCount: 3,
     }),
   );
-  await act(async () =>
-    container
-      .querySelectorAll('.agent-conversation-dock [role="checkbox"]')[0]!
-      .dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "Enter",
-          bubbles: true,
-          cancelable: true,
-        }),
-      ),
+  await keydown(
+    container.querySelectorAll(
+      '.agent-conversation-dock [role="checkbox"]',
+    )[0]!,
+    "Enter",
+    { cancelable: true },
   );
   expect(sent().pop()).toEqual({
     type: "extension_ui_response",
@@ -1255,51 +970,14 @@ it("answers permission requests and ask questions in the dock", async () => {
 });
 
 it("recalls sent messages with ↑ and ↓ from the edge lines, then the draft", async () => {
-  let emit = (_record: AgentConversationRecord) => {};
-  vi.mocked(api.subscribeAgentConversation).mockImplementation(
-    async (_sessionId, onRecord) => {
-      emit = onRecord;
-      return () => {};
-    },
-  );
-  vi.mocked(api.sendAgentConversationCommand).mockResolvedValue(undefined);
-  await act(async () =>
-    root.render(
-      <AgentConversation
-        sessionId="s1"
-        projectId="p1"
-        name="Chat"
-        state="running"
-        resumable={false}
-        starting={false}
-        visible
-        runRevision={1}
-        focusRequest={null}
-        onStart={() => {}}
-        onRestart={() => {}}
-      />,
-    ),
-  );
+  const { emit, sent } = await openConversation();
   await act(async () => {
-    for (const [, record] of vi.mocked(api.sendAgentConversationCommand).mock
-      .calls)
-      emit({
-        type: "response",
-        id: record.id,
-        command: record.type,
-        success: true,
-        data: {},
-      });
+    respond(emit, sent());
     for (const content of ["Un", "Deux"])
       emit({ type: "message_start", message: { role: "user", content } });
   });
   const composer = container.querySelector("textarea")!;
-  const press = (key: string) =>
-    act(async () =>
-      composer.dispatchEvent(
-        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
-      ),
-    );
+  const press = (key: string) => keydown(composer, key, { cancelable: true });
   await act(async () => setInputValue(composer, "brouillon\nfin"));
 
   composer.setSelectionRange(12, 12);
@@ -1318,31 +996,7 @@ it("recalls sent messages with ↑ and ↓ from the edge lines, then the draft",
 });
 
 it("stays at the bottom when content grows before a late scroll event, not after scrolling up", async () => {
-  let emit = (_record: AgentConversationRecord) => {};
-  vi.mocked(api.subscribeAgentConversation).mockImplementation(
-    async (_sessionId, onRecord) => {
-      emit = onRecord;
-      return () => {};
-    },
-  );
-  vi.mocked(api.sendAgentConversationCommand).mockResolvedValue(undefined);
-  await act(async () =>
-    root.render(
-      <AgentConversation
-        sessionId="s1"
-        projectId="p1"
-        name="Chat"
-        state="running"
-        resumable={false}
-        starting={false}
-        visible
-        runRevision={1}
-        focusRequest={null}
-        onStart={() => {}}
-        onRestart={() => {}}
-      />,
-    ),
-  );
+  const { emit } = await openConversation();
   const history = container.querySelector<HTMLElement>(
     ".agent-conversation-history",
   )!;
@@ -1382,49 +1036,17 @@ it("stays at the bottom when content grows before a late scroll event, not after
 });
 
 it("cancels a queued message and brings the others back into the composer on stop", async () => {
-  let emit = (_record: AgentConversationRecord) => {};
-  vi.mocked(api.subscribeAgentConversation).mockImplementation(
-    async (_sessionId, onRecord) => {
-      emit = onRecord;
-      return () => {};
-    },
-  );
-  vi.mocked(api.sendAgentConversationCommand).mockResolvedValue(undefined);
-  const sent = () =>
-    vi.mocked(api.sendAgentConversationCommand).mock.calls.map(([, r]) => r);
+  const { emit, sent } = await openConversation();
   await act(async () =>
-    root.render(
-      <AgentConversation
-        sessionId="s1"
-        projectId="p1"
-        name="Chat"
-        state="running"
-        resumable={false}
-        starting={false}
-        visible
-        runRevision={1}
-        focusRequest={null}
-        onStart={() => {}}
-        onRestart={() => {}}
-      />,
+    respond(emit, sent(), (type) =>
+      type === "get_state"
+        ? {
+            isStreaming: true,
+            model: { provider: "p", id: "m", input: ["text", "image"] },
+          }
+        : {},
     ),
   );
-  await act(async () => {
-    for (const record of sent())
-      emit({
-        type: "response",
-        id: record.id,
-        command: record.type,
-        success: true,
-        data:
-          record.type === "get_state"
-            ? {
-                isStreaming: true,
-                model: { provider: "p", id: "m", input: ["text", "image"] },
-              }
-            : {},
-      });
-  });
   const withFile = agentConversationPrompt(
     "Relis",
     Array.from({ length: 9 }, (_, n) => ({
@@ -1452,11 +1074,7 @@ it("cancels a queued message and brings the others back into the composer on sto
   });
 
   const composer = container.querySelector("textarea")!;
-  await act(async () =>
-    composer.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-    ),
-  );
+  await keydown(composer, "Escape");
   const abort = sent().find(({ type }) => type === "abort_and_restore_queue")!;
   await act(async () =>
     emit({
@@ -1490,50 +1108,13 @@ it("cancels a queued message and brings the others back into the composer on sto
 });
 
 it("falls back to a plain abort when OMP cannot restore its queue", async () => {
-  let emit = (_record: AgentConversationRecord) => {};
-  vi.mocked(api.subscribeAgentConversation).mockImplementation(
-    async (_sessionId, onRecord) => {
-      emit = onRecord;
-      return () => {};
-    },
-  );
-  vi.mocked(api.sendAgentConversationCommand).mockResolvedValue(undefined);
-  const sent = () =>
-    vi.mocked(api.sendAgentConversationCommand).mock.calls.map(([, r]) => r);
+  const { emit, sent } = await openConversation();
   await act(async () =>
-    root.render(
-      <AgentConversation
-        sessionId="s1"
-        projectId="p1"
-        name="Chat"
-        state="running"
-        resumable={false}
-        starting={false}
-        visible
-        runRevision={1}
-        focusRequest={null}
-        onStart={() => {}}
-        onRestart={() => {}}
-      />,
+    respond(emit, sent(), (type) =>
+      type === "get_state" ? { isStreaming: true } : {},
     ),
   );
-  await act(async () => {
-    for (const record of sent())
-      emit({
-        type: "response",
-        id: record.id,
-        command: record.type,
-        success: true,
-        data: record.type === "get_state" ? { isStreaming: true } : {},
-      });
-  });
-  await act(async () =>
-    container
-      .querySelector("textarea")!
-      .dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-      ),
-  );
+  await keydown(container.querySelector("textarea")!, "Escape");
   const abort = sent().find(({ type }) => type === "abort_and_restore_queue")!;
   const error = "Unknown command: abort_and_restore_queue";
   await act(async () =>
@@ -1550,65 +1131,21 @@ it("falls back to a plain abort when OMP cannot restore its queue", async () => 
 });
 
 it("stops the background jobs once only they keep OMP busy", async () => {
-  let emit = (_record: AgentConversationRecord) => {};
-  vi.mocked(api.subscribeAgentConversation).mockImplementation(
-    async (_sessionId, onRecord) => {
-      emit = onRecord;
-      return () => {};
-    },
-  );
-  vi.mocked(api.sendAgentConversationCommand).mockResolvedValue(undefined);
-  const sent = () =>
-    vi.mocked(api.sendAgentConversationCommand).mock.calls.map(([, r]) => r);
+  const { emit, sent } = await openConversation();
   await act(async () =>
-    root.render(
-      <AgentConversation
-        sessionId="s1"
-        projectId="p1"
-        name="Chat"
-        state="running"
-        resumable={false}
-        starting={false}
-        visible
-        runRevision={1}
-        focusRequest={null}
-        onStart={() => {}}
-        onRestart={() => {}}
-      />,
+    respond(emit, sent(), (type) =>
+      type === "get_state"
+        ? { isSettled: false, isStreaming: false, hasPendingAsyncWork: true }
+        : {},
     ),
   );
-  await act(async () => {
-    for (const record of sent())
-      emit({
-        type: "response",
-        id: record.id,
-        command: record.type,
-        success: true,
-        data:
-          record.type === "get_state"
-            ? {
-                isSettled: false,
-                isStreaming: false,
-                hasPendingAsyncWork: true,
-              }
-            : {},
-      });
-  });
   expect(container.textContent).toContain(s.background);
   const composer = container.querySelector("textarea")!;
   const read = deferred<ArrayBuffer>();
   const file = new File(["data"], "report.txt");
   file.arrayBuffer = () => read.promise;
-  const picker = container.querySelector('input[type="file"]')!;
-  Object.defineProperty(picker, "files", { value: [file] });
-  await act(async () =>
-    picker.dispatchEvent(new Event("change", { bubbles: true })),
-  );
-  await act(async () =>
-    composer.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-    ),
-  );
+  await choose([file]);
+  await keydown(composer, "Escape");
   expect(sent().some(({ type }) => type === "prompt")).toBe(false);
   await act(async () =>
     container
@@ -1640,19 +1177,7 @@ it("hides tools and reasoning in every open conversation and remembers it", asyn
   );
   vi.mocked(api.sendAgentConversationCommand).mockResolvedValue(undefined);
   const conversation = (sessionId: string) => (
-    <AgentConversation
-      sessionId={sessionId}
-      projectId="p1"
-      name={sessionId}
-      state="running"
-      resumable={false}
-      starting={false}
-      visible
-      runRevision={1}
-      focusRequest={null}
-      onStart={() => {}}
-      onRestart={() => {}}
-    />
+    <AgentConversation {...baseProps} sessionId={sessionId} name={sessionId} />
   );
   await act(async () =>
     root.render(
@@ -1772,73 +1297,34 @@ it("hides tools and reasoning in every open conversation and remembers it", asyn
 });
 
 it("reports a dropped SSH connection as such, not as an OMP crash", async () => {
-  let emit = (_record: AgentConversationRecord) => {};
-  vi.mocked(api.subscribeAgentConversation).mockImplementation(
-    async (_sessionId, onRecord) => {
-      emit = onRecord;
-      return () => {};
-    },
-  );
-  vi.mocked(api.sendAgentConversationCommand).mockResolvedValue(undefined);
-  const props = {
-    sessionId: "s1",
-    projectId: "p1",
-    name: "Chat",
+  const { emit, render } = await openConversation({
     state: "exited",
     resumable: true,
-    starting: false,
-    visible: true,
-    runRevision: 1,
-    focusRequest: null,
-    onStart: () => {},
-    onRestart: () => {},
-  } as const;
-  await act(async () => root.render(<AgentConversation {...props} remote />));
+    remote: true,
+  });
   const stderr = "client_loop: send disconnect: Connection reset";
   await act(async () => emit({ type: "soreno_exited", exitCode: 255, stderr }));
   expect(container.textContent).toContain(s.connectionLost);
   expect(container.textContent).not.toContain(stderr);
 
   // A local OMP exiting 255 did crash.
-  await act(async () =>
-    root.render(<AgentConversation {...props} remote={false} />),
-  );
+  await render({ remote: false });
   expect(container.textContent).toContain(s.crashed(255));
   expect(container.textContent).toContain(stderr);
 });
 
 it("offers another model when OMP can no longer resume with the conversation's", async () => {
-  let emit = (_record: AgentConversationRecord) => {};
-  vi.mocked(api.subscribeAgentConversation).mockImplementation(
-    async (_sessionId, onRecord) => {
-      emit = onRecord;
-      return () => {};
-    },
-  );
-  vi.mocked(api.sendAgentConversationCommand).mockResolvedValue(undefined);
   vi.mocked(api.ompModels).mockResolvedValue([
     { provider: "moonshot", id: "kimi-k3", name: "Kimi K3" },
     { provider: "anthropic", id: "claude-opus-5-5", name: "Claude Opus 5.5" },
   ]);
   vi.mocked(api.setAgentConversationLaunchModel).mockResolvedValue(undefined);
   const onStart = vi.fn();
-  await act(async () =>
-    root.render(
-      <AgentConversation
-        sessionId="s1"
-        projectId="p1"
-        name="Chat"
-        state="exited"
-        resumable
-        starting={false}
-        visible
-        runRevision={1}
-        focusRequest={null}
-        onStart={onStart}
-        onRestart={() => {}}
-      />,
-    ),
-  );
+  const { emit } = await openConversation({
+    state: "exited",
+    resumable: true,
+    onStart,
+  });
   const message = "Could not restore model moonshot/kimi-k2";
   await act(async () =>
     emit({
@@ -1870,19 +1356,13 @@ it("offers another model when OMP can no longer resume with the conversation's",
 it("switches the model preset with OMP's command, which RPC lacks", async () => {
   vi.mocked(api.ompModelPresets).mockResolvedValue(["Opus"]);
   const { emit, sent } = await openDialogConversation();
-  await act(async () => {
-    for (const record of sent())
-      emit({
-        type: "response",
-        id: record.id,
-        command: record.type,
-        success: true,
-        data:
-          record.type === "get_state"
-            ? { model: { provider: "anthropic", id: "claude-opus-5-5" } }
-            : {},
-      });
-  });
+  await act(async () =>
+    respond(emit, sent(), (type) =>
+      type === "get_state"
+        ? { model: { provider: "anthropic", id: "claude-opus-5-5" } }
+        : {},
+    ),
+  );
   expect(api.ompModelPresets).toHaveBeenCalledWith("p1");
   const picker = container.querySelector<HTMLSelectElement>(
     `select[aria-label="${s.preset}"]`,
@@ -1915,21 +1395,7 @@ it("asks nothing of a run that exited before the view subscribed", async () => {
     new Error("Conversation OMP arrêtée."),
   );
   await act(async () =>
-    root.render(
-      <AgentConversation
-        sessionId="s1"
-        projectId="p1"
-        name="Chat"
-        state="exited"
-        resumable
-        starting={false}
-        visible
-        runRevision={1}
-        focusRequest={null}
-        onStart={() => {}}
-        onRestart={() => {}}
-      />,
-    ),
+    root.render(<AgentConversation {...baseProps} state="exited" resumable />),
   );
   expect(api.sendAgentConversationCommand).not.toHaveBeenCalled();
   expect(container.textContent).not.toContain("Conversation OMP arrêtée.");

@@ -1,13 +1,10 @@
 use super::*;
 use crate::{
     agent_sessions::tests::unique_temp_path,
-    project_git::test_fixtures::{local_project, successful_stdout},
+    project_git::test_fixtures::{git_with_config_identity, local_project},
     ssh::SshConnection,
 };
-use std::{
-    process::Command,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 struct TempRepository(PathBuf);
 
@@ -16,6 +13,20 @@ impl TempRepository {
         let path = unique_temp_path(&format!("soreno-git-reading-{label}"));
         fs::create_dir_all(&path).unwrap();
         Self(path)
+    }
+
+    fn initialized(label: &str) -> Self {
+        let repository = Self::new(label);
+        repository.git(&repository.0, &["init", "-q"]);
+        repository.configure(&repository.0);
+        repository
+    }
+
+    /// Writes `path` at the root, stages only that path, then commits it as "initial".
+    fn commit_file(&self, path: &str, bytes: impl AsRef<[u8]>) {
+        fs::write(self.0.join(path), bytes).unwrap();
+        self.git(&self.0, &["add", path]);
+        self.git(&self.0, &["commit", "-qm", "initial"]);
     }
 
     fn project(&self, path: &Path) -> AgentProject {
@@ -28,24 +39,7 @@ impl TempRepository {
     }
 
     fn git(&self, directory: &Path, args: &[&str]) -> String {
-        let output = Command::new("git")
-            .args([
-                "-c",
-                "commit.gpgSign=false",
-                "-c",
-                "user.name=Soreno Test",
-                "-c",
-                "user.email=test@example.invalid",
-                "-C",
-            ])
-            .arg(directory)
-            .args(args)
-            .env("HOME", &self.0)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", self.0.join("config"))
-            .output()
-            .unwrap();
-        successful_stdout(output, args)
+        git_with_config_identity(&self.0, directory, args)
     }
 }
 
@@ -230,24 +224,20 @@ fn parses_remote_file_metadata_and_arbitrary_body_in_one_response() {
             bytes: b"a\0b\nc".to_vec(),
         }
     );
-    assert_eq!(
-        parse_remote_file(b"U\0".to_vec()).unwrap_err().code,
-        "invalidPath"
-    );
-    assert_eq!(
-        parse_remote_file(b"E\0".to_vec()).unwrap_err().code,
-        "inaccessible"
-    );
-    for malformed in [
-        b"M\0extra".as_slice(),
-        b"L\0missing-newline",
-        b"F\0100600\01\0x",
-        b"F\0100644\0nope\0",
-        b"unknown",
+    for (response, expected) in [
+        (b"U\0".as_slice(), "invalidPath"),
+        (b"E\0", "inaccessible"),
+        (b"M\0extra", "malformed"),
+        (b"L\0missing-newline", "malformed"),
+        (b"F\0100600\01\0x", "malformed"),
+        (b"F\0100644\0nope\0", "malformed"),
+        (b"unknown", "malformed"),
     ] {
         assert_eq!(
-            parse_remote_file(malformed.to_vec()).unwrap_err().code,
-            "malformed"
+            parse_remote_file(response.to_vec()).unwrap_err().code,
+            expected,
+            "{}",
+            String::from_utf8_lossy(response)
         );
     }
 
@@ -317,8 +307,7 @@ fn parses_remote_object_and_file_without_confusing_binary_framing() {
 
 #[test]
 fn snapshot_cache_key_includes_the_complete_ssh_target() {
-    let root = TempRepository::new("ssh-cache-key");
-    let mut project = root.project(&root.0);
+    let mut project = local_project("project", "Projet", Path::new("/unused"));
     project.environment.kind = "ssh".into();
     project.environment.ssh = Some(SshConnection {
         host: "first.example".into(),
@@ -426,9 +415,7 @@ fn bounded_file_streams_match_raw_sha256_and_collection_limits() {
 fn eight_lane_fingerprints_preserve_serial_modes_order_and_tokens() {
     use std::os::unix::fs::PermissionsExt;
 
-    let root = TempRepository::new("fingerprint-lanes");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
+    let root = TempRepository::initialized("fingerprint-lanes");
     fs::write(root.0.join("text"), b"text\n").unwrap();
     fs::write(root.0.join("binary"), b"bin\0ary").unwrap();
     File::create(root.0.join("large"))
@@ -476,22 +463,20 @@ fn eight_lane_fingerprints_preserve_serial_modes_order_and_tokens() {
     );
     assert_eq!(parallel_entries[6].mode, "120000");
     assert_eq!(parallel_entries[7].mode, "100755");
-    assert_eq!(
-        parallel[0],
-        WorktreeFingerprint::Present {
-            mode: "100644".into(),
-            kind: "sha256",
-            hash: snapshot_version(b"text\n"),
-        }
-    );
-    assert_eq!(
-        parallel[1],
-        WorktreeFingerprint::Present {
-            mode: "100644".into(),
-            kind: "sha256",
-            hash: snapshot_version(b"bin\0ary"),
-        }
-    );
+    for (index, mode, bytes) in [
+        (0, "100644", b"text\n".as_slice()),
+        (1, "100644", b"bin\0ary"),
+        (6, "120000", b"target"),
+    ] {
+        assert_eq!(
+            parallel[index],
+            WorktreeFingerprint::Present {
+                mode: mode.into(),
+                kind: "sha256",
+                hash: snapshot_version(bytes),
+            }
+        );
+    }
     assert!(matches!(
         parallel[2],
         WorktreeFingerprint::Present { kind: "gitOid", .. }
@@ -499,14 +484,6 @@ fn eight_lane_fingerprints_preserve_serial_modes_order_and_tokens() {
     assert_eq!(parallel[3], WorktreeFingerprint::Skipped);
     assert_eq!(parallel[4], WorktreeFingerprint::Missing);
     assert_eq!(parallel[5], WorktreeFingerprint::Skipped);
-    assert_eq!(
-        parallel[6],
-        WorktreeFingerprint::Present {
-            mode: "120000".into(),
-            kind: "sha256",
-            hash: snapshot_version(b"target"),
-        }
-    );
     super::super::TEST_GIT_COMMANDS.with(|count| assert_eq!(count.get(), 1));
 }
 
@@ -537,12 +514,8 @@ fn eight_lane_fingerprints_reject_a_parent_outside_the_root_like_serial() {
 
 #[test]
 fn comparison_selects_the_requested_side_for_duplicate_status_paths() {
-    let root = TempRepository::new("duplicate-path");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
-    fs::write(root.0.join("file"), "base\n").unwrap();
-    root.git(&root.0, &["add", "file"]);
-    root.git(&root.0, &["commit", "-qm", "initial"]);
+    let root = TempRepository::initialized("duplicate-path");
+    root.commit_file("file", "base\n");
     root.git(&root.0, &["rm", "-q", "file"]);
     fs::write(root.0.join("file"), "recreated\n").unwrap();
     let project = root.project(&root.0);
@@ -563,12 +536,8 @@ fn comparison_selects_the_requested_side_for_duplicate_status_paths() {
 
 #[test]
 fn staged_comparison_batches_both_blobs_after_resolving_head() {
-    let root = TempRepository::new("staged-batch");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
-    fs::write(root.0.join("file"), "before\n").unwrap();
-    root.git(&root.0, &["add", "file"]);
-    root.git(&root.0, &["commit", "-qm", "initial"]);
+    let root = TempRepository::initialized("staged-batch");
+    root.commit_file("file", "before\n");
     fs::write(root.0.join("file"), "after\n").unwrap();
     root.git(&root.0, &["add", "file"]);
     let project = root.project(&root.0);
@@ -587,41 +556,32 @@ fn staged_comparison_batches_both_blobs_after_resolving_head() {
 
 #[test]
 fn cached_unstaged_comparison_reuses_immutable_content() {
-    let root = TempRepository::new("cached-comparison");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
-    fs::write(root.0.join("file"), "base\n").unwrap();
-    root.git(&root.0, &["add", "file"]);
-    root.git(&root.0, &["commit", "-qm", "initial"]);
+    let root = TempRepository::initialized("cached-comparison");
+    root.commit_file("file", "base\n");
     fs::write(root.0.join("file"), "content\n").unwrap();
     let project = root.project(&root.0);
     let snapshot = Arc::new(snapshot(&project, true, MemoUse::Reuse).unwrap());
     let snapshots = SnapshotCache::default();
     let contents = GitContentCache::default();
     snapshots.store(snapshot_cache_key(&project), Arc::clone(&snapshot));
+    let preview = || {
+        preview_comparison_with_caches(
+            &snapshots,
+            &contents,
+            &project,
+            "file",
+            GitSide::Unstaged,
+            Some(&snapshot.repository.version),
+        )
+        .unwrap()
+    };
 
     super::super::TEST_GIT_COMMANDS.with(|count| count.set(0));
-    let cold = preview_comparison_with_caches(
-        &snapshots,
-        &contents,
-        &project,
-        "file",
-        GitSide::Unstaged,
-        Some(&snapshot.repository.version),
-    )
-    .unwrap();
+    let cold = preview();
     super::super::TEST_GIT_COMMANDS.with(|count| assert_eq!(count.get(), 2));
 
     super::super::TEST_GIT_COMMANDS.with(|count| count.set(0));
-    let warm = preview_comparison_with_caches(
-        &snapshots,
-        &contents,
-        &project,
-        "file",
-        GitSide::Unstaged,
-        Some(&snapshot.repository.version),
-    )
-    .unwrap();
+    let warm = preview();
     super::super::TEST_GIT_COMMANDS.with(|count| assert_eq!(count.get(), 0));
     assert_eq!(warm, cold);
     assert_eq!(warm.before.text.as_deref(), Some("base\n"));
@@ -664,38 +624,29 @@ fn git_oid_fingerprints_are_reused_for_posix_reads_and_verify_the_blob() {
 
 #[test]
 fn cached_unstaged_comparison_rejects_changed_or_replaced_bytes() {
-    let root = TempRepository::new("cached-worktree-change");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
-    fs::write(root.0.join("file"), "base\n").unwrap();
-    root.git(&root.0, &["add", "file"]);
-    root.git(&root.0, &["commit", "-qm", "initial"]);
+    let root = TempRepository::initialized("cached-worktree-change");
+    root.commit_file("file", "base\n");
     fs::write(root.0.join("file"), "one\n").unwrap();
     let project = root.project(&root.0);
     let snapshot = Arc::new(snapshot(&project, true, MemoUse::Reuse).unwrap());
     let snapshots = SnapshotCache::default();
     let contents = GitContentCache::default();
     snapshots.store(snapshot_cache_key(&project), Arc::clone(&snapshot));
-    preview_comparison_with_caches(
-        &snapshots,
-        &contents,
-        &project,
-        "file",
-        GitSide::Unstaged,
-        Some(&snapshot.repository.version),
-    )
-    .unwrap();
+    let preview = || {
+        preview_comparison_with_caches(
+            &snapshots,
+            &contents,
+            &project,
+            "file",
+            GitSide::Unstaged,
+            Some(&snapshot.repository.version),
+        )
+        .unwrap()
+    };
+    preview();
 
     fs::write(root.0.join("file"), "two\n").unwrap();
-    let changed = preview_comparison_with_caches(
-        &snapshots,
-        &contents,
-        &project,
-        "file",
-        GitSide::Unstaged,
-        Some(&snapshot.repository.version),
-    )
-    .unwrap();
+    let changed = preview();
     assert_eq!(changed.before.text.as_deref(), Some("base\n"));
     assert_eq!(changed.after.text.as_deref(), Some("two\n"));
     assert_ne!(changed.version, snapshot.repository.version);
@@ -704,15 +655,7 @@ fn cached_unstaged_comparison_rejects_changed_or_replaced_bytes() {
     {
         fs::remove_file(root.0.join("file")).unwrap();
         std::os::unix::fs::symlink("one\n", root.0.join("file")).unwrap();
-        let replaced = preview_comparison_with_caches(
-            &snapshots,
-            &contents,
-            &project,
-            "file",
-            GitSide::Unstaged,
-            Some(&snapshot.repository.version),
-        )
-        .unwrap();
+        let replaced = preview();
         assert_eq!(replaced.after.reason.as_deref(), Some("symlink"));
         assert_ne!(replaced.version, snapshot.repository.version);
     }
@@ -720,12 +663,8 @@ fn cached_unstaged_comparison_rejects_changed_or_replaced_bytes() {
 
 #[test]
 fn fresh_comparison_ignores_primed_content_cache() {
-    let root = TempRepository::new("fresh-comparison");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
-    fs::write(root.0.join("file"), "base\n").unwrap();
-    root.git(&root.0, &["add", "file"]);
-    root.git(&root.0, &["commit", "-qm", "initial"]);
+    let root = TempRepository::initialized("fresh-comparison");
+    root.commit_file("file", "base\n");
     fs::write(root.0.join("file"), "one\n").unwrap();
     let project = root.project(&root.0);
     let captured = Arc::new(snapshot(&project, true, MemoUse::Reuse).unwrap());
@@ -768,12 +707,8 @@ fn fresh_comparison_ignores_primed_content_cache() {
 
 #[test]
 fn cached_staged_comparison_keeps_snapshot_oids_and_rename_path() {
-    let root = TempRepository::new("cached-staged");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
-    fs::write(root.0.join("old"), "base\n").unwrap();
-    root.git(&root.0, &["add", "old"]);
-    root.git(&root.0, &["commit", "-qm", "initial"]);
+    let root = TempRepository::initialized("cached-staged");
+    root.commit_file("old", "base\n");
     root.git(&root.0, &["mv", "old", "new"]);
     let project = root.project(&root.0);
     let snapshot = snapshot(&project, true, MemoUse::Reuse).unwrap();
@@ -822,9 +757,7 @@ fn branch_switch_state_revalidates_the_configured_repository_identity() {
 
 #[test]
 fn snapshot_cache_requires_the_original_key_and_exact_version() {
-    let root = TempRepository::new("isolated-cache");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
+    let root = TempRepository::initialized("isolated-cache");
     fs::write(root.0.join("file"), "content\n").unwrap();
     let project = root.project(&root.0);
     let snapshot = Arc::new(snapshot(&project, true, MemoUse::Reuse).unwrap());
@@ -848,8 +781,7 @@ fn snapshot_cache_requires_the_original_key_and_exact_version() {
 
 #[test]
 fn git_content_cache_key_isolates_every_immutable_input() {
-    let root = TempRepository::new("content-cache-key");
-    let project = root.project(&root.0);
+    let project = local_project("project", "Projet", Path::new("/unused"));
     let oid = "1111111111111111111111111111111111111111";
     let key = |project: &AgentProject, oid: &str, mode: &str| GitContentCacheKey {
         project: snapshot_cache_key(project),
@@ -892,8 +824,7 @@ fn git_content_cache_key_isolates_every_immutable_input() {
 
 #[test]
 fn git_content_cache_enforces_lru_count_and_actual_text_bytes() {
-    let root = TempRepository::new("content-cache-bounds");
-    let project_key = snapshot_cache_key(&root.project(&root.0));
+    let project_key = snapshot_cache_key(&local_project("project", "Projet", Path::new("/unused")));
     let key = |digit: char| GitContentCacheKey {
         project: project_key.clone(),
         oid: digit.to_string().repeat(40),
@@ -925,9 +856,7 @@ fn git_content_cache_enforces_lru_count_and_actual_text_bytes() {
 
 #[test]
 fn object_pair_batches_two_cold_blobs_and_reuses_mode_scoped_cache() {
-    let root = TempRepository::new("object-pair");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
+    let root = TempRepository::initialized("object-pair");
     fs::write(root.0.join("first"), b"first\n").unwrap();
     fs::write(root.0.join("second"), b"second\0\xff\n").unwrap();
     let first = root.git(&root.0, &["hash-object", "-w", "first"]);
@@ -957,9 +886,7 @@ fn object_pair_batches_two_cold_blobs_and_reuses_mode_scoped_cache() {
 
 #[test]
 fn object_pair_keeps_two_modes_for_one_oid_and_never_reads_large_bodies() {
-    let root = TempRepository::new("object-pair-modes");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
+    let root = TempRepository::initialized("object-pair-modes");
     fs::write(root.0.join("target"), b"target\xff\n").unwrap();
     let oid = root.git(&root.0, &["hash-object", "-w", "target"]);
     let objects = [
@@ -1045,9 +972,7 @@ fn batch_parsers_reject_wrong_identity_size_framing_and_trailing_bytes() {
 
 #[test]
 fn object_pair_does_not_cache_missing_batch_objects() {
-    let root = TempRepository::new("object-pair-missing");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
+    let root = TempRepository::initialized("object-pair-missing");
     fs::write(root.0.join("valid"), b"valid").unwrap();
     let valid = root.git(&root.0, &["hash-object", "-w", "valid"]);
     let objects = [
@@ -1068,33 +993,27 @@ fn object_pair_does_not_cache_missing_batch_objects() {
 
 #[test]
 fn git_content_cache_does_not_cache_failures_or_skip_hit_guards() {
-    let root = TempRepository::new("content-cache-failure");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
+    let root = TempRepository::initialized("content-cache-failure");
     let project = root.project(&root.0);
     let project_key = snapshot_cache_key(&project);
     let cache = GitContentCache::default();
+    let read = |mode: &str, oid: &str| {
+        object_content(
+            &project,
+            &project_key,
+            mode.into(),
+            oid.into(),
+            true,
+            &cache,
+        )
+    };
     let missing = "ffffffffffffffffffffffffffffffffffffffff";
 
     super::super::TEST_GIT_COMMANDS.with(|count| count.set(0));
-    assert!(object_content(
-        &project,
-        &project_key,
-        "100644".into(),
-        missing.into(),
-        true,
-        &cache
-    )
-    .is_err());
-    assert!(object_content(
-        &project,
-        &project_key,
-        "100644".into(),
-        missing.into(),
-        true,
-        &cache
-    )
-    .is_err());
+    // Two real attempts: a failed read must not be cached.
+    for _ in 0..2 {
+        assert!(read("100644", missing).is_err());
+    }
     assert_eq!(cache.usage(), (0, 0));
     super::super::TEST_GIT_COMMANDS.with(|count| assert_eq!(count.get(), 2));
 
@@ -1107,26 +1026,11 @@ fn git_content_cache_does_not_cache_failures_or_skip_hit_guards() {
         },
         empty_content(),
     );
-    assert!(object_content(
-        &project,
-        &project_key,
-        "invalid".into(),
-        oid.into(),
-        true,
-        &cache
-    )
-    .is_err());
+    assert!(read("invalid", oid).is_err());
     super::super::TEST_GIT_COMMANDS.with(|count| count.set(0));
     let error = super::super::with_read_budget(Duration::from_millis(1), || {
         std::thread::sleep(Duration::from_millis(5));
-        object_content(
-            &project,
-            &project_key,
-            "100644".into(),
-            oid.into(),
-            true,
-            &cache,
-        )
+        read("100644", oid)
     })
     .unwrap_err();
     assert_eq!(error.code, "timeout");
@@ -1135,12 +1039,8 @@ fn git_content_cache_does_not_cache_failures_or_skip_hit_guards() {
 
 #[test]
 fn nested_untracked_repository_does_not_block_other_file_reads() {
-    let root = TempRepository::new("nested-repository");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
-    fs::write(root.0.join("tracked"), "base\n").unwrap();
-    root.git(&root.0, &["add", "tracked"]);
-    root.git(&root.0, &["commit", "-qm", "initial"]);
+    let root = TempRepository::initialized("nested-repository");
+    root.commit_file("tracked", "base\n");
     let nested = root.0.join("nested");
     fs::create_dir(&nested).unwrap();
     root.git(&nested, &["init", "-q"]);
@@ -1173,9 +1073,7 @@ fn nested_untracked_repository_does_not_block_other_file_reads() {
 
 #[test]
 fn status_is_truncated_only_beyond_the_entry_limit() {
-    let root = TempRepository::new("status-limit");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
+    let root = TempRepository::initialized("status-limit");
     for index in 0..STATUS_LIMIT {
         fs::write(root.0.join(format!("file-{index}")), "").unwrap();
     }
@@ -1195,9 +1093,7 @@ fn status_is_truncated_only_beyond_the_entry_limit() {
 
 #[test]
 fn batch_hashes_special_paths_like_single_file_hashes() {
-    let root = TempRepository::new("batch-special-paths");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
+    let root = TempRepository::initialized("batch-special-paths");
     let project = root.project(&root.0);
     let common_paths = vec![
         b"normal".to_vec(),
@@ -1245,9 +1141,7 @@ fn git_path_quoting_uses_three_digit_octal_for_unsafe_bytes() {
 
 #[test]
 fn batch_hash_input_is_split_at_64_kib() {
-    let root = TempRepository::new("batch-chunks");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
+    let root = TempRepository::initialized("batch-chunks");
     let project = root.project(&root.0);
     let paths = (0..300)
         .map(|index| format!("{index:03}-{}", "é".repeat(30)).into_bytes())
@@ -1304,9 +1198,7 @@ fn snapshot_hashes_a_symlink_without_following_its_target() {
 #[cfg(unix)]
 #[test]
 fn untracked_file_mode_changes_the_snapshot_version() {
-    let root = TempRepository::new("untracked-mode");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
+    let root = TempRepository::initialized("untracked-mode");
     let project = root.project(&root.0);
     fs::write(root.0.join("entry"), b"target").unwrap();
     let regular = repository(&project).unwrap().version;
@@ -1318,9 +1210,7 @@ fn untracked_file_mode_changes_the_snapshot_version() {
 
 #[test]
 fn same_size_worktree_content_changes_the_snapshot_version() {
-    let root = TempRepository::new("same-size-content");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
+    let root = TempRepository::initialized("same-size-content");
     let project = root.project(&root.0);
     fs::write(root.0.join("file"), b"one\n").unwrap();
     let before = repository(&project).unwrap().version;
@@ -1330,9 +1220,7 @@ fn same_size_worktree_content_changes_the_snapshot_version() {
 
 #[test]
 fn snapshot_versions_cover_the_small_and_large_file_boundary() {
-    let root = TempRepository::new("snapshot-boundary");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
+    let root = TempRepository::initialized("snapshot-boundary");
     let project = root.project(&root.0);
     let mut bytes = vec![b'a'; FILE_LIMIT as usize];
     fs::write(root.0.join("file"), &bytes).unwrap();
@@ -1367,9 +1255,7 @@ fn sha256_repository_uses_git_oid_for_disk_content_and_opaque_versions() {
 #[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn raw_unix_filename_is_hashed_but_remains_non_actionable() {
-    let root = TempRepository::new("raw-unix-path");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
+    let root = TempRepository::initialized("raw-unix-path");
     let raw = b"raw-\xff";
     fs::write(root.0.join(raw_path_component(raw).unwrap()), b"one\n").unwrap();
     let project = root.project(&root.0);
@@ -1381,12 +1267,8 @@ fn raw_unix_filename_is_hashed_but_remains_non_actionable() {
 
 #[test]
 fn counts_are_optional_and_never_change_the_snapshot_version() {
-    let root = TempRepository::new("optional-counts");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
-    fs::write(root.0.join("file"), b"base\n").unwrap();
-    root.git(&root.0, &["add", "file"]);
-    root.git(&root.0, &["commit", "-qm", "initial"]);
+    let root = TempRepository::initialized("optional-counts");
+    root.commit_file("file", b"base\n");
     fs::write(root.0.join("file"), b"first\nsecond\n").unwrap();
     let project = root.project(&root.0);
 
@@ -1402,9 +1284,7 @@ fn counts_are_optional_and_never_change_the_snapshot_version() {
 
 #[test]
 fn numstat_rereads_only_changed_paths_and_keeps_full_diff_counts() {
-    let root = TempRepository::new("numstat-memo");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
+    let root = TempRepository::initialized("numstat-memo");
     for (name, content) in [
         ("a", "1\n2\n"),
         ("b", "1\n2\n"),
@@ -1458,9 +1338,7 @@ fn numstat_rereads_only_changed_paths_and_keeps_full_diff_counts() {
 #[cfg(unix)]
 #[test]
 fn settled_stamps_reuse_fingerprints_until_the_file_changes() {
-    let root = TempRepository::new("fingerprint-memo");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
+    let root = TempRepository::initialized("fingerprint-memo");
     fs::write(root.0.join("file"), b"one\n").unwrap();
     let project = root.project(&root.0);
     let identity = discover_repository(&project).unwrap().identity.unwrap();
@@ -1559,12 +1437,8 @@ fn read_memos_older_than_the_ttl_are_ignored() {
 #[cfg(unix)]
 #[test]
 fn mutation_validation_ignores_the_read_memo_and_refreshes_it() {
-    let root = TempRepository::new("memo-refresh");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
-    fs::write(root.0.join("file"), b"base\n").unwrap();
-    root.git(&root.0, &["add", "file"]);
-    root.git(&root.0, &["commit", "-qm", "initial"]);
+    let root = TempRepository::initialized("memo-refresh");
+    root.commit_file("file", b"base\n");
     fs::write(root.0.join("file"), b"changed\n").unwrap();
     let project = root.project(&root.0);
     let identity = discover_repository(&project).unwrap().identity.unwrap();
@@ -1606,7 +1480,10 @@ fn mutation_validation_ignores_the_read_memo_and_refreshes_it() {
 #[cfg(unix)]
 #[test]
 fn posix_metadata_script_hashes_new_stamps_and_skips_known_ones() {
-    use std::{io::Write, process::Stdio};
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
 
     let root = TempRepository::new("posix-metadata");
     root.git(&root.0, &["init", "-q"]);
@@ -1678,9 +1555,7 @@ fn posix_metadata_script_hashes_new_stamps_and_skips_known_ones() {
 
 #[test]
 fn untracked_files_do_not_receive_false_numstat_counts() {
-    let root = TempRepository::new("untracked-counts");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
+    let root = TempRepository::initialized("untracked-counts");
     fs::write(root.0.join("file"), b"untracked\n").unwrap();
     let project = root.project(&root.0);
 
@@ -1695,9 +1570,7 @@ fn untracked_files_do_not_receive_false_numstat_counts() {
 
 #[test]
 fn regular_file_count_does_not_multiply_git_commands() {
-    let root = TempRepository::new("constant-command-count");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
+    let root = TempRepository::initialized("constant-command-count");
     let project = root.project(&root.0);
     fs::write(root.0.join("file-00"), b"content\n").unwrap();
     super::super::TEST_GIT_COMMANDS.with(|count| count.set(0));
@@ -1714,12 +1587,8 @@ fn regular_file_count_does_not_multiply_git_commands() {
 
 #[test]
 fn operation_and_merge_message_change_the_snapshot_version() {
-    let root = TempRepository::new("operation");
-    root.git(&root.0, &["init", "-q"]);
-    root.configure(&root.0);
-    fs::write(root.0.join("file"), "content\n").unwrap();
-    root.git(&root.0, &["add", "file"]);
-    root.git(&root.0, &["commit", "-qm", "initial"]);
+    let root = TempRepository::initialized("operation");
+    root.commit_file("file", "content\n");
     let head = root.git(&root.0, &["rev-parse", "HEAD"]);
     let git_dir = root.0.join(".git");
     let project = root.project(&root.0);

@@ -42,6 +42,7 @@ import {
   sshStatusHost,
   enableTaskGroup,
   addTask,
+  selectTaskAgent,
   setGitPanelContainer,
   type WorkspaceData,
   notificationMessages,
@@ -54,93 +55,54 @@ import * as forgeApi from "../../data/forgeApi";
 import * as gitApi from "../../data/projectGitApi";
 import * as projectFilesApi from "../../data/projectFilesApi";
 import { pinnedTabsKey, projectSectionOrderKey } from "./agentWorkspaceStorage";
+import { deferred } from "../../testing/deferred";
+import { agentStringsForLocale } from "./agentStrings";
+import type { AgentProjectWorktreeSnapshot } from "../../domain/agentSessions";
 
-it("opens quick file navigation with Ctrl+P for the selected project", async () => {
-  await render();
-
-  const terminal = container.querySelector<HTMLElement>("[data-terminal]")!;
-  terminal.addEventListener("keydown", (event) => event.stopPropagation());
-  const shortcut = new KeyboardEvent("keydown", {
-    key: "p",
-    ctrlKey: true,
-    bubbles: true,
-    cancelable: true,
-  });
-  await act(async () => terminal.dispatchEvent(shortcut));
-
-  expect(shortcut.defaultPrevented).toBe(true);
-  expect(
-    document.querySelector('[role="dialog"][aria-label="Ouverture rapide"]'),
-  ).not.toBeNull();
-  expect(document.activeElement?.getAttribute("role")).toBe("combobox");
-
-  await act(async () =>
-    document.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-    ),
-  );
-  expect(
-    document.querySelector('[role="dialog"][aria-label="Ouverture rapide"]'),
-  ).toBeNull();
-});
-
-it("opens the project text search with Ctrl+Shift+F for the selected project", async () => {
-  await render();
-
-  const terminal = container.querySelector<HTMLElement>("[data-terminal]")!;
-  terminal.addEventListener("keydown", (event) => event.stopPropagation());
-  const shortcut = new KeyboardEvent("keydown", {
+it.each([
+  { key: "p", shiftKey: false, dialogName: "Ouverture rapide" },
+  {
     key: "F",
-    ctrlKey: true,
     shiftKey: true,
-    bubbles: true,
-    cancelable: true,
-  });
-  await act(async () => terminal.dispatchEvent(shortcut));
+    dialogName: "Rechercher dans le projet",
+    excludedDialogName: "Ouverture rapide",
+  },
+  { key: "N", shiftKey: true, dialogName: "Nouvelle session" },
+])(
+  "opens « $dialogName » from the terminal with Ctrl+$key",
+  async ({ key, shiftKey, dialogName, excludedDialogName }) => {
+    await render();
 
-  expect(shortcut.defaultPrevented).toBe(true);
-  const searchDialog =
-    '[role="dialog"][aria-label="Rechercher dans le projet"]';
-  expect(document.querySelector(searchDialog)).not.toBeNull();
-  expect(
-    document.querySelector('[role="dialog"][aria-label="Ouverture rapide"]'),
-  ).toBeNull();
-  expect(document.activeElement?.getAttribute("role")).toBe("combobox");
+    const terminal = container.querySelector<HTMLElement>("[data-terminal]")!;
+    terminal.addEventListener("keydown", (event) => event.stopPropagation());
+    const shortcut = new KeyboardEvent("keydown", {
+      key,
+      ctrlKey: true,
+      shiftKey,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => terminal.dispatchEvent(shortcut));
 
-  await act(async () =>
-    document.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-    ),
-  );
-  expect(document.querySelector(searchDialog)).toBeNull();
-});
+    expect(shortcut.defaultPrevented).toBe(true);
+    const opened = `[role="dialog"][aria-label="${dialogName}"]`;
+    expect(document.querySelector(opened)).not.toBeNull();
+    if (excludedDialogName)
+      expect(
+        document.querySelector(
+          `[role="dialog"][aria-label="${excludedDialogName}"]`,
+        ),
+      ).toBeNull();
+    expect(document.activeElement?.getAttribute("role")).toBe("combobox");
 
-it("opens the new session launcher with Ctrl+Shift+N from the terminal", async () => {
-  await render();
-
-  const terminal = container.querySelector<HTMLElement>("[data-terminal]")!;
-  terminal.addEventListener("keydown", (event) => event.stopPropagation());
-  const shortcut = new KeyboardEvent("keydown", {
-    key: "N",
-    ctrlKey: true,
-    shiftKey: true,
-    bubbles: true,
-    cancelable: true,
-  });
-  await act(async () => terminal.dispatchEvent(shortcut));
-
-  expect(shortcut.defaultPrevented).toBe(true);
-  const launcher = '[role="dialog"][aria-label="Nouvelle session"]';
-  expect(document.querySelector(launcher)).not.toBeNull();
-  expect(document.activeElement?.getAttribute("role")).toBe("combobox");
-
-  await act(async () =>
-    document.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-    ),
-  );
-  expect(document.querySelector(launcher)).toBeNull();
-});
+    await act(async () =>
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      ),
+    );
+    expect(document.querySelector(opened)).toBeNull();
+  },
+);
 
 it("reorders projects in both directions without changing the selection", async () => {
   data.projects.push(
@@ -646,16 +608,14 @@ it("creates, edits, collapses, restores, and deletes project groups", async () =
   const saveGroup = vi
     .mocked(api.saveAgentProjectGroup)
     .getMockImplementation()!;
-  let releaseSave!: () => void;
+  const releaseSave = deferred<void>();
   vi.mocked(api.saveAgentProjectGroup).mockImplementationOnce(async (value) => {
-    await new Promise<void>((resolve) => {
-      releaseSave = resolve;
-    });
+    await releaseSave.promise;
     return saveGroup(value);
   });
   await dragProject("Backoffice", 250, 100);
   expect(projectNames()).toEqual(["Soreno", "Backoffice", "Website"]);
-  await act(async () => releaseSave());
+  await act(async () => releaseSave.resolve());
   await vi.waitFor(() =>
     expect(data.groups![0].projectIds).toEqual(["p1", "p2", "p3"]),
   );
@@ -751,11 +711,9 @@ it("keeps the chosen section order while a group move is being saved", async () 
     { id: "g1", name: "G1", projectIds: ["p1"], groupProjectId: null },
     { id: "g2", name: "G2", projectIds: [], groupProjectId: null },
   ];
-  let finishSave!: () => void;
+  const finishSave = deferred<void>();
   vi.mocked(api.saveAgentProjectGroup).mockImplementationOnce(async (value) => {
-    await new Promise<void>((resolve) => {
-      finishSave = resolve;
-    });
+    await finishSave.promise;
     data.groups = data.groups!.map((group) =>
       group.id === value.id
         ? { ...group, projectIds: value.projectIds }
@@ -775,7 +733,7 @@ it("keeps the chosen section order while a group move is being saved", async () 
     expectedOrder,
   );
 
-  await act(async () => finishSave());
+  await act(async () => finishSave.resolve());
   await vi.waitFor(() =>
     expect(sectionNames()).toEqual(["G1", "Other", "G2", "Soreno"]),
   );
@@ -1213,21 +1171,14 @@ it("keeps a manual group when its deleted repository representative is replaced"
     { id: "g1", name: "Repository", projectIds: ["p1"], groupProjectId: null },
   ];
   const initialGroups = linkedWorktreeGroups(linked.path, "feature");
-  let finish!: (
-    snapshot: Awaited<ReturnType<typeof api.listAgentWorktrees>>,
-  ) => void;
+  const finish = deferred<AgentProjectWorktreeSnapshot>();
   vi.mocked(api.listAgentWorktrees)
     .mockResolvedValueOnce({
       groups: initialGroups,
       complete: true,
       missingProjectIds: [],
     })
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
+    .mockReturnValueOnce(finish.promise);
   await render();
   await vi.waitFor(() => expect(projectNames()).toEqual(["Soreno"]));
   expect(button("Replier le groupe · Repository")).not.toBeNull();
@@ -1246,7 +1197,7 @@ it("keeps a manual group when its deleted repository representative is replaced"
     container.querySelector(".agent-project-list")?.getAttribute("aria-busy"),
   ).toBe("true");
   await act(async () =>
-    finish({
+    finish.resolve({
       groups: [
         {
           repositoryProjectId: "p2",
@@ -1261,6 +1212,28 @@ it("keeps a manual group when its deleted repository representative is replaced"
 });
 
 it("hands a deleted worktree representative's group membership to the remaining worktree", async () => {
+  const featureWorktree = linkedWorktreesOnly();
+  await render();
+  await vi.waitFor(() => expect(container.textContent).toContain("feature"));
+  expect(button("Replier le groupe · Repository")).not.toBeNull();
+
+  await action("feature", "Supprimer le worktree");
+  await click("Supprimer le worktree", dialog());
+
+  await vi.waitFor(() =>
+    expect(data.groups).toEqual([
+      expect.objectContaining({ id: "g1", projectIds: ["p3"] }),
+    ]),
+  );
+  expect(gitApi.removeGitWorktree).toHaveBeenCalledWith(
+    expect.any(String),
+    featureWorktree,
+  );
+  expect(button("Replier le groupe · Repository")).not.toBeNull();
+});
+
+/** Linked Feature (`p2`, in group g1) and Review (`p3`); returns Feature's worktree. */
+function linkedWorktreesOnly() {
   const feature = {
     ...project,
     id: "p2",
@@ -1291,82 +1264,9 @@ it("hands a deleted worktree representative's group membership to the remaining 
     branch: "feature",
     projectIds: ["p2"],
   };
-  const reviewWorktree = {
-    path: review.path,
-    head: "c".repeat(40),
-    branch: "review",
-    projectIds: ["p3"],
-  };
-  const worktrees = [mainWorktree, featureWorktree, reviewWorktree];
-  vi.mocked(api.listAgentWorktrees).mockImplementation(async () => {
-    const paths = new Set(data.projects.map((item) => item.path));
-    const remaining = worktrees.filter(
-      (worktree) => worktree === mainWorktree || paths.has(worktree.path),
-    );
-    return {
-      groups: [
-        {
-          repositoryProjectId: "p1",
-          projectIds: remaining.flatMap((worktree) => worktree.projectIds),
-          worktrees: remaining,
-        },
-      ],
-      complete: true,
-      missingProjectIds: [],
-    };
-  });
-  await render();
-  await vi.waitFor(() => expect(container.textContent).toContain("feature"));
-  expect(button("Replier le groupe · Repository")).not.toBeNull();
-
-  await action("feature", "Supprimer le worktree");
-  await click("Supprimer le worktree", dialog());
-
-  await vi.waitFor(() =>
-    expect(data.groups).toEqual([
-      expect.objectContaining({ id: "g1", projectIds: ["p3"] }),
-    ]),
-  );
-  expect(gitApi.removeGitWorktree).toHaveBeenCalledWith(
-    expect.any(String),
-    featureWorktree,
-  );
-  expect(button("Replier le groupe · Repository")).not.toBeNull();
-});
-
-function linkedWorktreesOnly() {
-  const feature = {
-    ...project,
-    id: "p2",
-    name: "Feature",
-    path: "/worktrees/feature",
-  };
-  const review = {
-    ...project,
-    id: "p3",
-    name: "Review",
-    path: "/worktrees/review",
-  };
-  data.projects = [feature, review];
-  data.sessions = [];
-  data.statuses = [];
-  data.groups = [
-    { id: "g1", name: "Repository", projectIds: ["p2"], groupProjectId: null },
-  ];
-  const mainWorktree = {
-    path: project.path,
-    head: "a".repeat(40),
-    branch: "main",
-    projectIds: [] as string[],
-  };
   const worktrees = [
     mainWorktree,
-    {
-      path: feature.path,
-      head: "b".repeat(40),
-      branch: "feature",
-      projectIds: ["p2"],
-    },
+    featureWorktree,
     {
       path: review.path,
       head: "c".repeat(40),
@@ -1391,6 +1291,7 @@ function linkedWorktreesOnly() {
       missingProjectIds: [],
     };
   });
+  return featureWorktree;
 }
 
 it("restores a handed-over group membership and keeps the Git error when the worktree removal fails", async () => {
@@ -1491,21 +1392,14 @@ it("keeps a manual group after a deleted representative reload is retried before
     { id: "g1", name: "Repository", projectIds: ["p1"], groupProjectId: null },
   ];
   const initialGroups = linkedWorktreeGroups(linked.path, "feature");
-  let finish!: (
-    snapshot: Awaited<ReturnType<typeof api.listAgentWorktrees>>,
-  ) => void;
+  const finish = deferred<AgentProjectWorktreeSnapshot>();
   vi.mocked(api.listAgentWorktrees)
     .mockResolvedValueOnce({
       groups: initialGroups,
       complete: true,
       missingProjectIds: [],
     })
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
+    .mockReturnValueOnce(finish.promise);
   vi.mocked(api.loadAgentWorkspace)
     .mockResolvedValueOnce(structuredClone(data))
     .mockRejectedValueOnce(new Error("Workspace refresh failed"))
@@ -1537,7 +1431,7 @@ it("keeps a manual group after a deleted representative reload is retried before
   ).toBe("true");
 
   await act(async () =>
-    finish({
+    finish.resolve({
       groups: [
         {
           repositoryProjectId: "p2",
@@ -2035,29 +1929,29 @@ it("summarizes active agents on the project row", async () => {
   await render();
   const projectRow = button("Soreno");
   const activity = () =>
-    projectRow.querySelector<HTMLElement>(".agent-project-activity");
+    projectRow.querySelector('[role="status"]')?.getAttribute("aria-label");
+  const badge = () => projectRow.querySelector(".agent-project-activity")!;
 
   // Live but idle agents are not counted as active.
-  expect(activity()).toBeNull();
+  expect(activity()).toBeUndefined();
 
   data.statuses[0].working = true;
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(activity()?.querySelector(".app-loading-spinner")).not.toBeNull();
-  expect(activity()?.textContent).toBe("1");
+  const s = agentStringsForLocale("fr-FR");
+  expect(activity()).toBe(`${s.groupActiveAgents(1)} · ${s.working}`);
+  expect(badge().textContent).toBe("1");
+  expect(badge().querySelector(".app-loading-spinner")).not.toBeNull();
 
   setStatus("s1", "exited");
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(activity()?.getAttribute("aria-label")).toBe("Agent terminé · non lu");
-  expect(
-    activity()?.querySelector(".agent-status-dot.is-unread"),
-  ).not.toBeNull();
+  expect(activity()).toBe(s.unread);
 
+  // The last exit leaves the unread mark without an active count.
   setStatus("s2", "exited");
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(
-    activity()?.querySelector(".agent-status-dot.is-unread"),
-  ).not.toBeNull();
-  expect(activity()?.textContent).toBe("");
+  expect(activity()).toBe(s.unread);
+  expect(badge().textContent).toBe("");
+  expect(badge().querySelector(".agent-status-dot.is-unread")).not.toBeNull();
 });
 
 it("opens the clicked inbox card's tab in its project", async () => {
@@ -2304,17 +2198,12 @@ it("does not discard saved order before a successful initial load", async () => 
   await render();
   expect(localStorage.getItem(tabOrderKey)).toBe(saved);
   expect(localStorage.getItem(projectOrderKey)).toBe(savedProjects);
-  let finish!: (value: WorkspaceData) => void;
-  vi.mocked(api.loadAgentWorkspace).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const finish = deferred<WorkspaceData>();
+  vi.mocked(api.loadAgentWorkspace).mockReturnValueOnce(finish.promise);
   await retryFromNotification();
   expect(localStorage.getItem(tabOrderKey)).toBe(saved);
   expect(localStorage.getItem(projectOrderKey)).toBe(savedProjects);
-  await act(async () => finish(structuredClone(data)));
+  await act(async () => finish.resolve(structuredClone(data)));
   expect(tabNames()).toEqual(["Codex tests", "Pi notes"]);
   expect(projectNames()).toEqual(["Other", "Soreno"]);
   expect(JSON.parse(localStorage.getItem(projectOrderKey)!)).toEqual([
@@ -2414,13 +2303,10 @@ it("waits for the manifests before creating a task with services on", async () =
   const read = vi
     .mocked(projectFilesApi.readProjectFile)
     .getMockImplementation()!;
-  let release!: () => void;
-  const ready = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const ready = deferred<void>();
   vi.mocked(projectFilesApi.readProjectFile).mockImplementation(
     async (...args) => {
-      await ready;
+      await ready.promise;
       return read(...args);
     },
   );
@@ -2430,7 +2316,7 @@ it("waits for the manifests before creating a task with services on", async () =
   await input("Branche", "feat/x");
   await check("Docs");
   expect(button("Créer le worktree", dialog()).disabled).toBe(true);
-  await act(async () => release());
+  await act(async () => ready.resolve());
   await vi.waitFor(() => expect(dialog().textContent).toContain("3012 → 3112"));
   await click("Créer le worktree", dialog());
 
@@ -2519,21 +2405,18 @@ it("starts the task agent even when the reload after its creation fails", async 
 });
 
 it("asks before deleting a task, stops its sessions before removing it, then returns to its source project", async () => {
-  enableTaskGroup();
-  addTask();
-  data.sessions.push(
-    { ...session, id: "task-agent", projectId: "task-t1", name: "Task agent" },
-    { ...session, id: "docs-agent", projectId: "p2", name: "Docs agent" },
-  );
+  selectTaskAgent();
+  data.sessions.push({
+    ...session,
+    id: "docs-agent",
+    projectId: "p2",
+    name: "Docs agent",
+  });
   data.statuses.push({
     sessionId: "task-agent",
     state: "running",
     exitCode: null,
   });
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "task-t1", sessionId: "task-agent" }),
-  );
   await render();
 
   await action("feat/x", "Supprimer le worktree…");
@@ -2675,10 +2558,8 @@ describe("finishing a task", () => {
 
   it("pushes and opens the PR, merges, then deletes the task", async () => {
     addFinishableTask();
-    let merged!: (head: string) => void;
-    vi.mocked(api.mergeAgentTaskMember).mockReturnValue(
-      new Promise<string | null>((resolve) => (merged = resolve)),
-    );
+    const merged = deferred<string | null>();
+    vi.mocked(api.mergeAgentTaskMember).mockReturnValue(merged.promise);
     await render();
 
     await finish();
@@ -2715,7 +2596,7 @@ describe("finishing a task", () => {
           : status,
       ),
     );
-    await act(async () => merged("e".repeat(40)));
+    await act(async () => merged.resolve("e".repeat(40)));
 
     await vi.waitFor(() =>
       expect(api.deleteAgentTask).toHaveBeenCalledExactlyOnceWith("t1", false, {

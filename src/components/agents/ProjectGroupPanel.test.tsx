@@ -1,5 +1,10 @@
 // @vitest-environment jsdom
-import { act, type ReactElement, type ReactNode } from "react";
+import {
+  act,
+  type ComponentProps,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { writeClipboardText } from "../../data/clipboard";
@@ -23,6 +28,7 @@ import { clearNotifications, getNotifications } from "../../notifications";
 import { useGitFilesRatioPreference } from "./GitChangesWorkspace";
 import { agentStringsForLocale } from "./agentStrings";
 import { ProjectGroupPanel } from "./ProjectGroupPanel";
+import { button } from "../ui/testButton";
 import { setInputValue } from "../ui/testInput";
 import { stubModalSelector } from "../ui/testTopLayer";
 import { deferred } from "../../testing/deferred";
@@ -177,6 +183,52 @@ const repository = (overrides: Partial<GitRepository>): GitRepository => ({
   truncated: false,
   ...overrides,
 });
+const comparison = (
+  path: string,
+  version: string,
+  sides: Partial<Pick<GitComparison, "before" | "after">> = {},
+): GitComparison => ({
+  path,
+  oldPath: null,
+  version,
+  before: {} as never,
+  after: {} as never,
+  ...sides,
+});
+const mr = (
+  projectId: string,
+  number: number,
+  createdAt: string,
+  overrides: Partial<ForgeRequestDetail> = {},
+) =>
+  ({
+    number,
+    title: `${projectId} change`,
+    author: "ada",
+    sourceBranch: "feature",
+    targetBranch: "main",
+    crossRepository: false,
+    draft: false,
+    state: "open",
+    checks: null,
+    review: null,
+    conflicts: false,
+    createdAt,
+    url: `https://gitlab.com/jinka/${projectId}/-/merge_requests/${number}`,
+    body: "",
+    headOid: `head-${projectId}`,
+    baseOid: "base",
+    reviewers: [],
+    labels: [],
+    checkRuns: [],
+    commits: [],
+    mergeBlockers: [],
+    mergeMethods: ["merge"],
+    deleteSourceBranch: false,
+    changedFiles: 0,
+    repository: `gitlab.com/jinka/${projectId}`,
+    ...overrides,
+  }) satisfies ForgeRequestDetail;
 
 let root: Root;
 let host: HTMLDivElement;
@@ -184,6 +236,16 @@ const onSelectProject = vi.fn();
 const onClose = vi.fn();
 const getButton = (label: string) =>
   host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+// Scoped to the tabs: the mocked menu also renders "Branches" and "Merge requests".
+const viewTab = (label: string) =>
+  button(label, host.querySelector(".git-panel-view-tabs")!);
+const openTab = (label: string) => act(async () => viewTab(label).click());
+const dialog = () =>
+  document.querySelector<HTMLElement>('[role="alertdialog"]')!;
+const confirmButton = () =>
+  document.body.querySelector<HTMLButtonElement>(
+    ".confirmation-dialog-confirm",
+  )!;
 
 function RatioConsumer() {
   const [ratio, setRatio] = useGitFilesRatioPreference(28, 15, 80);
@@ -221,13 +283,7 @@ beforeEach(() => {
       : repository({ availability: "notRepository" }),
   );
   vi.mocked(api.readGitComparison).mockImplementation(
-    async (_, path, _side, version) => ({
-      path,
-      oldPath: null,
-      version: version ?? "v1",
-      before: {} as never,
-      after: {} as never,
-    }),
+    async (_, path, _side, version) => comparison(path, version ?? "v1"),
   );
   const mutationResult = {
     oid: null,
@@ -259,6 +315,7 @@ async function render(
   ],
   working = [{ id: "s1", projectId: "api" }],
   disconnectedProjectIds = ["www"],
+  props: Partial<ComponentProps<typeof ProjectGroupPanel>> = {},
 ) {
   await act(async () => {
     root.render(
@@ -270,6 +327,7 @@ async function render(
         visible
         onClose={onClose}
         onSelectProject={onSelectProject}
+        {...props}
       />,
     );
   });
@@ -283,7 +341,6 @@ it("shows Changes and only members with changes", async () => {
   const text = host.textContent ?? "";
   expect(text).toContain("Changements");
   expect(text).toContain("Jinka");
-  expect(text).toContain("feature");
   expect(text).toContain("feature↑2");
   expect(text).not.toContain("↓0");
   expect(text).toContain("1 préparé · 1 modifié · 1 non suivi");
@@ -301,34 +358,6 @@ it("shows Changes and only members with changes", async () => {
 });
 
 it("lists the members' merge requests together and acts on each one's project", async () => {
-  const mr = (projectId: string, number: number, createdAt: string) =>
-    ({
-      number,
-      title: `${projectId} change`,
-      author: "ada",
-      sourceBranch: "feature",
-      targetBranch: "main",
-      crossRepository: false,
-      draft: false,
-      state: "open",
-      checks: null,
-      review: null,
-      conflicts: false,
-      createdAt,
-      url: `https://gitlab.com/jinka/${projectId}/-/merge_requests/${number}`,
-      body: "",
-      headOid: `head-${projectId}`,
-      baseOid: "base",
-      reviewers: [],
-      labels: [],
-      checkRuns: [],
-      commits: [],
-      mergeBlockers: [],
-      mergeMethods: ["merge"],
-      deleteSourceBranch: false,
-      changedFiles: 0,
-      repository: `gitlab.com/jinka/${projectId}`,
-    }) satisfies ForgeRequestDetail;
   const requests: Record<string, ForgeRequestDetail> = {
     api: mr("api", 7, "2026-11-10T00:00:00Z"),
     www: mr("www", 3, "2026-11-11T00:00:00Z"),
@@ -357,14 +386,8 @@ it("lists the members' merge requests together and acts on each one's project", 
   await render(undefined, [], []);
 
   // Named after the members' forge before it is opened.
-  const tab = await vi.waitFor(() => {
-    const found = [
-      ...host.querySelectorAll<HTMLButtonElement>(".git-panel-view-tab"),
-    ].find((item) => item.textContent === "Merge requests");
-    expect(found).toBeDefined();
-    return found!;
-  });
-  await act(async () => tab.click());
+  await vi.waitFor(() => viewTab("Merge requests"));
+  await openTab("Merge requests");
 
   const rows = () =>
     [...host.querySelectorAll<HTMLButtonElement>(".git-forge-row")].map((row) =>
@@ -396,14 +419,7 @@ it("lists the members' merge requests together and acts on each one's project", 
     expect(merge().disabled).toBe(false);
   });
   await act(async () => merge().click());
-  const confirmation = document.querySelector<HTMLElement>(
-    '[role="alertdialog"]',
-  )!;
-  await act(async () =>
-    [...confirmation.querySelectorAll("button")]
-      .find((item) => item.textContent === "Merger")!
-      .click(),
-  );
+  await act(async () => button("Merger", dialog()).click());
   expect(forgeApi.mergeForgeRequest).toHaveBeenCalledExactlyOnceWith(
     "api",
     "gitlab.com/jinka/api",
@@ -452,11 +468,7 @@ it("creates and switches branches across members, skipping those without them", 
   vi.mocked(api.switchGitBranch).mockResolvedValue(done);
   await render(undefined, [], []);
 
-  await act(async () =>
-    [...host.querySelectorAll<HTMLButtonElement>(".git-panel-view-tab")]
-      .find((item) => item.textContent === "Branches")!
-      .click(),
-  );
+  await openTab("Branches");
   const row = (name: string) => getButton(`Basculer · ${name}`);
   await vi.waitFor(() => expect(row("feature")).not.toBeNull());
   const rows = () =>
@@ -487,10 +499,7 @@ it("creates and switches branches across members, skipping those without them", 
   const input = host.querySelector<HTMLInputElement>(
     'input[aria-label="Nouvelle branche"]',
   )!;
-  const create = () =>
-    [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent === "Créer la branche",
-    )!;
+  const create = () => button("Créer la branche", host);
   await act(async () => setInputValue(input, "main"));
   expect(create().disabled).toBe(true);
 
@@ -509,11 +518,7 @@ it("creates and switches branches across members, skipping those without them", 
           .getAttribute("aria-checked") === "true",
     ),
   ).toEqual([false, true, true]);
-  await act(async () =>
-    [...document.querySelectorAll<HTMLButtonElement>("button")]
-      .find((item) => item.textContent === "Créer et basculer")!
-      .click(),
-  );
+  await act(async () => button("Créer et basculer", dialog()).click());
   // A remote-only branch is tracked, not recreated from HEAD.
   expect(vi.mocked(api.switchGitBranch).mock.calls).toEqual([
     ["docs", "origin/feature", true, "v1"],
@@ -527,15 +532,8 @@ it("creates and switches branches across members, skipping those without them", 
 
   vi.mocked(api.switchGitBranch).mockClear();
   await act(async () => row("feature").click());
-  const confirmation = document.querySelector<HTMLElement>(
-    '[role="alertdialog"]',
-  )!;
-  expect(confirmation.textContent).toContain("Absente de: Site");
-  await act(async () =>
-    [...confirmation.querySelectorAll("button")]
-      .find((item) => item.textContent === "Basculer")!
-      .click(),
-  );
+  expect(dialog().textContent).toContain("Absente de: Site");
+  await act(async () => button("Basculer", dialog()).click());
   expect(api.switchGitBranch).toHaveBeenCalledExactlyOnceWith(
     "docs",
     "origin/feature",
@@ -553,13 +551,8 @@ it("creates and switches branches across members, skipping those without them", 
     ].find((item) => item.textContent === name)!;
   expect(menuItem("feature").disabled).toBe(true);
   await act(async () => menuItem("main").click());
-  const single = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
-  expect(single.textContent).not.toContain("Absente de");
-  await act(async () =>
-    [...single.querySelectorAll("button")]
-      .find((item) => item.textContent === "Basculer")!
-      .click(),
-  );
+  expect(dialog().textContent).not.toContain("Absente de");
+  await act(async () => button("Basculer", dialog()).click());
   expect(api.switchGitBranch).toHaveBeenCalledExactlyOnceWith(
     "api",
     "main",
@@ -577,11 +570,7 @@ it("creates and switches branches across members, skipping those without them", 
   act(() => root.unmount());
   root = createRoot(host);
   await render(undefined, [], []);
-  await act(async () =>
-    [...host.querySelectorAll<HTMLButtonElement>(".git-panel-view-tab")]
-      .find((item) => item.textContent === "Branches")!
-      .click(),
-  );
+  await openTab("Branches");
   await vi.waitFor(() => expect(host.textContent).toContain("Sitemain"));
   expect(sharedToggle().getAttribute("aria-expanded")).toBe("false");
   expect(rows()).toEqual([]);
@@ -592,11 +581,7 @@ it("shows the branch of a repository without commits", async () => {
   vi.mocked(api.readGitBranches).mockResolvedValue([]);
   await render(undefined, [], []);
 
-  await act(async () =>
-    [...host.querySelectorAll<HTMLButtonElement>(".git-panel-view-tab")]
-      .find((item) => item.textContent === "Branches")!
-      .click(),
-  );
+  await openTab("Branches");
   await vi.waitFor(() =>
     expect(host.querySelector(".git-branch-groups")?.textContent).toContain(
       "APImain",
@@ -627,26 +612,12 @@ it("shows each repository's state in a group worktree's branches and offers to f
     },
   ]);
   const onFinish = vi.fn();
-  await act(async () => {
-    root.render(
-      <ProjectGroupPanel
-        groupName="feat/x"
-        members={[member("api", "API"), member("docs", "Docs")]}
-        disconnectedProjectIds={[]}
-        workingSessions={[]}
-        visible
-        onClose={onClose}
-        onSelectProject={onSelectProject}
-        task={{ id: "t1", onFinish }}
-      />,
-    );
+  await render([member("api", "API"), member("docs", "Docs")], [], [], {
+    groupName: "feat/x",
+    task: { id: "t1", onFinish },
   });
 
-  await act(async () =>
-    [...host.querySelectorAll<HTMLButtonElement>(".git-panel-view-tab")]
-      .find((item) => item.textContent === "Branches")!
-      .click(),
-  );
+  await openTab("Branches");
   await vi.waitFor(() =>
     expect(host.querySelector(".git-branch-groups")?.textContent).toContain(
       "3 commits d’avance sur master",
@@ -656,11 +627,7 @@ it("shows each repository's state in a group worktree's branches and offers to f
     "1 commit d’avance sur main · 2 fichiers non commités",
   );
   expect(agentApi.readAgentTaskFinishStatus).toHaveBeenCalledWith("t1");
-  await act(async () =>
-    [...host.querySelectorAll<HTMLButtonElement>("button")]
-      .find((item) => item.textContent === "Terminer…")!
-      .click(),
-  );
+  await act(async () => button("Terminer…", host).click());
   expect(onFinish).toHaveBeenCalledOnce();
 });
 
@@ -685,11 +652,7 @@ it("fetches every member and fast-forwards only the ones behind", async () => {
   vi.mocked(api.fetchGitRemote).mockResolvedValue(done);
   vi.mocked(api.pullGitRemote).mockResolvedValue(done);
   await render(undefined, [], []);
-  await act(async () =>
-    [...host.querySelectorAll<HTMLButtonElement>(".git-panel-view-tab")]
-      .find((item) => item.textContent === "Branches")!
-      .click(),
-  );
+  await openTab("Branches");
   await vi.waitFor(() => expect(getButton("Pull · API")).not.toBeNull());
 
   await act(async () => getButton("Fetch de tous les dépôts").click());
@@ -727,11 +690,7 @@ it("re-reads only changed members' branches and blocks creating from a stale sou
   vi.mocked(api.readGitRepository).mockResolvedValue(repository({}));
   vi.mocked(api.readGitBranches).mockResolvedValue([main]);
   await render(undefined, [], []);
-  await act(async () =>
-    [...host.querySelectorAll<HTMLButtonElement>(".git-panel-view-tab")]
-      .find((item) => item.textContent === "Branches")!
-      .click(),
-  );
+  await openTab("Branches");
   await vi.waitFor(() => expect(getButton("Basculer · main")).not.toBeNull());
   await act(async () =>
     setInputValue(
@@ -741,15 +700,8 @@ it("re-reads only changed members' branches and blocks creating from a stale sou
       "feature",
     ),
   );
-  await act(async () =>
-    [...host.querySelectorAll<HTMLButtonElement>("button")]
-      .find((item) => item.textContent === "Créer la branche")!
-      .click(),
-  );
-  const confirm = () =>
-    [...document.querySelectorAll<HTMLButtonElement>("button")].find(
-      (item) => item.textContent === "Créer et basculer",
-    )!;
+  await act(async () => button("Créer la branche", host).click());
+  const confirm = () => button("Créer et basculer", dialog());
   expect(confirm().disabled).toBe(false);
 
   const repos: Record<string, (repo: GitRepository) => void> = {};
@@ -778,13 +730,8 @@ it("re-reads only changed members' branches and blocks creating from a stale sou
 it("closes, hides files and persists the tree layout", async () => {
   await render();
 
-  const files = host.querySelector<HTMLButtonElement>(
-    'button[aria-label="Masquer les fichiers"]',
-  )!;
-  const close = host.querySelector<HTMLButtonElement>(
-    'button[aria-label="Fermer les outils du projet"]',
-  )!;
-  await act(async () => close.click());
+  const files = getButton("Masquer les fichiers");
+  await act(async () => getButton("Fermer les outils du projet").click());
   expect(onClose).toHaveBeenCalledOnce();
 
   await act(async () => files.click());
@@ -897,26 +844,15 @@ it("corrects a diff that advances during a partial post-mutation refresh", async
       }),
     );
   });
-  let resolveAheadDiff!: (comparison: GitComparison) => void;
-  let resolveCurrentDiff!: (comparison: GitComparison) => void;
+  const aheadDiff = deferred<GitComparison>();
+  const currentDiff = deferred<GitComparison>();
   vi.mocked(api.readGitComparison).mockImplementation(
-    (_projectId, path, _side, version) => {
-      if (version === "a-v2")
-        return new Promise((resolve) => {
-          resolveAheadDiff = resolve;
-        });
-      if (version === "a-v3")
-        return new Promise((resolve) => {
-          resolveCurrentDiff = resolve;
-        });
-      return Promise.resolve({
-        path,
-        oldPath: null,
-        version: version ?? "",
-        before: {} as never,
-        after: {} as never,
-      });
-    },
+    (_projectId, path, _side, version) =>
+      version === "a-v2"
+        ? aheadDiff.promise
+        : version === "a-v3"
+          ? currentDiff.promise
+          : Promise.resolve(comparison(path, version ?? "")),
   );
   await render([member("a", "A"), member("b", "B")], [], []);
 
@@ -932,15 +868,7 @@ it("corrects a diff that advances during a partial post-mutation refresh", async
       "a-v2",
     ),
   );
-  await act(async () =>
-    resolveAheadDiff({
-      path: "a.ts",
-      oldPath: null,
-      version: "a-v3",
-      before: {} as never,
-      after: {} as never,
-    }),
-  );
+  await act(async () => aheadDiff.resolve(comparison("a.ts", "a-v3")));
   expect(api.readGitRepository).toHaveBeenCalledTimes(4);
 
   await act(async () =>
@@ -957,15 +885,7 @@ it("corrects a diff that advances during a partial post-mutation refresh", async
   expect(api.readGitRepository).toHaveBeenCalledTimes(6);
   expect(getButton("Préparer · a.ts").disabled).toBe(false);
 
-  await act(async () =>
-    resolveCurrentDiff({
-      path: "a.ts",
-      oldPath: null,
-      version: "a-v3",
-      before: {} as never,
-      after: {} as never,
-    }),
-  );
+  await act(async () => currentDiff.resolve(comparison("a.ts", "a-v3")));
   expect(getButton("Préparer · a.ts").disabled).toBe(false);
 });
 
@@ -1025,11 +945,7 @@ it("retries the post-mutation refresh when a member disconnects", async () => {
 it("unstages an individual staged file with the shared row action", async () => {
   await render();
 
-  await act(async () =>
-    host
-      .querySelector<HTMLButtonElement>('button[aria-label="Retirer · b.ts"]')!
-      .click(),
-  );
+  await act(async () => getButton("Retirer · b.ts").click());
   expect(api.unstageGitFiles).toHaveBeenCalledWith("api", ["b.ts"], "v1");
 });
 
@@ -1039,52 +955,32 @@ it("confirms discarding a file before restoring it", async () => {
   await act(async () =>
     getButton("Annuler les modifications… · src/a.ts").click(),
   );
-  const dialog = document.body.querySelector<HTMLElement>(
-    ".confirmation-dialog",
-  )!;
-  expect(dialog.textContent).toContain("src/a.ts");
-  await act(async () =>
-    dialog
-      .querySelector<HTMLButtonElement>(".confirmation-dialog-confirm")!
-      .click(),
-  );
+  expect(
+    document.body.querySelector(".confirmation-dialog")!.textContent,
+  ).toContain("src/a.ts");
+  await act(async () => confirmButton().click());
   expect(api.restoreGitFiles).toHaveBeenCalledWith("api", ["src/a.ts"], "v1");
 });
 
-it("blocks an open restore confirmation when its project disconnects", async () => {
-  const members = [member("api", "API")];
-  await render(members, [], []);
-
-  await act(async () =>
-    getButton("Annuler les modifications… · src/a.ts").click(),
-  );
-  const confirm = document.body.querySelector<HTMLButtonElement>(
-    ".confirmation-dialog-confirm",
-  )!;
-
-  await render(members, [], ["api"]);
-  expect(confirm.disabled).toBe(true);
-  await act(async () => confirm.click());
-  expect(api.restoreGitFiles).not.toHaveBeenCalled();
-});
-
-it.each(["removed", "scope changed"])(
-  "invalidates an open restore confirmation when its member is %s",
-  async (change) => {
+it.each<[string, (original: AgentProject) => AgentProject[], string[]]>([
+  ["disconnects", (original) => [original], ["api"]],
+  ["is removed", () => [], []],
+  [
+    "changes scope",
+    (original) => [{ ...original, path: "/srv/replacement" }],
+    [],
+  ],
+])(
+  "invalidates an open restore confirmation when its member %s",
+  async (_change, membersAfter, disconnectedAfter) => {
     const original = member("api", "API");
     await render([original], [], []);
     await act(async () =>
       getButton("Annuler les modifications… · src/a.ts").click(),
     );
-    const confirm = document.body.querySelector<HTMLButtonElement>(
-      ".confirmation-dialog-confirm",
-    )!;
+    const confirm = confirmButton();
 
-    await render(
-      change === "removed" ? [] : [{ ...original, path: "/srv/replacement" }],
-      [],
-      [],
-    );
+    await render(membersAfter(original), [], disconnectedAfter);
     expect(confirm.disabled).toBe(true);
     await act(async () => confirm.click());
     expect(api.restoreGitFiles).not.toHaveBeenCalled();
@@ -1106,16 +1002,8 @@ it("refuses restore and resolve actions for submodules", async () => {
   );
   await render([member("modules", "Modules")], []);
 
-  expect(
-    host.querySelector<HTMLButtonElement>(
-      'button[aria-label="Annuler les modifications… · vendor"]',
-    )?.disabled,
-  ).toBe(true);
-  expect(
-    [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent === "Marquer résolu…",
-    )?.disabled,
-  ).toBe(true);
+  expect(getButton("Annuler les modifications… · vendor").disabled).toBe(true);
+  expect(button("Marquer résolu…", host).disabled).toBe(true);
   expect(api.restoreGitFiles).not.toHaveBeenCalled();
   expect(api.resolveGitFiles).not.toHaveBeenCalled();
 });
@@ -1134,20 +1022,11 @@ it("confirms resolving a conflicted file", async () => {
   );
   await render([member("conflict", "Conflict")], []);
 
-  await act(async () =>
-    [...host.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent === "Marquer résolu…")!
-      .click(),
-  );
-  const dialog = document.body.querySelector<HTMLElement>(
-    ".confirmation-dialog",
-  )!;
-  expect(dialog.textContent).toContain("conflict.ts");
-  await act(async () =>
-    dialog
-      .querySelector<HTMLButtonElement>(".confirmation-dialog-confirm")!
-      .click(),
-  );
+  await act(async () => button("Marquer résolu…", host).click());
+  expect(
+    document.body.querySelector(".confirmation-dialog")!.textContent,
+  ).toContain("conflict.ts");
+  await act(async () => confirmButton().click());
   expect(api.resolveGitFiles).toHaveBeenCalledWith(
     "conflict",
     ["conflict.ts"],
@@ -1163,28 +1042,15 @@ it("detects conflict markers from the displayed snapshot", async () => {
       files: [{ ...file("conflict.ts", "U", "U"), conflict: true }],
     }),
   );
-  vi.mocked(api.readGitComparison).mockResolvedValue({
-    path: "conflict.ts",
-    oldPath: null,
-    version: "v1",
-    before: {} as never,
-    after: { text: "<<<<<<< ours\n=======\n>>>>>>> theirs\n" } as never,
-  });
+  vi.mocked(api.readGitComparison).mockResolvedValue(
+    comparison("conflict.ts", "v1", {
+      after: { text: "<<<<<<< ours\n=======\n>>>>>>> theirs\n" } as never,
+    }),
+  );
   await render([member("conflict-markers", "Conflict markers")], []);
 
-  await act(async () =>
-    [...host.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent === "Marquer résolu…")!
-      .click(),
-  );
-  const dialog = document.body.querySelector<HTMLElement>(
-    ".confirmation-dialog",
-  )!;
-  await act(async () =>
-    dialog
-      .querySelector<HTMLButtonElement>(".confirmation-dialog-confirm")!
-      .click(),
-  );
+  await act(async () => button("Marquer résolu…", host).click());
+  await act(async () => confirmButton().click());
   expect(api.resolveGitFiles).toHaveBeenCalledWith(
     "conflict-markers",
     ["conflict.ts"],
@@ -1207,13 +1073,11 @@ it("blocks selected-project actions while its displayed diff is stale", async ()
     );
   let resolveFreshDiff!: (comparison: GitComparison) => void;
   vi.mocked(api.readGitComparison)
-    .mockResolvedValueOnce({
-      path: "stale-conflict.ts",
-      oldPath: null,
-      version: "v1",
-      before: {} as never,
-      after: { text: "<<<<<<< old\n" } as never,
-    })
+    .mockResolvedValueOnce(
+      comparison("stale-conflict.ts", "v1", {
+        after: { text: "<<<<<<< old\n" } as never,
+      }),
+    )
     .mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -1224,21 +1088,17 @@ it("blocks selected-project actions while its displayed diff is stale", async ()
   await render(members, [{ id: "turn", projectId: "stale" }], []);
 
   await render(members, [], []);
-  const resolve = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-    (button) => button.textContent === "Marquer résolu…",
-  )!;
+  const resolve = button("Marquer résolu…", host);
   expect(resolve.disabled).toBe(true);
   await act(async () => resolve.click());
   expect(document.body.querySelector(".confirmation-dialog")).toBeNull();
 
   await act(async () =>
-    resolveFreshDiff({
-      path: "stale-conflict.ts",
-      oldPath: null,
-      version: "v2",
-      before: {} as never,
-      after: { text: "resolved\n" } as never,
-    }),
+    resolveFreshDiff(
+      comparison("stale-conflict.ts", "v2", {
+        after: { text: "resolved\n" } as never,
+      }),
+    ),
   );
 });
 
@@ -1249,28 +1109,18 @@ it("keeps actions blocked and rereads status when a completed diff has another v
       files: [file("ahead.ts", ".", "M")],
     }),
   );
-  vi.mocked(api.readGitComparison).mockResolvedValue({
-    path: "ahead.ts",
-    oldPath: null,
-    version: "diff-v2",
-    before: {} as never,
-    after: {} as never,
-  });
+  vi.mocked(api.readGitComparison).mockResolvedValue(
+    comparison("ahead.ts", "diff-v2"),
+  );
   await render([member("diff-ahead", "Diff ahead")], [], []);
 
   await vi.waitFor(() =>
     expect(api.readGitRepository).toHaveBeenCalledTimes(2),
   );
-  expect(
-    host.querySelector<HTMLButtonElement>(
-      'button[aria-label="Préparer · ahead.ts"]',
-    )?.disabled,
-  ).toBe(true);
-  expect(
-    host.querySelector<HTMLButtonElement>(
-      'button[aria-label="Annuler les modifications… · ahead.ts"]',
-    )?.disabled,
-  ).toBe(true);
+  expect(getButton("Préparer · ahead.ts").disabled).toBe(true);
+  expect(getButton("Annuler les modifications… · ahead.ts").disabled).toBe(
+    true,
+  );
 });
 
 it("runs project mutations sequentially and continues after failure", async () => {
@@ -1280,14 +1130,10 @@ it("runs project mutations sequentially and continues after failure", async () =
       files: [file(`${projectId}.ts`, ".", "M")],
     }),
   );
-  let rejectFirst!: (reason: unknown) => void;
-  let resolveSecond!: (result: GitMutationResult) => void;
-  vi.mocked(api.stageGitFiles).mockImplementation(
-    (projectId) =>
-      new Promise((resolve, reject) => {
-        if (projectId === "api") rejectFirst = reject;
-        else resolveSecond = resolve;
-      }),
+  const first = deferred<GitMutationResult>();
+  const second = deferred<GitMutationResult>();
+  vi.mocked(api.stageGitFiles).mockImplementation((projectId) =>
+    projectId === "api" ? first.promise : second.promise,
   );
   await render([member("api", "API"), member("docs", "Docs")], []);
 
@@ -1297,7 +1143,7 @@ it("runs project mutations sequentially and continues after failure", async () =
   expect(api.stageGitFiles).toHaveBeenCalledTimes(1);
   expect(api.stageGitFiles).toHaveBeenCalledWith("api", ["api.ts"], "v-api");
   await act(async () => {
-    rejectFirst({
+    first.reject({
       code: "dirty",
       message: "private backend detail",
       uncertain: true,
@@ -1311,7 +1157,7 @@ it("runs project mutations sequentially and continues after failure", async () =
     "v-docs",
   );
   await act(async () =>
-    resolveSecond({ oid: null, message: "Staged", warning: null }),
+    second.resolve({ oid: null, message: "Staged", warning: null }),
   );
 
   const failure = getNotifications().find((item) =>
@@ -1336,13 +1182,8 @@ it("notifies the executed prefix before stopping an invalidated mutation batch",
       files: [file(`${projectId}.ts`, ".", "M")],
     }),
   );
-  let rejectFirst!: (reason: unknown) => void;
-  vi.mocked(api.stageGitFiles).mockImplementation(
-    () =>
-      new Promise((_, reject) => {
-        rejectFirst = reject;
-      }),
-  );
+  const first = deferred<GitMutationResult>();
+  vi.mocked(api.stageGitFiles).mockImplementation(() => first.promise);
   const members = [member("api", "API"), member("docs", "Docs")];
   await render(members, [], []);
 
@@ -1352,7 +1193,7 @@ it("notifies the executed prefix before stopping an invalidated mutation batch",
 
   await render(members, [], ["docs"]);
   await act(async () =>
-    rejectFirst({
+    first.reject({
       code: "dirty",
       message: "private backend detail",
       uncertain: true,
@@ -1446,9 +1287,7 @@ it("shares resizing and file navigation with the project view", async () => {
   const vertical = host.querySelector<HTMLElement>(
     '[role="separator"][aria-orientation="vertical"]',
   )!;
-  const consumer = consumerHost.querySelector<HTMLButtonElement>(
-    'button[aria-label="ratio consumer"]',
-  )!;
+  const consumer = button("ratio consumer", consumerHost);
   expect(vertical.getAttribute("aria-valuenow")).toBe("40");
   expect(consumer.textContent).toBe("28");
   await act(async () =>
@@ -1472,25 +1311,15 @@ it("shares resizing and file navigation with the project view", async () => {
   expect(vertical.getAttribute("aria-valuenow")).toBe("80");
   expect(consumer.textContent).toBe("80");
 
-  const previous = host.querySelector<HTMLButtonElement>(
-    'button[aria-label="Fichier précédent"]',
-  )!;
-  const next = host.querySelector<HTMLButtonElement>(
-    'button[aria-label="Fichier suivant"]',
-  )!;
-  expect(previous.disabled).toBe(true);
-  await act(async () => next.click());
+  expect(getButton("Fichier précédent").disabled).toBe(true);
+  await act(async () => getButton("Fichier suivant").click());
   expect(api.readGitComparison).toHaveBeenLastCalledWith(
     "api",
     "src/new.ts",
     "unstaged",
     "v1",
   );
-  expect(
-    host.querySelector<HTMLButtonElement>(
-      'button[aria-label="Fichier précédent"]',
-    )?.disabled,
-  ).toBe(false);
+  expect(getButton("Fichier précédent").disabled).toBe(false);
 
   await act(async () =>
     host
@@ -1507,9 +1336,7 @@ it("shares resizing and file navigation with the project view", async () => {
   );
   expect(host.querySelector("[data-diff]")?.textContent).toBe("src/new.ts");
 
-  await act(async () =>
-    host.querySelector<HTMLButtonElement>('[aria-label="Ouvrir API"]')!.click(),
-  );
+  await act(async () => getButton("Ouvrir API").click());
   expect(onSelectProject).toHaveBeenCalledWith("api");
 
   act(() => consumerRoot.unmount());
@@ -1529,41 +1356,25 @@ it("keeps file navigation focused while a new diff is pending", async () => {
       ? new Promise((resolve) => {
           resolveDiff = resolve;
         })
-      : Promise.resolve({
-          path,
-          oldPath: null,
-          version: "focus-v1",
-          before: {} as never,
-          after: {} as never,
-        }),
+      : Promise.resolve(comparison(path, "focus-v1")),
   );
   await render([member("focus", "Focus")], []);
 
-  const next = host.querySelector<HTMLButtonElement>(
-    'button[aria-label="Fichier suivant"]',
-  )!;
+  const next = getButton("Fichier suivant");
   await act(async () => {
     next.focus();
     next.click();
   });
   expect(document.activeElement).toBe(next);
-  expect(host.querySelector('button[aria-label="Fichier suivant"]')).toBe(next);
+  expect(getButton("Fichier suivant")).toBe(next);
   expect(
     host.querySelector(".git-panel-centered-status")?.textContent,
   ).toContain("Lecture du diff…");
   expect(host.querySelector(".git-diff-content > [data-diff]")).toBeNull();
 
-  await act(async () =>
-    resolveDiff({
-      path: "second.ts",
-      oldPath: null,
-      version: "focus-v1",
-      before: {} as never,
-      after: {} as never,
-    }),
-  );
+  await act(async () => resolveDiff(comparison("second.ts", "focus-v1")));
   expect(document.activeElement).toBe(next);
-  expect(host.querySelector('button[aria-label="Fichier suivant"]')).toBe(next);
+  expect(getButton("Fichier suivant")).toBe(next);
   expect(host.querySelector("[data-diff]")?.textContent).toBe("second.ts");
 });
 
@@ -1685,23 +1496,15 @@ it("does not publish or cache a late diff from a previous scope", async () => {
   await render([{ ...original, path: "/srv/new-scope" }], [], []);
 
   await act(async () =>
-    resolveNew({
-      path: "same.ts",
-      oldPath: null,
-      version: "new-v",
-      before: { text: "new" } as never,
-      after: {} as never,
-    }),
+    resolveNew(
+      comparison("same.ts", "new-v", { before: { text: "new" } as never }),
+    ),
   );
   expect(host.querySelector("[data-diff]")?.textContent).toBe("same.ts");
   await act(async () =>
-    resolveOld({
-      path: "same.ts",
-      oldPath: null,
-      version: "old-v",
-      before: { text: "old" } as never,
-      after: {} as never,
-    }),
+    resolveOld(
+      comparison("same.ts", "old-v", { before: { text: "old" } as never }),
+    ),
   );
   expect(host.querySelector("[data-diff]")?.textContent).toBe("same.ts");
 
@@ -1721,24 +1524,15 @@ it("retries a failed diff for the same selection", async () => {
   );
   vi.mocked(api.readGitComparison)
     .mockRejectedValueOnce(new Error("diff failed"))
-    .mockResolvedValueOnce({
-      path: "retry.ts",
-      oldPath: null,
-      version: "v1",
-      before: {} as never,
-      after: {} as never,
-    });
+    .mockResolvedValueOnce(comparison("retry.ts", "v1"));
   await render([member("retry-diff", "Retry diff")], [], []);
 
-  const retry = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-    (button) => button.textContent === "Réessayer",
-  )!;
-  await act(async () => retry.click());
+  await act(async () => button("Réessayer", host).click());
   expect(api.readGitComparison).toHaveBeenCalledTimes(2);
   expect(host.querySelector("[data-diff]")?.textContent).toBe("retry.ts");
 });
 
-async function commentFirstLine(path: string) {
+async function renderCommentPanel() {
   vi.mocked(agentApi.sendAgentSessionMessage).mockResolvedValue({
     id: "m1",
     sessionId: "group-agent",
@@ -1748,53 +1542,42 @@ async function commentFirstLine(path: string) {
     createdAt: "2026-09-29T10:12:00Z",
     deliveredAt: null,
   } satisfies AgentSessionMessage);
-  await act(async () => {
-    root.render(
-      <ProjectGroupPanel
-        groupName="Jinka"
-        members={[member("api", "API"), member("docs", "Docs")]}
-        disconnectedProjectIds={[]}
-        workingSessions={[]}
-        visible
-        onClose={onClose}
-        onSelectProject={onSelectProject}
-        commentTargets={[
-          {
-            sessionId: "docs-agent",
-            projectId: "docs",
-            name: "Docs agent",
-            executable: "pi",
-          },
-          {
-            sessionId: "group-agent",
-            projectId: "group",
-            name: "Jinka",
-            executable: "claude",
-          },
-          {
-            sessionId: "api-agent",
-            projectId: "api",
-            name: "API agent",
-            executable: "omp",
-          },
-        ]}
-      />,
-    );
+  await render([member("api", "API"), member("docs", "Docs")], [], [], {
+    commentTargets: [
+      {
+        sessionId: "docs-agent",
+        projectId: "docs",
+        name: "Docs agent",
+        executable: "pi",
+      },
+      {
+        sessionId: "group-agent",
+        projectId: "group",
+        name: "Jinka",
+        executable: "claude",
+      },
+      {
+        sessionId: "api-agent",
+        projectId: "api",
+        name: "API agent",
+        executable: "omp",
+      },
+    ],
   });
+}
+
+// Comments line 1 of the diff already shown at `path`; does not render.
+async function sendFirstLineComment(path: string) {
   await vi.waitFor(() =>
     expect(host.querySelector("[data-diff]")?.textContent).toBe(path),
   );
+  await act(async () => button("Select line 1", host).click());
   await act(async () =>
-    [...host.querySelectorAll("button")]
-      .find((button) => button.textContent === "Select line 1")!
-      .click(),
+    setInputValue(
+      host.querySelector<HTMLTextAreaElement>(".git-diff-comment textarea")!,
+      "Renomme cet appel.",
+    ),
   );
-  const textarea = host.querySelector<HTMLTextAreaElement>(
-    ".git-diff-comment textarea",
-  )!;
-  await act(async () => {
-    setInputValue(textarea, "Renomme cet appel.");
-  });
   await act(async () =>
     host
       .querySelector<HTMLButtonElement>(
@@ -1806,7 +1589,8 @@ async function commentFirstLine(path: string) {
 }
 
 it("comments a member's diff for the group agent, not another member's agent", async () => {
-  const [sessionId, , body] = await commentFirstLine("src/a.ts");
+  await renderCommentPanel();
+  const [sessionId, , body] = await sendFirstLineComment("src/a.ts");
   expect(sessionId).toBe("group-agent");
   expect(body.split("\n")[0]).toBe(
     "Soreno comment on src/a.ts line 1 in API: Renomme cet appel.",
@@ -1827,39 +1611,19 @@ it("runs git from the member's Git root when the member is a subdirectory", asyn
         })
       : repository({ availability: "notRepository" }),
   );
-  const [, , body] = await commentFirstLine("api/src/a.ts");
+  await renderCommentPanel();
+  const [, , body] = await sendFirstLineComment("api/src/a.ts");
   expect(body).toContain("Repository: API at /srv/mono repo\n");
   expect(body).toContain("`git -C '/srv/mono repo' diff -- api/src/a.ts`");
 });
 
 it("comments a member's merge request diff from the group overview for the group agent", async () => {
-  const mr: ForgeRequestDetail = {
-    number: 7,
+  const request = mr("api", 7, "2026-11-10T00:00:00Z", {
     title: "Fix API",
-    author: "ada",
     sourceBranch: "feat/api",
-    targetBranch: "main",
-    crossRepository: false,
-    draft: false,
-    state: "open",
-    checks: null,
-    review: null,
-    conflicts: false,
-    createdAt: "2026-11-10T00:00:00Z",
-    url: "https://gitlab.com/jinka/api/-/merge_requests/7",
-    body: "",
-    headOid: "head-api",
     baseOid: "base-api",
-    reviewers: [],
-    labels: [],
-    checkRuns: [],
-    commits: [],
-    mergeBlockers: [],
-    mergeMethods: ["merge"],
-    deleteSourceBranch: false,
     changedFiles: 1,
-    repository: "gitlab.com/jinka/api",
-  };
+  });
   vi.mocked(api.readGitRepository).mockImplementation(async (projectId) =>
     projectId === "api"
       ? repository({
@@ -1880,73 +1644,21 @@ it("comments a member's merge request diff from the group overview for the group
     webUrl: "https://gitlab.com/jinka/api",
   });
   vi.mocked(forgeApi.readForgeRequests).mockImplementation(async (projectId) =>
-    projectId === "api" ? [mr] : [],
+    projectId === "api" ? [request] : [],
   );
-  vi.mocked(forgeApi.readForgeRequest).mockResolvedValue(mr);
+  vi.mocked(forgeApi.readForgeRequest).mockResolvedValue(request);
   vi.mocked(forgeApi.readForgeChanges).mockResolvedValue({
     base: "base-api",
     head: "head-api",
     files: [file("api/src/a.ts", ".", "M")],
   });
-  vi.mocked(forgeApi.readForgeComparison).mockResolvedValue({
-    path: "api/src/a.ts",
-    oldPath: null,
-    version: "base-api..head-api",
-    before: {} as never,
-    after: {} as never,
-  });
-  vi.mocked(agentApi.sendAgentSessionMessage).mockResolvedValue({
-    id: "m1",
-    sessionId: "group-agent",
-    body: "",
-    status: "queued",
-    error: null,
-    createdAt: "2026-09-29T10:12:00Z",
-    deliveredAt: null,
-  } satisfies AgentSessionMessage);
+  vi.mocked(forgeApi.readForgeComparison).mockResolvedValue(
+    comparison("api/src/a.ts", "base-api..head-api"),
+  );
+  await renderCommentPanel();
 
-  await act(async () => {
-    root.render(
-      <ProjectGroupPanel
-        groupName="Jinka"
-        members={[member("api", "API"), member("docs", "Docs")]}
-        disconnectedProjectIds={[]}
-        workingSessions={[]}
-        visible
-        onClose={onClose}
-        onSelectProject={onSelectProject}
-        commentTargets={[
-          {
-            sessionId: "docs-agent",
-            projectId: "docs",
-            name: "Docs agent",
-            executable: "pi",
-          },
-          {
-            sessionId: "group-agent",
-            projectId: "group",
-            name: "Jinka",
-            executable: "claude",
-          },
-          {
-            sessionId: "api-agent",
-            projectId: "api",
-            name: "API agent",
-            executable: "omp",
-          },
-        ]}
-      />,
-    );
-  });
-
-  const requestsTab = await vi.waitFor(() => {
-    const found = [
-      ...host.querySelectorAll<HTMLButtonElement>(".git-panel-view-tab"),
-    ].find((item) => item.textContent === "Merge requests");
-    expect(found).toBeDefined();
-    return found!;
-  });
-  await act(async () => requestsTab.click());
+  await vi.waitFor(() => viewTab("Merge requests"));
+  await openTab("Merge requests");
   const filesTab = await vi.waitFor(() => {
     const found = [
       ...host.querySelectorAll<HTMLButtonElement>(".git-forge-tab-button"),
@@ -1955,28 +1667,7 @@ it("comments a member's merge request diff from the group overview for the group
     return found!;
   });
   await act(async () => filesTab.click());
-  await vi.waitFor(() =>
-    expect(host.querySelector("[data-diff]")?.textContent).toBe("api/src/a.ts"),
-  );
-  await act(async () =>
-    [...host.querySelectorAll("button")]
-      .find((button) => button.textContent === "Select line 1")!
-      .click(),
-  );
-  const textarea = host.querySelector<HTMLTextAreaElement>(
-    ".git-diff-comment textarea",
-  )!;
-  await act(async () => setInputValue(textarea, "Renomme cet appel."));
-  await act(async () =>
-    host
-      .querySelector<HTMLButtonElement>(
-        '.git-diff-comment button[type="submit"]',
-      )!
-      .click(),
-  );
-
-  const [sessionId, , body] = vi.mocked(agentApi.sendAgentSessionMessage).mock
-    .calls[0];
+  const [sessionId, , body] = await sendFirstLineComment("api/src/a.ts");
   expect(sessionId).toBe("group-agent");
   expect(body.split("\n")[0]).toBe(
     "Soreno comment on api/src/a.ts line 1 in API (MR !7): Renomme cet appel.",
@@ -1999,26 +1690,15 @@ it("offers member file path actions, typing absolute paths into the group agent"
   vi.mocked(agentApi.writeAgentTerminal).mockResolvedValue(undefined);
   const onAgentInput = vi.fn();
   const onOpenFile = vi.fn();
-  await act(async () => {
-    root.render(
-      <ProjectGroupPanel
-        groupName="Jinka"
-        members={[member("api", "API")]}
-        disconnectedProjectIds={[]}
-        workingSessions={[]}
-        visible
-        activeAgentTarget={{
-          sessionId: "group-agent",
-          projectId: "group",
-          name: "Group agent",
-          executable: "claude",
-        }}
-        onAgentInput={onAgentInput}
-        onOpenFile={onOpenFile}
-        onClose={onClose}
-        onSelectProject={onSelectProject}
-      />,
-    );
+  await render([member("api", "API")], [], [], {
+    activeAgentTarget: {
+      sessionId: "group-agent",
+      projectId: "group",
+      name: "Group agent",
+      executable: "claude",
+    },
+    onAgentInput,
+    onOpenFile,
   });
   await act(async () =>
     vi.waitFor(() => expect(api.readGitPathPrefix).toHaveBeenCalledWith("api")),

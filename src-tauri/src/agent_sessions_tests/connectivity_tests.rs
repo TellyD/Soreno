@@ -1,62 +1,27 @@
 use super::*;
 
-#[derive(Debug)]
-struct TestKiller;
-impl ChildKiller for TestKiller {
-    fn kill(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-    fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
-        Box::new(Self)
-    }
-}
-
 fn exited_ssh_runtime(connection: SshConnection, run_token: &str) -> Arc<Runtime> {
-    #[cfg(windows)]
-    let _ = run_token;
     Arc::new(Runtime {
         output: Mutex::new(Output {
             exited: true,
             exit_code: Some(0),
             ..Output::default()
         }),
-        grid: Mutex::new(None),
-        writer: Mutex::new(None),
-        size: Mutex::new(size(80, 24).unwrap()),
-        master: Mutex::new(None),
-        killer: Mutex::new(Box::new(TestKiller)),
         remote_clipboard: Some(RemoteClipboard::new(connection, None)),
-        local_attachment_directory: Mutex::new(None),
-        remote_sidecar_generation: None,
-        #[cfg(windows)]
-        wsl: None,
-        #[cfg(windows)]
-        process_handle: 0,
-        #[cfg(unix)]
-        run_token: run_token.into(),
-        keeps_history: false,
-        #[cfg(unix)]
-        shell_pid: None,
+        ..test_runtime(run_token)
     })
 }
 #[test]
 fn accepts_only_supported_clipboard_image_signatures() {
-    assert_eq!(
-        clipboard_image_extension("image/png", b"\x89PNG\r\n\x1a\nrest").unwrap(),
-        "png"
-    );
-    assert_eq!(
-        clipboard_image_extension("image/jpeg", b"\xff\xd8\xffrest").unwrap(),
-        "jpg"
-    );
-    assert_eq!(
-        clipboard_image_extension("image/gif", b"GIF89arest").unwrap(),
-        "gif"
-    );
-    assert_eq!(
-        clipboard_image_extension("image/webp", b"RIFFxxxxWEBPrest").unwrap(),
-        "webp"
-    );
+    let cases: [(&str, &[u8], &str); 4] = [
+        ("image/png", b"\x89PNG\r\n\x1a\nrest", "png"),
+        ("image/jpeg", b"\xff\xd8\xffrest", "jpg"),
+        ("image/gif", b"GIF89arest", "gif"),
+        ("image/webp", b"RIFFxxxxWEBPrest", "webp"),
+    ];
+    for (mime, bytes, extension) in cases {
+        assert_eq!(clipboard_image_extension(mime, bytes).unwrap(), extension);
+    }
     assert!(clipboard_image_extension("image/png", b"not-png").is_err());
     assert!(clipboard_image_extension("text/plain", b"\x89PNG\r\n\x1a\n").is_err());
 }
@@ -71,12 +36,7 @@ fn remote_clipboard_directory_must_be_a_soreno_runtime_directory() {
 }
 #[test]
 fn dropped_files_are_staged_privately_and_remote_paths_are_validated() {
-    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
-    let root = std::env::temp_dir().join(format!(
-        "soreno-attachment-test-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
+    let root = unique_temp_path("soreno-attachment-test");
     let filename = "rapport 'été'.pdf";
     attachment_filename(filename).unwrap();
     for invalid in ["", ".", "..", "a/b", "a\\b", "bad\nname"] {
@@ -146,12 +106,7 @@ fn windows_attachment_filenames_reject_drive_and_stream_syntax() {
 }
 #[test]
 fn opening_another_instance_preserves_the_first_instance_staging() {
-    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
-    let app_data = std::env::temp_dir().join(format!(
-        "soreno-attachment-instances-test-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
+    let app_data = unique_temp_path("soreno-attachment-instances-test");
     let first = AgentSessions::open(&app_data).unwrap();
     let first_directory = lock(&first.store)
         .unwrap()
@@ -650,14 +605,10 @@ fn disconnected_project_guards_remote_access_but_remains_editable() {
     let mut changed = remote;
     changed.name = "Projet SSH renommé".into();
     state.save_project(changed.clone()).unwrap();
+    let workspace = state.workspace().unwrap();
+    assert_eq!(workspace.disconnected_project_ids, ["remote"]);
     assert_eq!(
-        state.workspace().unwrap().disconnected_project_ids,
-        ["remote"]
-    );
-    assert_eq!(
-        state
-            .workspace()
-            .unwrap()
+        workspace
             .projects
             .into_iter()
             .find(|project| project.id == "remote")
@@ -849,16 +800,13 @@ fn disconnect_marks_shared_connection_projects_and_stops_runtimes() {
             .collect::<HashSet<_>>(),
         HashSet::from(["remote".into(), "shared".into()])
     );
-    assert!(
-        lock(&first_runtime.remote_clipboard.as_ref().unwrap().state)
-            .unwrap()
-            .closed
-    );
-    assert!(
-        lock(&second_runtime.remote_clipboard.as_ref().unwrap().state)
-            .unwrap()
-            .closed
-    );
+    for runtime in [&first_runtime, &second_runtime] {
+        assert!(
+            lock(&runtime.remote_clipboard.as_ref().unwrap().state)
+                .unwrap()
+                .closed
+        );
+    }
     state
         .set_project_connected_with(&remote.id, false, |_, _| panic!("unexpected validation"))
         .unwrap();
@@ -1112,18 +1060,13 @@ fn reconnect_stabilizes_ssh_before_validating_directory() {
     .unwrap();
     assert_eq!(*steps.borrow(), ["ready", "validate"]);
 
-    let validated = std::cell::Cell::new(false);
     assert!(validate_reconnected_project_directory(
         &remote.environment,
         &remote.path,
         |_| Err("relay unavailable".into()),
-        |_, _| {
-            validated.set(true);
-            Ok(None)
-        },
+        |_, _| panic!("validated after readiness failure"),
     )
     .is_err());
-    assert!(!validated.get());
 }
 
 #[test]
@@ -1188,27 +1131,19 @@ fn blocked_remote_start_allows_other_reads_and_serializes_same_session_stop() {
 
     let (prepare_entered, prepare_started) = std::sync::mpsc::sync_channel(0);
     let (release_prepare, prepare_released) = std::sync::mpsc::sync_channel(0);
-    let (start_result_sender, start_result_receiver) = std::sync::mpsc::sync_channel(0);
     let (stop_entered, stop_started) = std::sync::mpsc::sync_channel(0);
     thread::scope(|scope| {
         let state_for_start = &state;
         let expected_connection = remote.environment.ssh.clone();
-        scope.spawn(move || {
-            let result = state_for_start.start_with(
-                "session",
-                80,
-                24,
-                None,
-                |kind, connection, session_id| {
-                    assert_eq!(kind, "ssh");
-                    assert_eq!(connection, expected_connection.as_ref());
-                    assert_eq!(session_id, "session");
-                    prepare_entered.send(()).unwrap();
-                    prepare_released.recv().unwrap();
-                    Err("probe interrupted".into())
-                },
-            );
-            start_result_sender.send(result).unwrap();
+        let start = scope.spawn(move || {
+            state_for_start.start_with("session", 80, 24, None, |kind, connection, session_id| {
+                assert_eq!(kind, "ssh");
+                assert_eq!(connection, expected_connection.as_ref());
+                assert_eq!(session_id, "session");
+                prepare_entered.send(()).unwrap();
+                prepare_released.recv().unwrap();
+                Err("probe interrupted".into())
+            })
         });
         prepare_started.recv().unwrap();
 
@@ -1233,10 +1168,7 @@ fn blocked_remote_start_allows_other_reads_and_serializes_same_session_stop() {
             Err(std::sync::mpsc::RecvTimeoutError::Timeout)
         );
         release_prepare.send(()).unwrap();
-        assert_eq!(
-            start_result_receiver.recv().unwrap().unwrap_err(),
-            "probe interrupted"
-        );
+        assert_eq!(start.join().unwrap().unwrap_err(), "probe interrupted");
         stop_started.recv_timeout(Duration::from_secs(1)).unwrap();
 
         assert!(read_completed, "the SSH probe held the session store");
@@ -1391,11 +1323,7 @@ fn workspace_keeps_uncertain_remote_metadata_without_ssh_io() {
     saved.executable = "pi".into();
     saved.args.clear();
     state.save_session(saved.clone()).unwrap();
-    let metadata_path = std::env::temp_dir().join(format!(
-        "soreno-workspace-sidecar-{}-{}.json",
-        std::process::id(),
-        chrono::Utc::now().timestamp_nanos_opt().unwrap()
-    ));
+    let metadata_path = unique_temp_path("soreno-workspace-sidecar").with_extension("json");
     std::fs::write(
         &metadata_path,
         serde_json::json!({
@@ -1491,16 +1419,7 @@ fn ssh_auth_rotation_preserves_target_sessions_and_conversation_metadata() {
             host_key: None,
         }),
     };
-    {
-        let store = lock(&state.store).unwrap();
-        store
-            .db
-            .execute(
-                "INSERT INTO agent_projects(id,data) VALUES (?1,?2)",
-                params![remote.id, serde_json::to_string(&remote).unwrap()],
-            )
-            .unwrap();
-    }
+    insert_project(&state, &remote);
     let mut agent = session();
     agent.executable = "pi".into();
     agent.args.clear();
@@ -1530,26 +1449,7 @@ fn ssh_auth_rotation_preserves_target_sessions_and_conversation_metadata() {
     connection.host_key = Some(format!("ssh-ed25519 {}", STANDARD.encode(key)));
     assert!(same_project_target(&remote, &rotated));
 
-    let runtime = Arc::new(Runtime {
-        output: Mutex::new(Output::default()),
-        grid: Mutex::new(None),
-        writer: Mutex::new(None),
-        size: Mutex::new(size(80, 24).unwrap()),
-        master: Mutex::new(None),
-        killer: Mutex::new(Box::new(TestKiller)),
-        remote_clipboard: None,
-        local_attachment_directory: Mutex::new(None),
-        remote_sidecar_generation: None,
-        #[cfg(windows)]
-        wsl: None,
-        #[cfg(windows)]
-        process_handle: 0,
-        #[cfg(unix)]
-        run_token: "ssh-auth-rotation-test-no-process".into(),
-        keeps_history: false,
-        #[cfg(unix)]
-        shell_pid: None,
-    });
+    let runtime = Arc::new(test_runtime("ssh-auth-rotation-test-no-process"));
     lock(&state.store)
         .unwrap()
         .runtimes
@@ -1761,16 +1661,7 @@ fn new_project_git_lease_inserts_once_without_releasing_the_guard_early() {
 
     let mut collision = reserved.clone();
     collision.name = "Collision".into();
-    {
-        let store = lock(&state.store).unwrap();
-        store
-            .db
-            .execute(
-                "INSERT INTO agent_projects(id,data) VALUES (?1,?2)",
-                params![collision.id, serde_json::to_string(&collision).unwrap()],
-            )
-            .unwrap();
-    }
+    insert_project(&state, &collision);
     assert!(lease.insert_project(reserved).is_err());
     assert_eq!(state.project("reserved").unwrap().name, "Collision");
     drop(state.begin_git_operation_for_new_project("next").unwrap());

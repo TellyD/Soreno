@@ -55,6 +55,41 @@ pub(super) fn insert_project(state: &AgentSessions, project: &AgentProject) {
         )
         .unwrap();
 }
+#[derive(Debug)]
+struct NoopKiller;
+impl ChildKiller for NoopKiller {
+    fn kill(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+        Box::new(Self)
+    }
+}
+/// An active runtime without process, PTY or remote clipboard.
+fn test_runtime(run_token: &str) -> Runtime {
+    #[cfg(windows)]
+    let _ = run_token;
+    Runtime {
+        output: Mutex::new(Output::default()),
+        grid: Mutex::new(None),
+        writer: Mutex::new(None),
+        size: Mutex::new(size(80, 24).unwrap()),
+        master: Mutex::new(None),
+        killer: Mutex::new(Box::new(NoopKiller)),
+        remote_clipboard: None,
+        local_attachment_directory: Mutex::new(None),
+        remote_sidecar_generation: None,
+        #[cfg(windows)]
+        wsl: None,
+        #[cfg(windows)]
+        process_handle: 0,
+        #[cfg(unix)]
+        run_token: run_token.into(),
+        keeps_history: false,
+        #[cfg(unix)]
+        shell_pid: None,
+    }
+}
 fn disconnect_project(state: &AgentSessions, project_id: &str) -> Result<()> {
     state.set_project_connected_with(project_id, false, |_, _| Ok(None))
 }

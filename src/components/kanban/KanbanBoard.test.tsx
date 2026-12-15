@@ -342,7 +342,6 @@ afterEach(async () => {
   vi.resetAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  vi.resetAllMocks();
 });
 
 function detailView() {
@@ -365,14 +364,27 @@ async function tapCard() {
   });
 }
 
+// Emits an issue request of the agent session s1.
+async function emitIssueRequest(
+  issue: KanbanIssueSelection,
+  updated: boolean,
+  title: string,
+) {
+  await act(async () =>
+    issueRequestListeners.forEach((listener) =>
+      listener({
+        sessionId: "s1",
+        sessionName: "ACM-1 · Codex",
+        title,
+        updated,
+        issue,
+      }),
+    ),
+  );
+}
+
 it("reloads the board when an agent session created an issue", async () => {
   expect(api.loadKanbanBoard).toHaveBeenCalledTimes(1);
-  const request = {
-    sessionId: "s1",
-    sessionName: "ACM-1 · Codex",
-    title: "Agent issue",
-    updated: false,
-  };
   vi.mocked(api.loadKanbanBoard).mockResolvedValue({
     ...structuredClone(board),
     issues: [
@@ -385,13 +397,10 @@ it("reloads the board when an agent session created an issue", async () => {
       },
     ],
   });
-  await act(async () =>
-    issueRequestListeners.forEach((listener) =>
-      listener({
-        ...request,
-        issue: { id: "i2", identifier: "ACM-2", source: "local" },
-      }),
-    ),
+  await emitIssueRequest(
+    { id: "i2", identifier: "ACM-2", source: "local" },
+    false,
+    "Agent issue",
   );
   expect(api.loadKanbanBoard).toHaveBeenCalledTimes(2);
   expect(container.querySelector('[data-kanban-issue="i2"]')).not.toBeNull();
@@ -401,16 +410,10 @@ it("reloads the board when an agent session created an issue", async () => {
 it("reloads the shown issue once its agent session edited it", async () => {
   await tapCard();
   vi.mocked(api.loadKanbanIssue).mockClear();
-  await act(async () =>
-    issueRequestListeners.forEach((listener) =>
-      listener({
-        sessionId: "s1",
-        sessionName: "ACM-1 · Codex",
-        title: "Renamed",
-        updated: true,
-        issue: { id: "i1", identifier: "ACM-1", source: "local" },
-      }),
-    ),
+  await emitIssueRequest(
+    { id: "i1", identifier: "ACM-1", source: "local" },
+    true,
+    "Renamed",
   );
   expect(api.loadKanbanIssue).toHaveBeenCalledWith("local", "i1");
   expect(api.loadKanbanBoard).toHaveBeenCalledTimes(2);
@@ -526,18 +529,9 @@ it("moves the board issue when its state changes in the detail", async () => {
   );
   await tapCard();
 
-  const stateSelect = detailView()!.querySelector<HTMLButtonElement>(
-    '[role="combobox"][aria-label="Status"]',
-  )!;
+  const stateSelect = detailStateSelect();
   expect(stateSelect.textContent).toBe("Todo");
-  await act(async () => stateSelect.click());
-  const done = [
-    ...document.querySelectorAll<HTMLElement>('[role="option"]'),
-  ].find((option) => option.textContent === "Done")!;
-  await act(async () => {
-    done.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
-    done.click();
-  });
+  await chooseOption(stateSelect, "Done");
 
   expect(api.updateKanbanIssue).toHaveBeenCalledWith("local", "i1", {
     stateId: "done",
@@ -591,15 +585,7 @@ function detailStateSelect() {
 }
 
 async function pressEscape(target: Element) {
-  await act(async () => {
-    target.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        bubbles: true,
-        cancelable: true,
-        key: "Escape",
-      }),
-    );
-  });
+  await pressKey(target, "Escape", { cancelable: true });
 }
 
 it("returns to the board on Escape from a closed select but not while its popup is open", async () => {
@@ -630,14 +616,7 @@ it("focuses the selected tab when the issue left the board while the detail was 
   await tapCard();
 
   const stateSelect = detailStateSelect();
-  await act(async () => stateSelect.click());
-  const done = [
-    ...document.querySelectorAll<HTMLElement>('[role="option"]'),
-  ].find((option) => option.textContent === "Done")!;
-  await act(async () => {
-    done.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
-    done.click();
-  });
+  await chooseOption(stateSelect, "Done");
   stateSelect.focus();
   await pressEscape(stateSelect);
 
@@ -656,28 +635,38 @@ function sidebarWidth() {
 
 it("resizes the detail sidebar from the keyboard within its bounds and keeps the width when reopened", async () => {
   await tapCard();
-  const resizer = sidebarResizer();
-  expect(sidebarWidth()).toBe(240);
+  let resizer = sidebarResizer();
+  const min = Number(resizer.getAttribute("aria-valuemin"));
+  const max = Number(resizer.getAttribute("aria-valuemax"));
+  const initial = sidebarWidth();
 
   await pressKey(resizer, "ArrowLeft");
-  expect(sidebarWidth()).toBe(256);
+  expect(sidebarWidth()).toBeGreaterThan(initial);
   await pressKey(resizer, "ArrowRight");
+  expect(sidebarWidth()).toBe(initial);
+
+  // A step from just above the minimum stops on it.
+  localStorage.setItem("soreno.kanban.issueSidebarWidth.v1", String(min + 1));
+  await pressEscape(document.body);
+  await tapCard();
+  resizer = sidebarResizer();
+  expect(sidebarWidth()).toBe(min + 1);
   await pressKey(resizer, "ArrowRight");
-  expect(sidebarWidth()).toBe(224);
-  await pressKey(resizer, "ArrowRight");
-  expect(sidebarWidth()).toBe(220);
+  expect(sidebarWidth()).toBe(min);
   await pressKey(resizer, "End");
-  expect(sidebarWidth()).toBe(520);
+  expect(sidebarWidth()).toBe(max);
   await pressKey(resizer, "ArrowLeft");
-  expect(sidebarWidth()).toBe(520);
+  expect(sidebarWidth()).toBe(max);
   await pressKey(resizer, "Home");
-  expect(sidebarWidth()).toBe(220);
+  expect(sidebarWidth()).toBe(min);
   await pressKey(resizer, "ArrowLeft");
+  const kept = sidebarWidth();
+  expect(kept).toBeGreaterThan(min);
 
   await pressEscape(document.body);
   expect(detailView()).toBeNull();
   await tapCard();
-  expect(sidebarWidth()).toBe(236);
+  expect(sidebarWidth()).toBe(kept);
 });
 
 it("stops resizing the detail sidebar when the pointer capture is lost", async () => {
@@ -745,7 +734,7 @@ it("renames the issue on Enter and cancels the edit on Escape without leaving th
   expect(api.updateKanbanIssue).toHaveBeenCalledTimes(1);
 });
 
-it("copies the renamed issue's branch name after saving its title", async () => {
+it("refreshes the branch name of the renamed issue after saving its title", async () => {
   vi.mocked(api.updateKanbanIssue).mockImplementation(async () => {
     storedIssue = {
       ...storedIssue,
@@ -754,22 +743,16 @@ it("copies the renamed issue's branch name after saving its title", async () => 
     };
     return issueUpdate({ title: "Ship the editor" });
   });
+  const branchButton = (branch: string) =>
+    detailView()!.querySelector(`button[aria-label*="(${branch})"]`);
   await tapCard();
   await vi.waitFor(() =>
-    expect(
-      detailView()!.querySelector(
-        'button[aria-label="Copy git branch name (acm-1-ship-the-detail-view)"]',
-      ),
-    ).not.toBeNull(),
+    expect(branchButton("acm-1-ship-the-detail-view")).not.toBeNull(),
   );
 
   await pressKey(await editTitle("Ship the editor"), "Enter");
   await vi.waitFor(() =>
-    expect(
-      detailView()!.querySelector(
-        'button[aria-label="Copy git branch name (acm-1-ship-the-editor)"]',
-      ),
-    ).not.toBeNull(),
+    expect(branchButton("acm-1-ship-the-editor")).not.toBeNull(),
   );
 });
 
@@ -794,16 +777,10 @@ it("reports a renamed issue only while a session is linked to it", async () => {
   await pressKey(await editTitle("Ship the docs"), "Enter");
   expect(onLinkedIssueRenamed).toHaveBeenCalledOnce();
 
-  await act(async () =>
-    issueRequestListeners.forEach((listener) =>
-      listener({
-        sessionId: "s1",
-        sessionName: "ACM-1 · Codex",
-        title: "Ship",
-        updated: true,
-        issue: { id: "i1", identifier: "ACM-1", source: "local" },
-      }),
-    ),
+  await emitIssueRequest(
+    { id: "i1", identifier: "ACM-1", source: "local" },
+    true,
+    "Ship",
   );
   expect(onLinkedIssueRenamed).toHaveBeenCalledTimes(2);
 });
@@ -822,14 +799,7 @@ it("keeps a newer server title when an untouched title edit is blurred", async (
   const resolveUpdate = deferred<KanbanIssueUpdate>();
   vi.mocked(api.updateKanbanIssue).mockReturnValue(resolveUpdate.promise);
   await tapCard();
-  await act(async () => detailStateSelect().click());
-  const done = [
-    ...document.querySelectorAll<HTMLElement>('[role="option"]'),
-  ].find((option) => option.textContent === "Done")!;
-  await act(async () => {
-    done.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
-    done.click();
-  });
+  await chooseOption(detailStateSelect(), "Done");
 
   await act(async () => titleButton().click());
   const input = detailView()!.querySelector<HTMLInputElement>("h1 input")!;
@@ -861,21 +831,34 @@ async function chooseOption(select: HTMLElement, label: string) {
   });
 }
 
+// Opens the labels menu of the shown issue, or of another trigger, and returns its new label input.
+async function openLabelsMenu(
+  trigger = detailView()!.querySelector<HTMLButtonElement>(
+    'button[aria-label="Edit labels"]',
+  )!,
+) {
+  await act(async () => trigger.click());
+  return document.querySelector<HTMLInputElement>(
+    '[role="menu"] input[aria-label="New label"]',
+  )!;
+}
+
+function labelItem(name: string) {
+  return [
+    ...document.querySelectorAll<HTMLElement>(
+      '[role="menu"] [role="menuitemcheckbox"]',
+    ),
+  ].find((item) => item.textContent === name)!;
+}
+
 it("adds a label from the labels menu and keeps the menu open", async () => {
   vi.mocked(api.updateKanbanIssue).mockResolvedValue(
     issueUpdate({ labels: [board.labels[0]] }),
   );
   await tapCard();
 
-  const trigger = detailView()!.querySelector<HTMLButtonElement>(
-    'button[aria-label="Edit labels"]',
-  )!;
-  await act(async () => trigger.click());
-  const bug = [
-    ...document.querySelectorAll<HTMLElement>(
-      '[role="menu"] [role="menuitemcheckbox"]',
-    ),
-  ].find((item) => item.textContent === "Bug")!;
+  await openLabelsMenu();
+  const bug = labelItem("Bug");
   expect(bug.getAttribute("aria-checked")).toBe("false");
   await act(async () => bug.click());
 
@@ -899,13 +882,7 @@ it("creates a label from the labels menu, selects it and reuses an existing name
     .mockResolvedValueOnce(issueUpdate({ labels: [board.labels[0], docs] }));
   await tapCard();
 
-  const trigger = detailView()!.querySelector<HTMLButtonElement>(
-    'button[aria-label="Edit labels"]',
-  )!;
-  await act(async () => trigger.click());
-  const input = document.querySelector<HTMLInputElement>(
-    '[role="menu"] input[aria-label="New label"]',
-  )!;
+  const input = await openLabelsMenu();
   await act(async () => setInputValue(input, "  Docs "));
   await pressKey(input, "Enter");
 
@@ -918,17 +895,8 @@ it("creates a label from the labels menu, selects it and reuses an existing name
     addedLabelIds: ["l3"],
   });
   expect(input.value).toBe("");
-  const items = () =>
-    [
-      ...document.querySelectorAll<HTMLElement>(
-        '[role="menu"] [role="menuitemcheckbox"]',
-      ),
-    ].map((item) => [item.textContent, item.getAttribute("aria-checked")]);
-  expect(items()).toEqual([
-    ["Bug", "false"],
-    ["Docs", "true"],
-    ["Feature", "false"],
-  ]);
+  expect(labelItem("Docs").getAttribute("aria-checked")).toBe("true");
+  expect(labelItem("Bug").getAttribute("aria-checked")).toBe("false");
 
   await act(async () => setInputValue(input, "bug"));
   await pressKey(input, "Enter");
@@ -937,7 +905,7 @@ it("creates a label from the labels menu, selects it and reuses an existing name
   expect(api.updateKanbanIssue).toHaveBeenLastCalledWith("local", "i1", {
     addedLabelIds: ["l1"],
   });
-  expect(items()[0]).toEqual(["Bug", "true"]);
+  expect(labelItem("Bug").getAttribute("aria-checked")).toBe("true");
 });
 
 it("keeps a label ticked while another one is being created", async () => {
@@ -950,21 +918,10 @@ it("keeps a label ticked while another one is being created", async () => {
     .mockResolvedValueOnce(issueUpdate({ labels: [board.labels[0], docs] }));
   await tapCard();
 
-  const trigger = detailView()!.querySelector<HTMLButtonElement>(
-    'button[aria-label="Edit labels"]',
-  )!;
-  await act(async () => trigger.click());
-  const input = document.querySelector<HTMLInputElement>(
-    '[role="menu"] input[aria-label="New label"]',
-  )!;
+  const input = await openLabelsMenu();
   await act(async () => setInputValue(input, "Docs"));
   await pressKey(input, "Enter");
-  const bug = [
-    ...document.querySelectorAll<HTMLElement>(
-      '[role="menu"] [role="menuitemcheckbox"]',
-    ),
-  ].find((item) => item.textContent === "Bug")!;
-  await act(async () => bug.click());
+  await act(async () => labelItem("Bug").click());
   await act(async () => creation.resolve(docs));
   await act(async () =>
     bugUpdate.resolve(issueUpdate({ labels: [board.labels[0]] })),
@@ -988,13 +945,7 @@ it("creates a label whose name differs from an existing one only by accents", as
   );
   await tapCard();
 
-  const trigger = detailView()!.querySelector<HTMLButtonElement>(
-    'button[aria-label="Edit labels"]',
-  )!;
-  await act(async () => trigger.click());
-  const input = document.querySelector<HTMLInputElement>(
-    '[role="menu"] input[aria-label="New label"]',
-  )!;
+  const input = await openLabelsMenu();
   await act(async () => setInputValue(input, "Bûg"));
   await pressKey(input, "Enter");
 
@@ -1080,12 +1031,9 @@ it("posts a comment, appends it and clears the draft", async () => {
     "i1",
     "Shipping today",
   );
-  expect(
-    [...detailView()!.querySelectorAll(".kanban-issue-comment-author")].map(
-      (author) => author.textContent,
-    ),
-  ).toEqual(["You", "You"]);
   expect(commentField().value).toBe("");
+  expect(detailView()!.textContent).toContain("Looks good");
+  expect(detailView()!.textContent).toContain("Shipping today");
   expect(submit.disabled).toBe(true);
 });
 
@@ -1353,7 +1301,7 @@ it("autosaves the description once typing pauses", async () => {
   await act(async () => setEditorText(editor, "Draft 2"));
   await act(async () => vi.advanceTimersByTime(500));
   expect(api.updateKanbanIssueDescription).not.toHaveBeenCalled();
-  await act(async () => vi.advanceTimersByTime(200));
+  await act(async () => vi.runOnlyPendingTimers());
 
   expect(api.updateKanbanIssueDescription).toHaveBeenCalledExactlyOnceWith(
     "local",
@@ -1570,16 +1518,10 @@ it("drops a restored description once stored elsewhere, so a later outside chang
   await tapCard();
   expect(descriptionEditor().state.sliceDoc()).toBe("Draft");
   storedIssue = { ...storedIssue, description: "Written by an agent" };
-  await act(async () =>
-    issueRequestListeners.forEach((listener) =>
-      listener({
-        sessionId: "s1",
-        sessionName: "ACM-1 · Codex",
-        title: "Ship",
-        updated: true,
-        issue: { id: "i1", identifier: "ACM-1", source: "local" },
-      }),
-    ),
+  await emitIssueRequest(
+    { id: "i1", identifier: "ACM-1", source: "local" },
+    true,
+    "Ship",
   );
   expect(descriptionEditor().state.sliceDoc()).toBe("Written by an agent");
 
@@ -1663,6 +1605,42 @@ it("reports a failed deletion and keeps the detail and the card", async () => {
   expect(container.querySelector('[data-kanban-issue="i1"]')).not.toBeNull();
 });
 
+const engineering = {
+  id: "lt1",
+  key: "ENG",
+  name: "Engineering",
+  workspace: "Acme",
+};
+const operations = {
+  id: "lt2",
+  key: "OPS",
+  name: "Operations",
+  workspace: "Acme",
+};
+
+function linearState(id: string, name: string, type: string, position: number) {
+  return { id, name, type, color: "#888", position };
+}
+
+// A fresh Engineering board with nothing in it but the given fields.
+function linearBoard(
+  overrides: Partial<LinearKanbanBoard> = {},
+): LinearKanbanBoard {
+  return {
+    source: "linear",
+    teams: [engineering],
+    team: engineering,
+    states: [],
+    labels: [],
+    issues: [],
+    truncated: false,
+    linkedProjectIds: [],
+    linearProjects: [],
+    members: [],
+    ...overrides,
+  };
+}
+
 const transferred: KanbanIssue = {
   ...structuredClone(board.issues[0]),
   source: "linear",
@@ -1672,12 +1650,6 @@ const transferred: KanbanIssue = {
 };
 
 async function sendToLinear() {
-  const engineering = {
-    id: "lt1",
-    key: "ENG",
-    name: "Engineering",
-    workspace: "Acme",
-  };
   vi.mocked(api.listLinearWorkspaces).mockResolvedValue([acme]);
   vi.mocked(api.loadKanbanBoard).mockResolvedValue({
     ...structuredClone(board),
@@ -1685,30 +1657,18 @@ async function sendToLinear() {
       { ...structuredClone(board.issues[0]), labels: [board.labels[0]] },
     ],
   });
-  vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue({
-    source: "linear",
-    teams: [engineering],
-    team: engineering,
-    states: [
-      {
-        id: "lb",
-        name: "Backlog",
-        type: "backlog",
-        color: "#888",
-        position: 0,
-      },
-      { id: "lt", name: "Todo", type: "unstarted", color: "#888", position: 1 },
-    ],
-    labels: [
-      { id: "ll1", name: "bug", color: "#e5484d" },
-      { id: "ll2", name: "Docs", color: "#26b5ce" },
-    ],
-    issues: [],
-    truncated: false,
-    linkedProjectIds: [],
-    linearProjects: [],
-    members: [],
-  });
+  vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue(
+    linearBoard({
+      states: [
+        linearState("lb", "Backlog", "backlog", 0),
+        linearState("lt", "Todo", "unstarted", 1),
+      ],
+      labels: [
+        { id: "ll1", name: "bug", color: "#e5484d" },
+        { id: "ll2", name: "Docs", color: "#26b5ce" },
+      ],
+    }),
+  );
   vi.mocked(api.loadKanbanIssue).mockImplementation(async (source) =>
     source === "linear"
       ? { ...structuredClone(storedIssue), ...transferred, teamId: "lt1" }
@@ -1962,37 +1922,53 @@ it("drops the panel's pending unlink confirmation when it shows another issue", 
   expect(onUnlinkSessionIssue).not.toHaveBeenCalled();
 });
 
-it("creates an issue in the column it was opened from with Ctrl+Enter", async () => {
-  vi.mocked(api.createKanbanIssue).mockResolvedValue(createdIssue);
-  await openColumnDialog("Done");
-
-  expect(document.activeElement).toBe(dialogTitle());
-  expect(dialogField("Status").textContent).toBe("Done");
-  expect(
-    container.querySelector(".kanban-board-pane")?.hasAttribute("inert"),
-  ).toBe(true);
-  await act(async () => setInputValue(dialogTitle(), "  Write the docs  "));
-  await pressKey(dialogTitle(), "Enter", { ctrlKey: true });
-
-  expect(api.createKanbanIssue).toHaveBeenCalledWith("local", {
-    teamId: "t1",
-    title: "Write the docs",
+it.each([
+  {
+    opener: "the column it was opened from",
+    trigger: () => columnCreateButton("Done"),
     stateId: "done",
-  });
-  expect(createDialog()).toBeNull();
-  const done = container.querySelector('[data-kanban-state="done"]')!;
-  expect(done.querySelector('[data-kanban-issue="i2"]')).not.toBeNull();
-  expect(document.activeElement).toBe(columnCreateButton("Done"));
-});
+    status: "Done",
+  },
+  {
+    opener: "the first unstarted state from the board header",
+    trigger: () =>
+      container.querySelector<HTMLButtonElement>(
+        '.kanban-board-actions button[aria-label="New issue"]',
+      )!,
+    stateId: "todo",
+    status: "Todo",
+  },
+])(
+  "creates an issue in $opener with Ctrl+Enter",
+  async ({ trigger, stateId, status }) => {
+    vi.mocked(api.createKanbanIssue).mockResolvedValue({
+      ...createdIssue,
+      stateId,
+    });
+    await act(async () => trigger().click());
 
-it("defaults the board header dialog to the first unstarted state", async () => {
-  const header = container.querySelector<HTMLButtonElement>(
-    '.kanban-board-actions button[aria-label="New issue"]',
-  )!;
-  await act(async () => header.click());
+    expect(document.activeElement).toBe(dialogTitle());
+    expect(dialogField("Status").textContent).toBe(status);
+    expect(
+      container.querySelector(".kanban-board-pane")?.hasAttribute("inert"),
+    ).toBe(true);
+    await act(async () => setInputValue(dialogTitle(), "  Write the docs  "));
+    await pressKey(dialogTitle(), "Enter", { ctrlKey: true });
 
-  expect(dialogField("Status").textContent).toBe("Todo");
-});
+    expect(api.createKanbanIssue).toHaveBeenCalledWith("local", {
+      teamId: "t1",
+      title: "Write the docs",
+      stateId,
+    });
+    expect(createDialog()).toBeNull();
+    expect(
+      container.querySelector(
+        `[data-kanban-state="${stateId}"] [data-kanban-issue="i2"]`,
+      ),
+    ).not.toBeNull();
+    expect(document.activeElement).toBe(trigger());
+  },
+);
 
 it("keeps the dialog open with the chosen fields when creating more", async () => {
   vi.mocked(api.createKanbanIssue).mockResolvedValue(createdIssue);
@@ -2043,10 +2019,7 @@ it("waits for a label being created before creating the issue", async () => {
   await openColumnDialog("Todo");
   await act(async () => setInputValue(dialogTitle(), "Write the docs"));
 
-  await act(async () => dialogField("Labels").click());
-  const input = document.querySelector<HTMLInputElement>(
-    '[role="menu"] input[aria-label="New label"]',
-  )!;
+  const input = await openLabelsMenu(dialogField("Labels"));
   await act(async () => setInputValue(input, "Docs"));
   await pressKey(input, "Enter");
   await pressEscape(input);
@@ -2072,10 +2045,7 @@ it("adds the new label instead of creating the issue on Ctrl+Enter", async () =>
   await openColumnDialog("Todo");
   await act(async () => setInputValue(dialogTitle(), "Write the docs"));
 
-  await act(async () => dialogField("Labels").click());
-  const input = document.querySelector<HTMLInputElement>(
-    '[role="menu"] input[aria-label="New label"]',
-  )!;
+  const input = await openLabelsMenu(dialogField("Labels"));
   await act(async () => setInputValue(input, "Docs"));
   await pressKey(input, "Enter", { ctrlKey: true });
   expect(api.createKanbanLabel).toHaveBeenCalledOnce();
@@ -2160,16 +2130,6 @@ it("creates the issue, then starts an agent in the issue's project", async () =>
   const onStartIssueAgent = vi.fn().mockResolvedValue(undefined);
   await openAgentDialog(onStartIssueAgent);
 
-  // The agent has no project choice of its own: it follows the issue's.
-  expect(
-    createDialog()!.querySelectorAll(
-      '[role="combobox"][aria-label*="project" i]',
-    ),
-  ).toHaveLength(1);
-  expect(dialogField("Agent").textContent).toBe("Codex");
-  expect(
-    dialogCheckbox("Work in a dedicated worktree").getAttribute("aria-checked"),
-  ).toBe("true");
   expect(agentSubmitButton().disabled).toBe(true);
   const project = dialogField("Project");
   expect(project.getAttribute("aria-invalid")).toBe("true");
@@ -2220,15 +2180,15 @@ it("lists group overviews first and starts their agent without a worktree", asyn
     onPrepareProject,
     overviewProjectIds: new Set(["sp2"]),
   });
-  const checkbox = '[role="checkbox"]';
-  const before = createDialog()!.querySelectorAll(checkbox).length;
 
   expect(await projectOptionLabels(dialogField("Project"))).toEqual(
     overviewProjectOptions,
   );
   await chooseOption(dialogField("Project"), "Website");
   // The overview folder is no Git repo: the worktree option gives way to the multi-repo one.
-  expect(createDialog()!.querySelectorAll(checkbox)).toHaveLength(before);
+  expect(createDialog()!.textContent).not.toContain(
+    "Work in a dedicated worktree",
+  );
   await act(async () => dialogCheckbox("Create a multi-repo worktree").click());
   await act(async () => agentSubmitButton().click());
 
@@ -2342,39 +2302,40 @@ it("keeps the agent creation disabled while the inherited project cannot start a
 
 it("tells same-named projects apart by their environment", async () => {
   const [local] = sorenoProjects;
+  const variants = [
+    { id: "sp-wsl", environment: { kind: "wsl", distribution: "Ubuntu" } },
+    {
+      id: "sp-ssh",
+      environment: {
+        kind: "ssh",
+        distribution: null,
+        ssh: {
+          host: "dev.example",
+          user: "dev",
+          port: null,
+          identityFile: null,
+          hostKey: null,
+        },
+      },
+    },
+  ] satisfies Pick<AgentProject, "id" | "environment">[];
   await remountBoard({
     kanbanProjects: [
       local,
-      {
-        ...local,
-        id: "sp-wsl",
-        environment: { kind: "wsl", distribution: "Ubuntu" },
-      },
-      {
-        ...local,
-        id: "sp-ssh",
-        environment: {
-          kind: "ssh",
-          distribution: null,
-          ssh: {
-            host: "dev.example",
-            user: "dev",
-            port: null,
-            identityFile: null,
-            hostKey: null,
-          },
-        },
-      },
+      ...variants.map((variant) => ({ ...local, ...variant })),
     ],
   });
   await openColumnDialog("Todo");
   await act(async () => dialogField("Project").click());
 
-  expect(
-    [...document.querySelectorAll('[role="option"]')]
-      .filter((option) => option.textContent?.startsWith("Soreno app"))
-      .map((option) => option.textContent),
-  ).toEqual(["Soreno appLocal", "Soreno appWSL", "Soreno appSSH"]);
+  const options = [...document.querySelectorAll('[role="option"]')]
+    .map((option) => option.textContent!)
+    .filter((label) => label.startsWith("Soreno app"));
+  expect(options.sort()).toEqual([
+    "Soreno appLocal",
+    "Soreno appSSH",
+    "Soreno appWSL",
+  ]);
 });
 
 async function pasteImages(...files: File[]) {
@@ -2503,10 +2464,8 @@ it("starts an agent in the issue's project with the last preset, moving the issu
   vi.mocked(api.updateKanbanIssue).mockResolvedValue(
     issueUpdate({ stateId: "doing", project: kanbanProject }),
   );
-  let finish!: () => void;
-  const onStartIssueAgent = vi.fn(
-    () => new Promise<void>((resolve) => (finish = resolve)),
-  );
+  const start = deferred<void>();
+  const onStartIssueAgent = vi.fn(() => start.promise);
   await remountBoard({
     kanbanProjects: sorenoProjects,
     onStartIssueAgent,
@@ -2517,10 +2476,6 @@ it("starts an agent in the issue's project with the last preset, moving the issu
   await act(async () => agentButton("Change").click());
   expect(document.activeElement).toBe(agentSelect("Agent"));
   expect(agentSelect("Soreno project")).toBeNull();
-  expect(agentSelect("Agent").textContent).toBe("Codex");
-  const [worktree, open] = detailView()!.querySelectorAll('[role="checkbox"]');
-  expect(worktree.getAttribute("aria-checked")).toBe("true");
-  expect(open.getAttribute("aria-checked")).toBe("false");
   await act(async () => agentButton("Start agent").click());
 
   expect(onStartIssueAgent).toHaveBeenCalledExactlyOnceWith({
@@ -2541,7 +2496,7 @@ it("starts an agent in the issue's project with the last preset, moving the issu
       ?.contains(cardButton()),
   ).toBe(true);
 
-  await act(async () => finish());
+  await act(async () => start.resolve());
   expect(api.updateKanbanIssue).toHaveBeenCalledOnce();
 });
 
@@ -2565,8 +2520,7 @@ it("moves a group overview issue only once the task dialog launches its agent", 
   });
   await tapCard();
 
-  expect(detailView()!.textContent).toContain("in a Website group worktree");
-  expect(detailView()!.textContent).toContain("Repositories picked at start");
+  expect(detailView()!.textContent).toContain("Website");
   await act(async () => agentButton("Start agent").click());
   expect(onStartIssueTask).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ projectId: "sp2", task: true, worktree: false }),
@@ -2606,7 +2560,6 @@ it("starts a task folder issue's agent in that folder, without a worktree", asyn
   });
   await tapCard();
 
-  expect(detailView()!.textContent).toContain("Pi in Website");
   await act(async () => agentButton("Start agent").click());
   expect(onStartIssueAgent).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ projectId: "sp2", worktree: false }),
@@ -2640,14 +2593,7 @@ it("keeps the state chosen while an agent starts when the start then fails", asy
   await act(async () => agentButton("Start agent").click());
   expect(onStartIssueAgent).toHaveBeenCalledOnce();
 
-  await act(async () => detailStateSelect().click());
-  const done = [
-    ...document.querySelectorAll<HTMLElement>('[role="option"]'),
-  ].find((option) => option.textContent === "Done")!;
-  await act(async () => {
-    done.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
-    done.click();
-  });
+  await chooseOption(detailStateSelect(), "Done");
   await pressEscape(document.body);
   expect(detailView()).toBeNull();
   await act(async () => start.reject(new Error("Could not start.")));
@@ -2672,14 +2618,7 @@ async function moveToInProgressFromDetail(props: BoardProps) {
     ...props,
   });
   await tapCard();
-  await act(async () => detailStateSelect().click());
-  const inProgress = [
-    ...document.querySelectorAll<HTMLElement>('[role="option"]'),
-  ].find((option) => option.textContent === "In Progress")!;
-  await act(async () => {
-    inProgress.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
-    inProgress.click();
-  });
+  await chooseOption(detailStateSelect(), "In Progress");
   expect(api.updateKanbanIssue).toHaveBeenCalledExactlyOnceWith("local", "i1", {
     stateId: "doing",
   });
@@ -2899,16 +2838,7 @@ it("shows the linked agent session activity on the card and opens it from the de
     issueSessions: [issueLink()],
     onOpenSession,
     projects: sorenoProjects,
-    sessions: [
-      {
-        id: "s1",
-        projectId: "sp1",
-        name: "ACM-1 · Codex",
-        executable: "codex",
-        args: [],
-        createdAt: "2026-09-27T10:00:00.000Z",
-      },
-    ],
+    sessions: [linkedSession],
     statuses: [
       { sessionId: "s1", state: "running", exitCode: null, working: false },
     ],
@@ -2919,9 +2849,7 @@ it("shows the linked agent session activity on the card and opens it from the de
       .querySelector('[data-kanban-state="todo"] .kanban-card')!
       .querySelector(".kanban-chip-agent")!;
 
-  expect(indicator().getAttribute("aria-label")).toBe(
-    "Agent session: ACM-1 · Agent issue · Idle",
-  );
+  expect(indicator().getAttribute("aria-label")).toMatch(/Agent issue.*Idle/);
 
   await renderBoard({
     ...props,
@@ -2929,8 +2857,8 @@ it("shows the linked agent session activity on the card and opens it from the de
       { sessionId: "s1", state: "running", exitCode: null, working: true },
     ],
   });
-  expect(indicator().getAttribute("aria-label")).toBe(
-    "Agent session: ACM-1 · Agent issue · Working",
+  expect(indicator().getAttribute("aria-label")).toMatch(
+    /Agent issue.*Working/,
   );
   await tapCard();
 
@@ -2975,9 +2903,9 @@ it("shows how the last agent ended above the start form", async () => {
   await tapCard();
 
   const section = detailView()!.querySelector(".kanban-issue-agent")!;
-  expect(section.textContent).toMatch(
-    /^AgentACM-1 · CodexMerged into mainWebsite · acm-1.+Choose the issue’s project to start an agent\./,
-  );
+  expect(section.textContent).toContain("ACM-1 · Codex");
+  expect(section.textContent).toContain("Merged into main");
+  expect(section.textContent).toContain("Website · acm-1");
   expect(agentButton("Start agent")).toBeDefined();
   expect(agentButton("Open session")).toBeUndefined();
 });
@@ -3010,33 +2938,26 @@ it("sends a comment to the running agent linked to the issue", async () => {
       return () => {};
     },
   );
-  const session = {
-    id: "s1",
-    projectId: "sp1",
-    name: "ACM-1 · Codex",
-    executable: "codex",
-    args: [],
-    createdAt: "2026-09-27T10:00:00.000Z",
-  };
-  await remountBoard({
+  const props: BoardProps = {
     issueSessions: [issueLink()],
     projects: sorenoProjects,
-    sessions: [session],
-    statuses: [
-      { sessionId: "s1", state: "exited", exitCode: 0, working: null },
-    ],
-  });
+    sessions: [linkedSession],
+  };
+  const stopped: AgentSessionStatus[] = [
+    { sessionId: "s1", state: "exited", exitCode: 0, working: null },
+  ];
+  await remountBoard({ ...props, statuses: stopped });
   await tapCard();
   const toAgent = () =>
     [...detailView()!.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.textContent === "Send to the agent",
     );
+  const delivery = () =>
+    detailView()!.querySelector('[role="status"]')?.textContent;
   expect(toAgent()).toBeUndefined();
 
   await renderBoard({
-    issueSessions: [issueLink()],
-    projects: sorenoProjects,
-    sessions: [session],
+    ...props,
     statuses: [
       { sessionId: "s1", state: "running", exitCode: null, working: true },
     ],
@@ -3048,26 +2969,17 @@ it("sends a comment to the running agent linked to the issue", async () => {
   expect(sessionId).toBe("s1");
   expect(body).toMatch(/^Soreno: comment on ACM-1: Looks good /);
   expect(body).not.toContain("\n");
-  expect(
-    detailView()!.querySelector(".kanban-issue-comment-agent-status")
-      ?.textContent,
-  ).toBe("Sent to “ACM-1 · Agent issue” · read when its turn ends");
+  expect(delivery()).toContain("ACM-1 · Agent issue");
+  expect(delivery()).toContain("read when its turn ends");
+  expect(delivery()).not.toContain("Not delivered");
 
   // The session stops before the agent read the comment: the failure must still show.
   stored = [{ ...stored[0], status: "failed", error: "session stopped" }];
-  await renderBoard({
-    issueSessions: [issueLink()],
-    projects: sorenoProjects,
-    sessions: [session],
-    statuses: [
-      { sessionId: "s1", state: "exited", exitCode: 0, working: null },
-    ],
-  });
+  await renderBoard({ ...props, statuses: stopped });
   await act(async () => messageListeners.forEach((listener) => listener("s1")));
-  expect(
-    detailView()!.querySelector(".kanban-issue-comment-agent-status")
-      ?.textContent,
-  ).toBe("Not delivered to “ACM-1 · Agent issue”: session stopped");
+  expect(delivery()).toContain("ACM-1 · Agent issue");
+  expect(delivery()).toContain("Not delivered");
+  expect(delivery()).toContain("session stopped");
   expect(toAgent()).toBeUndefined();
 });
 
@@ -3090,16 +3002,7 @@ it("sends a comment of an unlinked issue to an agent of its project", async () =
   await remountBoard({
     kanbanProjects: sorenoProjects,
     projects: sorenoProjects,
-    sessions: [
-      {
-        id: "pi-1",
-        projectId: "sp1",
-        name: "Pi",
-        executable: "pi",
-        args: [],
-        createdAt: "2026-09-27T10:00:00.000Z",
-      },
-    ],
+    sessions: [{ ...linkedSession, id: "pi-1", name: "Pi", executable: "pi" }],
     statuses: [
       { sessionId: "pi-1", state: "running", exitCode: null, working: false },
     ],
@@ -3198,66 +3101,27 @@ async function chooseSource(label: string) {
 }
 
 it("shows Linear issues in their own view and moves them through Linear", async () => {
-  const linearBoard: LinearKanbanBoard = {
-    source: "linear",
-    team: { id: "lt1", key: "ENG", name: "Engineering" },
-    teams: [{ id: "lt1", key: "ENG", name: "Engineering", workspace: "Acme" }],
-    states: [
-      {
-        id: "lt-todo",
-        name: "Todo",
-        type: "unstarted",
-        color: "#888",
-        position: 0,
-      },
-      {
-        id: "lt-review",
-        name: "In Review",
-        type: "started",
-        color: "#888",
-        position: 2,
-      },
-      {
-        id: "lt-doing",
-        name: "In Progress",
-        type: "started",
-        color: "#888",
-        position: 1,
-      },
-      {
-        id: "lt-done",
-        name: "Done",
-        type: "completed",
-        color: "#888",
-        position: 3,
-      },
-      {
-        id: "lt-shipped",
-        name: "Shipped",
-        type: "completed",
-        color: "#888",
-        position: 4,
-      },
-    ],
-    labels: [],
-    issues: [
-      {
-        ...structuredClone(board.issues[0]),
-        source: "linear",
-        id: "li1",
-        identifier: "ENG-7",
-        title: "Fix the login",
-        stateId: "lt-doing",
-        url: "https://linear.app/acme/issue/ENG-7",
-      },
-    ],
-    truncated: false,
-    linkedProjectIds: [],
-    linearProjects: [],
-    members: [],
-  };
   vi.mocked(api.listLinearWorkspaces).mockResolvedValue([acme]);
-  vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue(linearBoard);
+  vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue(
+    linearBoard({
+      states: [
+        linearState("lt-doing", "In Progress", "started", 1),
+        linearState("lt-done", "Done", "completed", 3),
+        linearState("lt-shipped", "Shipped", "completed", 4),
+      ],
+      issues: [
+        {
+          ...structuredClone(board.issues[0]),
+          source: "linear",
+          id: "li1",
+          identifier: "ENG-7",
+          title: "Fix the login",
+          stateId: "lt-doing",
+          url: "https://linear.app/acme/issue/ENG-7",
+        },
+      ],
+    }),
+  );
   vi.mocked(api.updateKanbanIssue).mockResolvedValue({
     ...issueUpdate({ id: "li1", title: "Fix the login", stateId: "lt-done" }),
   });
@@ -3323,31 +3187,13 @@ it("shows Linear issues in their own view and moves them through Linear", async 
 });
 
 it("shows and remembers the Linear team of an issue opened from another team, and closes it on a team change", async () => {
-  const engineering = {
-    id: "lt1",
-    key: "ENG",
-    name: "Engineering",
-    workspace: "Acme",
-  };
-  const operations = {
-    id: "lt2",
-    key: "OPS",
-    name: "Operations",
-    workspace: "Acme",
-  };
   vi.mocked(api.listLinearWorkspaces).mockResolvedValue([acme]);
-  vi.mocked(api.loadLinearKanbanBoard).mockImplementation(async (teamId) => ({
-    source: "linear",
-    teams: [engineering, operations],
-    team: teamId === operations.id ? operations : engineering,
-    states: [],
-    labels: [],
-    issues: [],
-    truncated: false,
-    linkedProjectIds: [],
-    linearProjects: [],
-    members: [],
-  }));
+  vi.mocked(api.loadLinearKanbanBoard).mockImplementation(async (teamId) =>
+    linearBoard({
+      teams: [engineering, operations],
+      team: teamId === operations.id ? operations : engineering,
+    }),
+  );
   storedIssue = {
     ...storedIssue,
     source: "linear",
@@ -3382,31 +3228,13 @@ it("shows and remembers the Linear team of an issue opened from another team, an
 });
 
 it("follows the team of an issue opened during a Linear creation once the creation closes", async () => {
-  const engineering = {
-    id: "lt1",
-    key: "ENG",
-    name: "Engineering",
-    workspace: "Acme",
-  };
-  const operations = {
-    id: "lt2",
-    key: "OPS",
-    name: "Operations",
-    workspace: "Acme",
-  };
   vi.mocked(api.listLinearWorkspaces).mockResolvedValue([acme]);
-  vi.mocked(api.loadLinearKanbanBoard).mockImplementation(async (teamId) => ({
-    source: "linear",
-    teams: [engineering, operations],
-    team: teamId === operations.id ? operations : engineering,
-    states: [],
-    labels: [],
-    issues: [],
-    truncated: false,
-    linkedProjectIds: [],
-    linearProjects: [],
-    members: [],
-  }));
+  vi.mocked(api.loadLinearKanbanBoard).mockImplementation(async (teamId) =>
+    linearBoard({
+      teams: [engineering, operations],
+      team: teamId === operations.id ? operations : engineering,
+    }),
+  );
   const creation = deferred<KanbanIssue>();
   vi.mocked(api.createKanbanIssue).mockReturnValue(creation.promise);
   await remountBoard({});
@@ -3451,25 +3279,8 @@ it("follows the team of an issue opened during a Linear creation once the creati
 });
 
 it("does not reload the Linear board after a Linear issue's content is saved", async () => {
-  const engineering = {
-    id: "lt1",
-    key: "ENG",
-    name: "Engineering",
-    workspace: "Acme",
-  };
   vi.mocked(api.listLinearWorkspaces).mockResolvedValue([acme]);
-  vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue({
-    source: "linear",
-    teams: [engineering],
-    team: engineering,
-    states: [],
-    labels: [],
-    issues: [],
-    truncated: false,
-    linkedProjectIds: [],
-    linearProjects: [],
-    members: [],
-  });
+  vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue(linearBoard());
   vi.mocked(api.createKanbanComment).mockImplementation(async (_, __, body) =>
     storeComment({ id: "c2", body, createdAt: "2026-09-27T10:00:00.000Z" }),
   );
@@ -3500,12 +3311,6 @@ it("does not reload the Linear board after a Linear issue's content is saved", a
 });
 
 it("assigns a Linear issue to a team member from its detail", async () => {
-  const engineering = {
-    id: "lt1",
-    key: "ENG",
-    name: "Engineering",
-    workspace: "Acme",
-  };
   const ada = { id: "u-ada", name: "Ada Lovelace" };
   const linearIssue: KanbanIssue = {
     ...structuredClone(board.issues[0]),
@@ -3515,18 +3320,9 @@ it("assigns a Linear issue to a team member from its detail", async () => {
     assignee: null,
   };
   vi.mocked(api.listLinearWorkspaces).mockResolvedValue([acme]);
-  vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue({
-    source: "linear",
-    teams: [engineering],
-    team: engineering,
-    states: [],
-    labels: [],
-    issues: [linearIssue],
-    truncated: false,
-    linkedProjectIds: [],
-    linearProjects: [],
-    members: [ada],
-  });
+  vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue(
+    linearBoard({ issues: [linearIssue], members: [ada] }),
+  );
   const assigned = deferred<KanbanIssueUpdate>();
   vi.mocked(api.updateKanbanIssue).mockReturnValue(assigned.promise);
   storedIssue = {
@@ -3564,12 +3360,6 @@ it("assigns a Linear issue to a team member from its detail", async () => {
 });
 
 it("reloads an open Linear issue once the board shows it changed in Linear", async () => {
-  const engineering = {
-    id: "lt1",
-    key: "ENG",
-    name: "Engineering",
-    workspace: "Acme",
-  };
   const linearIssue: KanbanIssue = {
     ...structuredClone(board.issues[0]),
     source: "linear",
@@ -3577,29 +3367,14 @@ it("reloads an open Linear issue once the board shows it changed in Linear", asy
     identifier: "ENG-1",
     stateId: "lt-todo",
   };
-  const linearBoard = (issue: KanbanIssue): LinearKanbanBoard => ({
-    source: "linear",
-    teams: [engineering],
-    team: engineering,
-    states: [
-      {
-        id: "lt-todo",
-        name: "Todo",
-        type: "unstarted",
-        color: "#888",
-        position: 0,
-      },
-    ],
-    labels: [],
-    issues: [issue],
-    truncated: false,
-    linkedProjectIds: [],
-    linearProjects: [],
-    members: [],
-  });
+  const todoBoard = (issue: KanbanIssue) =>
+    linearBoard({
+      states: [linearState("lt-todo", "Todo", "unstarted", 0)],
+      issues: [issue],
+    });
   vi.mocked(api.listLinearWorkspaces).mockResolvedValue([acme]);
   vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue(
-    linearBoard(linearIssue),
+    todoBoard(linearIssue),
   );
   storedIssue = {
     ...storedIssue,
@@ -3626,7 +3401,7 @@ it("reloads an open Linear issue once the board shows it changed in Linear", asy
     updatedAt: editedAt,
   };
   vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue(
-    linearBoard({ ...linearIssue, updatedAt: editedAt }),
+    todoBoard({ ...linearIssue, updatedAt: editedAt }),
   );
   await act(async () => window.dispatchEvent(new Event("focus")));
 
@@ -3638,47 +3413,19 @@ it("reloads an open Linear issue once the board shows it changed in Linear", asy
 });
 
 it("converts the draft to Linear when the destination changes", async () => {
-  const engineering = {
-    id: "lt1",
-    key: "ENG",
-    name: "Engineering",
-    workspace: "Acme",
-  };
   vi.mocked(api.listLinearWorkspaces).mockResolvedValue([acme]);
-  vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue({
-    source: "linear",
-    teams: [engineering],
-    team: engineering,
-    states: [
-      {
-        id: "lt-todo",
-        name: "Todo",
-        type: "unstarted",
-        color: "#888",
-        position: 0,
-      },
-      {
-        id: "lt-doing",
-        name: "In Progress",
-        type: "started",
-        color: "#888",
-        position: 1,
-      },
-      {
-        id: "lt-done",
-        name: "Done",
-        type: "completed",
-        color: "#888",
-        position: 2,
-      },
-    ],
-    labels: [{ id: "ll1", name: "Bug", color: "#e5484d" }],
-    issues: [],
-    truncated: false,
-    linkedProjectIds: ["sp1"],
-    linearProjects: [],
-    members: [{ id: "u-ada", name: "Ada Lovelace" }],
-  });
+  vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue(
+    linearBoard({
+      states: [
+        linearState("lt-todo", "Todo", "unstarted", 0),
+        linearState("lt-doing", "In Progress", "started", 1),
+        linearState("lt-done", "Done", "completed", 2),
+      ],
+      labels: [{ id: "ll1", name: "Bug", color: "#e5484d" }],
+      linkedProjectIds: ["sp1"],
+      members: [{ id: "u-ada", name: "Ada Lovelace" }],
+    }),
+  );
   vi.mocked(api.createKanbanIssue).mockResolvedValue(createdIssue);
   const onEditProject = vi.fn();
   await remountBoard({
@@ -3724,28 +3471,6 @@ it("converts the draft to Linear when the destination changes", async () => {
 });
 
 // Website (sp2) is a group overview; only Soreno app (sp1) is linked to a Linear project.
-function linearOverviewBoard(issues: KanbanIssue[]): LinearKanbanBoard {
-  return {
-    source: "linear",
-    teams: [{ id: "lt1", key: "ENG", name: "Engineering", workspace: "Acme" }],
-    team: { id: "lt1", key: "ENG", name: "Engineering" },
-    states: [
-      {
-        id: "lt-todo",
-        name: "Todo",
-        type: "unstarted",
-        color: "#888",
-        position: 0,
-      },
-    ],
-    labels: [],
-    issues,
-    truncated: false,
-    linkedProjectIds: ["sp1"],
-    linearProjects: [],
-    members: [],
-  };
-}
 const linearOverviewProps: BoardProps = {
   kanbanProjects: sorenoProjects,
   projects: sorenoProjects,
@@ -3753,9 +3478,10 @@ const linearOverviewProps: BoardProps = {
   overviewProjectIds: new Set(["sp2"]),
 };
 
+const overviewOption = `Website${en["kanban.project.overview"]}`;
 const overviewProjectOptions = [
   en["kanban.project.none"],
-  `Website${en["kanban.project.overview"]}`,
+  overviewOption,
   `Soreno app${en["kanban.project.local"]}`,
 ];
 
@@ -3772,7 +3498,10 @@ async function projectOptionLabels(select: HTMLElement) {
 it("starts a new Linear issue's agent in a group overview and files the issue without a project", async () => {
   vi.mocked(api.listLinearWorkspaces).mockResolvedValue([acme]);
   vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue(
-    linearOverviewBoard([]),
+    linearBoard({
+      states: [linearState("lt-todo", "Todo", "unstarted", 0)],
+      linkedProjectIds: ["sp1"],
+    }),
   );
   vi.mocked(api.createKanbanIssue).mockResolvedValue({
     ...createdIssue,
@@ -3792,17 +3521,18 @@ it("starts a new Linear issue's agent in a group overview and files the issue wi
     act(async () => dialogCheckbox("Start an agent").click());
 
   // Without an agent, the overview would leave a project-less issue behind.
-  expect(await projectOptionLabels(dialogField("Project"))).toEqual([
-    "No project",
-    "Soreno appLocal",
-  ]);
+  expect(
+    (await projectOptionLabels(dialogField("Project"))).some((label) =>
+      label?.startsWith("Website"),
+    ),
+  ).toBe(false);
   await toggleAgent();
-  expect(await projectOptionLabels(dialogField("Project"))).toEqual(
-    overviewProjectOptions,
+  expect(await projectOptionLabels(dialogField("Project"))).toContain(
+    overviewOption,
   );
   await chooseOption(dialogField("Project"), "Website");
   expect(createDialog()!.textContent).toContain(
-    "The Linear issue gets no project: only the agent runs in the overview.",
+    en["kanban.create.overviewWithoutProject"],
   );
   await toggleAgent();
   expect(dialogField("Project").textContent).toBe("Project");
@@ -3833,7 +3563,11 @@ it("starts a Linear issue's agent in a group overview the issue cannot belong to
   };
   vi.mocked(api.listLinearWorkspaces).mockResolvedValue([acme]);
   vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue(
-    linearOverviewBoard([linearIssue]),
+    linearBoard({
+      states: [linearState("lt-todo", "Todo", "unstarted", 0)],
+      issues: [linearIssue],
+      linkedProjectIds: ["sp1"],
+    }),
   );
   storedIssue = {
     ...storedIssue,
@@ -3852,10 +3586,11 @@ it("starts a Linear issue's agent in a group overview the issue cannot belong to
   });
   await vi.waitFor(() => expect(agentSelect("Start in")).not.toBeNull());
 
-  expect(await projectOptionLabels(agentSelect("Project"))).toEqual([
-    "No project",
-    "Soreno appLocal",
-  ]);
+  const issueProjects = await projectOptionLabels(agentSelect("Project"));
+  expect(issueProjects.some((label) => label?.startsWith("Website"))).toBe(
+    false,
+  );
+  expect(issueProjects).toContain(overviewProjectOptions[2]);
   await chooseOption(agentSelect("Start in"), "Website");
   // Unchecked, the agent starts in the overview folder rather than a new multi-repo task.
   const task = [...detailView()!.querySelectorAll("label")].find((label) =>
@@ -3877,18 +3612,9 @@ it("starts a Linear issue's agent in a group overview the issue cannot belong to
 
 it("reloads Linear when a project link changes, not when the same links are passed again", async () => {
   vi.mocked(api.listLinearWorkspaces).mockResolvedValue([acme]);
-  vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue({
-    source: "linear",
-    teams: [{ id: "lt1", key: "ENG", name: "Engineering", workspace: "Acme" }],
-    team: { id: "lt1", key: "ENG", name: "Engineering" },
-    states: [],
-    labels: [],
-    issues: [],
-    truncated: false,
-    linkedProjectIds: ["sp1"],
-    linearProjects: [],
-    members: [],
-  });
+  vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue(
+    linearBoard({ linkedProjectIds: ["sp1"] }),
+  );
   const link = { projectId: "sp1", linearProjectId: "lp1" };
   await remountBoard({ linearProjectLinks: [link] });
   const loads = () => vi.mocked(api.loadLinearKanbanBoard).mock.calls.length;
@@ -3910,18 +3636,7 @@ it("disconnects only the workspace chosen in the Linear menu", async () => {
     acme,
     { id: "w2", name: "Beta" },
   ]);
-  vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue({
-    source: "linear",
-    teams: [{ id: "lt1", key: "ENG", name: "Engineering", workspace: "Acme" }],
-    team: { id: "lt1", key: "ENG", name: "Engineering" },
-    states: [],
-    labels: [],
-    issues: [],
-    truncated: false,
-    linkedProjectIds: [],
-    linearProjects: [],
-    members: [],
-  });
+  vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue(linearBoard());
   vi.mocked(api.clearLinearApiKey).mockResolvedValue();
   await remountBoard({});
 

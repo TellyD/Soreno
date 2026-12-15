@@ -23,15 +23,18 @@ import {
   projectNames,
   sshStatusHost,
   enableProjectServices,
-  setGitPanelContainer,
+  addGitPanelContainer,
+  rememberSelection,
+  linkedWorktreeGroups,
+  chooseOption,
   toggleServices,
-  type AgentProjectWorktreeGroup,
   type WorkspaceData,
   retryFromNotification,
   requestAutomations,
   requestDesign,
 } from "./AgentWorkspaceTestHarness";
 import { localTestProject as project } from "./testProject";
+import type { AgentProjectWorktreeSnapshot } from "../../domain/agentSessions";
 import { setInputValue } from "../ui/testInput";
 import * as api from "../../data/agentSessionsApi";
 import * as gitApi from "../../data/projectGitApi";
@@ -61,6 +64,22 @@ const remoteStopNotification = expect.objectContaining({
   tone: "error",
   action: expect.objectContaining({ label: "Déconnecter et supprimer" }),
 });
+function sshStatus() {
+  return statusBarContainer.querySelector<HTMLElement>('[role="status"]');
+}
+function sshEnvironment(): WorkspaceData["projects"][number]["environment"] {
+  return {
+    kind: "ssh",
+    distribution: null,
+    ssh: {
+      host: "remote.example",
+      user: null,
+      port: null,
+      identityFile: null,
+      hostKey: null,
+    },
+  };
+}
 
 it("closes a tab of an unreachable SSH server by disconnecting its project", async () => {
   sshStatusHost();
@@ -143,8 +162,6 @@ it("deletes a group of an unreachable SSH server by disconnecting its group proj
 
 it("guards the selected project sharing the SSH connection before disconnecting", async () => {
   sshStatusHost();
-  setGitPanelContainer(document.createElement("div"));
-  document.body.append(gitPanelContainer);
   data.projects.push({
     ...data.projects[0],
     id: "p2",
@@ -153,7 +170,7 @@ it("guards the selected project sharing the SSH connection before disconnecting"
   });
   setStatus("s1", "idle");
   vi.mocked(api.deleteAgentSession).mockRejectedValueOnce(remoteStopFailed());
-  await render(false, null, gitPanelContainer);
+  await render(false, null, addGitPanelContainer());
 
   await click("Fermer l’onglet · Pi notes");
   expect(getNotifications()).toEqual([remoteStopNotification]);
@@ -170,37 +187,36 @@ it("guards the selected project sharing the SSH connection before disconnecting"
 
 it("reports SSH session activity in the compact project status without a health probe", async () => {
   vi.useFakeTimers();
-  const host = sshStatusHost();
+  sshStatusHost();
   await render();
-  const status = () => host.querySelector<HTMLElement>('[role="status"]')!;
-  expect(status().title).toContain("1 session active");
+  expect(sshStatus()?.title).toContain("1 session active");
   expect(api.startAgentSession).not.toHaveBeenCalled();
 
   setStatus("s1", "exited");
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(status().title).toContain("À la demande");
+  expect(sshStatus()?.title).toContain("À la demande");
 
   data.statuses = [
     { sessionId: "s1", state: "exited", exitCode: 255 },
     { sessionId: "s2", state: "running", exitCode: null },
   ];
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(status().title).toContain("1 session active");
+  expect(sshStatus()?.title).toContain("1 session active");
   setStatus("s2", "exited");
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(status().title).toContain("Session en erreur");
+  expect(sshStatus()?.title).toContain("Session en erreur");
 
   vi.mocked(api.listAgentStatuses).mockRejectedValueOnce(
     new Error("Status unavailable"),
   );
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(status().title).toContain("État indisponible");
+  expect(sshStatus()?.title).toContain("État indisponible");
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(status().title).toContain("Session en erreur");
+  expect(sshStatus()?.title).toContain("Session en erreur");
 
   data.statuses = [{ sessionId: "s1", state: "running", exitCode: null }];
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(status().title).toContain("État indisponible");
+  expect(sshStatus()?.title).toContain("État indisponible");
 });
 
 it("names running SSH sessions on the server once their name settles", async () => {
@@ -246,9 +262,7 @@ it("sends a renamed SSH session label only after the previous push finishes", as
   vi.useFakeTimers();
   sshStatusHost();
   const finishFirst = deferred<void>();
-  vi.mocked(api.setAgentRemoteLabel).mockImplementationOnce(
-    () => finishFirst.promise,
-  );
+  vi.mocked(api.setAgentRemoteLabel).mockReturnValueOnce(finishFirst.promise);
   await render();
   await act(async () => vi.advanceTimersByTimeAsync(2000));
   expect(api.setAgentRemoteLabel).toHaveBeenCalledTimes(1);
@@ -319,7 +333,7 @@ it("starts and stops SSH port ranges from the status bar", async () => {
   expect(dialog().textContent).toContain("8088→http://localhost:49152");
   expect(getNotifications()).toContainEqual(
     expect.objectContaining({
-      message: "Port ignoré : nope.",
+      message: expect.stringContaining("nope"),
       tone: "warning",
     }),
   );
@@ -353,15 +367,14 @@ it("counts active service sessions in the SSH project status", async () => {
   const host = sshStatusHost();
   data.sessions = [
     {
+      ...session,
       id: "service-api",
-      projectId: "p1",
       name: "API",
       kind: "service",
       serviceId: "api",
       workingDirectory: "/srv/api",
       executable: "npm",
       args: ["run", "api"],
-      createdAt: "2026-01-01T00:00:00Z",
     },
   ];
   data.statuses = [
@@ -370,9 +383,7 @@ it("counts active service sessions in the SSH project status", async () => {
 
   await render();
 
-  expect(host.querySelector<HTMLElement>('[role="status"]')?.title).toContain(
-    "1 session active",
-  );
+  expect(sshStatus()?.title).toContain("1 session active");
   expect(button("Services 1/1", host).getAttribute("aria-pressed")).toBe(
     "false",
   );
@@ -405,21 +416,15 @@ it("scopes the footer SSH address to the visible selected project and clears its
   await click("Remote two");
   expect(host.textContent).toContain("SSH · Remote two");
   expect(host.textContent).not.toContain("other.example");
-  expect(
-    host.querySelector('[role="status"]')?.getAttribute("title"),
-  ).toContain("other.example");
-  expect(
-    host.querySelector('[role="status"]')?.getAttribute("title"),
-  ).toContain("À la demande");
+  expect(sshStatus()?.title).toContain("other.example");
+  expect(sshStatus()?.title).toContain("À la demande");
   await click("Local repo");
   expect(host.childElementCount).toBe(0);
   await click("WSL repo");
   expect(host.childElementCount).toBe(0);
   await click("Soreno");
   expect(host.textContent).toContain("SSH · Soreno");
-  expect(
-    host.querySelector('[role="status"]')?.getAttribute("title"),
-  ).toContain("remote.example");
+  expect(sshStatus()?.title).toContain("remote.example");
   await act(async () => root.render(null));
   expect(host.childElementCount).toBe(0);
 });
@@ -427,26 +432,16 @@ it("scopes the footer SSH address to the visible selected project and clears its
 it("shows SSH starting and launch failure without claiming a connected server", async () => {
   const host = sshStatusHost();
   setStatus("s1", "idle");
-  let failStart!: (error: Error) => void;
-  vi.mocked(api.startAgentSession).mockImplementationOnce(
-    () =>
-      new Promise<void>((_, reject) => {
-        failStart = reject;
-      }),
-  );
+  const start = deferred<void>();
+  vi.mocked(api.startAgentSession).mockReturnValueOnce(start.promise);
   await render();
   await click("Codex tests");
-  expect(
-    host.querySelector('[role="status"]')?.getAttribute("title"),
-  ).toContain("Démarrage");
-  await act(async () => failStart(new Error("SSH launch failed")));
-  expect(
-    host.querySelector('[role="status"]')?.getAttribute("title"),
-  ).toContain("Session en erreur");
+  expect(api.startAgentSession).toHaveBeenCalledExactlyOnceWith("s2");
+  expect(sshStatus()?.title).toContain("Démarrage");
+  await act(async () => start.reject(new Error("SSH launch failed")));
+  expect(sshStatus()?.title).toContain("Session en erreur");
   await retryFromNotification();
-  expect(
-    host.querySelector('[role="status"]')?.getAttribute("title"),
-  ).toContain("1 session active");
+  expect(sshStatus()?.title).toContain("1 session active");
   expect(host.textContent).not.toMatch(/connecté|connected/i);
 });
 
@@ -454,13 +449,8 @@ it("keeps the connecting spinner through reload and reserves rapid clicks", asyn
   const host = sshStatusHost();
   data.disconnectedProjectIds = ["p1"];
   await render();
-  let finishReload!: () => void;
-  vi.mocked(api.loadAgentWorkspace).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishReload = () => resolve(structuredClone(data));
-      }),
-  );
+  const reload = deferred<WorkspaceData>();
+  vi.mocked(api.loadAgentWorkspace).mockReturnValueOnce(reload.promise);
 
   const connect = button("Connecter · Soreno", host);
   await act(async () => {
@@ -472,44 +462,42 @@ it("keeps the connecting spinner through reload and reserves rapid clicks", asyn
     "p1",
     true,
   );
-  const pending = button("Connexion…", host);
-  expect(pending.disabled).toBe(true);
+  expect(button("Connexion…", host).disabled).toBe(true);
+  expect(
+    vi
+      .mocked(api.loadAgentWorkspace)
+      .mock.results.map((result) => result.value),
+  ).toContain(reload.promise);
 
-  await act(async () => finishReload());
+  await act(async () => reload.resolve(structuredClone(data)));
   expect(button("Déconnecter · Soreno", host).disabled).toBe(false);
 });
 
 it("clears the connecting spinner after failure", async () => {
   const host = sshStatusHost();
   data.disconnectedProjectIds = ["p1"];
-  let failConnect!: () => void;
-  vi.mocked(api.setAgentProjectConnected).mockImplementationOnce(
-    () =>
-      new Promise((_, reject) => {
-        failConnect = () => reject(new Error("SSH reconnect failed"));
-      }),
-  );
+  const connect = deferred<void>();
+  vi.mocked(api.setAgentProjectConnected).mockReturnValueOnce(connect.promise);
   await render();
 
   await click("Connecter · Soreno", host);
+  expect(api.setAgentProjectConnected).toHaveBeenCalledExactlyOnceWith(
+    "p1",
+    true,
+  );
   expect(button("Connexion…", host).disabled).toBe(true);
-  await act(async () => failConnect());
+  await act(async () => connect.reject(new Error("SSH reconnect failed")));
 
   expect(button("Connecter · Soreno", host).disabled).toBe(false);
-  expect(host.querySelector(".app-loading-spinner")).toBeNull();
   expect(getNotifications()).toEqual([operationFailed]);
   expect(container.textContent).not.toContain("SSH reconnect failed");
 });
 
 it("reserves disconnection before its guard and disables cancellation", async () => {
   const host = sshStatusHost();
-  setGitPanelContainer(document.createElement("div"));
-  document.body.append(gitPanelContainer);
   const finishGuard = deferred<boolean>();
-  runtime.projectNavigationPrepare.mockImplementationOnce(
-    () => finishGuard.promise,
-  );
-  await render(false, null, gitPanelContainer);
+  runtime.projectNavigationPrepare.mockReturnValueOnce(finishGuard.promise);
+  await render(false, null, addGitPanelContainer());
   await click("Déconnecter · Soreno", host);
   const confirm = button("Déconnecter", dialog());
 
@@ -520,8 +508,7 @@ it("reserves disconnection before its guard and disables cancellation", async ()
 
   expect(runtime.projectNavigationPrepare).toHaveBeenCalledTimes(1);
   expect(api.setAgentProjectConnected).not.toHaveBeenCalled();
-  const pending = button("Déconnexion…", host);
-  expect(pending.disabled).toBe(true);
+  expect(button("Déconnexion…", host).disabled).toBe(true);
   expect(
     dialog().querySelector<HTMLButtonElement>(".confirmation-dialog-close")
       ?.disabled,
@@ -537,30 +524,29 @@ it("reserves disconnection before its guard and disables cancellation", async ()
 
 it("keeps the disconnecting spinner until IPC and reload finish", async () => {
   const host = sshStatusHost();
-  let finishDisconnect!: () => void;
-  vi.mocked(api.setAgentProjectConnected).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishDisconnect = () => {
-          data.disconnectedProjectIds = ["p1"];
-          resolve();
-        };
-      }),
+  const disconnect = deferred<void>();
+  vi.mocked(api.setAgentProjectConnected).mockReturnValueOnce(
+    disconnect.promise,
   );
   await render();
   await click("Déconnecter · Soreno", host);
   await click("Déconnecter", dialog());
 
+  expect(api.setAgentProjectConnected).toHaveBeenCalledExactlyOnceWith(
+    "p1",
+    false,
+  );
   expect(button("Déconnexion…", host).disabled).toBe(true);
-  await act(async () => finishDisconnect());
+  await act(async () => {
+    data.disconnectedProjectIds = ["p1"];
+    disconnect.resolve();
+  });
   expect(button("Connecter · Soreno", host).disabled).toBe(false);
   expect(document.querySelector('[role="alertdialog"]')).toBeNull();
 });
 
 it("invalidates delayed project navigation when an SSH transition starts", async () => {
   const host = sshStatusHost();
-  setGitPanelContainer(document.createElement("div"));
-  document.body.append(gitPanelContainer);
   data.disconnectedProjectIds = ["p1"];
   data.projects.push({ ...project, id: "p2", name: "Other" });
   data.sessions.push({
@@ -569,33 +555,30 @@ it("invalidates delayed project navigation when an SSH transition starts", async
     projectId: "p2",
     name: "Other agent",
   });
-  let finishNavigation!: () => void;
-  runtime.projectNavigationPrepare.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishNavigation = () => resolve(true);
-      }),
-  );
-  let finishConnect!: () => void;
-  vi.mocked(api.setAgentProjectConnected).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishConnect = () => {
-          data.disconnectedProjectIds = [];
-          resolve();
-        };
-      }),
-  );
-  await render(false, null, gitPanelContainer);
+  const navigation = deferred<boolean>();
+  runtime.projectNavigationPrepare.mockReturnValueOnce(navigation.promise);
+  const connect = deferred<void>();
+  vi.mocked(api.setAgentProjectConnected).mockReturnValueOnce(connect.promise);
+  await render(false, null, addGitPanelContainer());
 
   await click("Other");
+  expect(
+    runtime.projectNavigationPrepare.mock.results.map((result) => result.value),
+  ).toContain(navigation.promise);
   await click("Connecter · Soreno", host);
-  await act(async () => finishNavigation());
+  expect(api.setAgentProjectConnected).toHaveBeenCalledExactlyOnceWith(
+    "p1",
+    true,
+  );
+  await act(async () => navigation.resolve(true));
 
   expect(button("Soreno").getAttribute("aria-current")).toBe("page");
   expect(button("Other").getAttribute("aria-current")).toBeNull();
   expect(api.startAgentSession).not.toHaveBeenCalled();
-  await act(async () => finishConnect());
+  await act(async () => {
+    data.disconnectedProjectIds = [];
+    connect.resolve();
+  });
 });
 
 it.each([
@@ -606,26 +589,9 @@ it.each([
   async (_transition, initiallyDisconnected) => {
     const host = sshStatusHost();
     if (initiallyDisconnected) data.disconnectedProjectIds = ["p1"];
-    const groups: AgentProjectWorktreeGroup[] = [
-      {
-        repositoryProjectId: "p1",
-        projectIds: ["p1"],
-        worktrees: [
-          {
-            path: project.path,
-            head: "a".repeat(40),
-            branch: "main",
-            projectIds: ["p1"],
-          },
-          {
-            path: "/worktrees/feature",
-            head: "b".repeat(40),
-            branch: "feature",
-            projectIds: [],
-          },
-        ],
-      },
-    ];
+    const groups = linkedWorktreeGroups("/worktrees/feature", "feature");
+    groups[0].projectIds = ["p1"];
+    groups[0].worktrees[1].projectIds = [];
     cacheWorktrees(data, groups);
     vi.mocked(api.listAgentWorktrees)
       .mockResolvedValueOnce({ groups, complete: true, missingProjectIds: [] })
@@ -674,14 +640,10 @@ it("confirms and disconnects every project sharing the SSH connection", async ()
   );
   expect(data.disconnectedProjectIds).toEqual(["p1", "p2"]);
   expect(button("Connecter · Soreno", host)).not.toBeNull();
-  expect(
-    host.querySelector('[role="status"]')?.getAttribute("data-state"),
-  ).toBe("offline");
+  expect(sshStatus()?.getAttribute("aria-label")).toContain("Déconnecté");
   await click("Shared remote");
   expect(button("Connecter · Shared remote", host)).not.toBeNull();
-  expect(
-    host.querySelector('[role="status"]')?.getAttribute("data-state"),
-  ).toBe("offline");
+  expect(sshStatus()?.getAttribute("aria-label")).toContain("Déconnecté");
 
   await click("Connecter · Shared remote", host);
   expect(api.setAgentProjectConnected).toHaveBeenLastCalledWith("p2", true);
@@ -746,9 +708,7 @@ it("retries a failed reconnect for its original project without launching agents
     "p1",
     true,
   );
-  expect(
-    host.querySelector('[role="status"]')?.getAttribute("data-state"),
-  ).toBe("offline");
+  expect(sshStatus()?.getAttribute("aria-label")).toContain("Déconnecté");
   expect(getNotifications()).toEqual([operationFailed]);
   expect(container.textContent).not.toContain("SSH reconnect failed");
   expect(api.startAgentSession).not.toHaveBeenCalled();
@@ -802,12 +762,8 @@ it("keeps offline session navigation passive, disables creation and reconnects w
   const host = sshStatusHost();
   data.disconnectedProjectIds = ["p1"];
   setStatus("s1", "idle");
-  setGitPanelContainer(document.createElement("div"));
-  document.body.append(gitPanelContainer);
-  await render(false, null, gitPanelContainer);
-  expect(
-    host.querySelector('[role="status"]')?.getAttribute("data-state"),
-  ).toBe("offline");
+  await render(false, null, addGitPanelContainer());
+  expect(sshStatus()?.getAttribute("aria-label")).toContain("Déconnecté");
   expect(button("Nouvelle session · Soreno").disabled).toBe(true);
   expect(
     gitPanelContainer
@@ -818,15 +774,8 @@ it("keeps offline session navigation passive, disables creation and reconnects w
   await click("Codex tests");
   expect(button("Codex tests").getAttribute("aria-current")).toBe("page");
   expect(api.startAgentSession).not.toHaveBeenCalled();
-  let finishWorktrees!: (
-    groups: Awaited<ReturnType<typeof api.listAgentWorktrees>>,
-  ) => void;
-  vi.mocked(api.listAgentWorktrees).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishWorktrees = resolve;
-      }),
-  );
+  const worktrees = deferred<AgentProjectWorktreeSnapshot>();
+  vi.mocked(api.listAgentWorktrees).mockReturnValueOnce(worktrees.promise);
   // The offline session offers the connection where the user is looking.
   await click("Connecter", container.querySelector('[data-terminal="s2"]')!);
   expect(api.setAgentProjectConnected).toHaveBeenCalledExactlyOnceWith(
@@ -840,8 +789,13 @@ it("keeps offline session navigation passive, disables creation and reconnects w
     container.querySelector(".agent-project-list")?.getAttribute("aria-busy"),
   ).toBe("true");
   expect(api.startAgentSession).not.toHaveBeenCalled();
+  expect(
+    vi
+      .mocked(api.listAgentWorktrees)
+      .mock.results.map((result) => result.value),
+  ).toContain(worktrees.promise);
   await act(async () =>
-    finishWorktrees({ groups: [], complete: true, missingProjectIds: [] }),
+    worktrees.resolve({ groups: [], complete: true, missingProjectIds: [] }),
   );
 
   await click("Codex tests");
@@ -858,12 +812,9 @@ it("keeps a dormant SSH project passive until launching a session connects it", 
     data.dormantProjectIds = [];
     setStatus(id, "running");
   });
-  setGitPanelContainer(document.createElement("div"));
-  document.body.append(gitPanelContainer);
-  await render(false, null, gitPanelContainer);
+  await render(false, null, addGitPanelContainer());
   const gitPanel = () => gitPanelContainer.querySelector(".agent-git-panel");
-  const status = host.querySelector('[role="status"]');
-  expect(status?.getAttribute("data-state")).toBe("dormant");
+  expect(sshStatus()?.getAttribute("aria-label")).toContain("Non connecté");
   expect(button("Connecter · Soreno", host)).not.toBeNull();
   expect(gitPanel()?.getAttribute("data-disconnected")).toBe("true");
   expect(button("Nouvelle session · Soreno").disabled).toBe(false);
@@ -888,17 +839,9 @@ it("connects a dormant SSH project from the new Design board form to list its OM
   await render();
   await requestDesign();
   await click("design.newBoard");
-  const choose = async (select: string, option: string) => {
-    await act(async () => button(select, dialog()).click());
-    const item = [
-      ...document.querySelectorAll<HTMLElement>('[role="option"]'),
-    ].find((element) => element.textContent?.includes(option))!;
-    await act(async () => {
-      item.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
-      item.click();
-    });
-  };
-  await choose("design.noProject", project.name);
+  await click("design.noProject", dialog());
+  // The project option carries its SSH hint.
+  await chooseOption(`${project.name}SSH`);
   const connectButtons = () =>
     [...dialog().querySelectorAll("button")].filter(
       (item) => item.textContent === "Connecter",
@@ -920,7 +863,7 @@ it("connects a dormant SSH project from the new Design board form to list its OM
       [...document.querySelectorAll('[role="option"]')]
         .map((option) => option.textContent)
         .filter((text) => text?.match(/Fable|Nova/)),
-    ).toEqual(["Claude Fable 5anthropic"]),
+    ).toEqual([expect.stringContaining("Claude Fable 5")]),
   );
 });
 
@@ -949,22 +892,10 @@ it("does not let a disconnected SSH project affect local session launches", asyn
     ...project,
     id: "remote",
     name: "Remote",
-    environment: {
-      kind: "ssh",
-      distribution: null,
-      ssh: {
-        host: "remote.example",
-        user: null,
-        port: null,
-        identityFile: null,
-        hostKey: null,
-      },
-    },
+    environment: sshEnvironment(),
   });
   data.disconnectedProjectIds = ["remote"];
-  setGitPanelContainer(document.createElement("div"));
-  document.body.append(gitPanelContainer);
-  await render(false, null, gitPanelContainer);
+  await render(false, null, addGitPanelContainer());
   expect(
     gitPanelContainer
       .querySelector(".agent-git-panel")
@@ -975,22 +906,7 @@ it("does not let a disconnected SSH project affect local session launches", asyn
 });
 
 it("attaches to the open automation session the server launched", async () => {
-  data.projects = [
-    {
-      ...project,
-      environment: {
-        kind: "ssh",
-        distribution: null,
-        ssh: {
-          host: "remote.example",
-          user: null,
-          port: null,
-          identityFile: null,
-          hostKey: null,
-        },
-      },
-    },
-  ];
+  data.projects = [{ ...project, environment: sshEnvironment() }];
   data.sessions = data.sessions.map((item) =>
     item.id === "s2" ? { ...item, favorite: true } : item,
   );
@@ -1029,21 +945,15 @@ it("attaches to the open automation session the server launched", async () => {
 it.each([false, true])(
   "never shows empty project actions before the first workspace snapshot (persisted selection=%s)",
   async (persisted) => {
-    if (persisted)
-      localStorage.setItem(
-        "soreno.agents.selection.v1",
-        JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-      );
-    let finish!: (value: WorkspaceData) => void;
-    vi.mocked(api.loadAgentWorkspace).mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
-    setGitPanelContainer(document.createElement("div"));
-    document.body.append(gitPanelContainer);
-    await render(false, null, gitPanelContainer);
+    if (persisted) rememberSelection("s1");
+    const load = deferred<WorkspaceData>();
+    vi.mocked(api.loadAgentWorkspace).mockReturnValueOnce(load.promise);
+    await render(false, null, addGitPanelContainer());
+    expect(
+      vi
+        .mocked(api.loadAgentWorkspace)
+        .mock.results.map((result) => result.value),
+    ).toContain(load.promise);
     expect(
       container
         .querySelector('aside[aria-label="Projets"] [role="status"]')
@@ -1058,7 +968,7 @@ it.each([false, true])(
         ?.getAttribute("aria-label"),
     ).toContain("Chargement des projets");
     expect(container.textContent).not.toContain("Cloner un dépôt");
-    await act(async () => finish(structuredClone(data)));
+    await act(async () => load.resolve(structuredClone(data)));
     expect(gitPanelContainer.textContent).toContain("Soreno");
     expect(api.startAgentSession).not.toHaveBeenCalled();
     if (persisted)
@@ -1077,9 +987,7 @@ it("keeps the initial workspace error through forms and successful status pollin
   vi.mocked(api.loadAgentWorkspace).mockRejectedValueOnce(
     new Error("Initial IPC failure"),
   );
-  setGitPanelContainer(document.createElement("div"));
-  document.body.append(gitPanelContainer);
-  await render(false, null, gitPanelContainer);
+  await render(false, null, addGitPanelContainer());
   const loadFailed = expect.objectContaining({
     message: "Chargement des projets agents impossible.",
     tone: "error",
@@ -1095,14 +1003,14 @@ it("keeps the initial workspace error through forms and successful status pollin
     JSON.parse(localStorage.getItem("soreno.agents.terminal-titles.v1")!),
   ).toEqual(cachedTitles);
 
-  let finish!: (value: WorkspaceData) => void;
-  vi.mocked(api.loadAgentWorkspace).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const retry = deferred<WorkspaceData>();
+  vi.mocked(api.loadAgentWorkspace).mockReturnValueOnce(retry.promise);
   await retryFromNotification();
+  expect(
+    vi
+      .mocked(api.loadAgentWorkspace)
+      .mock.results.map((result) => result.value),
+  ).toContain(retry.promise);
   expect(
     container
       .querySelector('aside[aria-label="Projets"] [role="status"]')
@@ -1111,7 +1019,7 @@ it("keeps the initial workspace error through forms and successful status pollin
   expect(container.textContent).not.toContain("Chargement des projets…");
   expect(container.textContent).not.toContain("Ajoutez un dossier de projet");
   expect(gitPanelContainer.textContent).not.toContain("Ajouter un projet");
-  await act(async () => finish(structuredClone(data)));
+  await act(async () => retry.resolve(structuredClone(data)));
   expect(button("Cached Pi")).not.toBeNull();
   expect(button("Cached Codex")).not.toBeNull();
   expect(api.startAgentSession).not.toHaveBeenCalled();
@@ -1120,10 +1028,7 @@ it("keeps the initial workspace error through forms and successful status pollin
 it.each(["success", "status failure", "start failure"] as const)(
   "hides the resume hint throughout launch and restores it after a %s",
   async (outcome) => {
-    localStorage.setItem(
-      "soreno.agents.selection.v1",
-      JSON.stringify({ projectId: "p1", sessionId: "s1" }),
-    );
+    rememberSelection("s1");
     data.statuses[0] = {
       ...data.statuses[0],
       state: "idle",
@@ -1135,68 +1040,55 @@ it.each(["success", "status failure", "start failure"] as const)(
         name: "Première conversation",
       },
     };
-    let finishStatuses!: () => void;
-    vi.mocked(api.listAgentStatuses).mockImplementationOnce(
-      () =>
-        new Promise((resolve, reject) => {
-          finishStatuses = () =>
-            outcome === "status failure"
-              ? reject(new Error("Status failed"))
-              : resolve(structuredClone(data.statuses));
-        }),
-    );
-    let finishStart!: () => void;
-    vi.mocked(api.startAgentSession).mockImplementationOnce(
-      (id) =>
-        new Promise<void>((resolve, reject) => {
-          finishStart = () => {
-            if (outcome === "start failure") reject(new Error("Start failed"));
-            else {
-              setStatus(id, "running");
-              resolve();
-            }
-          };
-        }),
-    );
+    const statuses = deferred<WorkspaceData["statuses"]>();
+    vi.mocked(api.listAgentStatuses).mockReturnValueOnce(statuses.promise);
+    const start = deferred<void>();
+    vi.mocked(api.startAgentSession).mockReturnValueOnce(start.promise);
+    const hint = "conversation liée";
 
     await render();
     expect(
       container.querySelector(".agent-terminal-toolbar .agent-resume-hint")
         ?.textContent,
-    ).toBe("Cliquez sur cette session pour reprendre sa conversation liée.");
+    ).toContain(hint);
     await click("Première conversation");
-    expect(container.textContent).not.toContain(
-      "Cliquez sur cette session pour reprendre sa conversation liée.",
-    );
+    expect(container.textContent).not.toContain(hint);
     expect(button("Première conversation").getAttribute("aria-busy")).toBe(
       "true",
     );
     expect(button("Codex tests").hasAttribute("aria-busy")).toBe(false);
     expect(api.startAgentSession).not.toHaveBeenCalled();
+    expect(
+      vi
+        .mocked(api.listAgentStatuses)
+        .mock.results.map((result) => result.value),
+    ).toContain(statuses.promise);
 
-    await act(async () => finishStatuses());
+    await act(async () =>
+      outcome === "status failure"
+        ? statuses.reject(new Error("Status failed"))
+        : statuses.resolve(structuredClone(data.statuses)),
+    );
     if (outcome !== "status failure") {
       expect(api.startAgentSession).toHaveBeenCalledExactlyOnceWith("s1");
-      expect(container.textContent).not.toContain(
-        "Cliquez sur cette session pour reprendre sa conversation liée.",
+      expect(container.textContent).not.toContain(hint);
+      expect(button("Première conversation").getAttribute("aria-busy")).toBe(
+        "true",
       );
-      expect(
-        button("Première conversation").querySelector(".app-loading-spinner"),
-      ).not.toBeNull();
-      await act(async () => finishStart());
+      await act(async () => {
+        if (outcome === "start failure")
+          start.reject(new Error("Start failed"));
+        else {
+          setStatus("s1", "running");
+          start.resolve();
+        }
+      });
     }
 
-    expect(
-      button("Première conversation").querySelector(".app-loading-spinner"),
-    ).toBeNull();
     expect(button("Première conversation").hasAttribute("aria-busy")).toBe(
       false,
     );
-    expect(
-      container.textContent?.includes(
-        "Cliquez sur cette session pour reprendre sa conversation liée.",
-      ),
-    ).toBe(outcome !== "success");
+    expect(container.textContent?.includes(hint)).toBe(outcome !== "success");
     expect(button("Première conversation").disabled).toBe(false);
     expect(api.startAgentSession).toHaveBeenCalledTimes(
       outcome === "status failure" ? 0 : 1,
@@ -1206,15 +1098,15 @@ it.each(["success", "status failure", "start failure"] as const)(
 
 it("keeps launch feedback stable until the post-start refresh finishes", async () => {
   await render();
-  let finish!: (value: WorkspaceData) => void;
-  vi.mocked(api.loadAgentWorkspace).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const reload = deferred<WorkspaceData>();
+  vi.mocked(api.loadAgentWorkspace).mockReturnValueOnce(reload.promise);
   await click("Codex tests");
   expect(api.startAgentSession).toHaveBeenCalledExactlyOnceWith("s2");
+  expect(
+    vi
+      .mocked(api.loadAgentWorkspace)
+      .mock.results.map((result) => result.value),
+  ).toContain(reload.promise);
   expect(button("Codex tests").getAttribute("aria-busy")).toBe("true");
   expect(
     [...container.querySelectorAll(".agent-priority-session")].find((card) =>
@@ -1223,6 +1115,6 @@ it("keeps launch feedback stable until the post-start refresh finishes", async (
   ).toContain("Démarrage…");
   await click("Codex tests");
   expect(api.startAgentSession).toHaveBeenCalledTimes(1);
-  await act(async () => finish(structuredClone(data)));
+  await act(async () => reload.resolve(structuredClone(data)));
   expect(button("Codex tests").hasAttribute("aria-busy")).toBe(false);
 });

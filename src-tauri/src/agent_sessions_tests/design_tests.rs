@@ -21,6 +21,20 @@ fn create_board(state: &AgentSessions, project_id: Option<&str>, directory: &Pat
         .unwrap()
 }
 
+fn board_fixture(project_id: Option<&str>) -> (AgentSessions, PathBuf, DesignBoard) {
+    let (state, directory) = board_state();
+    let board = create_board(&state, project_id, &directory);
+    (state, directory, board)
+}
+
+fn design_launch<'a>(effort: Option<&'a str>, model: Option<&'a str>) -> DesignLaunch<'a> {
+    DesignLaunch {
+        effort,
+        model,
+        skills: &[],
+    }
+}
+
 fn ingest(state: &AgentSessions, board: &DesignBoard, frame_id: &str, html: &str) -> Result<()> {
     state.kanban(|db, _| {
         design::ingest_frame(
@@ -55,8 +69,7 @@ fn moved(
 
 #[test]
 fn a_group_move_skips_a_screen_the_agent_deleted() {
-    let (state, directory) = board_state();
-    let board = create_board(&state, Some("project"), &directory);
+    let (state, directory, board) = board_fixture(Some("project"));
     ingest(&state, &board, "home", "Home").unwrap();
     let edits = || {
         vec![
@@ -101,8 +114,7 @@ fn a_design_session_is_never_a_service_and_keeps_its_design_flag() {
             ..session()
         })
         .is_err());
-    let (state, directory) = board_state();
-    let board = create_board(&state, None, &directory);
+    let (state, directory, board) = board_fixture(None);
     let hidden = require_session(&lock(&state.store).unwrap(), &board.session_id).unwrap();
     assert!(state
         .save_session(AgentSession {
@@ -147,11 +159,7 @@ fn a_board_owns_its_hidden_session_and_frames_until_deleted() {
             true,
             None,
             "codex",
-            DesignLaunch {
-                effort: Some("max"),
-                model: Some("gpt-5.5"),
-                skills: &[],
-            },
+            design_launch(Some("max"), Some("gpt-5.5")),
             || Ok(directory.to_str().unwrap().into()),
         )
         .unwrap();
@@ -176,49 +184,23 @@ fn a_board_owns_its_hidden_session_and_frames_until_deleted() {
         ]
     );
     let lowered = state
-        .set_design_board_launch(
-            &wide.id,
-            DesignLaunch {
-                effort: Some("low"),
-                model: Some("gpt-5.5"),
-                skills: &[],
-            },
-        )
+        .set_design_board_launch(&wide.id, design_launch(Some("low"), Some("gpt-5.5")))
         .unwrap();
     assert_eq!(
         (lowered.effort.as_deref(), lowered.model.as_deref()),
         (Some("low"), Some("gpt-5.5"))
     );
     let model_only = state
-        .set_design_board_launch(
-            &wide.id,
-            DesignLaunch {
-                effort: None,
-                model: Some("o4-mini"),
-                skills: &[],
-            },
-        )
+        .set_design_board_launch(&wide.id, design_launch(None, Some("o4-mini")))
         .unwrap();
     assert_eq!(
         (model_only.effort, model_only.model.as_deref()),
         (None, Some("o4-mini"))
     );
     for launch in [
-        DesignLaunch {
-            effort: Some("ultra"),
-            model: None,
-            skills: &[],
-        },
-        DesignLaunch {
-            effort: None,
-            model: Some("gpt' -c x='y"),
-            skills: &[],
-        },
-        DesignLaunch {
-            effort: None,
-            model: Some("--dangerously-bypass-approvals-and-sandbox"),
-            skills: &[],
-        },
+        design_launch(Some("ultra"), None),
+        design_launch(None, Some("gpt' -c x='y")),
+        design_launch(None, Some("--dangerously-bypass-approvals-and-sandbox")),
     ] {
         assert!(state.set_design_board_launch(&wide.id, launch).is_err());
     }
@@ -322,8 +304,7 @@ fn an_omp_board_remembers_only_the_selected_skills_and_can_clear_them() {
 
 #[test]
 fn ingested_frames_are_placed_once_then_keep_their_geometry() {
-    let (state, directory) = board_state();
-    let board = create_board(&state, Some("project"), &directory);
+    let (state, directory, board) = board_fixture(Some("project"));
     ingest(
         &state,
         &board,
@@ -369,14 +350,9 @@ fn ingested_frames_are_placed_once_then_keep_their_geometry() {
             .unwrap()
     };
     let kept = home();
-    assert_eq!(
-        (
-            kept.title.as_str(),
-            kept.html.contains("v2"),
-            geometry(&kept)
-        ),
-        ("Home & login", true, (-50.0, 30.0, 800.0, 600.0, 7))
-    );
+    assert_eq!(kept.title, "Home & login");
+    assert!(kept.html.contains("v2"));
+    assert_eq!(geometry(&kept), (-50.0, 30.0, 800.0, 600.0, 7));
     ingest(
         &state,
         &board,
@@ -393,8 +369,7 @@ fn ingested_frames_are_placed_once_then_keep_their_geometry() {
 
 #[test]
 fn after_moves_a_frame_behind_its_anchor_within_the_row() {
-    let (state, directory) = board_state();
-    let board = create_board(&state, Some("project"), &directory);
+    let (state, directory, board) = board_fixture(Some("project"));
     for id in ["a", "b", "c"] {
         ingest(&state, &board, id, "<p>").unwrap();
     }
@@ -465,8 +440,7 @@ fn positions(state: &AgentSessions, board: &DesignBoard) -> Vec<String> {
 
 #[test]
 fn automatic_placements_stay_within_the_coordinate_limit() {
-    let (state, directory) = board_state();
-    let board = create_board(&state, Some("project"), &directory);
+    let (state, directory, board) = board_fixture(Some("project"));
     for id in ["left", "a", "b"] {
         ingest(&state, &board, id, "<p>").unwrap();
     }
@@ -514,8 +488,7 @@ fn automatic_placements_stay_within_the_coordinate_limit() {
 
 #[test]
 fn a_frame_beyond_the_limit_stays_until_moved_and_comes_back_within_it() {
-    let (state, directory) = board_state();
-    let board = create_board(&state, Some("project"), &directory);
+    let (state, directory, board) = board_fixture(Some("project"));
     ingest(&state, &board, "home", "<p>").unwrap();
     ingest(&state, &board, "stray", "<p>").unwrap();
     state
@@ -588,8 +561,7 @@ fn invalid_frame_files_are_refused() {
     }
     assert!(design::frame_file::parse_frame(&vec![b'a'; design::FRAME_LIMIT + 1]).is_err());
     assert!(design::frame_file::parse_frame(b"<meta charset=utf-8></HTML>\n").is_ok());
-    let (state, directory) = board_state();
-    let board = create_board(&state, Some("project"), &directory);
+    let (state, directory, board) = board_fixture(Some("project"));
     let other = memory_state();
     other.save_project(project()).unwrap();
     other.save_session(session()).unwrap();
@@ -608,8 +580,7 @@ fn invalid_frame_files_are_refused() {
 
 #[test]
 fn a_duplicate_takes_the_next_free_copy_id_on_top() {
-    let (state, directory) = board_state();
-    let board = create_board(&state, Some("project"), &directory);
+    let (state, directory, board) = board_fixture(Some("project"));
     ingest(&state, &board, "home", "<title>Home</title>").unwrap();
     let first = state
         .duplicate_design_frame(&board.id, &board.id, "home", None)
@@ -657,8 +628,7 @@ fn a_duplicate_takes_the_next_free_copy_id_on_top() {
 
 #[test]
 fn gallery_reads_only_the_first_screens_in_reading_order() {
-    let (state, directory) = board_state();
-    let board = create_board(&state, Some("project"), &directory);
+    let (state, directory, board) = board_fixture(Some("project"));
     for id in ["a", "b", "c", "d", "e", "f"] {
         ingest(&state, &board, id, "<p>screen").unwrap();
     }
@@ -684,8 +654,7 @@ fn gallery_reads_only_the_first_screens_in_reading_order() {
 
 #[test]
 fn a_frame_pasted_on_another_board_keeps_its_id_when_free() {
-    let (state, directory) = board_state();
-    let source = create_board(&state, Some("project"), &directory);
+    let (state, directory, source) = board_fixture(Some("project"));
     let target = create_board(&state, Some("project"), &directory);
     ingest(&state, &source, "home", "<title>Home</title>").unwrap();
     let pasted = state
@@ -714,8 +683,7 @@ fn a_frame_pasted_on_another_board_keeps_its_id_when_free() {
 
 #[test]
 fn a_deleted_frame_is_restored_as_it_was_once() {
-    let (state, directory) = board_state();
-    let board = create_board(&state, Some("project"), &directory);
+    let (state, directory, board) = board_fixture(Some("project"));
     ingest(&state, &board, "home", "<title>Home</title>").unwrap();
     state
         .update_design_frames(vec![moved(&board, "home", -50.0, 30.0, 800.0, 600.0, 7)])
@@ -749,8 +717,7 @@ fn a_deleted_frame_is_restored_as_it_was_once() {
 
 #[test]
 fn a_deleted_frame_referencing_assets_in_attributes_text_and_scripts_comes_back() {
-    let (state, directory) = board_state();
-    let board = create_board(&state, Some("project"), &directory);
+    let (state, directory, board) = board_fixture(Some("project"));
     let reference = state
         .cli_import_asset(
             &board.session_id,
@@ -810,8 +777,7 @@ fn a_deleted_frame_referencing_assets_in_attributes_text_and_scripts_comes_back(
 
 #[test]
 fn the_conversation_keeps_prompts_and_each_designer_turn_with_its_frames() {
-    let (state, directory) = board_state();
-    let board = create_board(&state, None, &directory);
+    let (state, directory, board) = board_fixture(None);
     let session = board.session_id.as_str();
     ingest(&state, &board, "old", "<title>Old</title>").unwrap();
     state
@@ -841,32 +807,25 @@ fn the_conversation_keeps_prompts_and_each_designer_turn_with_its_frames() {
     state
         .kanban(|db, _| design::record_turn(db, "session", "t9", "Implemented."))
         .unwrap();
-    let entries: Vec<_> = state
-        .design_conversation(&board.id)
-        .unwrap()
-        .into_iter()
-        .map(|entry| (entry.role, entry.text, entry.frame_ids))
-        .collect();
-    let line = |role: &str, text: &str, frames: &[&str]| {
-        (
-            role.to_owned(),
-            text.to_owned(),
-            frames
-                .iter()
-                .map(|frame| frame.to_string())
-                .collect::<Vec<_>>(),
-        )
-    };
+    let entries = state.design_conversation(&board.id).unwrap();
+    let settings = ["settings".to_owned()];
     assert_eq!(
-        entries,
+        entries
+            .iter()
+            .map(|entry| (
+                entry.role.as_str(),
+                entry.text.as_str(),
+                entry.frame_ids.as_slice()
+            ))
+            .collect::<Vec<_>>(),
         [
-            line("user", "Add settings", &[]),
-            line(
+            ("user", "Add settings", &[][..]),
+            (
                 "agent",
                 "Added Settings. Keep sign-out here?",
-                &["settings"]
+                &settings[..]
             ),
-            line("user", "Darker", &[]),
+            ("user", "Darker", &[][..]),
         ]
     );
     std::fs::remove_dir_all(&directory).unwrap();
@@ -878,7 +837,6 @@ fn a_design_agent_launches_with_the_design_instruction() {
     use std::os::unix::fs::PermissionsExt;
 
     let (state, directory) = board_state();
-    std::fs::create_dir_all(&directory).unwrap();
     let executable = directory.join("claude");
     std::fs::write(
         &executable,
@@ -892,11 +850,7 @@ fn a_design_agent_launches_with_the_design_instruction() {
             false,
             Some("project"),
             executable.to_str().unwrap(),
-            DesignLaunch {
-                effort: None,
-                model: Some("fable"),
-                skills: &[],
-            },
+            design_launch(None, Some("fable")),
             || unreachable!(),
         )
         .unwrap();
@@ -965,8 +919,7 @@ fn links(state: &AgentSessions) -> Vec<(String, String)> {
 
 #[test]
 fn a_coding_session_follows_one_board_until_either_is_deleted() {
-    let (state, directory) = board_state();
-    let first = create_board(&state, Some("project"), &directory);
+    let (state, directory, first) = board_fixture(Some("project"));
     let second = create_board(&state, Some("project"), &directory);
     coder(&state, &directory);
     state
@@ -1020,8 +973,7 @@ fn a_coding_session_follows_one_board_until_either_is_deleted() {
 
 #[test]
 fn a_coding_agent_writes_only_into_the_board_it_is_still_linked_to() {
-    let (state, directory) = board_state();
-    let a = create_board(&state, Some("project"), &directory);
+    let (state, directory, a) = board_fixture(Some("project"));
     let b = create_board(&state, Some("project"), &directory);
     coder(&state, &directory);
     let titles = |board: &DesignBoard| -> Vec<String> {
@@ -1062,8 +1014,7 @@ fn a_coding_agent_writes_only_into_the_board_it_is_still_linked_to() {
 
 #[test]
 fn launch_attachments_name_the_selected_frames_of_the_board_only() {
-    let (state, directory) = board_state();
-    let board = create_board(&state, Some("project"), &directory);
+    let (state, directory, board) = board_fixture(Some("project"));
     let other = create_board(&state, Some("project"), &directory);
     ingest(&state, &board, "home", "<title>Home</title>").unwrap();
     ingest(&state, &board, "card", "<title>Card</title>").unwrap();
@@ -1106,8 +1057,7 @@ fn launch_attachments_name_the_selected_frames_of_the_board_only() {
 #[cfg(unix)]
 #[test]
 fn a_running_agent_is_told_to_read_the_board_with_the_cli() {
-    let (state, directory) = board_state();
-    let board = create_board(&state, Some("project"), &directory);
+    let (state, directory, board) = board_fixture(Some("project"));
     ingest(&state, &board, "home", "<title>Home</title>").unwrap();
     coder(&state, &directory);
     state.save_session(session()).unwrap();
@@ -1135,8 +1085,7 @@ fn a_running_agent_is_told_to_read_the_board_with_the_cli() {
 #[cfg(unix)]
 #[test]
 fn a_queued_link_notification_fails_once_its_link_is_gone() {
-    let (state, directory) = board_state();
-    let a = create_board(&state, Some("project"), &directory);
+    let (state, directory, a) = board_fixture(Some("project"));
     let b = create_board(&state, Some("project"), &directory);
     coder(&state, &directory);
     // No delivery worker runs here: everything sent stays queued, as while the agent works.

@@ -31,6 +31,8 @@ import {
   toggleServices,
   enableTaskGroup,
   addTask,
+  selectTaskAgent,
+  chooseOption,
   guard,
   notificationMessages,
   type AgentProjectWorktreeGroup,
@@ -116,7 +118,8 @@ vi.mock("../../hooks/useKanbanController", () => ({
   useLastAgentPreset: () => [null, () => {}],
 }));
 
-it("shows projects while initial worktree grouping finishes", async () => {
+/** Adds a fresh linked « Test workspace » (`p2`) and returns its topology. */
+function addTestWorktree() {
   const linked = {
     ...project,
     id: "p2",
@@ -124,16 +127,13 @@ it("shows projects while initial worktree grouping finishes", async () => {
     path: "/worktrees/test",
   };
   data.projects.push(linked);
-  const groups = linkedWorktreeGroups(linked.path, "Test");
-  let finish!: (
-    snapshot: Awaited<ReturnType<typeof api.listAgentWorktrees>>,
-  ) => void;
-  vi.mocked(api.listAgentWorktrees).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  return { linked, groups: linkedWorktreeGroups(linked.path, "Test") };
+}
+
+it("shows projects while initial worktree grouping finishes", async () => {
+  const { groups } = addTestWorktree();
+  const finish = deferred<AgentProjectWorktreeSnapshot>();
+  vi.mocked(api.listAgentWorktrees).mockReturnValueOnce(finish.promise);
 
   await render();
   expect(projectNames()).toEqual(["Soreno", "Test workspace"]);
@@ -143,7 +143,7 @@ it("shows projects while initial worktree grouping finishes", async () => {
   ).toBe("true");
 
   await act(async () =>
-    finish({ groups, complete: true, missingProjectIds: [] }),
+    finish.resolve({ groups, complete: true, missingProjectIds: [] }),
   );
   await vi.waitFor(() => expect(projectNames()).toEqual(["Soreno"]));
   expect(container.querySelectorAll(".agent-worktree")).toHaveLength(1);
@@ -282,16 +282,6 @@ it("adds an existing project picked again to the chosen group", async () => {
   });
   expect(api.saveAgentProject).not.toHaveBeenCalled();
 });
-
-async function chooseOption(name: string) {
-  const option = [
-    ...document.querySelectorAll<HTMLElement>('[role="option"]'),
-  ].find((item) => item.textContent === name)!;
-  await act(async () => {
-    option.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
-    option.click();
-  });
-}
 
 it("shows the main checkout's live branch on its session cards", async () => {
   const detached = {
@@ -482,19 +472,16 @@ it("notifies structured Git errors in the quick worktree flow without raw detail
 
 it("does not open a delayed quick-worktree dialog after being hidden", async () => {
   const repository = await gitApi.readGitRepository("p1");
-  vi.mocked(gitApi.readGitRepository).mockClear();
-  let finish!: (value: typeof repository) => void;
-  vi.mocked(gitApi.readGitRepository).mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const finish = deferred<typeof repository>();
+  vi.mocked(gitApi.readGitRepository).mockReturnValueOnce(finish.promise);
 
   await render();
   await click("Créer un worktree · Soreno");
+  expect(button("Créer un worktree · Soreno").getAttribute("aria-busy")).toBe(
+    "true",
+  );
   await render(true);
-  await act(async () => finish(repository));
+  await act(async () => finish.resolve(repository));
 
   expect(dialog()).toBeNull();
   await render(false);
@@ -598,14 +585,7 @@ it("does not erase a worktree cache before the initial workspace load completes"
 });
 
 it("shows a matching cached grouping while refreshing topology", async () => {
-  const linked = {
-    ...project,
-    id: "p2",
-    name: "Test workspace",
-    path: "/worktrees/test",
-  };
-  data.projects.push(linked);
-  const groups = linkedWorktreeGroups(linked.path, "Test");
+  const { linked, groups } = addTestWorktree();
   vi.mocked(api.listAgentWorktrees).mockResolvedValue({
     groups,
     complete: true,
@@ -640,23 +620,11 @@ it("shows a matching cached grouping while refreshing topology", async () => {
 });
 
 it("keeps cached groups when only the SSH connection state changed", async () => {
-  const linked = {
-    ...project,
-    id: "p2",
-    name: "Test workspace",
-    path: "/worktrees/test",
-  };
-  data.projects.push(linked);
-  const groups = linkedWorktreeGroups(linked.path, "Test");
+  const { groups } = addTestWorktree();
   cacheWorktrees({ ...data, disconnectedProjectIds: [] }, groups);
   data.disconnectedProjectIds = ["p2"];
-  let fail!: (error: Error) => void;
-  vi.mocked(api.listAgentWorktrees).mockImplementationOnce(
-    () =>
-      new Promise((_, reject) => {
-        fail = reject;
-      }),
-  );
+  const refresh = deferred<AgentProjectWorktreeSnapshot>();
+  vi.mocked(api.listAgentWorktrees).mockReturnValueOnce(refresh.promise);
 
   await render();
   expect(projectNames()).toEqual(["Soreno"]);
@@ -666,7 +634,7 @@ it("keeps cached groups when only the SSH connection state changed", async () =>
     container.querySelector(".agent-project-list")?.getAttribute("aria-busy"),
   ).toBe("true");
 
-  await act(async () => fail(new Error("offline")));
+  await act(async () => refresh.reject(new Error("offline")));
   await vi.waitFor(() => expect(projectNames()).toEqual(["Soreno"]));
   expect(
     container.querySelector(".agent-project-list")?.hasAttribute("aria-busy"),
@@ -674,14 +642,7 @@ it("keeps cached groups when only the SSH connection state changed", async () =>
 });
 
 it("reveals a cold incomplete grouping instead of spinning forever", async () => {
-  const linked = {
-    ...project,
-    id: "p2",
-    name: "Test workspace",
-    path: "/worktrees/test",
-  };
-  data.projects.push(linked);
-  const groups = linkedWorktreeGroups(linked.path, "Test");
+  const { groups } = addTestWorktree();
   vi.mocked(api.listAgentWorktrees).mockResolvedValueOnce({
     groups,
     complete: false,
@@ -699,60 +660,41 @@ it("reveals a cold incomplete grouping instead of spinning forever", async () =>
   expect(localStorage.getItem(worktreeCacheKey)).toBeNull();
 });
 
-it("retains matching cached groups after an incomplete refresh", async () => {
-  const linked = {
-    ...project,
-    id: "p2",
-    name: "Test workspace",
-    path: "/worktrees/test",
-  };
-  data.projects.push(linked);
-  const groups = linkedWorktreeGroups(linked.path, "Test");
-  cacheWorktrees(data, groups);
-  vi.mocked(api.listAgentWorktrees).mockResolvedValueOnce({
-    groups: [],
-    complete: false,
-    missingProjectIds: [],
-  });
-
-  await render();
-  await vi.waitFor(() =>
-    expect(container.querySelectorAll(".agent-worktree")).toHaveLength(1),
-  );
-  expect(projectNames()).toEqual(["Soreno"]);
-  expect(
-    container.querySelector('.agent-project-list > [role="status"]'),
-  ).toBeNull();
-  expect(JSON.parse(localStorage.getItem(worktreeCacheKey)!).groups).toEqual(
-    groups,
-  );
-});
-
-it("replaces matching cached groups with a complete empty refresh", async () => {
-  const linked = {
-    ...project,
-    id: "p2",
-    name: "Test workspace",
-    path: "/worktrees/test",
-  };
-  data.projects.push(linked);
-  const groups = linkedWorktreeGroups(linked.path, "Test");
-  cacheWorktrees(data, groups);
-  vi.mocked(api.listAgentWorktrees).mockResolvedValueOnce({
-    groups: [],
+it.each([
+  { label: "retains", complete: false, names: ["Soreno"], worktrees: 1 },
+  {
+    label: "replaces",
     complete: true,
-    missingProjectIds: [],
-  });
+    names: ["Soreno", "Test workspace"],
+    worktrees: 0,
+  },
+])(
+  "$label matching cached groups after an empty refresh (complete: $complete)",
+  async ({ complete, names, worktrees }) => {
+    const { groups } = addTestWorktree();
+    cacheWorktrees(data, groups);
+    vi.mocked(api.listAgentWorktrees).mockResolvedValueOnce({
+      groups: [],
+      complete,
+      missingProjectIds: [],
+    });
 
-  await render();
-  await vi.waitFor(() =>
-    expect(projectNames()).toEqual(["Soreno", "Test workspace"]),
-  );
-  expect(container.querySelectorAll(".agent-worktree")).toHaveLength(0);
-  expect(JSON.parse(localStorage.getItem(worktreeCacheKey)!).groups).toEqual(
-    [],
-  );
-});
+    await render();
+    await vi.waitFor(() => {
+      expect(projectNames()).toEqual(names);
+      expect(container.querySelectorAll(".agent-worktree")).toHaveLength(
+        worktrees,
+      );
+    });
+    if (!complete)
+      expect(
+        container.querySelector('.agent-project-list > [role="status"]'),
+      ).toBeNull();
+    expect(JSON.parse(localStorage.getItem(worktreeCacheKey)!).groups).toEqual(
+      complete ? [] : groups,
+    );
+  },
+);
 
 it("keeps a repository collapsed when a former child project was collapsed", async () => {
   const wslProject = {
@@ -802,40 +744,15 @@ it("keeps a repository collapsed when a former child project was collapsed", asy
 });
 
 it("opens an external worktree once while backend group data stays stale", async () => {
-  const linked = {
-    ...project,
-    id: "p2",
-    name: "Test workspace",
-    path: "/worktrees/test",
-  };
-  data.projects.push(linked);
+  const { groups } = addTestWorktree();
+  groups[0].worktrees.push({
+    path: "/worktrees/review",
+    head: "c".repeat(40),
+    branch: "Review",
+    projectIds: [],
+  });
   vi.mocked(api.listAgentWorktrees).mockResolvedValue({
-    groups: [
-      {
-        repositoryProjectId: "p1",
-        projectIds: ["p1", "p2"],
-        worktrees: [
-          {
-            path: "/projects/soreno",
-            head: "a".repeat(40),
-            branch: "main",
-            projectIds: ["p1"],
-          },
-          {
-            path: "/worktrees/test",
-            head: "b".repeat(40),
-            branch: "Test",
-            projectIds: ["p2"],
-          },
-          {
-            path: "/worktrees/review",
-            head: "c".repeat(40),
-            branch: "Review",
-            projectIds: [],
-          },
-        ],
-      },
-    ],
+    groups,
     complete: true,
     missingProjectIds: [],
   });
@@ -1116,14 +1033,7 @@ it("keeps an opened external worktree under its repository before the next topol
 });
 
 it("removes a worktree immediately without reloading the rail during navigation", async () => {
-  const linked = {
-    ...project,
-    id: "p2",
-    name: "Test workspace",
-    path: "/worktrees/test",
-  };
-  data.projects.push(linked);
-  const oldGroups = linkedWorktreeGroups(linked.path, "Test");
+  const { groups: oldGroups } = addTestWorktree();
   cacheWorktrees(data, oldGroups);
   type WorktreeSnapshot = Awaited<ReturnType<typeof api.listAgentWorktrees>>;
   const finishNew = deferred<WorktreeSnapshot>();
@@ -1339,28 +1249,8 @@ it("stops the worktree sessions, then merges its current commit from the project
   data.projects.push(linked);
   data.sessions.push({ ...session, id: "s3", projectId: "p2", name: "Agent" });
   data.statuses.push({ sessionId: "s3", state: "running", exitCode: null });
-  const worktree = {
-    path: linked.path,
-    head: "b".repeat(40),
-    branch: "feature",
-    projectIds: ["p2"],
-  };
   vi.mocked(api.listAgentWorktrees).mockResolvedValue({
-    groups: [
-      {
-        repositoryProjectId: "p1",
-        projectIds: ["p1", "p2"],
-        worktrees: [
-          {
-            path: project.path,
-            head: "a".repeat(40),
-            branch: "main",
-            projectIds: ["p1"],
-          },
-          worktree,
-        ],
-      },
-    ],
+    groups: linkedWorktreeGroups(linked.path, "feature"),
     complete: true,
     missingProjectIds: [],
   });
@@ -1414,28 +1304,8 @@ it("hands a worktree merge conflict to the worktree's agent from the error notif
     executable: "codex",
   });
   data.statuses.push({ sessionId: "s3", state: "exited", exitCode: 0 });
-  const worktree = {
-    path: linked.path,
-    head: "b".repeat(40),
-    branch: "feature",
-    projectIds: ["p2"],
-  };
   vi.mocked(api.listAgentWorktrees).mockResolvedValue({
-    groups: [
-      {
-        repositoryProjectId: "p1",
-        projectIds: ["p1", "p2"],
-        worktrees: [
-          {
-            path: project.path,
-            head: "a".repeat(40),
-            branch: "main",
-            projectIds: ["p1"],
-          },
-          worktree,
-        ],
-      },
-    ],
+    groups: linkedWorktreeGroups(linked.path, "feature"),
     complete: true,
     missingProjectIds: [],
   });
@@ -1848,41 +1718,9 @@ it("opens a Design board whose hidden session stays out of the agents space and 
     path: "/home/me/.soreno/design",
     environment: { kind: "local", distribution: null },
   });
-  data.sessions.push({
-    ...session,
-    id: "design-1",
-    name: "Accueil",
-    executable: "claude",
-    design: true,
-  });
-  data.statuses.push({
-    sessionId: "design-1",
-    state: "running",
-    exitCode: null,
-  });
-  vi.mocked(designApi.loadDesignBoards).mockResolvedValue([
-    {
-      id: "board-1",
-      name: "Accueil",
-      projectId: project.id,
-      sessionId: "design-1",
-      createdAt: "2026-01-01T00:00:00Z",
-      updatedAt: "2026-01-01T00:00:00Z",
-      effort: null,
-      model: null,
-      skills: [],
-      autoNamed: true,
-    },
-  ]);
-  vi.mocked(api.sendAgentSessionMessage).mockResolvedValue({
-    id: "m1",
-    sessionId: "design-1",
-    body: "",
-    status: "queued",
-    error: null,
-    createdAt: "",
-    deliveredAt: null,
-  });
+  designBoardSetup(true);
+  vi.mocked(designApi.loadDesignFrames).mockResolvedValue([]);
+  vi.mocked(api.sendAgentSessionMessage).mockResolvedValue(queuedMessage("m1"));
   vi.mocked(designApi.renameDesignBoard).mockImplementation(
     async (id, name) => ({
       ...(await designApi.loadDesignBoards())[0],
@@ -1922,7 +1760,13 @@ it("opens a Design board whose hidden session stays out of the agents space and 
   expect(tabNames()).not.toContain("Accueil");
 });
 
-function designBoardSetup() {
+/** Opens the « Accueil » Design board. */
+async function renderDesignBoard() {
+  await render();
+  await requestDesign();
+  await click("Accueil");
+}
+function designBoardSetup(autoNamed = false) {
   data.sessions.push({
     ...session,
     id: "design-1",
@@ -1946,7 +1790,7 @@ function designBoardSetup() {
       effort: null,
       model: null,
       skills: [],
-      autoNamed: false,
+      autoNamed,
     },
   ]);
   vi.mocked(designApi.loadDesignFrames).mockResolvedValue([
@@ -1978,9 +1822,7 @@ it("marks a frame busy after a prompt targets it, with the agent's work in the p
       return () => {};
     },
   );
-  await render();
-  await requestDesign();
-  await click("Accueil");
+  await renderDesignBoard();
   await click("select home");
   const rewrite = async (updatedAt: string) => {
     const [home] = await vi.mocked(designApi.loadDesignFrames)("board-1");
@@ -2049,9 +1891,7 @@ it("keeps a frame marked through the earlier turn's end, until the agent works o
       return () => {};
     },
   );
-  await render();
-  await requestDesign();
-  await click("Accueil");
+  await renderDesignBoard();
   await click("select home");
   await sendDesign("m1", "Plus sombre");
   const busy = () =>
@@ -2125,9 +1965,7 @@ it("offers the terminal for a queued Design prompt only once a stateless agent h
     [...container.querySelectorAll("button")].some(
       (button) => button.textContent === "design.openTerminal",
     );
-  await render();
-  await requestDesign();
-  await click("Accueil");
+  await renderDesignBoard();
   vi.mocked(api.listAgentSessionMessages).mockResolvedValue([
     queuedMessage("m1"),
   ]);
@@ -2223,9 +2061,7 @@ it("keeps a Design prompt locked while its attachments upload, even after reopen
   const upload = deferred<string>();
   vi.mocked(api.attachAgentFile).mockReturnValue(upload.promise);
   vi.mocked(api.sendAgentSessionMessage).mockResolvedValue(queuedMessage("m1"));
-  await render();
-  await requestDesign();
-  await click("Accueil");
+  await renderDesignBoard();
   await act(async () => setInputValue(designPrompt(), "Voir le brief"));
   await pasteDesignFile(new File(["a"], "brief.txt", { type: "text/plain" }));
   await pressEnter();
@@ -2268,9 +2104,7 @@ it("holds a Design prompt refused while another draft is typed, then brings it b
     },
   );
   vi.mocked(api.attachAgentFile).mockResolvedValue("/tmp/shot.png");
-  await render();
-  await requestDesign();
-  await click("Accueil");
+  await renderDesignBoard();
 
   vi.mocked(api.sendAgentSessionMessage).mockResolvedValue(queuedMessage("m1"));
   await act(async () => setInputValue(designPrompt(), "Plus sombre"));
@@ -2340,9 +2174,7 @@ it("brings a refused Design prompt back on the frames it was sent to, even after
     },
   );
   const fail = designDeliveries();
-  await render();
-  await requestDesign();
-  await click("Accueil");
+  await renderDesignBoard();
 
   // Refused into a free bar while the board is closed: back on Home once reopened.
   await click("select home");
@@ -2415,9 +2247,7 @@ it.each(["before", "after"])(
       data.sessions.push(saved);
     });
     vi.mocked(designApi.linkDesignSession).mockResolvedValue();
-    await render();
-    await requestDesign();
-    await click("Accueil");
+    await renderDesignBoard();
     await click("select home");
     await sendDesign("m1", "Plus sombre");
     await click("select notes");
@@ -2465,9 +2295,7 @@ it("keeps the canvas selection when a refused prompt returns on other frames: De
   });
   vi.mocked(designApi.deleteDesignFrame).mockResolvedValue(notes);
   const fail = designDeliveries();
-  await render();
-  await requestDesign();
-  await click("Accueil");
+  await renderDesignBoard();
   const iframe = designFrame("Home").querySelector("iframe")!;
   const pick = (path: string) =>
     act(async () => {
@@ -2520,9 +2348,7 @@ it("presents a Design board's frames without retargeting its prompt, from the se
   onTestFinished(() => {
     designCanvas.real = false;
   });
-  await render();
-  await requestDesign();
-  await click("Accueil");
+  await renderDesignBoard();
   await click("design.canvas.present");
   await designKey("ArrowRight");
   await click("design.canvas.stopPresenting");
@@ -2548,9 +2374,7 @@ it("forgets a closed board's target once its uploading prompt leaves the bar emp
     await pasteDesignFile(new File(["a"], "brief.txt", { type: "text/plain" }));
     await sendDesign(id);
   };
-  await render();
-  await requestDesign();
-  await click("Accueil");
+  await renderDesignBoard();
 
   await click("select notes");
   await sendDesign("m1", "Ombre");
@@ -2599,9 +2423,7 @@ it("holds a prompt refused while a native paste reads the clipboard, then return
       });
       designPrompt().dispatchEvent(event);
     });
-  await render();
-  await requestDesign();
-  await click("Accueil");
+  await renderDesignBoard();
 
   await sendDesign("m1", "Plus sombre");
   await pasteNative();
@@ -2644,9 +2466,7 @@ it("shows the model a Design board's agent runs, and restarts it on the chosen o
       ...launch,
     }),
   );
-  await render();
-  await requestDesign();
-  await click("Accueil");
+  await renderDesignBoard();
 
   const model = container.querySelector<HTMLButtonElement>(
     '[aria-label="Modèle"]',
@@ -2679,9 +2499,7 @@ it("shows the model a Design board's agent runs, and restarts it on the chosen o
 it("keeps a Design board's model and reasoning locked while its SSH project is disconnected", async () => {
   designBoardSetup();
   data.disconnectedProjectIds = [project.id];
-  await render();
-  await requestDesign();
-  await click("Accueil");
+  await renderDesignBoard();
 
   for (const label of ["Modèle", "Raisonnement"])
     expect(
@@ -2697,9 +2515,7 @@ it("lists an OMP Design board's models once its disconnected SSH project reconne
     item.id === "design-1" ? { ...item, executable: "omp" } : item,
   );
   data.disconnectedProjectIds = [project.id];
-  await render();
-  await requestDesign();
-  await click("Accueil");
+  await renderDesignBoard();
 
   // The project serves models only once reached: a list read before would be kept.
   runtime.ompModels = [
@@ -2725,9 +2541,7 @@ it("hands a Design board to a coding agent: saved, linked, started with the fram
     data.sessions.push(saved);
   });
   vi.mocked(designApi.linkDesignSession).mockResolvedValue();
-  await render();
-  await requestDesign();
-  await click("Accueil");
+  await renderDesignBoard();
 
   await click("design.implement.button");
   const [worktree] =
@@ -2769,9 +2583,7 @@ it("starts no agent on a targeted frame deleted while the implement dialog is op
       return () => {};
     },
   );
-  await render();
-  await requestDesign();
-  await click("Accueil");
+  await renderDesignBoard();
   await click("select home");
   await click("design.implement.button");
 
@@ -2787,8 +2599,7 @@ it("starts no agent on a targeted frame deleted while the implement dialog is op
 });
 
 async function renderTaskDesignPanel(overview: boolean) {
-  enableTaskGroup();
-  addTask();
+  selectTaskAgent();
   if (overview) {
     data.groups = data.groups!.map((group) => ({
       ...group,
@@ -2801,16 +2612,6 @@ async function renderTaskDesignPanel(overview: boolean) {
       path: "/home/dev/.soreno/groups/g1",
     });
   }
-  data.sessions.push({
-    ...session,
-    id: "task-agent",
-    projectId: "task-t1",
-    name: "Task agent",
-  });
-  localStorage.setItem(
-    "soreno.agents.selection.v1",
-    JSON.stringify({ projectId: "task-t1", sessionId: "task-agent" }),
-  );
   const gitPanel = document.createElement("div");
   setGitPanelContainer(gitPanel);
   document.body.append(gitPanel);
@@ -2925,21 +2726,6 @@ it("creates a Design board in the session's project from its side panel, links t
 
 describe("tasks", () => {
   const titlesKey = "soreno.agents.terminal-titles.v1";
-  function selectTaskAgent(kind?: "conversation") {
-    enableTaskGroup();
-    addTask();
-    data.sessions.push({
-      ...session,
-      id: "task-agent",
-      projectId: "task-t1",
-      name: "Task agent",
-      ...(kind && { executable: "omp-conversation", kind }),
-    });
-    localStorage.setItem(
-      "soreno.agents.selection.v1",
-      JSON.stringify({ projectId: "task-t1", sessionId: "task-agent" }),
-    );
-  }
   async function deleteTask() {
     await action("feat/x", "Supprimer le worktree…");
     await click("Supprimer le worktree", dialog());
