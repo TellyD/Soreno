@@ -748,7 +748,7 @@ fn a_deleted_frame_is_restored_as_it_was_once() {
 }
 
 #[test]
-fn a_deleted_frame_mentioning_assets_in_text_and_shown_code_comes_back() {
+fn a_deleted_frame_referencing_assets_in_attributes_text_and_scripts_comes_back() {
     let (state, directory) = board_state();
     let board = create_board(&state, Some("project"), &directory);
     let reference = state
@@ -759,11 +759,9 @@ fn a_deleted_frame_mentioning_assets_in_text_and_shown_code_comes_back() {
             b"\x89PNG\r\n\x1a\npixels",
         )
         .unwrap();
-    // Text attributes and shown code only mention references; a script string loads one.
     let html = format!(
-        "<title>Logo</title><img src=\"{reference}\" alt=\"{reference} (logo)\" title=\"Voir {reference}.\">\
-        <code>background:url(soreno-asset:&lt;SHA-256&gt;)</code><code>img.src = 'soreno-asset:x'</code>\
-        <script>img.src = `{reference}`</script>"
+        "<title>Logo</title><img src=\"{reference}\" alt=\"{reference} (logo)\" title=\"Voir {reference}\">\
+        <p>Voir {reference}</p><script>img.src = `{reference}`</script>"
     );
     ingest(&state, &board, "logo", &html).unwrap();
     assert!(ingest(

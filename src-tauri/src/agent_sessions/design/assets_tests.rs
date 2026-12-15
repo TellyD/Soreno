@@ -87,10 +87,10 @@ fn validate_requires_well_formed_references_owned_by_the_board() {
     assert!(validate(&db, "a", &format!("<img src='{short}'>")).is_err());
     // A text attribute only mentions a hash, which must still be the board's.
     let alts =
-        format!("<img src=\"{reference}\" alt=\"{reference} (logo)\" title=\"Voir {reference}.\">");
+        format!("<img src=\"{reference}\" alt=\"{reference} (logo)\" title=\"Voir {reference}\">");
     validate(&db, "a", &alts).unwrap();
     assert!(validate(&db, "b", &format!("<img alt=\"{reference} (logo)\">")).is_err());
-    assert!(validate(&db, "b", &format!("<p>Voir {reference}.</p>")).is_err());
+    assert!(validate(&db, "b", &format!("<p>Voir {reference}</p>")).is_err());
     assert!(validate(&db, "a", "<i style=\"background:url(soreno-asset:é)\">").is_err());
     // A prototype written as HTML in a script loads each of its images, all the board's.
     let gif = add(&db, "a", "gif", b"GIF89a").unwrap();
@@ -102,52 +102,18 @@ fn validate_requires_well_formed_references_owned_by_the_board() {
 }
 
 #[test]
-fn references_own_every_hash_but_reject_loaded_urls_the_renderer_would_miss() {
+fn every_reference_needs_a_hash_then_a_delimiter() {
     let hash = format!("{:x}", Sha256::digest(PNG));
-    // A placeholder in text, as an old frame may show, is not a reference.
     for html in [
-        "<code>soreno-asset:&lt;SHA-256&gt;</code> or soreno-asset:é",
-        "<p>Référence (soreno-asset:&lt;SHA-256&gt;)</p>",
-        "<p>« soreno-asset:x » or \"soreno-asset:x\"</p>",
-        "<code>&lt;img src=&quot;soreno-asset:&lt;SHA-256&gt;&quot;&gt;</code>",
-        "<code>&lt;img src=\"soreno-asset:x\"&gt;</code>",
-        // Code shown in text or a text attribute is not loaded.
-        "<code>background:url(soreno-asset:&lt;SHA-256&gt;)</code>",
-        "<code>img.src = 'soreno-asset:x'</code>",
-        "<script>const example = 'soreno-asset:x'</script>",
-        "<img données='soreno-asset:example'>",
-        "<script-example>img.src = 'soreno-asset:x'</script-example>",
-        "<img alt=\"soreno-asset:x\" title='Voir soreno-asset:x.'>",
-        "<script>// soreno-asset:x\nif (a<b) go()</script><p>(soreno-asset:x)</p>",
-        "<style>/* soreno-asset:x */</style><code>url(soreno-asset:x)</code>",
-        // A `.src` assignment inside a string is shown code; markup not given as HTML is text.
-        "<script>code.textContent = \"img.src = 'soreno-asset:x'\"</script>",
-        "<script>// it's here\nimg.alt = 'soreno-asset:x'; label.textContent = '<img src=\"soreno-asset:x\">'</script>",
-        "<script>code.textContent = \"Icône : const img = new Image(); img.src = 'soreno-asset:x'\"</script>",
-        "<script>code.textContent = \"img.src = \\\"soreno-asset:x\\\"\"; hint.textContent = 'it\\'s img.src = \\'soreno-asset:x\\''</script>",
-    ] {
-        assert!(references(html).unwrap().is_empty(), "{html}");
-    }
-    for html in [
-        format!("<img src=\"soreno-asset:{hash}#icon\">"),
+        format!("<img src=\"soreno-asset:{hash}\"><img src=soreno-asset:{hash}>"),
+        format!("<i style=\"background:url(soreno-asset:{hash})\">"),
+        format!("<i style=\"background:url('soreno-asset:{hash}')\">"),
         format!("<i style=\"background:url(&quot;soreno-asset:{hash}&quot;)\">"),
         format!("<i style=\"background:url( soreno-asset:{hash} )\">"),
-        format!("<style>i{{background:URL( 'soreno-asset:{hash}' )}}</style>"),
-        format!("<img src = \"soreno-asset:{hash}\"><img src=soreno-asset:{hash}>"),
-        format!("<img srcset=\"soreno-asset:{hash} 2x\">"),
-        format!("<img srcset=\"soreno-asset:{hash}, soreno-asset:{hash} 2x\">"),
-        format!("<img srcset=\"soreno-asset:{hash} 1x,soreno-asset:{hash},\">"),
-        format!("<p>soreno-asset:{hash}</p><p>(soreno-asset:{hash}), soreno-asset:{hash},</p>"),
-        // A hash shown in text is still rewritten, so still owned; a closed `srcset` list is not
-        // continued by a later comma.
-        format!("<code>&lt;img src=\"soreno-asset:{hash}\"&gt;</code>"),
-        format!("<img srcset=\"soreno-asset:{hash} 1x\" alt=\"a, soreno-asset:x\">"),
-        format!("<img src=\" soreno-asset:{hash} \"><i style=\"background:url('soreno-asset:{hash} ')\">"),
-        format!("<img alt=\"soreno-asset:{hash} (logo)\" title=\"Voir soreno-asset:{hash}.\">"),
-        format!("<p>soreno-asset:{hash}.png</p><code>img.src = 'soreno-asset:{hash}?v=1'</code>"),
-        format!("<script>img.src = `soreno-asset:{hash}`; el.style.background = \"url(soreno-asset:{hash})\"</script>"),
-        format!("<a href=\"soreno-asset:{hash}\"><img data-src='soreno-asset:{hash}'></a>"),
-        format!("<script>el.innerHTML = '<img src=\"soreno-asset:{hash}\"><p>a; b</p><img src=\"soreno-asset:{hash}#x\">'</script>"),
+        format!("<img srcset=\"soreno-asset:{hash} 1x,soreno-asset:{hash} 2x\">"),
+        format!("<img src=\"soreno-asset:{hash}#icon\">"),
+        format!("<script>a.src = 'soreno-asset:{hash}'; b.src = `soreno-asset:{hash}`</script>"),
+        format!("<p>soreno-asset:{hash}</p><code>soreno-asset:{hash}</code>soreno-asset:{hash}"),
     ] {
         assert_eq!(
             references(&html).unwrap(),
@@ -155,44 +121,24 @@ fn references_own_every_hash_but_reject_loaded_urls_the_renderer_would_miss() {
             "{html}"
         );
     }
-    for suffix in [".png", "?v=1", "/x", "%20", "-2", "&x"] {
-        let html = format!("<img src=\"soreno-asset:{hash}{suffix}\">");
-        assert!(references(&html).is_err(), "{html}");
-    }
+    let short = &hash[..63];
+    let upper = hash.to_uppercase();
     for html in [
-        "<img src=soreno-asset:&lt;SHA-256&gt;>".to_string(),
-        "<i style=\"background:url( soreno-asset:abc )\">".into(),
-        "<style>i{background:URL( &quot;soreno-asset:abc&quot; )}</style>".into(),
-        "<img src = ' soreno-asset:&lt;SHA-256&gt;'>".into(),
-        format!("<img src=\"soreno-asset:{hash})\">"),
-        format!("<img src=\"soreno-asset:{hash},x\">"),
-        format!("<img src=soreno-asset:{hash}/>"),
-        format!("<i style=\"background:url('soreno-asset:{hash})')\">"),
-        format!("<i style=\"background:url(soreno-asset:{hash}')\">"),
-        format!("<img srcset=\"soreno-asset:{hash} 1x, soreno-asset:abc 2x\">"),
-        format!("<img src=\"soreno-asset:{hash},\">"),
-        format!("<img src=\"soreno-asset:{hash} x\">"),
-        format!("<i style=\"background:url('soreno-asset:{hash} suffixe')\">"),
-        format!("<i style=\"background:url( soreno-asset:{hash} x)\">"),
-        "<script>img.src = 'soreno-asset:abc'</script>".into(),
-        format!("<script>if (a<b) img.src = `soreno-asset:{hash}.png`</script>"),
-        "<style>i{background:url(soreno-asset:abc)}</style>".into(),
-        format!("<a href=soreno-asset:{hash}.png><img poster='soreno-asset:x'>"),
-        "<script>document.body.innerHTML = '<img src=\"soreno-asset:abc\">'</script>".into(),
-        "<script>el.insertAdjacentHTML('beforeend', `<img alt=\"${a}\" src='soreno-asset:abc'>`)</script>".into(),
-        "<script>// it's the hero\nimages['hero'].src = 'soreno-asset:abc'</script>".into(),
-        // Every image of one HTML string is loaded, past a valid one or a `;` in its text.
-        format!("<script>el.innerHTML = '<img src=\"soreno-asset:{hash}\"><img src=\"soreno-asset:abc\">'</script>"),
-        "<script>el.innerHTML = '<p>a; b</p><img src=\"soreno-asset:abc\">'</script>".into(),
+        "<img src=\"soreno-asset:&lt;SHA-256&gt;\">".to_string(),
+        "<img src=\"soreno-asset:x\">".into(),
+        "<img src=\"soreno-asset:abc\">".into(),
+        format!("<img src=\"soreno-asset:{upper}\">"),
+        format!("<img src=\"soreno-asset:{short}\">"),
+        format!("<img src=\"soreno-asset:{hash}.png\">"),
+        format!("<img src=\"soreno-asset:{hash}?v=1\">"),
+        format!("<img src=\"soreno-asset:{hash}/x\">"),
+        format!("<img src=\"soreno-asset:{hash}%20\">"),
+        format!("<img src=\"soreno-asset:{hash}-2\">"),
+        format!("<img src=\"soreno-asset:{hash}0\">"),
+        "<code>background:url(soreno-asset:&lt;SHA-256&gt;)</code>".into(),
     ] {
         assert!(references(&html).is_err(), "{html}");
     }
-}
-
-#[test]
-fn a_long_run_of_mentions_in_one_attribute_stays_linear() {
-    let html = format!("<i title=\"{}\">", "=soreno-asset:x".repeat(32_000));
-    assert!(references(&html).unwrap().is_empty());
 }
 
 #[test]

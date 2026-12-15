@@ -10,6 +10,7 @@ import {
   root,
   data,
   linkedWorktreeGroups,
+  cacheWorktrees,
   guard,
   session,
   setStatus,
@@ -2555,6 +2556,61 @@ it("asks before deleting a task, stops its sessions before removing it, then ret
     expect(container.querySelector(".agent-worktree-name")).toBeNull(),
   );
   expect(button("Docs agent").getAttribute("aria-current")).toBe("page");
+});
+
+it("offers a task member worktree's card its task's actions, never removing the worktree alone", async () => {
+  enableTaskGroup();
+  addTask();
+  data.sessions.push({
+    ...session,
+    id: "docs-task-agent",
+    projectId: "w2",
+    name: "Docs task agent",
+  });
+  const groups = [
+    {
+      repositoryProjectId: "p2",
+      projectIds: ["p2", "w2"],
+      worktrees: [
+        {
+          path: "/projects/docs",
+          head: "a".repeat(40),
+          branch: "main",
+          projectIds: ["p2"],
+        },
+        {
+          path: "/projects/feat-x/docs",
+          head: "b".repeat(40),
+          branch: "feat/x",
+          projectIds: ["w2"],
+        },
+      ],
+    },
+  ];
+  cacheWorktrees(data, groups);
+  vi.mocked(api.listAgentWorktrees).mockResolvedValue({
+    groups,
+    complete: true,
+    missingProjectIds: [],
+  });
+  await render();
+
+  const card = container.querySelector(
+    '[data-session-id="docs-task-agent"] .agent-priority-session',
+  )!;
+  await act(async () =>
+    card.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    ),
+  );
+  const items = [
+    ...document.querySelectorAll('[role="menu"] [role="menuitem"]'),
+  ].map((item) => item.textContent);
+  expect(items).toEqual(
+    expect.arrayContaining(["Terminer…", "Supprimer le worktree…"]),
+  );
+  expect(items).not.toContain("Supprimer le worktree");
+  expect(items.join()).not.toMatch(/Fusionner/);
 });
 
 describe("finishing a task", () => {

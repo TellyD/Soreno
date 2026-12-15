@@ -263,10 +263,6 @@ impl RemoteClipboard {
             }),
         }
     }
-    pub(super) fn replace_connection(&self, connection: SshConnection) -> Result<()> {
-        lock(&self.state)?.connection = connection;
-        Ok(())
-    }
     pub(super) fn directory(state: &mut RemoteClipboardState) -> Result<String> {
         if state.closed {
             return Err("[Session/ended] This session has ended.".into());

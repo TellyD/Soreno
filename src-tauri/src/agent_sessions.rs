@@ -443,15 +443,6 @@ struct Runtime {
     shell_pid: Option<u32>,
 }
 impl Runtime {
-    fn replace_remote_clipboard_connection(&self, connection: SshConnection) -> Result<()> {
-        if !lock(&self.output)?.exited {
-            return Err("[Session/stopFirst] Stop the running session first.".into());
-        }
-        if let Some(remote_clipboard) = &self.remote_clipboard {
-            remote_clipboard.replace_connection(connection)?;
-        }
-        Ok(())
-    }
     /// Node TUIs repaint only on a real size change: grow by a row, then restore.
     fn repaint(self: Arc<Self>) {
         thread::spawn(move || {
@@ -944,8 +935,7 @@ impl AgentSessions {
     pub fn workspace(&self) -> Result<AgentWorkspace> {
         let store = lock(&self.store)?;
         let projects: Vec<AgentProject> = list(&store.db, "agent_projects")?;
-        let sessions: Vec<AgentSession> = list(&store.db, "agent_sessions")?;
-        let disconnected_project_ids = disconnected_project_ids(&store.db)?;
+        let (sessions, disconnected_project_ids, statuses) = sessions_with_statuses(&store)?;
         let dormant_project_ids = projects
             .iter()
             .filter(|project| {
@@ -954,13 +944,6 @@ impl AgentSessions {
             })
             .map(|project| project.id.clone())
             .collect::<Vec<_>>();
-        let statuses = sessions
-            .iter()
-            .map(|session| {
-                let disconnected = disconnected_project_ids.contains(&session.project_id);
-                session_status(&store, session, disconnected)
-            })
-            .collect::<Result<_>>()?;
         Ok(AgentWorkspace {
             projects,
             sessions,
@@ -997,7 +980,7 @@ impl AgentSessions {
         &self.kanban_images_directory
     }
     pub fn statuses(&self) -> Result<Vec<AgentSessionStatus>> {
-        Ok(self.workspace()?.statuses)
+        Ok(sessions_with_statuses(&*lock(&self.store)?)?.2)
     }
     pub fn project(&self, project_id: &str) -> Result<AgentProject> {
         id(project_id)?;
@@ -1371,12 +1354,6 @@ impl AgentSessions {
             }
             if !sessions.is_empty() && previous.environment != project.environment {
                 for session in sessions {
-                    if let (Some(runtime), Some(connection)) = (
-                        store.runtimes.get(&session.id),
-                        project.environment.ssh.as_ref(),
-                    ) {
-                        runtime.replace_remote_clipboard_connection(connection.clone())?;
-                    }
                     ensure_stopped(&store, &session.id)?;
                 }
             }
@@ -2855,6 +2832,20 @@ fn purge_launch_directories(db: &Connection, links_dir: &Path) {
             eprintln!("Launch folder purge: {error}");
         }
     });
+}
+type SessionsWithStatuses = (Vec<AgentSession>, Vec<String>, Vec<AgentSessionStatus>);
+/// Sessions, disconnected project ids and each session's status, without the rest of the workspace.
+fn sessions_with_statuses(store: &Store) -> Result<SessionsWithStatuses> {
+    let sessions: Vec<AgentSession> = list(&store.db, "agent_sessions")?;
+    let disconnected_project_ids = disconnected_project_ids(&store.db)?;
+    let statuses = sessions
+        .iter()
+        .map(|session| {
+            let disconnected = disconnected_project_ids.contains(&session.project_id);
+            session_status(store, session, disconnected)
+        })
+        .collect::<Result<_>>()?;
+    Ok((sessions, disconnected_project_ids, statuses))
 }
 fn disconnected_project_ids(db: &Connection) -> Result<Vec<String>> {
     let mut stmt = db

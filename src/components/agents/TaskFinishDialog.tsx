@@ -112,6 +112,7 @@ export function TaskFinishDialog({
   projects,
   agent,
   onRemove,
+  onRunningChange,
   onClose,
 }: {
   task: AgentTask;
@@ -125,6 +126,8 @@ export function TaskFinishDialog({
     deleteBranches: boolean,
     expectedHeads: Record<string, string | null>,
   ) => Promise<boolean>;
+  /** Lets the workspace hold the app open while pushes and merges run. */
+  onRunningChange: (running: boolean) => void;
   onClose: () => void;
 }) {
   const s = useAgentStrings();
@@ -142,6 +145,10 @@ export function TaskFinishDialog({
   const ref = useDismissibleLayer<HTMLElement>(true, () => {
     if (!running) onClose();
   });
+  useEffect(() => {
+    onRunningChange(running);
+    return () => onRunningChange(false);
+  }, [onRunningChange, running]);
 
   const project = (id: string) => projects.find((item) => item.id === id);
   const name = (status: AgentTaskMemberStatus) =>

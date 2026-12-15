@@ -681,8 +681,15 @@ export function AgentProjectRail({
       </>
     );
   };
+  const taskByWorktree = new Map(
+    (workspace.tasks ?? []).flatMap((task) =>
+      task.members.map((member) => [member.worktreeProjectId, task] as const),
+    ),
+  );
   // An inbox card offers its checkout's actions; the main checkout has none.
-  const checkoutActions = (projectId: string, task: AgentTask | undefined) => {
+  // A task member worktree takes its task's actions: Rust refuses removing it alone.
+  const checkoutActions = (projectId: string, overview?: AgentTask) => {
+    const task = overview ?? taskByWorktree.get(projectId);
     let items = task ? taskActions(task) : null;
     for (const group of task ? [] : worktreeGroups) {
       const worktree = group.worktrees.find(
@@ -832,23 +839,24 @@ export function AgentProjectRail({
           : [{ worktree, index, project: owner, pending }],
       );
     });
+  const projectSessionMenu = (project: AgentProject, name: string) => (
+    <NewSessionMenu
+      key={project.id}
+      projectName={name}
+      size="small"
+      disabled={disabled || sessionLaunchBlocked(workspace, project.id)}
+      returnFocusRef={returnFocusRef}
+      triggerRef={sessionTrigger(project.id)}
+      onPreset={(preset) => void createSession(project, preset)}
+    />
+  );
   const worktreeRow = (
     group: AgentProjectWorktreeGroup,
     { worktree, index, project: worktreeProject, pending }: WorktreeEntry,
   ) => {
-    const newSession = worktreeProject ? (
-      <NewSessionMenu
-        key={worktreeProject.id}
-        projectName={worktreeProject.name}
-        size="small"
-        disabled={
-          disabled || sessionLaunchBlocked(workspace, worktreeProject.id)
-        }
-        returnFocusRef={returnFocusRef}
-        triggerRef={sessionTrigger(worktreeProject.id)}
-        onPreset={(preset) => void createSession(worktreeProject, preset)}
-      />
-    ) : null;
+    const newSession = worktreeProject
+      ? projectSessionMenu(worktreeProject, worktreeProject.name)
+      : null;
     return (
       <div
         className="agent-worktree"
@@ -936,16 +944,7 @@ export function AgentProjectRail({
     );
     if (!taskProject) return null;
     const repositories = taskRepositoryNames(task);
-    const newSession = (
-      <NewSessionMenu
-        projectName={task.branch}
-        size="small"
-        disabled={disabled || sessionLaunchBlocked(workspace, task.projectId)}
-        returnFocusRef={returnFocusRef}
-        triggerRef={sessionTrigger(task.projectId)}
-        onPreset={(preset) => void createSession(taskProject, preset)}
-      />
-    );
+    const newSession = projectSessionMenu(taskProject, task.branch);
     return (
       <div className="agent-worktree" key={task.id}>
         <RowContextMenu
@@ -1020,13 +1019,8 @@ export function AgentProjectRail({
     const groupProjectIds = group?.projectIds ?? [project.id];
     const expanded = !groupProjectIds.some((id) => collapsed.has(id));
     // A group worktree's copy in this repository is reached through the group's row.
-    const taskWorktreeIds = new Set(
-      (workspace.tasks ?? []).flatMap((task) =>
-        task.members.map((member) => member.worktreeProjectId),
-      ),
-    );
     const entries = (group ? worktreeEntries(group, project) : []).filter(
-      (entry) => !entry.project || !taskWorktreeIds.has(entry.project.id),
+      (entry) => !entry.project || !taskByWorktree.has(entry.project.id),
     );
     const ownsMainCheckout =
       !group || !!group.worktrees[0]?.projectIds.includes(project.id);
@@ -1074,16 +1068,7 @@ export function AgentProjectRail({
             />
             <span className="agent-shelf-actions">
               {quickWorktreeButton(project)}
-              <NewSessionMenu
-                projectName={project.name}
-                size="small"
-                disabled={
-                  disabled || sessionLaunchBlocked(workspace, project.id)
-                }
-                returnFocusRef={returnFocusRef}
-                triggerRef={sessionTrigger(project.id)}
-                onPreset={(preset) => void createSession(project, preset)}
-              />
+              {projectSessionMenu(project, project.name)}
               <RowMoreMenu
                 label={`${s.moreActions} · ${project.name}`}
                 disabled={disabled}

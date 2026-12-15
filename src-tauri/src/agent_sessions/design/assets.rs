@@ -71,48 +71,6 @@ fn mime_type(extension: &str, bytes: &[u8]) -> Option<&'static str> {
 
 /// Distinct bytes one board may hold, so unused imports cannot grow without end.
 const BOARD_LIMIT: i64 = 1 << 30;
-/// How an attribute value or CSS `url()` delimits a URL, raw or escaped.
-const QUOTES: [&str; 5] = ["\"", "'", "&quot;", "&#39;", "&apos;"];
-/// How a script string delimits a URL: script text decodes no entity.
-const SCRIPT_QUOTES: [&str; 3] = ["\"", "'", "`"];
-/// The elements whose content is code, not shown text.
-const RAW: [&str; 2] = ["script", "style"];
-
-#[derive(Clone, Copy, Default)]
-struct Position {
-    tag: bool,
-    raw: Option<&'static str>,
-    lex: Lex,
-    sink: bool,
-}
-
-#[derive(Clone, Copy, Default)]
-enum Lex {
-    #[default]
-    Code,
-    Str {
-        quote: u8,
-        escaped: bool,
-        src_start: bool,
-    },
-    Line,
-    Block {
-        star: bool,
-    },
-}
-
-/// A URL the page loads, which the media endpoint must serve.
-#[derive(Clone, Copy)]
-enum Url {
-    /// An attribute value or a script string, closed by its raw quote or, unquoted, by a blank
-    /// or `>`; a `srcset` list also ends a candidate at a blank or a comma.
-    Value {
-        quote: Option<&'static str>,
-        list: bool,
-    },
-    /// A CSS `url()`, closed by its quote, raw or escaped, or, unquoted, by `)`.
-    Css(Option<&'static str>),
-}
 
 /// An asset checked and hashed outside the database lock.
 pub(super) struct Asset<'a> {
@@ -211,214 +169,22 @@ pub(super) fn hashes(html: &str) -> BTreeSet<&str> {
         .collect()
 }
 
-/// Refuses a new write whose loaded URL the renderer would miss; a placeholder in text or shown
-/// code is a mere mention.
+/// Refuses a new write where `soreno-asset:` is not followed by a hash, then the end or a delimiter.
+// shortcut: a frame stored earlier with a malformed mention in its text fails its next put until the agent fixes it; tolerate text mentions if agents trip on it.
 fn check_urls(html: &str) -> Result<()> {
-    // Each prefix only looks at the text since the previous one, so the pass stays linear.
-    let (mut cursor, mut position, mut list) = (0, Position::default(), None);
     for (start, _) in html.match_indices(PREFIX) {
-        let segment = &html[cursor..start];
-        cursor = start + PREFIX.len();
-        position = advance(segment, position);
-        // shortcut: mixed srcsets starting with a non-asset can hide a malformed later candidate; track the full attribute if mixed sources become common.
-        let list_quote = list.filter(|quote| !segment.contains(quote));
-        let rest = &html[cursor..];
-        let hash = hash_at(rest);
-        let url = url(segment, position, list_quote);
-        list = match url {
-            Some(Url::Value { quote, list: true }) => quote,
-            _ => None,
-        };
-        if url.is_some_and(|url| hash.is_none() || !url_end(&rest[64..], url)) {
+        let rest = &html[start + PREFIX.len()..];
+        let ended = hash_at(rest).is_some_and(|_| {
+            rest.as_bytes()
+                .get(64)
+                .is_none_or(|byte| byte.is_ascii_whitespace() || b"\"'`),><#&".contains(byte))
+        });
+        if !ended {
             let shown: String = rest.chars().take(72).collect();
             return Err(format!("Invalid design asset reference: {PREFIX}{shown}"));
         }
     }
     Ok(())
-}
-
-fn is_blank(c: char) -> bool {
-    c.is_ascii_whitespace()
-}
-
-fn ends_with_ignore_case(text: &str, suffix: &str) -> bool {
-    text.len() >= suffix.len()
-        && text.as_bytes()[text.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
-}
-
-// shortcut: a quoted `>` can end a tag early; handle quoted delimiters if malformed URLs get missed in practice.
-fn advance(segment: &str, mut position: Position) -> Position {
-    let bytes = segment.as_bytes();
-    let named = |index: usize, name: &str| {
-        bytes
-            .get(index..index + name.len())
-            .is_some_and(|word| word.eq_ignore_ascii_case(name.as_bytes()))
-            && bytes
-                .get(index + name.len())
-                .is_some_and(|byte| byte.is_ascii_whitespace() || matches!(byte, b'>' | b'/'))
-    };
-    for (index, &byte) in bytes.iter().enumerate() {
-        match (byte, position.raw) {
-            // A closing tag ends raw text even inside a script string.
-            (b'<', Some(name)) if bytes.get(index + 1) == Some(&b'/') && named(index + 2, name) => {
-                position = Position {
-                    tag: true,
-                    ..Position::default()
-                };
-            }
-            (_, Some("script")) if !position.tag => lex(&bytes[..index], byte, &mut position),
-            (b'>', _) => position.tag = false,
-            (b'<', None) if bytes.get(index + 1).is_some_and(u8::is_ascii_alphabetic) => {
-                position = Position {
-                    tag: true,
-                    raw: RAW.into_iter().find(|name| named(index + 1, name)),
-                    ..Position::default()
-                };
-            }
-            _ => {}
-        }
-    }
-    position
-}
-
-// shortcut: comments before a URL, comparisons, regex or nested templates can fool assignment detection; tokenize JS if common.
-fn lex(code: &[u8], byte: u8, position: &mut Position) {
-    position.lex = match (position.lex, byte) {
-        (Lex::Code, b'"' | b'\'' | b'`') => Lex::Str {
-            quote: byte,
-            escaped: false,
-            src_start: code
-                .trim_ascii_end()
-                .strip_suffix(b"=")
-                .is_some_and(|lhs| lhs.trim_ascii_end().ends_with(b".src")),
-        },
-        (Lex::Code, b'=' | b'(') => {
-            let lhs = code.trim_ascii_end();
-            let target = lhs.strip_suffix(b"+").unwrap_or(lhs).trim_ascii_end();
-            position.sink |= target.ends_with(b".innerHTML")
-                || target.ends_with(b".outerHTML")
-                || target.ends_with(b".insertAdjacentHTML");
-            Lex::Code
-        }
-        (Lex::Code, b';') => {
-            position.sink = false;
-            Lex::Code
-        }
-        (Lex::Code, b'/') if code.ends_with(b"/") => Lex::Line,
-        (Lex::Code, b'*') if code.ends_with(b"/") => Lex::Block { star: false },
-        (
-            Lex::Str {
-                quote,
-                escaped: false,
-                ..
-            },
-            _,
-        ) if byte == quote => Lex::Code,
-        (
-            Lex::Str {
-                quote,
-                escaped,
-                src_start,
-            },
-            _,
-        ) => Lex::Str {
-            quote,
-            escaped: !escaped && byte == b'\\',
-            src_start: src_start && byte.is_ascii_whitespace(),
-        },
-        (Lex::Line, b'\n' | b'\r') => Lex::Code,
-        (Lex::Block { star: true }, b'/') => Lex::Code,
-        (Lex::Block { .. }, _) => Lex::Block { star: byte == b'*' },
-        (lex, _) => lex,
-    };
-}
-
-/// The URL a prefix starts, if the page loads it: an attribute naming a source, a `srcset`
-/// candidate, a CSS `url()` in a tag or a `style` element, or a script string. `before` is the
-/// text since the previous prefix only, so each prefix costs its own segment.
-fn url(before: &str, position: Position, list: Option<&'static str>) -> Option<Url> {
-    let script = !position.tag && position.raw == Some("script");
-    // Script code and comments only mention a reference; strings may load it.
-    if !position.tag && position.raw.is_none() || script && !matches!(position.lex, Lex::Str { .. })
-    {
-        return None;
-    }
-    let open = before.trim_end_matches(is_blank);
-    if list.is_some() && open.ends_with(',') {
-        return Some(Url::Value {
-            quote: list,
-            list: true,
-        });
-    }
-    let quotes: &[&'static str] = if script { &SCRIPT_QUOTES } else { &QUOTES };
-    let quote = quotes.iter().copied().find(|quote| open.ends_with(quote));
-    let open = quote.map_or(open, |quote| {
-        open[..open.len() - quote.len()].trim_end_matches(is_blank)
-    });
-    // shortcut: a `url()` in any attribute counts as CSS; tell the `style` attribute apart if a text attribute shows CSS.
-    if ends_with_ignore_case(open, "url(") {
-        Some(Url::Css(quote))
-    } else if script {
-        if matches!(
-            position.lex,
-            Lex::Str {
-                src_start: true,
-                ..
-            }
-        ) {
-            Some(Url::Value { quote, list: false })
-        } else if position.sink {
-            // shortcut: source-like text in HTML strings counts as markup until `;`; parse tags if prototypes display code.
-            attribute(open, quote)
-        } else {
-            None
-        }
-    } else if position.tag && quote.is_none_or(|quote| quote.len() == 1) {
-        // An escaped quote after `=` is shown markup, not an attribute value.
-        attribute(open, quote)
-    } else {
-        None
-    }
-}
-
-fn attribute(open: &str, quote: Option<&'static str>) -> Option<Url> {
-    let name = open.strip_suffix('=')?.trim_end_matches(is_blank);
-    let name = name.split_ascii_whitespace().next_back()?;
-    let list = ends_with_ignore_case(name, "srcset");
-    // Text attributes like `alt` or `title` only mention a reference.
-    let source = list
-        || ends_with_ignore_case(name, "src")
-        || ends_with_ignore_case(name, "href")
-        || ["poster", "data", "background", "action", "formaction"]
-            .iter()
-            .any(|source| name.eq_ignore_ascii_case(source));
-    source.then_some(Url::Value { quote, list })
-}
-
-// The media endpoint serves a bare hash: a path suffix or query would miss it, a fragment does not.
-fn url_end(tail: &str, url: Url) -> bool {
-    if tail.is_empty() || tail.starts_with('#') {
-        return true;
-    }
-    let closed = |end: &str| tail.trim_start_matches(is_blank).starts_with(end);
-    match url {
-        Url::Value { quote: None, .. } => tail.starts_with(|c: char| is_blank(c) || c == '>'),
-        Url::Value {
-            quote: Some(quote),
-            list: false,
-        } => closed(quote),
-        Url::Value {
-            quote: Some(quote),
-            list: true,
-        } => {
-            tail.starts_with(is_blank)
-                || tail.starts_with(quote)
-                || tail
-                    .strip_prefix(',')
-                    .is_some_and(|rest| rest.starts_with(is_blank) || rest.starts_with(quote))
-        }
-        Url::Css(quote) => closed(quote.unwrap_or(")")),
-    }
 }
 
 /// Checks a new write: well-formed URLs, all owned by the board.

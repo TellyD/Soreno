@@ -1105,7 +1105,8 @@ export function useAgentSessions(
         await beforeDelete?.();
         return deleteAgentTask(taskId, deleteBranches, expectedHeads);
       });
-      return run.ok ? run.value : null;
+      // Like `createTask`: after a failed reload the task is gone, so a retry would find nothing.
+      return run.outcome === "done" ? run.value : null;
     },
     [execute],
   );

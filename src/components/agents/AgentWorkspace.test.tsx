@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, type ComponentProps, type ReactNode } from "react";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   runtime,
   container,
@@ -31,6 +31,8 @@ import {
   toggleServices,
   enableTaskGroup,
   addTask,
+  guard,
+  notificationMessages,
   type AgentProjectWorktreeGroup,
   type WorkspaceData,
 } from "./AgentWorkspaceTestHarness";
@@ -45,6 +47,7 @@ import {
 } from "../../domain/agentSessions";
 import { setInputValue } from "../ui/testInput";
 import * as gitApi from "../../data/projectGitApi";
+import * as forgeApi from "../../data/forgeApi";
 import { getNotifications } from "../../notifications";
 import { deferred } from "../../testing/deferred";
 import { agentStringsForLocale } from "./agentStrings";
@@ -95,6 +98,14 @@ vi.mock("../design/DesignCanvas", async (importOriginal) => {
 vi.mock("../../data/clipboard", async (importOriginal) => ({
   ...(await importOriginal<typeof clipboard>()),
   readClipboardImage: vi.fn(),
+}));
+vi.mock("./AgentConversation", () => ({
+  AgentConversation: (props: { sessionId: string; mentionRoots?: unknown }) => (
+    <div
+      data-conversation={props.sessionId}
+      data-mention-roots={JSON.stringify(props.mentionRoots ?? null)}
+    />
+  ),
 }));
 vi.mock("../../theme/ThemeProvider", () => ({
   useTheme: () => ({ theme: "dark" }),
@@ -2910,4 +2921,110 @@ it("creates a Design board in the session's project from its side panel, links t
     "s1",
     "board-2",
   );
+});
+
+describe("tasks", () => {
+  const titlesKey = "soreno.agents.terminal-titles.v1";
+  function selectTaskAgent(kind?: "conversation") {
+    enableTaskGroup();
+    addTask();
+    data.sessions.push({
+      ...session,
+      id: "task-agent",
+      projectId: "task-t1",
+      name: "Task agent",
+      ...(kind && { executable: "omp-conversation", kind }),
+    });
+    localStorage.setItem(
+      "soreno.agents.selection.v1",
+      JSON.stringify({ projectId: "task-t1", sessionId: "task-agent" }),
+    );
+  }
+  async function deleteTask() {
+    await action("feat/x", "Supprimer le worktree…");
+    await click("Supprimer le worktree", dialog());
+  }
+
+  it("closes the deletion and shows its warnings when only the reload fails", async () => {
+    selectTaskAgent();
+    const remove = vi.mocked(api.deleteAgentTask).getMockImplementation()!;
+    vi.mocked(api.deleteAgentTask).mockImplementation(async (...args) => {
+      await remove(...args);
+      return { warnings: ["Branche feat/x conservée"] };
+    });
+    await render();
+    vi.mocked(api.loadAgentWorkspace).mockRejectedValueOnce(
+      new Error("Workspace refresh failed"),
+    );
+
+    await deleteTask();
+
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect(api.deleteAgentTask).toHaveBeenCalledOnce();
+    expect(notificationMessages()).toContain("Branche feat/x conservée");
+    expect(notificationMessages()).toContain(
+      "L’opération a échoué. Réessayez.",
+    );
+  });
+
+  it("forgets the titles of a deleted task's sessions", async () => {
+    selectTaskAgent();
+    localStorage.setItem(
+      titlesKey,
+      JSON.stringify({ "task-agent": "Fix login", s1: "Tests" }),
+    );
+    await render();
+
+    await deleteTask();
+
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect(JSON.parse(localStorage.getItem(titlesKey)!)).toEqual({
+      s1: "Tests",
+    });
+  });
+
+  it("searches a task conversation's @ mentions in its member worktrees", async () => {
+    selectTaskAgent("conversation");
+    await render();
+
+    expect(
+      JSON.parse(
+        container
+          .querySelector('[data-conversation="task-agent"]')!
+          .getAttribute("data-mention-roots")!,
+      ),
+    ).toEqual([{ projectId: "w2", folder: "docs" }]);
+  });
+
+  it("holds the app open while a finish step runs", async () => {
+    enableTaskGroup();
+    addTask();
+    vi.mocked(forgeApi.readForgeRemote).mockRejectedValue(
+      new Error("no forge remote"),
+    );
+    const status = await api.readAgentTaskFinishStatus("t1");
+    vi.mocked(api.readAgentTaskFinishStatus).mockResolvedValue(
+      status.map((item) => ({ ...item, ahead: 2 })),
+    );
+    const merge = deferred<string | null>();
+    vi.mocked(api.mergeAgentTaskMember).mockReturnValue(merge.promise);
+    await render();
+
+    await action("feat/x", "Terminer…");
+    await vi.waitFor(() =>
+      expect(button("Terminer", dialog()).disabled).toBe(false),
+    );
+    await click("Terminer", dialog());
+    await vi.waitFor(() =>
+      expect(api.mergeAgentTaskMember).toHaveBeenCalledOnce(),
+    );
+
+    expect(guard.hasPendingWork()).toBe(true);
+    expect(await guard.prepare()).toBe(false);
+    await act(async () => merge.resolve(null));
+    await vi.waitFor(() =>
+      expect(dialog().textContent).toContain("feat/x est terminé"),
+    );
+    expect(guard.hasPendingWork()).toBe(false);
+  });
 });

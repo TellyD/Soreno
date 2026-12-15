@@ -448,6 +448,13 @@ export function AgentWorkspace({
   const [revisions, setRevisions] = useState<Record<string, number>>({});
   const [terminalTitles, setTerminalTitles] =
     useState<Record<string, string>>(readTerminalTitles);
+  const forgetTerminalTitles = (ids: readonly string[]) =>
+    setTerminalTitles((current) => {
+      const next = { ...current };
+      ids.forEach((id) => delete next[id]);
+      return next;
+    });
+  const finishRunning = useRef(false);
   const [focusRequest, setFocusRequest] = useState(0);
   // One-shot: child effects consume it before this reset, so reopening keeps focus on the agent.
   const [serviceFocusRequest, setServiceFocusRequest] = useState<number | null>(
@@ -1253,11 +1260,7 @@ export function AgentWorkspace({
       if (failure !== undefined) throw failure;
     });
     if (deleted.length === 0) return;
-    setTerminalTitles((current) => {
-      const next = { ...current };
-      deleted.forEach((id) => delete next[id]);
-      return next;
-    });
+    forgetTerminalTitles(deleted);
     notifyInfo(s.settledSessionsDeleted(deleted.length));
   }
   const inbox = useAgentInbox({
@@ -2185,11 +2188,19 @@ export function AgentWorkspace({
     if (!registerTransitionGuard || !desktop) return;
     const unregister = registerTransitionGuard({
       hasPendingWork: () =>
-        sshForwardBusyRef.current || isBusy() || hasPendingProjectAppearance(),
+        sshForwardBusyRef.current ||
+        finishRunning.current ||
+        isBusy() ||
+        hasPendingProjectAppearance(),
       cancel: () => finishClose(false),
       prepare: async () => {
         await waitForProjectAppearance();
-        if (sshForwardBusyRef.current || isBusy() || current.current.loading)
+        if (
+          sshForwardBusyRef.current ||
+          finishRunning.current ||
+          isBusy() ||
+          current.current.loading
+        )
           return false;
         finishClose(true);
         return true;
@@ -3011,6 +3022,11 @@ export function AgentWorkspace({
       () => stopProjectSessions(projectIds),
     );
     if (!deletion) return false;
+    forgetTerminalTitles(
+      fullWorkspace.sessions
+        .filter((session) => projectIds.includes(session.projectId))
+        .map((session) => session.id),
+    );
     deletion.warnings.forEach((warning) => notifyWarning(warning));
     if (leaving) {
       // Back to the project the task came from rather than the first rail project.
@@ -3392,11 +3408,7 @@ export function AgentWorkspace({
         } else {
           await api.deleteAgentSession(action.session.id);
         }
-        setTerminalTitles((current) => {
-          const next = { ...current };
-          ids.forEach((id) => delete next[id]);
-          return next;
-        });
+        forgetTerminalTitles(ids);
       } else {
         const statuses = await api.listAgentStatuses();
         updateStatuses(statuses);
@@ -4027,6 +4039,12 @@ export function AgentWorkspace({
                   const group = workspace.groups?.find(
                     (item) => item.groupProjectId === session.projectId,
                   );
+                  // A task folder holds its member worktrees under their folder name, like a group's links.
+                  const memberIds =
+                    group?.projectIds ??
+                    tasks
+                      .find((task) => task.projectId === session.projectId)
+                      ?.members.map((member) => member.worktreeProjectId);
                   return session.kind === "conversation" ? (
                     <AgentConversation
                       key={session.id}
@@ -4034,9 +4052,9 @@ export function AgentWorkspace({
                       projectId={session.projectId}
                       // shortcut: assumes each member's link exists; a real folder of that name in the group folder, or a failed link, makes `@<folder>/…` point elsewhere. Have the backend report created links if that bites.
                       mentionRoots={
-                        group &&
+                        memberIds &&
                         groupMentionRoots(
-                          group.projectIds.flatMap((id) =>
+                          memberIds.flatMap((id) =>
                             workspace.projects.filter(
                               (project) => project.id === id,
                             ),
@@ -4698,6 +4716,9 @@ export function AgentWorkspace({
               onRemove={(deleteBranches, expectedHeads) =>
                 removeTask(finishingTask, deleteBranches, expectedHeads)
               }
+              onRunningChange={(running) => {
+                finishRunning.current = running;
+              }}
               onClose={() => setFinishingTask(null)}
             />,
             document.body,

@@ -1528,11 +1528,8 @@ fn ssh_auth_rotation_preserves_target_sessions_and_conversation_metadata() {
     key.extend_from_slice(key_type);
     key.push(0);
     connection.host_key = Some(format!("ssh-ed25519 {}", STANDARD.encode(key)));
-    let rotated_connection = connection.clone();
     assert!(same_project_target(&remote, &rotated));
 
-    let remote_clipboard = RemoteClipboard::new(remote.environment.ssh.clone().unwrap(), None);
-    lock(&remote_clipboard.state).unwrap().directory = Some("/tmp/soreno-agent-AbCd123456".into());
     let runtime = Arc::new(Runtime {
         output: Mutex::new(Output::default()),
         grid: Mutex::new(None),
@@ -1540,7 +1537,7 @@ fn ssh_auth_rotation_preserves_target_sessions_and_conversation_metadata() {
         size: Mutex::new(size(80, 24).unwrap()),
         master: Mutex::new(None),
         killer: Mutex::new(Box::new(TestKiller)),
-        remote_clipboard: Some(remote_clipboard),
+        remote_clipboard: None,
         local_attachment_directory: Mutex::new(None),
         remote_sidecar_generation: None,
         #[cfg(windows)]
@@ -1561,29 +1558,9 @@ fn ssh_auth_rotation_preserves_target_sessions_and_conversation_metadata() {
         .save_project(rotated.clone())
         .unwrap_err()
         .contains("[Session/stopFirst]"));
-    let clipboard = runtime.remote_clipboard.as_ref().unwrap();
-    assert_eq!(
-        lock(&clipboard.state).unwrap().connection,
-        *remote.environment.ssh.as_ref().unwrap()
-    );
+    assert_eq!(state.project(&remote.id).unwrap().name, remote.name);
     lock(&runtime.output).unwrap().exited = true;
-    runtime
-        .replace_remote_clipboard_connection(rotated_connection.clone())
-        .unwrap();
-    let mut clipboard_state = lock(&clipboard.state).unwrap();
-    assert_eq!(clipboard_state.connection, rotated_connection);
-    assert_eq!(
-        clipboard_state.directory.as_deref(),
-        Some("/tmp/soreno-agent-AbCd123456")
-    );
-    clipboard_state.directory = None;
-    clipboard_state.connection = remote.environment.ssh.clone().unwrap();
-    drop(clipboard_state);
     state.save_project(rotated.clone()).unwrap();
-    assert_eq!(
-        lock(&clipboard.state).unwrap().connection,
-        rotated_connection
-    );
     assert_eq!(state.project(&remote.id).unwrap().name, "Renamed");
     assert_eq!(
         stored_conversation_json(&lock(&state.store).unwrap().db, &agent.id),
