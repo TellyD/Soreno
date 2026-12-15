@@ -190,6 +190,29 @@ fn a_message_to_a_stopped_session_waits_for_its_next_start() {
     state.shutdown();
 }
 
+#[test]
+fn a_stopped_designer_refuses_a_message_whose_attachments_its_run_deleted() {
+    let state = memory_state();
+    state.save_project(project()).unwrap();
+    state
+        .save_session(AgentSession {
+            executable: "claude".into(),
+            args: Vec::new(),
+            design: true,
+            ..session()
+        })
+        .unwrap();
+    assert!(state
+        .send_message(
+            "session",
+            "m1",
+            "Voir /tmp/run/capture.png",
+            Some("capture.png")
+        )
+        .is_err_and(|error| error.contains("stoppedBeforeDelivery")));
+    assert!(state.session_messages("session").unwrap().is_empty());
+}
+
 #[cfg(unix)]
 #[test]
 fn a_message_fails_when_its_run_stops_first() {
@@ -231,6 +254,15 @@ fn a_batch_bound_to_a_stopped_run_never_reaches_the_restarted_process() {
     state.start("session", 80, 24, None).unwrap();
     wait_for(|| terminal(&state, "session").unwrap().status.state == "running");
 
+    // The restart failed m1; requeued, it reaches the run check instead of the queued one.
+    lock(&state.store)
+        .unwrap()
+        .db
+        .execute(
+            "UPDATE agent_session_messages SET status='queued', error=NULL",
+            [],
+        )
+        .unwrap();
     let queued = state.session_messages("session").unwrap();
     assert_eq!(
         state
@@ -247,6 +279,55 @@ fn a_batch_bound_to_a_stopped_run_never_reaches_the_restarted_process() {
     state.write("session", "ping\r").unwrap();
     wait_for(|| output(&state).contains("received:ping"));
     assert!(!output(&state).contains("Soreno:"));
+    state.shutdown();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_batch_whose_link_notification_failed_before_sending_keeps_the_rest_for_the_next_delivery() {
+    let state = running_state();
+    state.send_message("session", "link", BODY, None).unwrap();
+    state
+        .send_message("session", "user", "Et ajoute un test.", None)
+        .unwrap();
+    let queued = state.session_messages("session").unwrap();
+    let runtime = lock(&state.store).unwrap().runtimes["session"].clone();
+    // What the Design link trigger does when the link goes away while the file is written.
+    lock(&state.store)
+        .unwrap()
+        .db
+        .execute(
+            "UPDATE agent_session_messages SET status='failed', error=?1 WHERE id='link'",
+            [BOARD_CHANGED],
+        )
+        .unwrap();
+
+    assert_eq!(
+        state
+            .deliver_batch(
+                "session",
+                &queued,
+                Ok((runtime, project().environment)),
+                BODY
+            )
+            .unwrap(),
+        MessageDelivery::Changed
+    );
+    assert_eq!(statuses(&state), ["failed", "queued"]);
+    assert_eq!(
+        state.session_messages("session").unwrap()[0]
+            .error
+            .as_deref(),
+        Some(BOARD_CHANGED)
+    );
+    assert!(!output(&state).contains("received:"));
+
+    assert_eq!(
+        state.deliver_messages("session").unwrap(),
+        MessageDelivery::Changed
+    );
+    wait_for(|| output(&state).contains("received:Et ajoute un test."));
+    assert_eq!(statuses(&state), ["failed", "delivered"]);
     state.shutdown();
 }
 

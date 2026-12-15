@@ -1250,8 +1250,9 @@ export const fr = {
   "design.target.frames": "{count} cadres",
   "design.target.element": "Élément : {selector}",
   "design.target.remove": "Cibler tout le tableau",
+  "design.target.gone": "Cible supprimée : choisissez-en une autre",
   "design.imageUnsupported":
-    "{name} : seules les images PNG, JPEG, GIF et WebP peuvent être jointes.",
+    "{name} : seules les images PNG, JPEG, GIF, WebP, AVIF et SVG peuvent être jointes.",
   "design.start": "Démarrer l’agent",
   "design.stopped": "Démarrez l’agent pour lui écrire.",
   "design.unavailable": "Le projet du tableau est déconnecté ou introuvable.",
@@ -1278,6 +1279,10 @@ export const fr = {
     "Le prompt n’a pas été remis à l’agent ; il est revenu dans la barre de saisie.",
   "design.deliveryFailedReason":
     "Le prompt n’a pas été remis à l’agent ({reason}) ; il est revenu dans la barre de saisie.",
+  "design.deliveryFailedHeld":
+    "Le prompt n’a pas été remis à l’agent ; il reviendra dans la barre de saisie après le prochain envoi de ce tableau.",
+  "design.deliveryFailedHeldReason":
+    "Le prompt n’a pas été remis à l’agent ({reason}) ; il reviendra dans la barre de saisie après le prochain envoi de ce tableau.",
   "design.implement.button": "Implémenter",
   "design.implement.noFrames": "Le tableau n’a encore aucun cadre.",
   "design.implement.title": "Implémenter « {name} »",

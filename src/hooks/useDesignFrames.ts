@@ -4,19 +4,22 @@ import type { DesignFrame } from "../domain/design";
 import { effectSubscription } from "./effectSubscription";
 
 /** A board's frames for a read-only view, reloaded when its agent writes one; null until loaded. */
-export function useDesignFrames(boardId: string | null) {
+export function useDesignFrames(boardId: string | null, preview = false) {
   const [loaded, setLoaded] = useState<{
     boardId: string;
     frames: DesignFrame[];
   } | null>(null);
 
   useEffect(() => {
-    if (!boardId) return;
+    if (!boardId) {
+      setLoaded(null);
+      return;
+    }
     let request = 0;
     const reload = async () => {
       const current = ++request;
       try {
-        const frames = await api.loadDesignFrames(boardId);
+        const frames = await api.loadDesignFrames(boardId, preview);
         if (!subscription.disposed && current === request)
           setLoaded({ boardId, frames });
       } catch {
@@ -33,7 +36,7 @@ export function useDesignFrames(boardId: string | null) {
       if (!subscription.disposed) void reload();
     });
     return subscription.dispose;
-  }, [boardId]);
+  }, [boardId, preview]);
 
   return loaded?.boardId === boardId ? loaded.frames : null;
 }

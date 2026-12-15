@@ -9,6 +9,7 @@ use crate::sqlite::table_column_exists;
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::{
+    borrow::Cow,
     io::Write,
     ops::ControlFlow,
     sync::Arc,
@@ -70,6 +71,16 @@ pub(super) fn initialize(db: &Connection) -> Result<()> {
     {
         db.execute(
             "ALTER TABLE agent_session_messages ADD COLUMN display TEXT",
+            [],
+        )
+        .map_err(|error| error.to_string())?;
+    }
+    // The board a Design link notification announces; it fails when that link goes away.
+    if !table_column_exists(db, "agent_session_messages", "design_board_id")
+        .map_err(|error| error.to_string())?
+    {
+        db.execute(
+            "ALTER TABLE agent_session_messages ADD COLUMN design_board_id TEXT",
             [],
         )
         .map_err(|error| error.to_string())?;
@@ -288,6 +299,49 @@ fn submit_line(runtime: &Runtime, line: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// Queues a message, for the next start if the session is stopped; `true` asks the caller to
+/// start the session's delivery worker. `design_board_id` marks a Design link notification.
+pub(super) fn queue_message(
+    store: &mut Store,
+    session: &super::AgentSession,
+    message_id: &str,
+    body: &str,
+    display: Option<&str>,
+    design_board_id: Option<&str>,
+) -> Result<(AgentSessionMessage, bool)> {
+    let session_id = session.id.as_str();
+    let running = runtime_status(store, session_id)?.state == "running";
+    if !running {
+        if session.design {
+            return Err(STOPPED_BEFORE_DELIVERY.into());
+        }
+        if design_board_id.is_some() {
+            return Err(super::design::NOT_RUNNING.into());
+        }
+    }
+    store
+        .db
+        .execute(
+            "INSERT INTO agent_session_messages(id, session_id, body, status, error, created_at, display, design_board_id)
+            VALUES (?1, ?2, ?3, 'queued', ?4, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?5, ?6)",
+            params![
+                message_id,
+                session_id,
+                body,
+                (!running).then_some(START_PENDING),
+                display,
+                design_board_id
+            ],
+        )
+        .map_err(|error| error.to_string())?;
+    let message = list(&store.db, session_id, true)?
+        .into_iter()
+        .find(|message| message.id == message_id)
+        .ok_or("Message not found after saving.")?;
+    let start_worker = running && store.message_workers.insert(session_id.into());
+    Ok((message, start_worker))
+}
+
 fn is_current_run(store: &Store, session_id: &str, runtime: &Arc<Runtime>) -> Result<bool> {
     Ok(store
         .runtimes
@@ -304,8 +358,8 @@ impl AgentSessions {
         list(&store.db, session_id, false)
     }
 
-    /// Queues a message, for the next start if the session is stopped; `true` asks the caller
-    /// to start the session's delivery worker.
+    /// Queues a message, for the next start if the session is stopped, except for a designer:
+    /// its attachments are deleted at the end of the run they were uploaded to.
     pub fn send_message(
         &self,
         session_id: &str,
@@ -320,28 +374,8 @@ impl AgentSessions {
             text(display, "Message", MESSAGE_LIMIT)?;
         }
         let mut store = lock(&self.store)?;
-        require_session(&store, session_id)?;
-        let running = runtime_status(&store, session_id)?.state == "running";
-        store
-            .db
-            .execute(
-                "INSERT INTO agent_session_messages(id, session_id, body, status, error, created_at, display)
-                VALUES (?1, ?2, ?3, 'queued', ?4, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?5)",
-                params![
-                    message_id,
-                    session_id,
-                    body,
-                    (!running).then_some(START_PENDING),
-                    display
-                ],
-            )
-            .map_err(|error| error.to_string())?;
-        let message = list(&store.db, session_id, true)?
-            .into_iter()
-            .find(|message| message.id == message_id)
-            .ok_or("Message not found after saving.")?;
-        let start_worker = running && store.message_workers.insert(session_id.into());
-        Ok((message, start_worker))
+        let session = require_session(&store, session_id)?;
+        queue_message(&mut store, &session, message_id, body, display, None)
     }
 
     /// After a start, hands the messages sent while the session was stopped to this run;
@@ -394,6 +428,9 @@ impl AgentSessions {
             }
         }
         if let Some(omp) = batch.omp {
+            if !self.still_queued(session_id, &batch.queued)? {
+                return Ok(MessageDelivery::Changed);
+            }
             let delivered = omp.and_then(|(omp, _)| omp.deliver(&text));
             let mut store = lock(&self.store)?;
             return record_batch(&mut store, session_id, &batch.queued, &delivered);
@@ -478,16 +515,20 @@ impl AgentSessions {
         target: Result<(Arc<Runtime>, AgentEnvironment)>,
         text: &str,
     ) -> Result<MessageDelivery> {
-        let delivered = target
+        let line = target
             .as_ref()
             .map_err(Clone::clone)
             .and_then(|(runtime, environment)| {
                 if typed_as_is(text) {
-                    return submit_line(runtime, text);
+                    return Ok((runtime, Cow::Borrowed(text)));
                 }
-                let path = attach_file_to(runtime, environment, MESSAGE_FILENAME, text.as_bytes())?;
-                submit_line(runtime, &nudge(&path))
+                attach_file_to(runtime, environment, MESSAGE_FILENAME, text.as_bytes())
+                    .map(|path| (runtime, Cow::Owned(nudge(&path))))
             });
+        if !self.still_queued(session_id, queued)? {
+            return Ok(MessageDelivery::Changed);
+        }
+        let delivered = line.and_then(|(runtime, line)| submit_line(runtime, &line));
         let mut store = lock(&self.store)?;
         let delivered = match (&target, delivered) {
             (Ok((runtime, _)), _) if !is_current_run(&store, session_id, runtime)? => {
@@ -503,6 +544,23 @@ impl AgentSessions {
         record_batch(&mut store, session_id, queued, &delivered)
     }
 
+    // A Design link can disappear during a transfer. Retry the rest of the batch without its notification.
+    fn still_queued(&self, session_id: &str, queued: &[AgentSessionMessage]) -> Result<bool> {
+        let store = lock(&self.store)?;
+        let mut pending = store.db.prepare_cached(
+            "SELECT 1 FROM agent_session_messages WHERE id=?1 AND session_id=?2 AND status='queued'"
+        ).map_err(|error| error.to_string())?;
+        for message in queued {
+            if !pending
+                .exists(params![message.id, session_id])
+                .map_err(|error| error.to_string())?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Releases the delivery worker after an unexpected error without leaving messages queued.
     pub fn abandon_message_delivery(&self, session_id: &str, error: &str) -> Result<()> {
         let mut store = lock(&self.store)?;
@@ -512,6 +570,7 @@ impl AgentSessions {
     }
 }
 
+/// Leaves final statuses alone: a link removed during the send already failed its notification.
 fn record_batch(
     store: &mut Store,
     session_id: &str,
@@ -521,11 +580,11 @@ fn record_batch(
     for message in queued {
         match delivered {
             Ok(()) => store.db.execute(
-                "UPDATE agent_session_messages SET status='delivered', error=NULL, delivered_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?1",
+                "UPDATE agent_session_messages SET status='delivered', error=NULL, delivered_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?1 AND status='queued'",
                 [&message.id],
             ),
             Err(error) => store.db.execute(
-                "UPDATE agent_session_messages SET status='failed', error=?2 WHERE id=?1",
+                "UPDATE agent_session_messages SET status='failed', error=?2 WHERE id=?1 AND status='queued'",
                 params![message.id, error],
             ),
         }

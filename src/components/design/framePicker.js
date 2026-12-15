@@ -4,6 +4,7 @@
   // Captured before prototype scripts run, so they cannot hijack the Escape relay or reports.
   const schedule = globalThis.setTimeout.bind(globalThis);
   const postToParent = parent.postMessage.bind(parent);
+  const assetBase = document.currentScript?.dataset.assets;
   // Defense in depth with Tauri's init script; outside Tauri (dev, tests) this is the only lock.
   for (const name of [
     "RTCPeerConnection",
@@ -176,7 +177,12 @@
           type: "soreno-frame-pick",
           path: selected ? path(selected) : "",
           // Soreno bounds it again.
-          html: selected?.outerHTML.slice(0, 2048) ?? "",
+          html: selected
+            ? (assetBase
+                ? selected.outerHTML.replaceAll(assetBase, "soreno-asset:")
+                : selected.outerHTML
+              ).slice(0, 2048)
+            : "",
         },
         "*",
       );

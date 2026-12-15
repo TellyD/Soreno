@@ -27,11 +27,10 @@ import {
   attachAgentFile,
   sendAgentSessionMessage,
 } from "../../data/agentSessionsApi";
-import { readTerminalClipboard } from "../../data/clipboard";
+import { readClipboardImage } from "../../data/clipboard";
 import {
   AGENT_CONVERSATION_ATTACHMENT_LIMIT,
   AGENT_CONVERSATION_IMAGE_MARKERS,
-  AGENT_CONVERSATION_IMAGE_TYPES,
   agentConversationImageMarker,
   insertAgentConversationToken,
   renumberAgentConversationImageMarkers,
@@ -45,9 +44,11 @@ import {
   type AgentSessionMessage,
   type AgentSessionStatus,
 } from "../../domain/agentSessions";
-import { base64ToBytes } from "../../domain/base64";
 import {
+  designClipboardFile,
   designDraftText,
+  DESIGN_IMAGE_TYPES,
+  designTransferFile,
   designPrompt,
   DesignPromptTooLargeError,
   designTargetFrames,
@@ -113,7 +114,10 @@ type DesignBoardViewProps = {
   visible: boolean;
   onClose: () => void;
   onStart: (session: AgentSession) => void;
-  onFrameChange: (frames: DesignFrame[]) => void;
+  onFrameChange: (
+    frames: DesignFrame[],
+    nudge?: { dx: number; dy: number },
+  ) => void;
   /** Re-lays each row of frames in its order, one gap apart. */
   onTidy: () => void;
   onDuplicate: (frameId: string) => void;
@@ -127,17 +131,24 @@ type DesignBoardViewProps = {
   };
   draft: DesignDraft;
   onDraftChange: (draft: DesignDraft) => void;
+  /** The board's prompt is uploading or sending: held outside, so reopening the board keeps its draft locked. */
+  sending: boolean;
+  onSendingChange: (sending: boolean) => void;
+  /** A native clipboard read starts or ends: its image is bound for the draft as it stands. */
+  onReadingChange: (reading: boolean) => void;
   /** The board's latest prompt not yet read by the agent. */
   queued: AgentSessionMessage | null;
   /** Frames a targeted prompt is reworking. */
   busyFrameIds: ReadonlySet<string>;
   /** Saves the board's reasoning level and model, restarting a running agent. */
   onLaunchChange: (launch: DesignLaunch) => Promise<void>;
-  /** `frameIds`: the frames the prompt targeted, empty for the whole board. */
+  /** Kept beside the draft, outside the view: a reopened board, or a restored prompt, keeps its target. */
+  target: DesignTarget | undefined;
+  onTargetChange: (target: DesignTarget) => void;
   onSent: (
     sent: AgentSessionMessage,
     draft: DesignDraft,
-    frameIds: string[],
+    target: DesignTarget,
   ) => void;
   renderTerminal: (session: AgentSession, visible: boolean) => ReactNode;
   switcher: ReactNode;
@@ -145,7 +156,7 @@ type DesignBoardViewProps = {
   agents: ReactNode;
 };
 
-/** One open board: keyed by board, so its target and terminal reset on switch; its draft lives outside. */
+/** Keyed by board: the terminal resets on switch, drafts and their targets live outside. */
 export function DesignBoardView({
   board,
   frames,
@@ -166,9 +177,14 @@ export function DesignBoardView({
   history,
   draft,
   onDraftChange,
+  sending,
+  onSendingChange,
+  onReadingChange,
   queued,
   busyFrameIds,
   onLaunchChange,
+  target = boardTarget,
+  onTargetChange: setTarget,
   onSent,
   renderTerminal,
   switcher,
@@ -178,8 +194,6 @@ export function DesignBoardView({
   const { t } = useI18n();
   const formatError = useBackendErrorFormatter();
   const s = useAgentStrings();
-  const [target, setTarget] = useState<DesignTarget>(boardTarget);
-  const [sending, setSending] = useState(false);
   // Native clipboard reads in flight, before their image reaches the draft.
   const [reading, setReading] = useState(0);
   const [terminalOpen, setTerminalOpen] = useState(false);
@@ -210,13 +224,24 @@ export function DesignBoardView({
     draftNow.current = next;
     onDraftChange(next);
   }
+  // The frames edited on the canvas: a restored prompt's target leaves them, so a key never acts on frames the user did not pick.
+  const [selection, setSelection] = useState(target);
+  function retarget(next: DesignTarget) {
+    setSelection(next);
+    setTarget(next);
+  }
+  // A picked element outlined in its frame stands for the target: once the target is another, only its frame stays selected.
+  const canvasSelection: DesignTarget =
+    selection.kind === "element" && selection !== target
+      ? { kind: "frame", frameIds: [selection.frameId] }
+      : selection;
   const attachable = useRef(false);
   const mounted = useRef(false);
   const running = status?.state === "running";
   const activity = agentSessionActivity(status);
-  // Deleted frames no longer hold the target.
   const targetFrames = designTargetFrames(frames, target);
-  const shownTarget = targetFrames.length ? target : boardTarget;
+  // All its frames deleted: the send waits for the user to pick again rather than widening to the board.
+  const targetGone = target.kind !== "board" && !targetFrames.length;
 
   // Started once per opening: an agent already running, failed, stopped or ended while detached later waits for the Start button.
   const started = useRef(false);
@@ -304,8 +329,7 @@ export function DesignBoardView({
     const current = draftNow.current;
     const unsupported = files.find(
       (file) =>
-        file.type.startsWith("image/") &&
-        !AGENT_CONVERSATION_IMAGE_TYPES[file.type],
+        file.type.startsWith("image/") && !DESIGN_IMAGE_TYPES[file.type],
     );
     if (unsupported)
       return notifyError(
@@ -383,20 +407,14 @@ export function DesignBoardView({
       return;
     // A screenshot some webviews paste without a file: the native clipboard has it.
     setReading((count) => count + 1);
-    void readTerminalClipboard(true)
-      .then((clipboard) => {
-        if (clipboard.type !== "image" || !clipboard.dataBase64) return;
-        const type = clipboard.mimeType ?? "image/png";
-        attachFiles([
-          new File(
-            [base64ToBytes(clipboard.dataBase64)],
-            `image.${type.split("/")[1]}`,
-            { type },
-          ),
-        ]);
-      })
+    onReadingChange(true);
+    void readClipboardImage()
+      .then((image) => attachFiles([designClipboardFile(image)]))
       .catch(() => notifyError(s.terminalAttachmentError))
-      .finally(() => setReading((count) => count - 1));
+      .finally(() => {
+        setReading((count) => count - 1);
+        onReadingChange(false);
+      });
   }
   // In the prompt bar, the latest step of what was sent: sending, queued, then the agent's turn.
   const working = !sending && !queued && activity === "working";
@@ -482,17 +500,24 @@ export function DesignBoardView({
   }
 
   async function send() {
-    if (!session || disabledReason || sending || reading) return;
+    if (!session || disabledReason || sending || reading || targetGone) return;
     if (!draft.text.trim() && !draft.images.length && !draft.files.length)
       return;
-    setSending(true);
+    // Only the frames still there: a refused prompt returns on those, not on one an undo removed and a redo brings back.
+    const sentTarget: DesignTarget =
+      target.kind === "frame"
+        ? { kind: "frame", frameIds: targetFrames.map(({ id }) => id) }
+        : target;
+    onSendingChange(true);
     nearBottom.current = true;
     setThreadOpen(true);
     try {
       const upload = async (files: readonly File[]) => {
         const paths: string[] = [];
         for (const file of files)
-          paths.push(await attachAgentFile(session.id, file));
+          paths.push(
+            await attachAgentFile(session.id, designTransferFile(file)),
+          );
         return paths;
       };
       // shortcut: a prompt over 64 KiB is refused only after its attachments are uploaded, leaving files until the next relaunch; preflight designPrompt with the markers if users hit it.
@@ -503,7 +528,7 @@ export function DesignBoardView({
         body = designPrompt(
           [designDraftText(draft.text, images), ...files].join(" ").trim(),
           frames,
-          shownTarget,
+          sentTarget,
         );
       } catch (reason) {
         if (!(reason instanceof DesignPromptTooLargeError)) throw reason;
@@ -520,34 +545,31 @@ export function DesignBoardView({
             .join(", ") ||
           undefined,
       );
-      onSent(
-        message,
-        draft,
-        targetFrames.map(({ id }) => id),
-      );
+      onSent(message, draft, sentTarget);
     } catch (reason) {
       notifyError(formatError(reason));
     } finally {
-      setSending(false);
+      onSendingChange(false);
     }
   }
 
-  const targetLabel =
-    shownTarget.kind === "element"
-      ? t("design.target.element", { selector: shownTarget.selector })
-      : targetFrames.length > 1
-        ? t("design.target.frames", { count: targetFrames.length })
-        : targetFrames.length
+  const targetLabel = targetGone
+    ? t("design.target.gone")
+    : target.kind === "element"
+      ? t("design.target.element", { selector: target.selector })
+      : target.kind === "board"
+        ? t("design.target.board")
+        : targetFrames.length === 1
           ? t("design.target.frame", { title: targetFrames[0].title })
-          : t("design.target.board");
+          : t("design.target.frames", { count: targetFrames.length });
 
   return (
     <>
       <DesignCanvas
         frames={frames}
         viewKey={`board:${board.id}`}
-        target={shownTarget}
-        onTargetChange={setTarget}
+        target={canvasSelection}
+        onTargetChange={retarget}
         mode={mode}
         onModeChange={setMode}
         shortcuts={visible}
@@ -637,7 +659,7 @@ export function DesignBoardView({
         <DesignImplement
           board={board}
           frames={frames}
-          target={shownTarget}
+          target={canvasSelection}
           options={implement}
         />
         <IconButton
@@ -733,7 +755,7 @@ export function DesignBoardView({
                                   title: frame.title,
                                 })}
                                 onClick={() =>
-                                  setTarget({
+                                  retarget({
                                     kind: "frame",
                                     frameIds: [frame.id],
                                   })
@@ -779,12 +801,12 @@ export function DesignBoardView({
               <li className="design-prompt-target">
                 <Palette size={14} aria-hidden="true" />
                 <span title={targetLabel}>{targetLabel}</span>
-                {shownTarget.kind !== "board" ? (
+                {target.kind !== "board" ? (
                   <IconButton
                     size="small"
                     aria-label={t("design.target.remove")}
                     title={t("design.target.remove")}
-                    onClick={() => setTarget(boardTarget)}
+                    onClick={() => retarget(boardTarget)}
                   >
                     <X />
                   </IconButton>
@@ -989,11 +1011,15 @@ export function DesignBoardView({
               <IconButton
                 className="agent-conversation-send"
                 aria-label={t("design.send")}
-                title={disabledReason ?? t("design.send")}
+                title={
+                  disabledReason ??
+                  t(targetGone ? "design.target.gone" : "design.send")
+                }
                 disabled={
                   !!disabledReason ||
                   sending ||
                   reading > 0 ||
+                  targetGone ||
                   (!draft.text.trim() &&
                     !draft.images.length &&
                     !draft.files.length)

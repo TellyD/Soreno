@@ -5,6 +5,7 @@ import {
   designBringToFront,
   designEscapeTarget,
   designFitView,
+  designMergeGesture,
   designPasteAt,
   designReadingOrder,
   designTidy,
@@ -203,6 +204,26 @@ describe("design canvas", () => {
     expect(designBringToFront(frames, frames[0]).z).toBe(5);
     expect(designBringToFront(frames, frames[1])).toBe(frames[1]);
     expect(designBringToFront([frames[0]], frames[0])).toBe(frames[0]);
+  });
+
+  it("merges only a gesture's changes into the latest frames, dropping deleted ones", () => {
+    const before = [
+      frame("a", 0, 0, 400, 300, 1),
+      frame("b", 500, 0, 200, 200),
+    ];
+    // Moved and raised, then the other frame resized.
+    const after = [
+      { ...before[0], x: 40, z: 3 },
+      { ...before[1], width: 260 },
+    ];
+    const latest = [
+      { ...frame("a", 0, 10, 900, 300, 2), title: "Renamed" },
+      frame("c", 0, 0, 100, 100),
+    ];
+    expect(designMergeGesture(latest, before, after)).toEqual([
+      { ...latest[0], x: 40, z: 3 },
+    ]);
+    expect(designMergeGesture(latest, before, before)).toEqual([latest[0]]);
   });
 
   it("orders frames row by row, tolerating rows that are not aligned", () => {

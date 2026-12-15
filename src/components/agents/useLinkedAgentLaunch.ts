@@ -214,7 +214,7 @@ export function useLinkedAgentLaunch({
     await startLinkedAgent({
       ...target,
       name: designAgentSessionName(board.name, target.presetName),
-      branchName: designBranchName(board.name),
+      branchName: designBranchName(board),
       link: (sessionId) => designApi.linkDesignSession(sessionId, board.id),
       launch: {
         prompt: designLaunchPrompt(board.name),

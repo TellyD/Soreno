@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, type ReactNode } from "react";
+import { act, type ComponentProps, type ReactNode } from "react";
 import { expect, it, vi } from "vitest";
 import {
   runtime,
@@ -29,12 +29,16 @@ import {
   servicesToggle,
   sshStatusHost,
   toggleServices,
+  enableTaskGroup,
+  addTask,
   type AgentProjectWorktreeGroup,
   type WorkspaceData,
 } from "./AgentWorkspaceTestHarness";
 import { localTestProject as project } from "./testProject";
 import * as api from "../../data/agentSessionsApi";
 import * as designApi from "../../data/designApi";
+import * as clipboard from "../../data/clipboard";
+import type * as canvas from "../design/DesignCanvas";
 import {
   designProjectId,
   type AgentProjectWorktreeSnapshot,
@@ -48,34 +52,49 @@ import { agentStringsForLocale } from "./agentStrings";
 vi.mock("../kanban/KanbanBoard", () => ({
   KanbanBoard: () => <div data-testid="kanban-board" />,
 }));
-vi.mock("../design/DesignCanvas", () => ({
-  DESIGN_FRAME_PICKER: "",
-  DesignCanvas: ({
-    frames,
-    busyFrameIds,
-    onTargetChange,
-  }: {
-    frames: readonly { id: string; title: string }[];
-    busyFrameIds?: ReadonlySet<string>;
-    onTargetChange?: (target: { kind: "frame"; frameIds: string[] }) => void;
-  }) => (
-    <div
-      data-testid="design-canvas"
-      data-busy={[...(busyFrameIds ?? [])].join(",")}
-    >
-      {frames.map((frame) => frame.title).join(", ")}
-      {frames.map((frame) => (
-        <button
-          key={frame.id}
-          type="button"
-          aria-label={`select ${frame.id}`}
-          onClick={() =>
-            onTargetChange?.({ kind: "frame", frameIds: [frame.id] })
-          }
-        />
-      ))}
-    </div>
-  ),
+// The real canvas for the tests that set `real`, until they finish.
+const designCanvas = vi.hoisted(() => ({ real: false }));
+vi.mock("../design/DesignCanvas", async (importOriginal) => {
+  const { DesignCanvas: Real } = await importOriginal<typeof canvas>();
+  return {
+    DesignCanvas: (props: ComponentProps<typeof Real>) => {
+      if (designCanvas.real) return <Real {...props} />;
+      const { frames } = props;
+      const editor = props.readOnly ? null : props;
+      return (
+        <div
+          data-testid="design-canvas"
+          data-busy={[...(editor?.busyFrameIds ?? [])].join(",")}
+        >
+          {frames.map((frame) => frame.title).join(", ")}
+          <button
+            type="button"
+            aria-label="select all"
+            onClick={() =>
+              editor?.onTargetChange({
+                kind: "frame",
+                frameIds: frames.map(({ id }) => id),
+              })
+            }
+          />
+          {frames.map((frame) => (
+            <button
+              key={frame.id}
+              type="button"
+              aria-label={`select ${frame.id}`}
+              onClick={() =>
+                editor?.onTargetChange({ kind: "frame", frameIds: [frame.id] })
+              }
+            />
+          ))}
+        </div>
+      );
+    },
+  };
+});
+vi.mock("../../data/clipboard", async (importOriginal) => ({
+  ...(await importOriginal<typeof clipboard>()),
+  readClipboardImage: vi.fn(),
 }));
 vi.mock("../../theme/ThemeProvider", () => ({
   useTheme: () => ({ theme: "dark" }),
@@ -2129,6 +2148,467 @@ it("keeps a frame marked through the earlier turn's end, until the agent works o
   expect(busy()).toBe("");
 });
 
+const designPrompt = () =>
+  container.querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="design.placeholder"]',
+  )!;
+async function pressEnter() {
+  await act(async () => {
+    designPrompt().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+  });
+}
+async function pasteDesignFile(file: File) {
+  const event = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", {
+    value: { files: [file], types: ["Files"] },
+  });
+  await act(async () => {
+    designPrompt().dispatchEvent(event);
+  });
+}
+const queuedMessage = (id: string) => ({
+  id,
+  sessionId: "design-1",
+  body: "",
+  status: "queued" as const,
+  error: null,
+  createdAt: "",
+  deliveredAt: null,
+});
+/** Follows the Design session's prompts: the returned function reports one refused. */
+function designDeliveries() {
+  let messagesChanged: (sessionId: string) => void = () => {};
+  vi.mocked(api.listenAgentSessionMessages).mockImplementation(
+    async (onChange) => {
+      messagesChanged = onChange;
+      return () => {};
+    },
+  );
+  return async (id: string) => {
+    vi.mocked(api.listAgentSessionMessages).mockResolvedValue([
+      { ...queuedMessage(id), status: "failed" },
+    ]);
+    await act(async () => messagesChanged("design-1"));
+  };
+}
+async function sendDesign(id: string, text?: string) {
+  vi.mocked(api.sendAgentSessionMessage).mockResolvedValue(queuedMessage(id));
+  if (text) await act(async () => setInputValue(designPrompt(), text));
+  await pressEnter();
+}
+/** Each sent prompt's target: an element's selector, its frames joined by `+`, or `board`. */
+const designTargets = () =>
+  vi
+    .mocked(api.sendAgentSessionMessage)
+    .mock.calls.map(
+      (call) =>
+        call[2].match(/the element `([^`]+)`/)?.[1] ??
+        ([...call[2].matchAll(/frame show -- (\w+)/g)]
+          .map((match) => match[1])
+          .join("+") ||
+          "board"),
+    );
+
+it("keeps a Design prompt locked while its attachments upload, even after reopening its board, and sends it once", async () => {
+  designBoardSetup();
+  const upload = deferred<string>();
+  vi.mocked(api.attachAgentFile).mockReturnValue(upload.promise);
+  vi.mocked(api.sendAgentSessionMessage).mockResolvedValue(queuedMessage("m1"));
+  await render();
+  await requestDesign();
+  await click("Accueil");
+  await act(async () => setInputValue(designPrompt(), "Voir le brief"));
+  await pasteDesignFile(new File(["a"], "brief.txt", { type: "text/plain" }));
+  await pressEnter();
+  expect(api.attachAgentFile).toHaveBeenCalledOnce();
+
+  await click("design.close");
+  await click("Accueil");
+  expect(designPrompt().readOnly).toBe(true);
+  expect(button("design.send").disabled).toBe(true);
+  await pressEnter();
+  expect(api.attachAgentFile).toHaveBeenCalledOnce();
+
+  await act(async () => upload.resolve("/tmp/brief.txt"));
+  expect(api.sendAgentSessionMessage).toHaveBeenCalledOnce();
+  expect(designPrompt().value).toBe("");
+  expect(designPrompt().readOnly).toBe(false);
+});
+
+it("holds a Design prompt refused while another draft is typed, then brings it back with its image after the next send", async ({
+  onTestFinished,
+}) => {
+  designBoardSetup();
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = vi.fn(() => "blob:shot");
+      static revokeObjectURL = vi.fn();
+    },
+  );
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const listeners = new Set<(sessionId: string) => void>();
+  vi.mocked(api.listenAgentSessionMessages).mockImplementation(
+    async (onChange) => {
+      listeners.add(onChange);
+      return () => {
+        listeners.delete(onChange);
+      };
+    },
+  );
+  vi.mocked(api.attachAgentFile).mockResolvedValue("/tmp/shot.png");
+  await render();
+  await requestDesign();
+  await click("Accueil");
+
+  vi.mocked(api.sendAgentSessionMessage).mockResolvedValue(queuedMessage("m1"));
+  await act(async () => setInputValue(designPrompt(), "Plus sombre"));
+  await pasteDesignFile(new File(["png"], "shot.png", { type: "image/png" }));
+  await pressEnter();
+  vi.mocked(api.sendAgentSessionMessage).mockResolvedValue(queuedMessage("m2"));
+  await act(async () => setInputValue(designPrompt(), "Plus clair"));
+  await pressEnter();
+  await act(async () => setInputValue(designPrompt(), "Bordure"));
+
+  // Two prompts waiting on one session: a change reads its messages once.
+  const reads = vi.mocked(api.listAgentSessionMessages).mock.calls.length;
+  vi.mocked(api.listAgentSessionMessages).mockResolvedValue([
+    { ...queuedMessage("m1"), status: "failed" },
+    queuedMessage("m2"),
+  ]);
+  await act(async () => listeners.forEach((notify) => notify("design-1")));
+  expect(vi.mocked(api.listAgentSessionMessages).mock.calls.length).toBe(
+    reads + 1,
+  );
+  expect(getNotifications().map((item) => item.message)).toContain(
+    "design.deliveryFailedHeld",
+  );
+  expect(designPrompt().value).toBe("Bordure");
+
+  vi.mocked(api.sendAgentSessionMessage).mockResolvedValue(queuedMessage("m3"));
+  await pressEnter();
+  expect(designPrompt().value).toContain("Plus sombre");
+  expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+  vi.mocked(api.sendAgentSessionMessage).mockResolvedValue(queuedMessage("m4"));
+  await pressEnter();
+  expect(
+    vi
+      .mocked(api.sendAgentSessionMessage)
+      .mock.calls.map((call) => call[2].includes("/tmp/shot.png")),
+  ).toEqual([true, false, false, true]);
+});
+
+it("brings a refused Design prompt back on the frames it was sent to, even after reopening its board, without retargeting the typed draft nor widening a deleted frame", async () => {
+  designBoardSetup();
+  const [home] = await vi.mocked(designApi.loadDesignFrames)("board-1");
+  const notes = { ...home, id: "notes", title: "Notes" };
+  let framesChanged: (boardId: string) => void = () => {};
+  const setFrames = async (frames: (typeof home)[]) => {
+    vi.mocked(designApi.loadDesignFrames).mockResolvedValue(frames);
+    await act(async () => framesChanged("board-1"));
+  };
+  vi.mocked(designApi.loadDesignFrames).mockResolvedValue([home, notes]);
+  vi.mocked(designApi.listenDesignFramesChanged).mockImplementation(
+    async (onChange) => {
+      framesChanged = onChange;
+      return () => {};
+    },
+  );
+  const fail = designDeliveries();
+  await render();
+  await requestDesign();
+  await click("Accueil");
+
+  // Refused into a free bar while the board is closed: back on Home once reopened.
+  await click("select home");
+  await sendDesign("m1", "Plus sombre");
+  await click("design.close");
+  await fail("m1");
+  await click("Accueil");
+  expect(designPrompt().value).toBe("Plus sombre");
+  await sendDesign("m2");
+
+  // Refused while a draft for Notes is typed: that draft keeps Notes, the held prompt returns on Home.
+  await click("select notes");
+  await act(async () => setInputValue(designPrompt(), "Bordure"));
+  await fail("m2");
+  await sendDesign("m3");
+  expect(designPrompt().value).toBe("Plus sombre");
+  await sendDesign("m4");
+
+  // Applied once: a selection changed afterwards stays with the draft across a reopened board, never widened.
+  await click("select home");
+  await sendDesign("m5", "Ombre");
+  await fail("m5");
+  await click("select notes");
+  await click("design.close");
+  await click("Accueil");
+  await sendDesign("m6");
+  // A selection on an empty bar is not kept once the board closes.
+  await click("select home");
+  await click("design.close");
+  await click("Accueil");
+  await sendDesign("m7", "Fond");
+  expect(designTargets()).toEqual([
+    "home",
+    "home",
+    "notes",
+    "home",
+    "home",
+    "notes",
+    "board",
+  ]);
+
+  // Its frame deleted meanwhile: the restored prompt waits for a new target, saying so.
+  await click("select home");
+  await sendDesign("m8", "Halo");
+  await fail("m8");
+  await setFrames([notes]);
+  expect(button("design.send").disabled).toBe(true);
+  await pressEnter();
+  expect(api.sendAgentSessionMessage).toHaveBeenCalledTimes(8);
+  await click("design.target.remove");
+  await sendDesign("m9");
+
+  // Sent while an undo had removed one of its frames: refused, it returns on the frame sent, even once a redo brings the other back.
+  await setFrames([home, notes]);
+  await click("select all");
+  await setFrames([notes]);
+  await sendDesign("m10", "Marges");
+  await fail("m10");
+  await setFrames([home, notes]);
+  await sendDesign("m11");
+  expect(designTargets().slice(7)).toEqual(["home", "board", "notes", "notes"]);
+});
+
+it.each(["before", "after"])(
+  "implements the canvas selection when a prompt is refused %s the dialog opens",
+  async (when) => {
+    await designTwoFrames();
+    const fail = designDeliveries();
+    vi.mocked(api.saveAgentSession).mockImplementation(async (saved) => {
+      data.sessions.push(saved);
+    });
+    vi.mocked(designApi.linkDesignSession).mockResolvedValue();
+    await render();
+    await requestDesign();
+    await click("Accueil");
+    await click("select home");
+    await sendDesign("m1", "Plus sombre");
+    await click("select notes");
+    if (when === "before") await fail("m1");
+    await click("design.implement.button");
+    const worktree = dialog().querySelector<HTMLElement>('[role="checkbox"]')!;
+    await act(async () => worktree.click());
+    if (when === "after") await fail("m1");
+    expect(designPrompt().value).toBe("Plus sombre");
+    await click("design.implement.start");
+
+    const saved = vi.mocked(api.saveAgentSession).mock.calls[0][0];
+    const start = vi
+      .mocked(api.startAgentSession)
+      .mock.calls.find(([id]) => id === saved.id)!;
+    expect(start[4]).toMatchObject({ frameIds: ["notes"] });
+  },
+);
+
+/** Design frames Home then Notes, side by side, Home on top: a press on it raises nothing. */
+async function designTwoFrames() {
+  designBoardSetup();
+  const [home] = await vi.mocked(designApi.loadDesignFrames)("board-1");
+  const notes = { ...home, id: "notes", title: "Notes", x: 1600, z: 0 };
+  vi.mocked(designApi.loadDesignFrames).mockResolvedValue([home, notes]);
+  return notes;
+}
+const designFrame = (title: string) =>
+  container.querySelector<HTMLElement>(
+    `[role="group"][aria-label="${title}"]`,
+  )!;
+async function designKey(key: string, target: Element = document.body) {
+  await act(async () => {
+    target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  });
+}
+
+it("keeps the canvas selection when a refused prompt returns on other frames: Delete removes the frames picked, a press retargets the bar to them, a picked element's outline clears", async ({
+  onTestFinished,
+}) => {
+  const notes = await designTwoFrames();
+  designCanvas.real = true;
+  onTestFinished(() => {
+    designCanvas.real = false;
+  });
+  vi.mocked(designApi.deleteDesignFrame).mockResolvedValue(notes);
+  const fail = designDeliveries();
+  await render();
+  await requestDesign();
+  await click("Accueil");
+  const iframe = designFrame("Home").querySelector("iframe")!;
+  const pick = (path: string) =>
+    act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: iframe.contentWindow,
+          data: { type: "soreno-frame-pick", path, html: "<b></b>" },
+        }),
+      );
+    });
+
+  // Another element of the same frame picked meanwhile: its outline no longer stands for the target, so it goes.
+  await click("design.canvas.target");
+  await pick("a.cta");
+  await sendDesign("m1", "Plus sombre");
+  await pick("h1");
+  const postMessage = vi.spyOn(iframe.contentWindow!, "postMessage");
+  await fail("m1");
+  expect(designPrompt().value).toBe("Plus sombre");
+  expect(postMessage).toHaveBeenCalledWith("soreno-frame-clear", "*");
+  await click("design.canvas.target");
+
+  // A press on the frame already selected takes the target back to it.
+  const home = designFrame("Home");
+  home.setPointerCapture = vi.fn();
+  for (const type of ["pointerdown", "pointerup"])
+    await act(async () => {
+      home.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0 }));
+    });
+  await sendDesign("m2");
+
+  // Delete acts on the frame focused, not on the one the returned prompt targets.
+  await act(async () => designFrame("Notes").focus());
+  await fail("m2");
+  expect(designPrompt().value).toBe("Plus sombre");
+  await designKey("Delete", designFrame("Notes"));
+  expect(designApi.deleteDesignFrame).toHaveBeenCalledExactlyOnceWith(
+    "board-1",
+    "notes",
+  );
+  await sendDesign("m3");
+  expect(designTargets()).toEqual(["a.cta", "home", "home"]);
+});
+
+it("presents a Design board's frames without retargeting its prompt, from the selected frame or the first one", async ({
+  onTestFinished,
+}) => {
+  await designTwoFrames();
+  designCanvas.real = true;
+  onTestFinished(() => {
+    designCanvas.real = false;
+  });
+  await render();
+  await requestDesign();
+  await click("Accueil");
+  await click("design.canvas.present");
+  await designKey("ArrowRight");
+  await click("design.canvas.stopPresenting");
+  await sendDesign("m1", "Plus sombre");
+
+  await act(async () => designFrame("Notes").focus());
+  await click("design.canvas.present");
+  await designKey("ArrowLeft");
+  await designKey("Escape");
+  await sendDesign("m2", "Bordure");
+  expect(designTargets()).toEqual(["board", "notes"]);
+});
+
+it("forgets a closed board's target once its uploading prompt leaves the bar empty, unless a prompt refused meanwhile returns on its own", async () => {
+  await designTwoFrames();
+  const fail = designDeliveries();
+  const uploads = [deferred<string>(), deferred<string>()];
+  vi.mocked(api.attachAgentFile)
+    .mockReturnValueOnce(uploads[0].promise)
+    .mockReturnValueOnce(uploads[1].promise);
+  const sendWithFile = async (id: string, text: string) => {
+    await act(async () => setInputValue(designPrompt(), text));
+    await pasteDesignFile(new File(["a"], "brief.txt", { type: "text/plain" }));
+    await sendDesign(id);
+  };
+  await render();
+  await requestDesign();
+  await click("Accueil");
+
+  await click("select notes");
+  await sendDesign("m1", "Ombre");
+  await click("select home");
+  await sendWithFile("m2", "Voir le brief");
+  await fail("m1");
+  await click("design.close");
+  await act(async () => uploads[0].resolve("/tmp/brief.txt"));
+  await click("Accueil");
+  expect(designPrompt().value).toBe("Ombre");
+  await sendDesign("m3");
+
+  await sendWithFile("m4", "Voir la maquette");
+  await click("design.close");
+  await act(async () => uploads[1].resolve("/tmp/brief.txt"));
+  await click("Accueil");
+  await sendDesign("m5", "Fond");
+  expect(designTargets()).toEqual(["notes", "home", "notes", "notes", "board"]);
+});
+
+it("holds a prompt refused while a native paste reads the clipboard, then returns it after the next send, or at once if the read fails", async ({
+  onTestFinished,
+}) => {
+  designBoardSetup();
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = vi.fn(() => "blob:shot");
+      static revokeObjectURL = vi.fn();
+    },
+  );
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const fail = designDeliveries();
+  vi.mocked(api.attachAgentFile).mockResolvedValue("/tmp/image.png");
+  const reads = [deferred<Blob>(), deferred<Blob>()];
+  vi.mocked(clipboard.readClipboardImage)
+    .mockReturnValueOnce(reads[0].promise)
+    .mockReturnValueOnce(reads[1].promise);
+  const pasteNative = () =>
+    act(async () => {
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "clipboardData", {
+        value: { files: [], types: [] },
+      });
+      designPrompt().dispatchEvent(event);
+    });
+  await render();
+  await requestDesign();
+  await click("Accueil");
+
+  await sendDesign("m1", "Plus sombre");
+  await pasteNative();
+  await fail("m1");
+  expect(getNotifications().map((item) => item.message)).toContain(
+    "design.deliveryFailedHeld",
+  );
+  expect(designPrompt().value).toBe("");
+  await act(async () =>
+    reads[0].resolve(new Blob(["png"], { type: "image/png" })),
+  );
+  expect(designPrompt().value).not.toContain("Plus sombre");
+  await sendDesign("m2");
+  expect(designPrompt().value).toBe("Plus sombre");
+
+  await sendDesign("m3");
+  await pasteNative();
+  await fail("m3");
+  expect(designPrompt().value).toBe("");
+  await act(async () => reads[1].reject(new Error("no image")));
+  expect(designPrompt().value).toBe("Plus sombre");
+  const bodies = vi
+    .mocked(api.sendAgentSessionMessage)
+    .mock.calls.map((call) => call[2]);
+  expect(bodies[1]).toContain("/tmp/image.png");
+  expect(bodies[1]).not.toContain("Plus sombre");
+});
+
 it("shows the model a Design board's agent runs, and restarts it on the chosen one", async () => {
   designBoardSetup();
   data.statuses = data.statuses.map((item) =>
@@ -2259,48 +2739,102 @@ it("hands a Design board to a coding agent: saved, linked, started with the fram
   });
 });
 
-it("links a session to a Design board from its side panel, sends it the board and previews it", async () => {
+it("starts no agent on a targeted frame deleted while the implement dialog is open", async () => {
   designBoardSetup();
-  vi.mocked(designApi.linkDesignSession).mockImplementation(async () => {
-    data.designBoardSessions = [
-      { boardId: "board-1", sessionId: "s1", linkedAt: "" },
-    ];
+  let framesChanged: (boardId: string) => void = () => {};
+  vi.mocked(designApi.listenDesignFramesChanged).mockImplementation(
+    async (onChange) => {
+      framesChanged = onChange;
+      return () => {};
+    },
+  );
+  await render();
+  await requestDesign();
+  await click("Accueil");
+  await click("select home");
+  await click("design.implement.button");
+
+  const [home] = await vi.mocked(designApi.loadDesignFrames)("board-1");
+  vi.mocked(designApi.loadDesignFrames).mockResolvedValue([
+    { ...home, id: "notes", title: "Notes" },
+  ]);
+  await act(async () => framesChanged("board-1"));
+  await click("design.implement.start");
+
+  expect(button("design.implement.start").disabled).toBe(true);
+  expect(api.saveAgentSession).not.toHaveBeenCalled();
+});
+
+async function renderTaskDesignPanel(overview: boolean) {
+  enableTaskGroup();
+  addTask();
+  if (overview) {
+    data.groups = data.groups!.map((group) => ({
+      ...group,
+      groupProjectId: "group-g1",
+    }));
+    data.projects.push({
+      ...data.projects[0],
+      id: "group-g1",
+      name: "Suite",
+      path: "/home/dev/.soreno/groups/g1",
+    });
+  }
+  data.sessions.push({
+    ...session,
+    id: "task-agent",
+    projectId: "task-t1",
+    name: "Task agent",
   });
-  vi.mocked(designApi.sendDesignToSession).mockResolvedValue({
-    id: "m1",
-    sessionId: "s1",
-    body: "",
-    status: "queued",
-    error: null,
-    createdAt: "",
-    deliveredAt: null,
-  });
+  localStorage.setItem(
+    "soreno.agents.selection.v1",
+    JSON.stringify({ projectId: "task-t1", sessionId: "task-agent" }),
+  );
   const gitPanel = document.createElement("div");
   setGitPanelContainer(gitPanel);
   document.body.append(gitPanel);
   await render(false, null, gitPanel);
-  await click("Pi notes");
-
   await click("Lier un design");
-  const choice = [
-    ...gitPanel.querySelectorAll<HTMLButtonElement>(
-      ".design-session-panel button",
-    ),
-  ].find((item) => item.textContent?.startsWith("Accueil"))!;
-  await act(async () => choice.click());
+}
 
-  expect(designApi.linkDesignSession).toHaveBeenCalledExactlyOnceWith(
-    "s1",
-    "board-1",
+it("offers no Design board creation to a task session while its group has no saved overview", async () => {
+  await renderTaskDesignPanel(false);
+
+  // The task folder goes with the task, its boards included.
+  expect(button("design.panel.create").disabled).toBe(true);
+});
+
+it("hosts a task session's new Design board in its group's saved overview", async () => {
+  vi.mocked(designApi.createDesignBoard).mockResolvedValue({
+    id: "board-2",
+    name: "Tableau",
+    projectId: "group-g1",
+    sessionId: "design-2",
+    createdAt: "",
+    updatedAt: "",
+    effort: null,
+    model: null,
+    skills: [],
+    autoNamed: false,
+  });
+  vi.mocked(designApi.linkDesignSession).mockResolvedValue();
+  await renderTaskDesignPanel(true);
+
+  await click("design.panel.create");
+  await act(async () =>
+    setInputValue(
+      dialog().querySelector<HTMLInputElement>("input")!,
+      "Tableau",
+    ),
   );
-  expect(designApi.sendDesignToSession).toHaveBeenCalledExactlyOnceWith(
-    "s1",
-    "board-1",
-  );
-  await vi.waitFor(() =>
-    expect(
-      gitPanel.querySelector('[data-testid="design-canvas"]')?.textContent,
-    ).toBe("Home"),
+  await click("design.create");
+
+  expect(designApi.createDesignBoard).toHaveBeenCalledExactlyOnceWith(
+    "Tableau",
+    false,
+    "group-g1",
+    expect.any(String),
+    expect.anything(),
   );
 });
 

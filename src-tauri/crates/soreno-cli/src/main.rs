@@ -29,7 +29,8 @@ fn run() -> i32 {
             Ok(()) => 0,
             Err(message) => fail(UNREACHABLE, &message),
         },
-        Ok(Parsed::Call { command, json }) => call(command, json),
+        Ok(Parsed::Call { command, json }) => call(Job::Command(command), json),
+        Ok(Parsed::Asset { path, json }) => call(Job::Asset(path), json),
         Err(ArgError::Usage(message)) => fail(2, &format!("{message}\nRun `soreno --help`.")),
         Err(ArgError::Input(message)) => fail(1, &message),
     }
@@ -40,7 +41,15 @@ fn fail(code: i32, message: &str) -> i32 {
     code
 }
 
-fn call(command: Command, json: bool) -> i32 {
+enum Job {
+    Command(Command),
+    /// The file to import into the linked board.
+    Asset(String),
+}
+
+fn call(job: Job, json: bool) -> i32 {
+    // Exact HTML: a newline added at 512 KiB would make `frame put` refuse the shown frame.
+    let exact = !json && matches!(job, Job::Command(Command::FrameShow { .. }));
     let (Ok(socket), Ok(token)) = (env::var("SORENO_SOCKET"), env::var("SORENO_SESSION_TOKEN"))
     else {
         return fail(
@@ -57,20 +66,37 @@ fn call(command: Command, json: bool) -> i32 {
     let dir = env::temp_dir().join(name);
     let mut files_dir = dir.to_string_lossy().into_owned();
     files_dir.push(MAIN_SEPARATOR);
+    let command = match job {
+        Job::Command(command) => command,
+        Job::Asset(path) => {
+            // Asked before reading the file and the transfer, slow over SSH: a link changed
+            // meanwhile is then refused instead of importing into the newly linked board.
+            let linked = Request {
+                version: MESSAGE_VERSION,
+                token: token.clone(),
+                files_dir: files_dir.clone(),
+                command: Command::LinkedBoard,
+            };
+            let board = match send(&socket, linked) {
+                Ok(response) if response.status == Status::Ok => response.text,
+                Ok(response) => return fail(exit_code(response.status), &response.text),
+                Err(code) => return code,
+            };
+            match args::asset(&path, board) {
+                Ok(command) => command,
+                Err(message) => return fail(1, &message),
+            }
+        }
+    };
     let request = Request {
         version: MESSAGE_VERSION,
         token,
         files_dir,
         command,
     };
-    let payload = serde_json::to_vec(&request).expect("serializable request");
-    let answer = match transport::call(&socket, payload) {
-        Ok(answer) => answer,
-        Err(message) => return fail(UNREACHABLE, &message),
-    };
-    let response: Response = match serde_json::from_slice(&answer) {
+    let response = match send(&socket, request) {
         Ok(response) => response,
-        Err(error) => return fail(1, &format!("invalid answer from Soreno: {error}")),
+        Err(code) => return code,
     };
     if !response.files.is_empty() {
         if let Err(error) = private_dir(&dir) {
@@ -82,26 +108,12 @@ fn call(command: Command, json: bool) -> i32 {
             return fail(1, &message);
         }
     }
-    let code = match response.status {
-        Status::Ok => 0,
-        Status::Error => 1,
-        Status::Usage => 2,
-        Status::Denied => 3,
-        Status::NotFound => 4,
-        Status::Conflict => 5,
-    };
+    let code = exit_code(response.status);
     if code != 0 {
         return fail(code, &response.text);
     }
+    let text = printed(response, json, exact);
     let mut stdout = io::stdout().lock();
-    let mut text = if json {
-        serde_json::to_string_pretty(&response.json).expect("serializable JSON")
-    } else {
-        response.text
-    };
-    if !text.ends_with('\n') {
-        text.push('\n');
-    }
     match stdout
         .write_all(text.as_bytes())
         .and_then(|()| stdout.flush())
@@ -109,6 +121,39 @@ fn call(command: Command, json: bool) -> i32 {
         Ok(()) => 0,
         Err(error) => fail(1, &error.to_string()),
     }
+}
+
+/// Soreno's answer to `request`, or the exit code of a failure already printed.
+fn send(socket: &str, request: Request) -> Result<Response, i32> {
+    let payload = serde_json::to_vec(&request).expect("serializable request");
+    // Frees an asset's base64 before the transport copies the payload.
+    drop(request);
+    let answer = transport::call(socket, payload).map_err(|message| fail(UNREACHABLE, &message))?;
+    serde_json::from_slice(&answer)
+        .map_err(|error| fail(1, &format!("invalid answer from Soreno: {error}")))
+}
+
+fn exit_code(status: Status) -> i32 {
+    match status {
+        Status::Ok => 0,
+        Status::Error => 1,
+        Status::Usage => 2,
+        Status::Denied => 3,
+        Status::NotFound => 4,
+        Status::Conflict => 5,
+    }
+}
+
+fn printed(response: Response, json: bool, exact: bool) -> String {
+    let mut text = if json {
+        serde_json::to_string_pretty(&response.json).expect("serializable JSON")
+    } else {
+        response.text
+    };
+    if !exact && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text
 }
 
 /// Creates the user's temporary directory, refusing one another user owns or could write to.
@@ -152,4 +197,35 @@ fn write_file(dir: &Path, name: &str, data: &str) -> Result<(), String> {
         let _ = fs::remove_file(&temporary);
         format!("cannot write {}: {error}", path.display())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soreno_cli::message::DESIGN_FRAME_LIMIT;
+
+    fn ok(text: &str) -> Response {
+        Response {
+            status: Status::Ok,
+            text: text.into(),
+            json: serde_json::Value::Null,
+            files: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_shown_frame_at_the_limit_can_be_put_back() {
+        let html = "a".repeat(DESIGN_FRAME_LIMIT);
+        let shown = printed(ok(&html), false, true);
+        assert_eq!(shown, html);
+        let put = ["design", "frame", "put", "f1", "--file", "-"].map(str::to_owned);
+        assert!(matches!(
+            args::parse(&put, &mut shown.as_bytes()),
+            Ok(Parsed::Call {
+                command: Command::FramePut { .. },
+                ..
+            })
+        ));
+        assert_eq!(printed(ok("done"), false, false), "done\n");
+    }
 }

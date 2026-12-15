@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
 import {
   designAgentSessionName,
+  designBranchName,
+  designClipboardFile,
   designBoardTitle,
   designInstructionsAccepted,
   designDraftText,
@@ -8,6 +10,7 @@ import {
   designLaunchPrompt,
   designPrompt,
   DesignPromptTooLargeError,
+  designTransferFile,
   sortDesignBoards,
   type DesignBoard,
   type DesignFrame,
@@ -126,6 +129,45 @@ it("puts each image's path at its marker, unmarked images after the text", () =>
   expect(designDraftText("", ["'/a.png'"])).toBe("'/a.png'");
 });
 
+it("names a pasted image after its type and leaves an unsupported one bare for the refusal", () => {
+  const svg = designClipboardFile(
+    new Blob(["<svg/>"], { type: "image/svg+xml" }),
+  );
+  expect([svg.name, svg.type, svg.size]).toEqual([
+    "image.svg",
+    "image/svg+xml",
+    6,
+  ]);
+  expect(designClipboardFile(new Blob([], { type: "image/jpeg" })).name).toBe(
+    "image.jpg",
+  );
+  const bmp = designClipboardFile(new Blob([], { type: "image/bmp" }));
+  expect([bmp.name, bmp.type]).toEqual(["image", "image/bmp"]);
+});
+
+it("names a transferred file so the bridge and the asset import accept it", () => {
+  const name = (name: string, type = "image/jpeg") =>
+    designTransferFile(new File(["x"], name, { type })).name;
+  expect(name("photo.jfif")).toBe("photo.jpg");
+  expect(name("photo")).toBe("photo.jpg");
+  expect(name("Photo.JPEG")).toBe("Photo.jpeg");
+  expect(name("Capture d’écran 2.png", "image/png")).toBe(
+    "Capture-d-ecran-2.png",
+  );
+  expect(name("Logo “final”.woff2", "")).toBe("Logo-final.woff2");
+  expect(name("’.png", "image/png")).toBe("file.png");
+  const kept = new File(["x"], "plan.svg", { type: "image/svg+xml" });
+  expect(designTransferFile(kept)).toBe(kept);
+  const renamed = designTransferFile(
+    new File(["abc"], "été.webp", { type: "image/webp" }),
+  );
+  expect([renamed.name, renamed.type, renamed.size]).toEqual([
+    "ete.webp",
+    "image/webp",
+    3,
+  ]);
+});
+
 it("replays history in order, a new action clearing redo and a dropped entry leaving the rest", () => {
   const entry = (id: string): DesignHistoryEntry => ({
     kind: "delete",
@@ -179,6 +221,21 @@ it("keeps double quotes out of the launch prompt, which PowerShell launchers rej
 
   expect(prompt).not.toContain('"');
   expect(prompt).toContain("Le 'grand' écran");
+});
+
+it("keeps apart the branches of boards whose names fold to the same slug", () => {
+  const id = "0123456789abcdef0123456789abcdef";
+  expect(designBranchName({ id, name: "Accueil !" })).toBe(
+    `design-accueil-${id}`,
+  );
+  expect(designBranchName({ id: "b2", name: "Accueil" })).toBe(
+    "design-accueil-b2",
+  );
+  // A name without Latin letters leaves the id alone.
+  expect(designBranchName({ id, name: "ホーム" })).toBe(`design-${id}`);
+  const long = designBranchName({ id, name: "très ".repeat(30) });
+  expect(long).toMatch(new RegExp(`^design-(tres-)+tres-${id}$`));
+  expect(long.length).toBeLessThanOrEqual(`design--${id}`.length + 40);
 });
 
 it("bounds the agent session name in UTF-8 bytes without cutting a character", () => {

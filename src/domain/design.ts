@@ -127,6 +127,51 @@ export function designTargetFrames(
   return frames.filter((frame) => ids.includes(frame.id));
 }
 
+/** Images a board's agent reads, as `soreno design frame asset` imports them, with the extension naming a pasted one. */
+export const DESIGN_IMAGE_TYPES: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+  "image/avif": "avif",
+  "image/svg+xml": "svg",
+};
+
+/** A pasted clipboard image as a draft file, named after its type; an unsupported type keeps a bare name for the refusal. */
+export function designClipboardFile(blob: Blob) {
+  const extension = DESIGN_IMAGE_TYPES[blob.type];
+  return new File([blob], extension ? `image.${extension}` : "image", {
+    type: blob.type,
+  });
+}
+
+// Pi and OMP reject curly quotes in paths; the asset importer also checks the extension.
+export function designTransferFile(file: File) {
+  const dot = file.name.lastIndexOf(".");
+  const stem = dot > 0 ? file.name.slice(0, dot) : file.name;
+  const extension = dot > 0 ? file.name.slice(dot + 1).toLowerCase() : "";
+  const imageExtension = DESIGN_IMAGE_TYPES[file.type];
+  const kept =
+    !imageExtension ||
+    extension === imageExtension ||
+    (imageExtension === "jpg" && extension === "jpeg");
+  const ascii = (value: string) =>
+    value
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^A-Za-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 100);
+  const suffix = kept ? ascii(extension) : imageExtension;
+  const name = (ascii(stem) || "file") + (suffix ? `.${suffix}` : "");
+  return name === file.name
+    ? file
+    : new File([file], name, {
+        type: file.type,
+        lastModified: file.lastModified,
+      });
+}
+
 /** The agent message channel's limit, checked in bytes before sending. */
 const DESIGN_PROMPT_MAX_BYTES = 64 * 1024;
 export class DesignPromptTooLargeError extends Error {}
@@ -196,11 +241,14 @@ export type DesignAgentRequest = {
   open: boolean;
 };
 
-const BRANCH_SLUG_LIMIT = 60;
+const BRANCH_SLUG_LIMIT = 40;
 
-/** Like the backend's issue branches: folded ASCII, bounded at a word boundary. */
-export function designBranchName(boardName: string): string {
-  const slug = boardName
+/** Like the backend's issue branches: folded ASCII bounded at a word boundary, then the board's id,
+ *  so two boards whose names fold alike never share a worktree. */
+export function designBranchName(
+  board: Pick<DesignBoard, "id" | "name">,
+): string {
+  const slug = board.name
     .toLowerCase()
     .normalize("NFKD")
     .replace(/[\u0300-\u036f'’]/g, "")
@@ -211,7 +259,8 @@ export function designBranchName(boardName: string): string {
     slug.length > BRANCH_SLUG_LIMIT
       ? slug.slice(0, cut > 0 ? cut : BRANCH_SLUG_LIMIT)
       : slug;
-  return bounded ? `design-${bounded}` : "design";
+  // Board ids are lowercase hex (`random_id`), already valid in a branch name.
+  return ["design", bounded, board.id].filter(Boolean).join("-");
 }
 
 // Mirrors `validate_session`, in UTF-8 bytes.

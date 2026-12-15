@@ -3,6 +3,11 @@ use serde::{Deserialize, Serialize};
 
 pub const MESSAGE_VERSION: u32 = 1;
 
+/// Largest frame HTML Soreno accepts, in bytes.
+pub const DESIGN_FRAME_LIMIT: usize = 512 * 1024;
+/// Largest image or font Soreno imports for frames, in bytes before base64.
+pub const DESIGN_ASSET_LIMIT: usize = 32 * 1024 * 1024;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
@@ -62,6 +67,24 @@ pub enum Command {
     FramePut {
         id: String,
         html: String,
+    },
+    /// Imports an image or font; Soreno answers its `soreno-asset:<SHA-256>` reference.
+    FrameAsset {
+        /// The file's, lowercase and without dot; may be empty.
+        extension: String,
+        /// Standard base64.
+        data: String,
+        /// The linked board the CLI read before sending `data`: refused once the link changed.
+        board: Option<String>,
+    },
+    /// Soreno answers the id of the board this session's frame commands change.
+    LinkedBoard,
+    /// Writes an image or font a frame references as `Response::files`, for a coding agent.
+    FrameExport {
+        id: String,
+        /// `soreno-asset:<SHA-256>`.
+        asset: String,
+        board: Option<String>,
     },
     FrameDelete {
         id: String,

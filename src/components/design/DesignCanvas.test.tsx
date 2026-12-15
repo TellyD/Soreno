@@ -56,22 +56,24 @@ it("commits a frame drag once, at its end, in board units", () => {
     updatedAt: "",
   };
   const onFrameChange = vi.fn();
-  act(() =>
-    root.render(
-      <DesignCanvas
-        frames={[frame]}
-        viewKey="drag"
-        target={{ kind: "frame", frameIds: ["home"] }}
-        onTargetChange={vi.fn()}
-        mode="canvas"
-        onModeChange={vi.fn()}
-        onFrameChange={onFrameChange}
-        onDuplicate={vi.fn()}
-        onPasteFrames={vi.fn()}
-        onDelete={vi.fn()}
-      />,
-    ),
-  );
+  const renderFrame = (current: DesignFrame) =>
+    act(() =>
+      root.render(
+        <DesignCanvas
+          frames={[current]}
+          viewKey="drag"
+          target={{ kind: "frame", frameIds: ["home"] }}
+          onTargetChange={vi.fn()}
+          mode="canvas"
+          onModeChange={vi.fn()}
+          onFrameChange={onFrameChange}
+          onDuplicate={vi.fn()}
+          onPasteFrames={vi.fn()}
+          onDelete={vi.fn()}
+        />,
+      ),
+    );
+  renderFrame(frame);
   const label = container.querySelector(".design-canvas-frame-label")!;
   const viewport = container.querySelector('[role="region"]')!;
   pointer("pointerdown", label, 100, 100);
@@ -80,7 +82,31 @@ it("commits a frame drag once, at its end, in board units", () => {
   expect(onFrameChange).not.toHaveBeenCalled();
   pointer("pointerup", viewport, 150, 140);
   expect(onFrameChange).toHaveBeenCalledOnce();
-  expect(onFrameChange).toHaveBeenCalledWith([{ ...frame, x: 60, y: 60 }]);
+  const moved = { ...frame, x: 60, y: 60 };
+  expect(onFrameChange).toHaveBeenCalledWith([moved]);
+  renderFrame(moved);
+
+  // A resize arriving mid-drag, from the agent say, survives the drag's commit.
+  onFrameChange.mockClear();
+  pointer("pointerdown", label, 100, 100);
+  pointer("pointermove", viewport, 120, 100);
+  const resized = { ...moved, width: 900, title: "Renamed" };
+  renderFrame(resized);
+  pointer("pointermove", viewport, 140, 100);
+  pointer("pointerup", viewport, 140, 100);
+  expect(onFrameChange).toHaveBeenCalledWith([{ ...resized, x: 100 }]);
+
+  // Back at its origin, a drag changes nothing: the board keeps its frames, the agent's width shows.
+  pointer("pointerdown", label, 100, 100);
+  pointer("pointermove", viewport, 130, 100);
+  const widened = { ...resized, width: 1200 };
+  renderFrame(widened);
+  pointer("pointermove", viewport, 100, 100);
+  pointer("pointerup", viewport, 100, 100);
+  expect(onFrameChange).toHaveBeenLastCalledWith([widened]);
+  const shown = container.querySelector<HTMLElement>(".design-canvas-frame")!;
+  expect(shown.style.width).toBe("1200px");
+  expect(shown.style.left).toBe("60px");
 });
 
 it("adds and removes frames with Shift+click, and drags the selection as one", () => {
@@ -103,6 +129,7 @@ it("adds and removes frames with Shift+click, and drags the selection as one", (
     render();
   });
   const onFrameChange = vi.fn();
+  const onDelete = vi.fn();
   const render = () =>
     root.render(
       <DesignCanvas
@@ -115,7 +142,7 @@ it("adds and removes frames with Shift+click, and drags the selection as one", (
         onFrameChange={onFrameChange}
         onDuplicate={vi.fn()}
         onPasteFrames={vi.fn()}
-        onDelete={vi.fn()}
+        onDelete={onDelete}
       />,
     );
   act(render);
@@ -171,6 +198,18 @@ it("adds and removes frames with Shift+click, and drags the selection as one", (
   pointer("pointerup", captor ?? document.body, 10, 10);
   act(() => container.querySelector<HTMLElement>('[aria-label="b"]')!.focus());
   expect(target).toEqual({ kind: "frame", frameIds: ["b"] });
+
+  // Deleting the selection keeps its target: the prompt bar asks for another rather than widening to the board.
+  onTargetChange.mockClear();
+  act(() => {
+    container
+      .querySelector('[aria-label="b"]')!
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, key: "Delete" }),
+      );
+  });
+  expect(onDelete).toHaveBeenCalledExactlyOnceWith("b");
+  expect(onTargetChange).not.toHaveBeenCalled();
 });
 
 it("pastes frames copied on one board onto an empty one, at the view centre, and keeps that view as they arrive", () => {
@@ -285,16 +324,28 @@ it("commits a nudge when focus leaves, then nudges the newly selected frame", ()
   const prompt = document.createElement("textarea");
   document.body.append(prompt);
   act(() => prompt.focus());
-  expect(onFrameChange).toHaveBeenCalledWith([{ ...frames[0], y: 1 }]);
+  expect(onFrameChange).toHaveBeenCalledWith([{ ...frames[0], y: 1 }], {
+    dx: 0,
+    dy: 1,
+  });
   render("b");
   key("keydown", b, "ArrowRight");
   // Selecting A while B's arrow is still held saves B before A moves.
   render("a");
   key("keydown", a, "ArrowUp");
-  expect(onFrameChange).toHaveBeenLastCalledWith([{ ...frames[1], x: 401 }]);
+  expect(onFrameChange).toHaveBeenLastCalledWith([{ ...frames[1], x: 401 }], {
+    dx: 1,
+    dy: 0,
+  });
+  expect(a.style.top).toBe("-1px");
   key("keyup", a, "ArrowUp");
-  expect(onFrameChange).toHaveBeenLastCalledWith([{ ...frames[0], y: -1 }]);
+  expect(onFrameChange).toHaveBeenLastCalledWith([{ ...frames[0], y: -1 }], {
+    dx: 0,
+    dy: -1,
+  });
   expect(onFrameChange).toHaveBeenCalledTimes(3);
+  // The preview ends with the commit, even before the committed frames come back.
+  expect(a.style.top).toBe("0px");
   prompt.remove();
 });
 
@@ -515,7 +566,7 @@ it("zooms, fits and toggles target/interact modes from board-wide keys, not whil
   prompt.remove();
 });
 
-it("presents frames in reading order: arrows step through them without moving any, F and Escape end it", () => {
+it("presents frames in reading order from the selection: arrows step through them without moving any nor retargeting, F and Escape end it", () => {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
   const frame = (id: string, x: number, y: number): DesignFrame => ({
     boardId: "b",
@@ -553,35 +604,138 @@ it("presents frames in reading order: arrows step through them without moving an
         />,
       ),
     );
+  const presented = () =>
+    container.querySelector<HTMLElement>('[role="toolbar"] [role="status"]')
+      ?.title;
   // A click without a move on the topmost frame leaves a live copy that once looped the slide fit.
-  render({ kind: "frame", frameIds: ["first"] }, false);
+  render({ kind: "frame", frameIds: ["second"] }, false);
   const label = container.querySelector(
     '[aria-label="first"] .design-canvas-frame-label',
   )!;
   pointer("pointerdown", label, 100, 100);
   pointer("pointerup", label, 100, 100);
-  render({ kind: "frame", frameIds: ["first"] });
-  render({ kind: "board" });
   expect(onTargetChange).toHaveBeenLastCalledWith({
     kind: "frame",
     frameIds: ["first"],
   });
-  render({ kind: "frame", frameIds: ["first"] });
+  onTargetChange.mockClear();
+  render({ kind: "frame", frameIds: ["second"] });
+  expect(presented()).toBe("second");
   const shown = container.querySelector('[aria-label="first"]')!;
   const press = (type: string, key: string) =>
     act(() => {
       shown.dispatchEvent(new KeyboardEvent(type, { bubbles: true, key }));
     });
-  press("keydown", "ArrowRight");
-  press("keyup", "ArrowRight");
-  expect(onTargetChange).toHaveBeenLastCalledWith({
-    kind: "frame",
-    frameIds: ["second"],
-  });
+  press("keydown", "ArrowLeft");
+  press("keyup", "ArrowLeft");
+  expect(presented()).toBe("first");
+  // A target set from outside meanwhile, a restored prompt's say, leaves the slide.
+  render({ kind: "frame", frameIds: ["second"] });
+  expect(presented()).toBe("first");
   press("keydown", "f");
   press("keydown", "Escape");
   expect(onPresentingChange.mock.calls).toEqual([[false], [false]]);
+
+  // Without a single selected frame, it starts on the first one, still leaving the target alone.
+  for (const target of [
+    { kind: "board" },
+    { kind: "frame", frameIds: ["second", "first"] },
+  ] as DesignTarget[]) {
+    render(target, false);
+    render(target);
+    expect(presented()).toBe("first");
+    press("keydown", "ArrowRight");
+    expect(presented()).toBe("second");
+  }
+  expect(onTargetChange).not.toHaveBeenCalled();
   expect(onFrameChange).not.toHaveBeenCalled();
+});
+
+it("returns slide focus to the edit selection without retargeting or stealing outside focus", () => {
+  const frame = (id: string, x: number): DesignFrame => ({
+    boardId: "b",
+    id,
+    title: id,
+    html: "",
+    x,
+    y: 0,
+    width: 400,
+    height: 300,
+    z: 1,
+    updatedAt: "",
+  });
+  const frames = [frame("first", 0), frame("second", 500)];
+  const onTargetChange = vi.fn();
+  const onDelete = vi.fn();
+  const render = (target: DesignTarget, presenting: boolean) =>
+    act(() =>
+      root.render(
+        <DesignCanvas
+          frames={frames}
+          viewKey="present-focus"
+          target={target}
+          onTargetChange={onTargetChange}
+          mode="canvas"
+          onModeChange={vi.fn()}
+          onFrameChange={vi.fn()}
+          onDuplicate={vi.fn()}
+          onPasteFrames={vi.fn()}
+          onDelete={onDelete}
+          shortcuts
+          presenting={presenting}
+          onPresentingChange={vi.fn()}
+        />,
+      ),
+    );
+  const element = (id: string) =>
+    container.querySelector<HTMLElement>(`[aria-label="${id}"]`)!;
+  const presentOn = (target: DesignTarget, focused: () => HTMLElement) => {
+    render(target, false);
+    render(target, true);
+    act(() => element("second").focus());
+    act(() => focused().focus());
+    render(target, false);
+  };
+
+  // Left on Second while First is edited: Delete then acts on the frame focused, First.
+  const first: DesignTarget = { kind: "frame", frameIds: ["first"] };
+  presentOn(first, () => element("second"));
+  expect(document.activeElement).toBe(element("first"));
+  act(() => {
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: "Delete" }),
+    );
+  });
+  expect(onDelete.mock.calls).toEqual([["first"]]);
+  // Nothing selected to edit: the canvas region takes the focus.
+  presentOn({ kind: "board" }, () => element("second"));
+  expect(document.activeElement).toBe(
+    container.querySelector('[role="region"]'),
+  );
+  // Focus elsewhere, or on a slide the selection holds, stays put.
+  const outside = document.createElement("button");
+  document.body.append(outside);
+  presentOn(first, () => outside);
+  expect(document.activeElement).toBe(outside);
+  outside.remove();
+  presentOn({ kind: "frame", frameIds: ["first", "second"] }, () =>
+    element("second"),
+  );
+  expect(document.activeElement).toBe(element("second"));
+  expect(onTargetChange).not.toHaveBeenCalled();
+
+  // A read-only preview has no edit selection to return to.
+  act(() =>
+    root.render(
+      <DesignCanvas readOnly visible viewKey="present-focus" frames={frames} />,
+    ),
+  );
+  const button = (label: string) =>
+    container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+  act(() => button("design.canvas.present").click());
+  act(() => element("second").focus());
+  act(() => button("design.canvas.stopPresenting").click());
+  expect(document.activeElement).toBe(element("second"));
 });
 
 it("switches between interact and target without reloading srcDoc, ignoring picks in interact mode", () => {
@@ -599,13 +753,17 @@ it("switches between interact and target without reloading srcDoc, ignoring pick
   };
   const onTargetChange = vi.fn();
   const onModeChange = vi.fn();
-  const render = (mode: "canvas" | "target" | "interact") =>
+  const render = (mode: "canvas" | "target" | "interact", presenting = false) =>
     act(() =>
       root.render(
         <DesignCanvas
           frames={[frame]}
           viewKey="modes"
-          target={{ kind: "board" }}
+          target={
+            presenting
+              ? { kind: "frame", frameIds: ["proto"] }
+              : { kind: "board" }
+          }
           onTargetChange={onTargetChange}
           mode={mode}
           onModeChange={onModeChange}
@@ -613,6 +771,7 @@ it("switches between interact and target without reloading srcDoc, ignoring pick
           onDuplicate={vi.fn()}
           onPasteFrames={vi.fn()}
           onDelete={vi.fn()}
+          presenting={presenting}
         />,
       ),
     );
@@ -674,6 +833,30 @@ it("switches between interact and target without reloading srcDoc, ignoring pick
     selector: "body > button",
     outerHTML: "<button>Open</button>",
   });
+
+  // Presenting from target mode stops picking: a click would retarget the next prompt.
+  onTargetChange.mockClear();
+  render("target", true);
+  expect(postMessage).toHaveBeenLastCalledWith(
+    { type: "soreno-frame-mode", mode: "canvas" },
+    "*",
+  );
+  expect(iframe.style.pointerEvents).toBe("none");
+  act(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: iframe.contentWindow,
+        data: {
+          type: "soreno-frame-pick",
+          path: "body > button",
+          html: "<button>Open</button>",
+        },
+      }),
+    );
+  });
+  expect(onTargetChange).not.toHaveBeenCalled();
+  render("interact", true);
+  expect(iframe.style.pointerEvents).toBe("");
 });
 
 it("marks only the frames the agent is reworking as busy", () => {

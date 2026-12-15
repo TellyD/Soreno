@@ -255,6 +255,133 @@ fn an_agent_deletes_only_on_its_linked_board_and_only_notifies_on_success() {
 }
 
 #[test]
+fn an_imported_asset_survives_edits_undo_and_a_copy_to_another_board() {
+    let fixture = two_boards();
+    let designer = session_token("designer-a");
+    let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
+    image.resize(600 * 1024, 1);
+    let asset = json!({"name":"frame-asset","extension":"png","data":STANDARD.encode(&image)});
+    assert_eq!(agent_call(&fixture, asset.clone()).status, Status::Denied);
+    let imported = call(&fixture, &designer, asset);
+    assert_eq!(imported.status, Status::Ok, "{}", imported.text);
+    let hash = imported.text.strip_prefix("soreno-asset:").unwrap();
+    let html = format!("<html><img src='{}'></html>", imported.text);
+    let put = json!({"name":"frame-put","id":"home","html":html});
+    assert_eq!(
+        call(&fixture, &session_token("designer-b"), put.clone()).status,
+        Status::Error
+    );
+    assert_eq!(call(&fixture, &designer, put).status, Status::Ok);
+    let shown = call(
+        &fixture,
+        &designer,
+        json!({"name":"frame-show","id":"home"}),
+    );
+    assert_eq!(shown.text, html);
+    let sessions = &fixture.sessions;
+    sessions
+        .duplicate_design_frame("board-b", "board-a", "home", None)
+        .unwrap();
+    sessions.delete_design_board("board-a").unwrap();
+    let deleted = sessions
+        .delete_design_frame("board-b", "home", None)
+        .unwrap();
+    assert_eq!(sessions.restore_design_frame(deleted).unwrap().html, html);
+    assert_eq!(sessions.design_asset("board-b", hash).unwrap().1, image);
+}
+
+fn png(fill: u8) -> Vec<u8> {
+    let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
+    image.resize(64, fill);
+    image
+}
+
+fn import(fixture: &Fixture, session: &str, board: &str, image: &[u8]) -> Response {
+    call(
+        fixture,
+        &session_token(session),
+        json!({"name":"frame-asset","extension":"png","data":STANDARD.encode(image),"board":board}),
+    )
+}
+
+#[test]
+fn an_asset_import_is_refused_once_the_link_changed_during_its_transfer() {
+    let fixture = two_boards();
+    let sessions = &fixture.sessions;
+    sessions.link_design_session("session", "board-a").unwrap();
+    let linked = agent_call(&fixture, json!({"name":"linked-board"}));
+    assert_eq!(linked.text, "board-a");
+    sessions.link_design_session("session", "board-b").unwrap();
+    let image = png(1);
+    let refused = import(&fixture, "session", &linked.text, &image);
+    assert_eq!(refused.status, Status::Denied, "{}", refused.text);
+    let imported = import(&fixture, "session", "board-b", &image);
+    assert_eq!(imported.status, Status::Ok, "{}", imported.text);
+    let hash = imported.text.strip_prefix("soreno-asset:").unwrap();
+    assert!(sessions.design_asset("board-a", hash).is_err());
+    assert_eq!(sessions.design_asset("board-b", hash).unwrap().1, image);
+}
+
+#[test]
+fn a_coding_agent_exports_only_an_asset_a_readable_frame_uses() {
+    let fixture = two_boards();
+    let image = png(1);
+    let reference = import(&fixture, "designer-b", "board-b", &image).text;
+    let unused = import(&fixture, "designer-b", "board-b", &png(2)).text;
+    let html = format!("<html><img src='{reference}'></html>");
+    let put = json!({"name":"frame-put","id":"list","html":html});
+    assert_eq!(
+        call(&fixture, &session_token("designer-b"), put).status,
+        Status::Ok
+    );
+    let export = |session: &str, args: &str| {
+        let request = Request {
+            version: MESSAGE_VERSION,
+            token: session_token(session),
+            files_dir: FILES_DIR.into(),
+            command: parse_command(args),
+        };
+        handle(&fixture.sessions, &serde_json::to_vec(&request).unwrap()).0
+    };
+    let exported = export(
+        "session",
+        &format!("design frame export list --asset {reference} --board board-b"),
+    );
+    assert_eq!(exported.status, Status::Ok, "{}", exported.text);
+    let name = format!("{}.png", reference.strip_prefix("soreno-asset:").unwrap());
+    assert_eq!(exported.text, format!("{FILES_DIR}{name}"));
+    assert_eq!(exported.files.len(), 1);
+    assert_eq!(exported.files[0].name, name);
+    assert_eq!(STANDARD.decode(&exported.files[0].data).unwrap(), image);
+
+    fixture
+        .sessions
+        .link_design_session("session", "board-a")
+        .unwrap();
+    for args in [
+        // Imported on the board, but no frame uses it.
+        format!("design frame export list --asset {unused} --board board-b"),
+        // The linked board has no frame "list".
+        format!("design frame export list --asset {reference}"),
+        "design frame export list --asset soreno-asset:zz --board board-b".into(),
+        format!(
+            "design frame export list --asset {} --board board-b",
+            &reference[13..]
+        ),
+    ] {
+        let missing = export("session", &args);
+        assert_eq!(missing.status, Status::NotFound, "{args}");
+        assert!(missing.files.is_empty());
+    }
+    let designer = export(
+        "designer-b",
+        &format!("design frame export list --asset {reference}"),
+    );
+    assert_eq!(designer.status, Status::Denied);
+    assert!(designer.files.is_empty());
+}
+
+#[test]
 fn an_agent_reads_any_board_but_a_designer_only_its_own() {
     let fixture = two_boards();
     let boards = agent_call(&fixture, json!({ "name": "board-list" }));

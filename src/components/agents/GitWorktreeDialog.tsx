@@ -77,6 +77,7 @@ export function worktreeDefaults(
   const suffix = branchFolderName(local) || "worktree";
   return {
     id: crypto.randomUUID(),
+    // shortcut: long multibyte names can exceed Git's folder or Soreno's project byte limit; trim prefixes by UTF-8 size if launches hit it.
     name: `${project.name} · ${local || "worktree"}`.slice(0, 256),
     parentPath,
     folderName: `${folderName}-${suffix}`.slice(0, 240),

@@ -24,10 +24,11 @@ pub(super) fn session_status(
         conversations::reconcile_cached(&store.db, session, &project, process_active)?
     };
     // shortcut: a turn the agent starts on its own before the next status read (typed in its terminal, or self-continued) replaces this one unrecorded; persist turns from the hook events if replies go missing.
+    // Only a board's designer has turns to keep: skip the write for every other agent.
     if let Some(conversations::AgentTurn {
         id,
         message: Some(message),
-    }) = &activity.turn
+    }) = activity.turn.as_ref().filter(|_| session.design)
     {
         design::record_turn(&store.db, &session.id, id, message)?;
     }

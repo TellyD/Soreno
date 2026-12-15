@@ -1,24 +1,25 @@
 //! Design boards: HTML frames that a hidden agent session writes with the `soreno` CLI.
+mod assets;
 mod cli_frames;
 pub(super) mod frame_file;
 mod frame_layout;
 pub(super) mod launch_policy;
 
 use super::{
-    conversations, conversations::Provider, get, id, lock, new_id, put, require_project,
-    require_session, runtime_status, text, validate_project, AgentEnvironment, AgentProject,
-    AgentSession, AgentSessionMessage, AgentSessions, PromptAttachment, Result,
+    conversation, conversations, conversations::Provider, get, id, lock, messages::queue_message,
+    new_id, put, require_project, require_session, text, validate_project, AgentEnvironment,
+    AgentProject, AgentSession, AgentSessionMessage, AgentSessions, PromptAttachment, Result,
 };
 use crate::sqlite::table_column_exists;
 use frame_file::{meta_after, meta_size, parse_frame};
-use frame_layout::{place_after, reading_rows};
+use frame_layout::{ordered_frames, place_after};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 
 /// Local project of the boards attached to no project.
 pub(super) const PROJECT_ID: &str = "design";
-pub(super) const FRAME_LIMIT: usize = 512 * 1024;
+pub(super) use soreno_cli::message::DESIGN_FRAME_LIMIT as FRAME_LIMIT;
 const FRAME_ID_LIMIT: usize = 100;
 pub(super) const FRAME_CAPACITY: i64 = 500;
 const BOARD_NAME_LIMIT: usize = 100;
@@ -80,6 +81,30 @@ pub struct DesignFrame {
     pub updated_at: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DesignFrameEdit {
+    pub board_id: String,
+    pub id: String,
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+    pub z: Option<i64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesignFrameGeometry {
+    pub board_id: String,
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub z: i64,
+}
+
 /// A frame file as the agent wrote it.
 #[derive(Debug, PartialEq)]
 pub(super) struct FrameFile {
@@ -93,7 +118,7 @@ pub(super) struct FrameFile {
 }
 
 /// `directory`: the designer's private directory, the only place it writes; `None` for a linked
-/// coding agent. No quote: a native Windows Codex launch passes it as a TOML literal string.
+/// coding agent. Avoid double quotes: the instruction passes through Windows PowerShell shims.
 pub(super) fn instruction(directory: Option<&str>) -> String {
     let (draft, confined) = match directory {
         Some(directory) => (
@@ -103,7 +128,12 @@ pub(super) fn instruction(directory: Option<&str>) -> String {
         None => ("a temporary draft file".to_owned(), ""),
     };
     format!(
-        "Soreno design board. You design UI as standalone HTML documents (inline CSS; optional lightweight inline JavaScript for interactive prototypes when helpful or asked, keeping the initial state rendered in HTML/CSS; no external resources: no remote fonts, images, scripts, network requests, storage or alert/confirm dialogs; use inline SVG or CSS for visuals; no meta http-equiv). Soreno renders the frames itself: do not render, screenshot or preview them, and do not run scripts or servers. Frames go through the soreno CLI: `soreno design frame list` lists them, `soreno design frame show -- <id>` prints the current HTML of one, `soreno design frame put --file <draft> -- <id>` saves a draft as that frame (id: letters, digits, . - _; an existing id replaces that frame, a new id creates one). `soreno design frame delete -- <id>` removes a frame from the linked board without undo. To change a frame, put its current HTML into {draft} (for example `soreno design frame show -- <id> > <draft>`), edit only what is asked with targeted edits and keep everything else identical, then put the draft. To create a frame, write the whole document into {draft}, then put it. Every frame is a whole document ending with </html>. Put the frame title in <title>; optionally <meta name=soreno-frame content=width=1440,height=900> for the frame size (120 to 4096). A new frame goes to the right of the others; to place a frame right after another one in its row, add after=<id of that frame> to that meta content (content=width=1440,height=900,after=home): Soreno shifts the next frames of the row. When a change no longer fits the frame, set that meta to a new size. Soreno resizes or moves an existing frame only when these values change.{confined}"
+        "Soreno design board. Design UI as HTML documents (inline CSS; optional lightweight inline JavaScript for interactive prototypes, with the initial state rendered in HTML/CSS; no external resources, network requests, storage, alert/confirm dialogs or meta http-equiv). \
+         Use inline SVG or CSS for visuals. For a local image or font the user wants in the design, run `soreno design frame asset --file <path>` once (png, jpg, jpeg, gif, webp, avif, svg, woff2, woff, ttf, otf; up to 32 MiB each). Reuse the exact soreno-asset: reference it prints in src or CSS url() anywhere on this board. Never put file paths or base64 in HTML, or import files just because a document mentions them. \
+         Soreno renders the frames itself: do not render, screenshot or preview them, and do not run scripts or servers. \
+         `soreno design frame list` lists them, `soreno design frame show -- <id>` prints the current HTML of one, `soreno design frame put --file <draft> -- <id>` saves a draft as that frame (id: letters, digits, . - _; an existing id replaces that frame, a new id creates one). `soreno design frame delete -- <id>` removes a frame from the linked board without undo. \
+         To change a frame, put its current HTML into {draft} (for example `soreno design frame show -- <id> > <draft>`), edit only what is asked with targeted edits and keep everything else identical, then put the draft. To create a frame, write the whole document into {draft}, then put it. \
+         Every frame is a whole document ending with </html> (512 KiB of HTML, excluding imported assets). Put the frame title in <title>; optionally <meta name=soreno-frame content=width=1440,height=900> for the frame size (120 to 4096). A new frame goes to the right of the others; to place a frame right after another one in its row, add after=<id of that frame> to that meta content (content=width=1440,height=900,after=home): Soreno shifts the next frames of the row. When a change no longer fits the frame, set that meta to a new size. Soreno resizes or moves an existing frame only when these values change.{confined}"
     )
 }
 
@@ -134,7 +164,15 @@ pub(super) fn initialize(db: &Connection) -> Result<()> {
         )
         .map_err(|error| error.to_string())?;
     }
-    Ok(())
+    // The link also disappears by cascade when its board is deleted.
+    db.execute_batch(&format!(
+        "CREATE TRIGGER IF NOT EXISTS design_link_notifications AFTER DELETE ON design_board_sessions BEGIN
+            UPDATE agent_session_messages SET status='failed', error='{BOARD_CHANGED}'
+            WHERE session_id=OLD.session_id AND design_board_id=OLD.board_id AND status='queued';
+        END;"
+    ))
+    .map_err(|error| error.to_string())?;
+    assets::initialize(db)
 }
 
 /// A coding agent working from a board; a session follows at most one board.
@@ -228,7 +266,7 @@ fn screen_title(frame: &DesignFrame) -> &str {
     }
 }
 
-const MOCKUPS: &str = "Its screens are self-contained HTML/CSS/JS mockups: reproduce their layout, styles, content and interactions with this project's stack and conventions; do not copy the HTML or prototype scripts into the project.";
+const MOCKUPS: &str = "Its screens are HTML/CSS/JS mockups: reproduce their layout, styles, content and interactions with this project's stack and conventions; do not copy the HTML or prototype scripts into the project. For an image or font referenced as soreno-asset:<hash>, run `soreno design frame export --asset soreno-asset:<hash> -- <id>` to get a local copy. If you used --board, pass it before -- here too.";
 
 pub(super) fn valid_frame_id(value: &str) -> bool {
     (1..=FRAME_ID_LIMIT).contains(&value.len())
@@ -282,6 +320,7 @@ pub(super) fn ingest_frame(
     frame: FrameFile,
 ) -> Result<()> {
     require_session_board(db, session_id, board_id)?;
+    assets::validate(db, board_id, &frame.html)?;
     let previous: Option<String> = db
         .query_row(
             "SELECT html FROM design_frames WHERE board_id=?1 AND id=?2",
@@ -335,8 +374,28 @@ pub(super) fn ingest_frame(
         if let Some(after) = &frame.after {
             place_after(db, board_id, frame_id, after)?;
         }
+        // A new frame may land past the limit before `after` moves it.
+        let (x, y) = db
+            .query_row(
+                "SELECT x,y FROM design_frames WHERE board_id=?1 AND id=?2",
+                params![board_id, frame_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|error| error.to_string())?;
+        validate_geometry(x, y, width, height)?;
     }
     touch_board(db, board_id)
+}
+
+fn frame_exists(db: &Connection, board_id: &str, frame_id: &str) -> Result<bool> {
+    db.prepare_cached("SELECT 1 FROM design_frames WHERE board_id=?1 AND id=?2")
+        .and_then(|mut statement| statement.exists([board_id, frame_id]))
+        .map_err(|error| error.to_string())
+}
+
+/// `value` brought within the coordinate limit, for frames placed beyond it by older versions.
+fn within_limit(value: f64) -> f64 {
+    value.clamp(-COORDINATE_LIMIT, COORDINATE_LIMIT)
 }
 
 fn ensure_frame_capacity(db: &Connection, board_id: &str) -> Result<()> {
@@ -411,14 +470,17 @@ fn query_frames(
     board_id: &str,
     frame_id: Option<&str>,
 ) -> Result<Vec<DesignFrame>> {
-    let mut statement = db
-        .prepare(
-            "SELECT board_id, id, title, html, x, y, width, height, z, updated_at FROM design_frames
-            WHERE board_id=?1 AND (?2 IS NULL OR id=?2) ORDER BY z, rowid",
-        )
-        .map_err(|error| error.to_string())?;
+    let sql = if frame_id.is_some() {
+        "SELECT board_id, id, title, html, x, y, width, height, z, updated_at FROM design_frames
+         WHERE board_id=?1 AND id=?2"
+    } else {
+        "SELECT board_id, id, title, html, x, y, width, height, z, updated_at FROM design_frames
+         WHERE board_id=?1 ORDER BY z, rowid"
+    };
+    let mut statement = db.prepare_cached(sql).map_err(|error| error.to_string())?;
+    let ids = std::iter::once(board_id).chain(frame_id);
     let rows = statement
-        .query_map(params![board_id, frame_id], |row| {
+        .query_map(rusqlite::params_from_iter(ids), |row| {
             Ok(DesignFrame {
                 board_id: row.get(0)?,
                 id: row.get(1)?,
@@ -619,11 +681,25 @@ impl AgentSessions {
         self.delete_session(&session_id)
     }
 
+    pub(crate) fn design_asset(&self, board_id: &str, hash: &str) -> Result<(String, Vec<u8>)> {
+        assets::load(&lock(&self.store)?.db, board_id, hash)
+    }
+
     pub fn design_frames(&self, board_id: &str) -> Result<Vec<DesignFrame>> {
         id(board_id)?;
         let store = lock(&self.store)?;
         board(&store.db, board_id)?;
         query_frames(&store.db, board_id, None)
+    }
+
+    pub(crate) fn design_preview(&self, board_id: &str) -> Result<Vec<DesignFrame>> {
+        id(board_id)?;
+        let store = lock(&self.store)?;
+        ordered_frames(&store.db, board_id)?
+            .into_iter()
+            .take(6)
+            .map(|item| frame(&store.db, board_id, &item.id))
+            .collect()
     }
 
     /// Delivered prompts and replies in order, then the prompts still queued.
@@ -664,36 +740,67 @@ impl AgentSessions {
             .map_err(|error| error.to_string())
     }
 
-    pub fn update_design_frame(
+    /// One gesture is one transaction. Undo starts at the last committed positions, not a pending drag.
+    pub fn update_design_frames(
         &self,
-        board_id: &str,
-        frame_id: &str,
-        x: f64,
-        y: f64,
-        width: f64,
-        height: f64,
-        z: i64,
-    ) -> Result<DesignFrame> {
+        frames: Vec<DesignFrameEdit>,
+    ) -> Result<Vec<DesignFrameGeometry>> {
+        let board_id = &frames.first().ok_or("No frames to update.")?.board_id;
         id(board_id)?;
-        require_frame_id(frame_id)?;
-        validate_geometry(x, y, width, height)?;
+        let mut ids = std::collections::HashSet::with_capacity(frames.len());
+        for frame in &frames {
+            require_frame_id(&frame.id)?;
+            if frame.board_id != *board_id || !ids.insert(&frame.id) {
+                return Err("Expected distinct frames of one board.".into());
+            }
+        }
         self.kanban(|db, _| {
-            frame(db, board_id, frame_id)?;
-            db.execute(
-                "UPDATE design_frames SET x=?3, y=?4, width=?5, height=?6, z=?7 WHERE board_id=?1 AND id=?2",
-                params![board_id, frame_id, x, y, width, height, z],
-            )
-            .map_err(|error| error.to_string())?;
+            let mut read = db.prepare_cached(
+                "SELECT x,y,width,height,z FROM design_frames WHERE board_id=?1 AND id=?2",
+            ).map_err(|error| error.to_string())?;
+            let mut write = db.prepare_cached(
+                "UPDATE design_frames SET x=?3,y=?4,width=?5,height=?6,z=?7 WHERE board_id=?1 AND id=?2",
+            ).map_err(|error| error.to_string())?;
+            let mut before = Vec::with_capacity(frames.len());
+            for frame in &frames {
+                let previous = read.query_row(params![board_id, frame.id], |row| {
+                    Ok(DesignFrameGeometry {
+                        board_id: board_id.clone(),
+                        id: frame.id.clone(),
+                        x: row.get(0)?,
+                        y: row.get(1)?,
+                        width: row.get(2)?,
+                        height: row.get(3)?,
+                        z: row.get(4)?,
+                    })
+                }).optional().map_err(|error| error.to_string())?.ok_or(FRAME_NOT_FOUND)?;
+                let x = frame.x.unwrap_or(previous.x);
+                let y = frame.y.unwrap_or(previous.y);
+                let width = frame.width.unwrap_or(previous.width);
+                let height = frame.height.unwrap_or(previous.height);
+                let z = frame.z.unwrap_or(previous.z);
+                validate_geometry(x, y, width, height)?;
+                write.execute(params![board_id, frame.id, x, y, width, height, z])
+                    .map_err(|error| error.to_string())?;
+                // An out-of-bounds legacy position would block the undo stack.
+                before.push(DesignFrameGeometry {
+                    x: within_limit(previous.x),
+                    y: within_limit(previous.y),
+                    ..previous
+                });
+            }
             touch_board(db, board_id)?;
-            frame(db, board_id, frame_id)
+            Ok(before)
         })
     }
 
-    /// Puts back a deleted frame exactly as it was, for undo.
+    /// Puts back a deleted frame as it was, for undo; one beyond the coordinate limit comes back
+    /// at its edge.
     pub fn restore_design_frame(&self, frame: DesignFrame) -> Result<DesignFrame> {
         id(&frame.board_id)?;
         require_frame_id(&frame.id)?;
-        validate_geometry(frame.x, frame.y, frame.width, frame.height)?;
+        let (x, y) = (within_limit(frame.x), within_limit(frame.y));
+        validate_geometry(x, y, frame.width, frame.height)?;
         let title = frame.title.trim();
         if title.is_empty() || title.chars().count() > TITLE_LIMIT || title.contains('\0') {
             return Err("Frame title empty or too long (255 characters max).".into());
@@ -701,10 +808,11 @@ impl AgentSessions {
         parse_frame(frame.html.as_bytes())?;
         let restored = self.kanban(|db, _| {
             board(db, &frame.board_id)?;
-            if !query_frames(db, &frame.board_id, Some(&frame.id))?.is_empty() {
+            if frame_exists(db, &frame.board_id, &frame.id)? {
                 return Err("A frame already has this ID.".into());
             }
             ensure_frame_capacity(db, &frame.board_id)?;
+            assets::owned(db, &frame.board_id, &frame.html)?;
             db.execute(
                 "INSERT INTO design_frames(board_id,id,title,html,x,y,width,height,z,updated_at)
                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
@@ -713,8 +821,8 @@ impl AgentSessions {
                     frame.id,
                     title,
                     frame.html,
-                    frame.x,
-                    frame.y,
+                    x,
+                    y,
                     frame.width,
                     frame.height,
                     frame.z
@@ -743,9 +851,14 @@ impl AgentSessions {
             let source = frame(db, source_board_id, frame_id)?;
             board(db, board_id)?;
             ensure_frame_capacity(db, board_id)?;
-            let (x, y) = position
-                .unwrap_or((source.x + DUPLICATE_OFFSET, source.y + DUPLICATE_OFFSET));
+            let (x, y) = position.unwrap_or((
+                within_limit(source.x + DUPLICATE_OFFSET),
+                within_limit(source.y + DUPLICATE_OFFSET),
+            ));
             validate_geometry(x, y, source.width, source.height)?;
+            if source_board_id != board_id {
+                assets::copy(db, source_board_id, board_id, &source.html)?;
+            }
             let copy_id = (0..)
                 .map(|index| {
                     let suffix = match index {
@@ -756,10 +869,12 @@ impl AgentSessions {
                     let base = &frame_id[..frame_id.len().min(FRAME_ID_LIMIT - suffix.len())];
                     format!("{base}{suffix}")
                 })
-                .find(|candidate| {
-                    !query_frames(db, board_id, Some(candidate)).is_ok_and(|found| !found.is_empty())
+                .find_map(|candidate| {
+                    frame_exists(db, board_id, &candidate)
+                        .map(|taken| (!taken).then_some(candidate))
+                        .transpose()
                 })
-                .expect("unbounded candidates");
+                .expect("unbounded candidates")?;
             db.execute(
                 "INSERT INTO design_frames(board_id,id,title,html,x,y,width,height,z,updated_at)
                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, COALESCE(MAX(z), 0)+1, strftime('%Y-%m-%dT%H:%M:%fZ','now')
@@ -811,6 +926,19 @@ impl AgentSessions {
 pub(super) const NOT_RUNNING: &str =
     "[Design/notRunning] The board is linked, but the agent wasn’t notified because it isn’t running.";
 
+/// Links and notifications type into the session's prompt: only a recognized agent CLI or an
+/// OMP chat reads them, a plain shell would run them.
+fn require_coding_agent(session: &AgentSession) -> Result<()> {
+    if session.design
+        || session.kind == "service"
+        || (session.kind != conversation::KIND
+            && conversations::provider(&session.executable).is_none())
+    {
+        return Err("Only a coding agent can be linked to a Design board.".into());
+    }
+    Ok(())
+}
+
 impl AgentSessions {
     /// Replaces the session's previous board, if any.
     pub fn link_design_session(&self, session_id: &str, board_id: &str) -> Result<()> {
@@ -819,12 +947,8 @@ impl AgentSessions {
         self.kanban(|db, _| {
             let session: AgentSession =
                 get(db, "agent_sessions", session_id)?.ok_or("Session not found.")?;
-            if session.design || session.kind == "service" {
-                return Err("Only a coding agent can be linked to a Design board.".into());
-            }
-            board(db, board_id).map(|_| ())
-        })?;
-        self.kanban(|db, _| {
+            require_coding_agent(&session)?;
+            board(db, board_id)?;
             db.execute(
                 "DELETE FROM design_board_sessions WHERE session_id=?1",
                 [session_id],
@@ -900,7 +1024,8 @@ impl AgentSessions {
         }])
     }
 
-    /// `true` asks the caller to start the session's delivery worker.
+    /// Tells the agent about the board it is linked to; the notification fails if that link goes
+    /// away before delivery. `true` asks the caller to start the session's delivery worker.
     pub fn send_design_to_session(
         &self,
         session_id: &str,
@@ -908,20 +1033,23 @@ impl AgentSessions {
     ) -> Result<(AgentSessionMessage, bool)> {
         id(session_id)?;
         id(board_id)?;
-        let (found, message_id) = {
-            let store = lock(&self.store)?;
-            if require_session(&store, session_id)?.design {
-                return Err("Only a coding agent can receive a Design board.".into());
-            }
-            if runtime_status(&store, session_id)?.state != "running" {
-                return Err(NOT_RUNNING.into());
-            }
-            (board(&store.db, board_id)?, new_id(&store.db)?)
-        };
+        let mut store = lock(&self.store)?;
+        let session = require_session(&store, session_id)?;
+        require_coding_agent(&session)?;
+        require_session_board(&store.db, session_id, board_id)?;
+        let found = board(&store.db, board_id)?;
+        let message_id = new_id(&store.db)?;
         let body = format!(
             "Soreno: this session is now linked to design board \"{}\", context for your current work: do not implement it until the user asks; read its screens with `soreno design frame list` and `soreno design frame show -- <id>` when you need them.",
             found.name
         );
-        self.send_message(session_id, &message_id, &body, None)
+        queue_message(
+            &mut store,
+            &session,
+            &message_id,
+            &body,
+            None,
+            Some(board_id),
+        )
     }
 }

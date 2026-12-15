@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { isTauri } from "@tauri-apps/api/core";
 import {
   readImage,
@@ -7,6 +7,7 @@ import {
   writeText,
 } from "@tauri-apps/plugin-clipboard-manager";
 import {
+  readClipboardImage,
   readClipboardText,
   readTerminalClipboard,
   writeClipboardText,
@@ -18,8 +19,11 @@ vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({
   readText: vi.fn(),
   writeText: vi.fn(),
 }));
-beforeEach(() => vi.resetAllMocks());
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.resetAllMocks();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 it("uses the native plugin in desktop, never the denied WebView API", async () => {
   vi.mocked(isTauri).mockReturnValue(true);
@@ -86,6 +90,43 @@ it("encodes native clipboard pixels when a remote image payload is requested", a
   });
   expect(set).toHaveBeenCalledWith(new Uint8Array([1, 2, 3, 255]));
   expect(image.close).toHaveBeenCalledOnce();
+  getContext.mockRestore();
+  toBlob.mockRestore();
+});
+
+it("hands a native clipboard image over 4 MiB as a blob without reading text", async () => {
+  vi.mocked(isTauri).mockReturnValue(true);
+  const image = {
+    close: vi.fn().mockResolvedValue(undefined),
+    size: vi.fn().mockResolvedValue({ width: 1, height: 1 }),
+    rgba: vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3, 255])),
+  };
+  vi.mocked(readImage).mockResolvedValueOnce(image as never);
+  const getContext = vi
+    .spyOn(HTMLCanvasElement.prototype, "getContext")
+    .mockReturnValue({
+      createImageData: () => ({ data: { set: vi.fn() } }),
+      putImageData: vi.fn(),
+    } as never);
+  const large = { type: "image/webp", size: 5 * 1024 * 1024 } as Blob;
+  const toBlob = vi
+    .spyOn(HTMLCanvasElement.prototype, "toBlob")
+    .mockImplementation((callback) => callback(large));
+  await expect(readClipboardImage()).resolves.toBe(large);
+  expect(image.close).toHaveBeenCalledOnce();
+  vi.mocked(readImage).mockRejectedValueOnce(new Error("access denied"));
+  await expect(readClipboardImage()).rejects.toThrow("access denied");
+  const broken = {
+    close: vi.fn().mockResolvedValue(undefined),
+    size: vi.fn().mockResolvedValue({ width: 2, height: 1 }),
+    rgba: vi.fn().mockResolvedValue(new Uint8Array(4)),
+  };
+  vi.mocked(readImage).mockResolvedValueOnce(broken as never);
+  await expect(readClipboardImage()).rejects.toThrow(
+    "Clipboard image unavailable",
+  );
+  expect(broken.close).toHaveBeenCalledOnce();
+  expect(readText).not.toHaveBeenCalled();
   getContext.mockRestore();
   toBlob.mockRestore();
 });

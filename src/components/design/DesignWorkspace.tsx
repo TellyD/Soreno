@@ -25,12 +25,14 @@ import {
 } from "../../domain/agentSessions";
 import {
   designBoardTitle,
+  designTargetFrames,
   type DesignAgentRequest,
   type DesignBoard,
   type DesignLaunch,
+  type DesignTarget,
 } from "../../domain/design";
 import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
-import { useAgentSessionMessage } from "../../hooks/useAgentSessionMessage";
+import { followAgentSessionMessages } from "../../hooks/useAgentSessionMessage";
 import { useDesignBoard } from "../../hooks/useDesignBoard";
 import { useI18n } from "../../i18n";
 import { notifyError } from "../../notifications";
@@ -89,12 +91,15 @@ type DesignWorkspaceProps = {
 };
 
 const emptyDraft: DesignDraft = { text: "", images: [], files: [] };
+const isEmptyDraft = (draft: DesignDraft | undefined) =>
+  !draft?.text.trim() && !draft?.images.length && !draft?.files.length;
 const revokeDraftImages = (draft: DesignDraft) =>
   draft.images.forEach((image) => URL.revokeObjectURL(image.src));
 
 type SentPrompt = {
   boardId: string;
   draft: DesignDraft;
+  target: DesignTarget;
   /** What the send returned; the watcher follows it. */
   sent: AgentSessionMessage;
   delivery: AgentSessionMessage;
@@ -115,20 +120,26 @@ type BusyFrame = {
   sawWorking: boolean;
 };
 
-/** Follows one sent prompt until the agent reads it or it fails. */
-function PromptDelivery({
-  sent,
-  onChange,
+/** Follows a session's sent prompts until the agent reads them or they fail: one subscription and read per session. */
+function SessionDeliveries({
+  sessionId,
+  latestId,
+  onMessages,
 }: {
-  sent: AgentSessionMessage;
-  onChange: (delivery: AgentSessionMessage) => void;
+  sessionId: string;
+  /** The session's latest prompt: a new one re-reads once, its delivery may predate the subscription. */
+  latestId: string;
+  onMessages: (messages: AgentSessionMessage[]) => void;
 }) {
-  const delivery = useAgentSessionMessage(sent);
-  const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
-  useEffect(() => {
-    if (delivery) onChangeRef.current(delivery);
-  }, [delivery]);
+  const onMessagesRef = useRef(onMessages);
+  onMessagesRef.current = onMessages;
+  useEffect(
+    () =>
+      followAgentSessionMessages(sessionId, (messages) =>
+        onMessagesRef.current(messages),
+      ),
+    [sessionId, latestId],
+  );
   return null;
 }
 
@@ -163,73 +174,159 @@ export function DesignWorkspace({
   const [form, setForm] = useState<BoardForm | null>(null);
   const [deleting, setDeleting] = useState<DesignBoard[] | null>(null);
   const [pending, setPending] = useState(false);
-  // Outside the remounted board view: a prompt queued then switched away from is still followed.
+  // Outside the remounted board view: a prompt queued, or still uploading, then switched away from is still followed.
+  // Mirrored in refs: deliveries settled in one batch each see the previous one's draft and list.
   const [drafts, setDrafts] = useState<Record<string, DesignDraft>>({});
+  const draftsNow = useRef(drafts);
   const [sentPrompts, setSentPrompts] = useState<SentPrompt[]>([]);
+  const sentNow = useRef(sentPrompts);
+  // Prompts refused while their board's bar held another draft: each returns once a send frees the bar.
+  const refusedPrompts = useRef<
+    { boardId: string; draft: DesignDraft; target: DesignTarget }[]
+  >([]);
+  // Each board's prompt target, beside its draft: a board left with an empty bar reopens on the whole board.
+  const [targets, setTargets] = useState<Record<string, DesignTarget>>({});
+  function dropTarget(boardId: string) {
+    setTargets((current) => {
+      if (!current[boardId]) return current;
+      const { [boardId]: _, ...rest } = current;
+      return rest;
+    });
+  }
+  const openBoardId = board?.id;
+  const openNow = useRef(openBoardId);
+  openNow.current = openBoardId;
+  useEffect(() => {
+    if (!openBoardId) return;
+    return () => {
+      if (isEmptyDraft(draftsNow.current[openBoardId])) dropTarget(openBoardId);
+    };
+  }, [openBoardId]);
+  // Native clipboard reads in flight per board: their image joins the draft as it stands, so the bar is not free.
+  const readingBoards = useRef(new Map<string, number>());
+  const [sendingBoards, setSendingBoards] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [busyFrames, setBusyFrames] = useState<BusyFrame[]>([]);
-  const settledPrompts = useRef(new Set<string>());
   const liveBoardIds = useRef(new Set<string>());
   liveBoardIds.current = new Set(boards.map(({ id }) => id));
-  function forgetBoards(keep: (boardId: string) => boolean) {
-    setSentPrompts((list) => {
-      const next = list.filter((item) => keep(item.boardId));
-      if (next.length === list.length) return list;
-      list.forEach(
-        (item) => keep(item.boardId) || revokeDraftImages(item.draft),
-      );
+  function commitDrafts(next: Record<string, DesignDraft>) {
+    draftsNow.current = next;
+    setDrafts(next);
+  }
+  /** Brings the board's oldest refused prompt back into its bar if free; false when none returns. */
+  function releaseRefused(boardId: string) {
+    if (
+      readingBoards.current.has(boardId) ||
+      !isEmptyDraft(draftsNow.current[boardId])
+    )
+      return false;
+    const index = refusedPrompts.current.findIndex(
+      (item) => item.boardId === boardId,
+    );
+    if (index < 0) return false;
+    const { draft, target } = refusedPrompts.current.splice(index, 1)[0];
+    setTargets((current) => ({ ...current, [boardId]: target }));
+    commitDrafts({ ...draftsNow.current, [boardId]: draft });
+    return true;
+  }
+  function markReading(boardId: string, reading: boolean) {
+    const count =
+      (readingBoards.current.get(boardId) ?? 0) + (reading ? 1 : -1);
+    if (count) readingBoards.current.set(boardId, count);
+    else {
+      readingBoards.current.delete(boardId);
+      // An unread or refused paste leaves the bar empty: a prompt held meanwhile comes back.
+      releaseRefused(boardId);
+    }
+  }
+  function commitSentPrompts(next: SentPrompt[]) {
+    sentNow.current = next;
+    setSentPrompts(next);
+  }
+  function markSending(boardId: string, sending: boolean) {
+    setSendingBoards((current) => {
+      if (current.has(boardId) === sending) return current;
+      const next = new Set(current);
+      if (sending) next.add(boardId);
+      else next.delete(boardId);
       return next;
     });
+  }
+  function forgetBoards(keep: (boardId: string) => boolean) {
+    const sent = sentNow.current.filter((item) => keep(item.boardId));
+    if (sent.length !== sentNow.current.length) {
+      sentNow.current.forEach(
+        (item) => keep(item.boardId) || revokeDraftImages(item.draft),
+      );
+      commitSentPrompts(sent);
+    }
+    refusedPrompts.current.forEach(
+      (item) => keep(item.boardId) || revokeDraftImages(item.draft),
+    );
+    refusedPrompts.current = refusedPrompts.current.filter((item) =>
+      keep(item.boardId),
+    );
     setBusyFrames((list) => {
       const next = list.filter((item) => keep(item.boardId));
       return next.length === list.length ? list : next;
     });
-    setDrafts((current) => {
-      const ids = Object.keys(current).filter((id) => !keep(id));
-      if (!ids.length) return current;
-      const next = { ...current };
+    const ids = Object.keys(draftsNow.current).filter((id) => !keep(id));
+    if (ids.length) {
+      const next = { ...draftsNow.current };
       for (const id of ids) {
         revokeDraftImages(next[id]);
         delete next[id];
       }
-      return next;
+      commitDrafts(next);
+      setTargets((current) => {
+        const remaining = { ...current };
+        for (const id of ids) delete remaining[id];
+        return remaining;
+      });
+    }
+    setSendingBoards((current) => {
+      const next = new Set([...current].filter(keep));
+      return next.size === current.size ? current : next;
     });
   }
   // A deleted board's messages never settle: its prompts and draft go with it.
   useEffect(() => {
     if (design.loaded) forgetBoards((id) => liveBoardIds.current.has(id));
   }, [boards, design.loaded]);
+  function followDeliveries(messages: readonly AgentSessionMessage[]) {
+    const byId = new Map(messages.map((message) => [message.id, message]));
+    for (const prompt of sentNow.current) {
+      const delivery = byId.get(prompt.sent.id);
+      if (delivery) followPrompt(prompt, delivery);
+    }
+  }
+  /** `prompt` must still be in `sentNow`: callers iterate it or have just added it. */
   function followPrompt(prompt: SentPrompt, delivery: AgentSessionMessage) {
     if (delivery.status === "queued") {
-      setSentPrompts((list) =>
-        list.map((item) =>
+      commitSentPrompts(
+        sentNow.current.map((item) =>
           item.sent.id === delivery.id ? { ...item, delivery } : item,
         ),
       );
       return;
     }
-    if (settledPrompts.current.has(delivery.id)) return;
-    settledPrompts.current.add(delivery.id);
-    setSentPrompts((list) =>
-      list.filter((item) => item.sent.id !== delivery.id),
+    commitSentPrompts(
+      sentNow.current.filter((item) => item.sent.id !== delivery.id),
     );
-    // shortcut: a draft edited after a board switch during the send still shares these URLs, so its thumbnails break (paths still go out); count URL references if users hit it.
     if (delivery.status !== "failed") return revokeDraftImages(prompt.draft);
     setBusyFrames((list) => list.filter((item) => item.sentId !== delivery.id));
+    // A free bar takes the prompt back; otherwise it waits for the bar to free, never overwriting a draft nor a paste in flight.
+    refusedPrompts.current.push(prompt);
+    const restored = releaseRefused(prompt.boardId);
+    const key = restored
+      ? "design.deliveryFailed"
+      : "design.deliveryFailedHeld";
     notifyError(
       delivery.error
-        ? t("design.deliveryFailedReason", {
-            reason: formatError(delivery.error),
-          })
-        : t("design.deliveryFailed"),
+        ? t(`${key}Reason`, { reason: formatError(delivery.error) })
+        : t(key),
     );
-    // Several failures: the first refills an empty draft, each one is notified.
-    setDrafts((current) => {
-      const draft = current[prompt.boardId];
-      if (!draft?.text.trim() && !draft?.images.length && !draft?.files.length)
-        return { ...current, [prompt.boardId]: prompt.draft };
-      revokeDraftImages(prompt.draft);
-      return current;
-    });
   }
   const boardQueued = sentPrompts.filter(
     (item) => item.boardId === board?.id && item.delivery.status === "queued",
@@ -438,11 +535,16 @@ export function DesignWorkspace({
 
   return (
     <section className="design-workspace" aria-label={t("views.design")}>
-      {sentPrompts.map((prompt) => (
-        <PromptDelivery
-          key={prompt.sent.id}
-          sent={prompt.sent}
-          onChange={(delivery) => followPrompt(prompt, delivery)}
+      {[
+        ...new Map(
+          sentPrompts.map(({ sent }) => [sent.sessionId, sent.id]),
+        ).entries(),
+      ].map(([sessionId, latestId]) => (
+        <SessionDeliveries
+          key={sessionId}
+          sessionId={sessionId}
+          latestId={latestId}
+          onMessages={followDeliveries}
         />
       ))}
       {board ? (
@@ -461,7 +563,7 @@ export function DesignWorkspace({
           visible={visible}
           onClose={() => design.selectBoard(null)}
           onStart={onStart}
-          onFrameChange={(frames) => void design.updateFrames(frames)}
+          onFrameChange={design.updateFrames}
           onTidy={() => void design.tidyFrames()}
           onDuplicate={(frameId) => void design.duplicateFrame(frameId)}
           onPasteFrames={(frames) => {
@@ -477,14 +579,21 @@ export function DesignWorkspace({
           }}
           draft={drafts[board.id] ?? emptyDraft}
           onDraftChange={(draft) =>
-            setDrafts((current) => ({ ...current, [board.id]: draft }))
+            commitDrafts({ ...draftsNow.current, [board.id]: draft })
           }
+          sending={sendingBoards.has(board.id)}
+          onSendingChange={(sending) => markSending(board.id, sending)}
+          onReadingChange={(reading) => markReading(board.id, reading)}
           queued={queuedPrompt ?? null}
           busyFrameIds={busyFrameIds}
           onLaunchChange={(launch) => changeLaunch(board, launch)}
-          onSent={(sent, draft, frameIds) => {
+          target={targets[board.id]}
+          onTargetChange={(target) =>
+            setTargets((current) => ({ ...current, [board.id]: target }))
+          }
+          onSent={(sent, draft, target) => {
             const boardId = board.id;
-            // A late answer: the board may be gone, or its draft retyped meanwhile.
+            // A late answer: the board may be gone.
             if (!liveBoardIds.current.has(boardId)) return;
             // shortcut: a manual rename made while this prompt's attachments upload is overwritten by the prompt title; read the latest board's flag if users hit it.
             const title = board.autoNamed ? designBoardTitle(draft.text) : "";
@@ -492,18 +601,19 @@ export function DesignWorkspace({
               design
                 .renameBoard(boardId, title)
                 .catch((reason) => notifyError(formatError(reason)));
-            setSentPrompts((list) => [
-              ...list,
-              { boardId, draft, sent, delivery: sent },
-            ]);
-            setDrafts((current) =>
-              current[boardId] === draft
-                ? { ...current, [boardId]: emptyDraft }
-                : current,
+            const prompt = { boardId, draft, target, sent, delivery: sent };
+            commitSentPrompts([...sentNow.current, prompt]);
+            if (draftsNow.current[boardId] === draft) {
+              // The bar frees: the oldest prompt refused meanwhile comes back, else a closed board forgets its target.
+              commitDrafts({ ...draftsNow.current, [boardId]: emptyDraft });
+              if (!releaseRefused(boardId) && openNow.current !== boardId)
+                dropTarget(boardId);
+            }
+            const targeted = designTargetFrames(
+              design.frames.filter((item) => item.boardId === boardId),
+              target,
             );
-            const targeted = design.frames.filter(
-              (item) => item.boardId === boardId && frameIds.includes(item.id),
-            );
+            const frameIds = targeted.map(({ id }) => id);
             if (targeted.length)
               setBusyFrames((list) => [
                 ...list.filter(
@@ -520,6 +630,8 @@ export function DesignWorkspace({
                   sawWorking: false,
                 })),
               ]);
+            // Already read or refused by the send itself.
+            if (sent.status !== "queued") followPrompt(prompt, sent);
           }}
           renderTerminal={renderTerminal}
           implement={{

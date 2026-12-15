@@ -36,7 +36,7 @@ export async function terminalClipboardImage(
   };
 }
 
-async function nativeClipboardImage(image: Image): Promise<TerminalClipboard> {
+async function nativeClipboardBlob(image: Image): Promise<Blob> {
   try {
     const [{ width, height }, rgba] = await Promise.all([
       image.size(),
@@ -52,7 +52,7 @@ async function nativeClipboardImage(image: Image): Promise<TerminalClipboard> {
     const pixels = context.createImageData(width, height);
     pixels.data.set(rgba);
     context.putImageData(pixels, 0, 0);
-    const blob = await new Promise<Blob>((resolve, reject) =>
+    return await new Promise<Blob>((resolve, reject) =>
       canvas.toBlob(
         (value) =>
           value
@@ -62,35 +62,41 @@ async function nativeClipboardImage(image: Image): Promise<TerminalClipboard> {
         0.82,
       ),
     );
-    return terminalClipboardImage(blob);
   } finally {
     await image.close();
   }
+}
+
+async function browserImage() {
+  for (const item of (await navigator.clipboard?.read?.()) ?? []) {
+    const type = item.types.find((value) => value.startsWith("image/"));
+    if (type) return { item, type };
+  }
+  return null;
+}
+
+/** Design calls this only in the desktop app, after a paste without a file or text. Native access errors must reach the user. */
+export async function readClipboardImage(): Promise<Blob> {
+  return nativeClipboardBlob(await readImage());
 }
 
 export async function readTerminalClipboard(
   includeImageData = false,
 ): Promise<TerminalClipboard> {
   if (isTauri()) {
-    let image;
-    try {
-      image = await readImage();
-    } catch {
-      return { type: "text", text: await readClipboardText() };
+    const image = await readImage().catch(() => null);
+    if (image) {
+      if (includeImageData)
+        return terminalClipboardImage(await nativeClipboardBlob(image));
+      await image.close();
+      return { type: "image" };
     }
-    if (includeImageData) return nativeClipboardImage(image);
-    await image.close();
-    return { type: "image" };
-  }
-  if (navigator.clipboard?.read) {
-    const items = await navigator.clipboard.read();
-    for (const item of items) {
-      const mimeType = item.types.find((type) => type.startsWith("image/"));
-      if (mimeType)
-        return includeImageData
-          ? terminalClipboardImage(await item.getType(mimeType))
-          : { type: "image" };
-    }
+  } else {
+    const image = await browserImage();
+    if (image)
+      return includeImageData
+        ? terminalClipboardImage(await image.item.getType(image.type))
+        : { type: "image" };
   }
   return { type: "text", text: await readClipboardText() };
 }

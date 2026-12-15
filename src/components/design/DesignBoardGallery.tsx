@@ -19,20 +19,17 @@ import {
   type DesignBoard,
   type DesignBoardSort,
   type DesignBoardSortField,
-  type DesignFrame,
 } from "../../domain/design";
-import { designFitView, designReadingOrder } from "../../domain/designCanvas";
-import { designFrameDocument } from "../../domain/designFrameDocument";
+import { designFitView } from "../../domain/designCanvas";
 import { useDesignFrames } from "../../hooks/useDesignFrames";
 import { useI18n, type TranslationKey } from "../../i18n";
-import { useTheme } from "../../theme/ThemeProvider";
 import { Button } from "../ui/Button";
 import { CountBadge } from "../ui/CountBadge";
 import { EmptyState } from "../ui/EmptyState";
 import { IconButton } from "../ui/IconButton";
 import { MenuItem, MenuSurface } from "../ui/Menu";
 import { Select } from "../ui/Select";
-import { DESIGN_FRAME_PICKER } from "./DesignCanvas";
+import { DesignFrameView } from "./DesignFrameView";
 import "./DesignBoardGallery.css";
 
 const sortLabelKeys: Record<DesignBoardSortField, TranslationKey> = {
@@ -54,11 +51,6 @@ function readSort(): DesignBoardSort {
 // Matches the fixed grid track in DesignBoardGallery.css.
 const PREVIEW_WIDTH = 280;
 const PREVIEW_HEIGHT = 168;
-// Each frame is a full document: at this scale the first ones in reading order stand for the board.
-const PREVIEW_FRAME_LIMIT = 6;
-// Last read per board: a remounted preview shows it at once while a fresh read runs.
-// shortcut: a deleted board's entry stays until restart; drop it on deletion if memory grows.
-const lastFrames = new Map<string, DesignFrame[]>();
 
 function BoardPreview({
   boardId,
@@ -67,28 +59,20 @@ function BoardPreview({
   boardId: string;
   scrollRoot: Element | null;
 }) {
-  const { theme } = useTheme();
   const ref = useRef<HTMLDivElement>(null);
-  // Read and rendered once near the visible grid; until then the last read, if any, stands in.
   const [near, setNear] = useState(false);
   useEffect(() => {
     const node = ref.current;
-    if (near || !node || !scrollRoot) return;
+    if (!node || !scrollRoot) return;
     const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) setNear(true);
-      },
+      (entries) => setNear(entries[entries.length - 1].isIntersecting),
       { root: scrollRoot, rootMargin: "200px" },
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [near, scrollRoot]);
-  const fresh = useDesignFrames(near ? boardId : null);
-  useEffect(() => {
-    if (fresh) lastFrames.set(boardId, fresh);
-  }, [boardId, fresh]);
-  const frames = fresh ?? lastFrames.get(boardId) ?? null;
-  if (!frames?.length)
+  }, [scrollRoot]);
+  const shown = useDesignFrames(near ? boardId : null, true);
+  if (!shown?.length)
     return (
       <div
         ref={ref}
@@ -98,7 +82,6 @@ function BoardPreview({
         <Palette size={20} />
       </div>
     );
-  const shown = designReadingOrder(frames).slice(0, PREVIEW_FRAME_LIMIT);
   // Floor 0: a wide board shrinks below the canvas zoom limit rather than clip.
   const view = designFitView(shown, PREVIEW_WIDTH, PREVIEW_HEIGHT, 12, 0);
   return (
@@ -110,13 +93,11 @@ function BoardPreview({
         }}
       >
         {shown.map((frame) => (
-          <iframe
+          <DesignFrameView
             key={frame.id}
-            title={frame.title}
-            sandbox="allow-scripts"
+            frame={frame}
             loading="lazy"
             tabIndex={-1}
-            srcDoc={designFrameDocument(frame.html, DESIGN_FRAME_PICKER, theme)}
             style={{
               left: frame.x,
               top: frame.y,

@@ -5,8 +5,9 @@ use super::super::{
     Result,
 };
 use super::{
-    frame_file::parse_frame, ingest_frame, instruction, query_frames, reading_rows, session_board,
-    valid_frame_id, DesignFrame,
+    assets, frame_file::parse_frame, frame_layout::FrameSummary, ingest_frame, instruction,
+    ordered_frames, query_frames, require_session_board, session_board, valid_frame_id,
+    DesignFrame,
 };
 use crate::cli_bridge::Caller;
 use crate::kanban::KanbanSource;
@@ -41,19 +42,45 @@ impl AgentSessions {
     }
 
     /// The board's frames in reading order.
-    pub(crate) fn cli_frames(&self, board_id: &str) -> Result<Vec<DesignFrame>> {
-        let store = lock(&self.store)?;
-        Ok(
-            reading_rows(query_frames(&store.db, board_id, None)?, |frame| {
-                (frame.x, frame.y, frame.height)
-            })
-            .concat(),
-        )
+    pub(crate) fn cli_frames(&self, board_id: &str) -> Result<Vec<FrameSummary>> {
+        ordered_frames(&lock(&self.store)?.db, board_id)
+    }
+
+    pub(crate) fn cli_import_asset(
+        &self,
+        session_id: &str,
+        board_id: &str,
+        extension: &str,
+        bytes: &[u8],
+    ) -> Result<String> {
+        let asset = assets::prepare(extension, bytes)?;
+        self.kanban(|db, _| {
+            require_session_board(db, session_id, board_id)?;
+            assets::import(db, board_id, &asset)
+        })
     }
 
     pub(crate) fn cli_frame(&self, board_id: &str, frame_id: &str) -> Result<Option<DesignFrame>> {
         let store = lock(&self.store)?;
         Ok(query_frames(&store.db, board_id, Some(frame_id))?.pop())
+    }
+
+    /// The MIME type and bytes of asset `hash`, only when frame `frame_id` of the board
+    /// references it; `None` otherwise.
+    pub(crate) fn cli_frame_asset(
+        &self,
+        board_id: &str,
+        frame_id: &str,
+        hash: &str,
+    ) -> Result<Option<(String, Vec<u8>)>> {
+        let store = lock(&self.store)?;
+        let Some(frame) = query_frames(&store.db, board_id, Some(frame_id))?.pop() else {
+            return Ok(None);
+        };
+        if !assets::hashes(&frame.html).contains(hash) {
+            return Ok(None);
+        }
+        assets::load(&store.db, board_id, hash).map(Some)
     }
 
     /// Stores the frame as a frame file of the session would be.

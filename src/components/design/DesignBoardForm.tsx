@@ -232,7 +232,8 @@ export function DesignBoardForm({
   const launchProjectId = targetProject ?? designProjectId;
   const { notConnected, modelSearch, effortOptions, modelOptions } =
     useDesignLaunchOptions(
-      executable,
+      // Renaming shows no launch options: no `omp models` run for it.
+      board ? "" : executable,
       model || null,
       launchProjectId,
       dormantProjectIds.includes(launchProjectId),

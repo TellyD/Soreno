@@ -80,7 +80,14 @@ The profile is stored in `%APPDATA%\com.soreno.notes` (Windows),
   linked conversation. A **Chat (OMP)** session shows OMP without a terminal.
 - **Design**: whiteboard where Claude Code, Codex or OMP draws HTML/CSS screens
   in the background from a prompt; frames can be moved, duplicated and targeted
-  for a revision. OMP loads only the skills selected for the board, or none
+  for a revision. Attach an image or font and ask the designer to use it.
+  `soreno design frame asset --file <path>` imports one file (up to 32 MiB)
+  and prints a reusable reference for `src` or CSS `url()`. A board keeps
+  up to 1 GiB of distinct imports until deletion, separate from the 512 KiB
+  HTML limit per frame. Reusing the same file does not use more space.
+  A coding agent can retrieve an image or font used by a frame with
+  `soreno design frame export --asset <reference> -- <frame-id>`.
+  OMP loads only the skills selected for the board, or none
   if the selection is empty. New OMP boards reuse the last selection by name.
 - **Codex updates**: **Settings → AI** checks the Codex installation and offers
   **Update to** the latest version for a recognized npm or Homebrew install;

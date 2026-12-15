@@ -38,6 +38,7 @@ pub(super) fn add_instruction(
     windows_local: bool,
 ) -> Result<()> {
     let text = match provider {
+        // shortcut: long Windows group launches can exceed the command limit; use the file for Claude too if groups hit it.
         Provider::Codex if design && windows_local => design::instruction_file(directory)?,
         _ => agent_instruction(design, directory),
     };

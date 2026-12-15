@@ -7,7 +7,7 @@ type DesignRect = Pick<DesignFrame, "x" | "y" | "width" | "height">;
 export type DesignHandle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 
 const DESIGN_FRAME_MIN = 120;
-// design_update_frame refuses larger frames.
+// design_update_frames refuses larger frames.
 const DESIGN_FRAME_MAX = 4096;
 const DESIGN_ZOOM_MIN = 0.05;
 export const DESIGN_ZOOM_MAX = 4;
@@ -237,6 +237,25 @@ export function designBringToFront(
     ...frames.filter((other) => other.id !== frame.id).map(({ z }) => z),
   );
   return frame.z > top ? frame : { ...frame, z: top + 1 };
+}
+
+/** The fields a canvas gesture changes. */
+export const GESTURE_FIELDS = ["x", "y", "width", "height", "z"] as const;
+
+/** `after`'s changes from `before` (same ids, same order) applied to the `latest` version of each frame; frames gone from `latest` are dropped. */
+export function designMergeGesture(
+  latest: readonly DesignFrame[],
+  before: readonly DesignFrame[],
+  after: readonly DesignFrame[],
+): DesignFrame[] {
+  return after.flatMap((frame, index) => {
+    const current = latest.find(({ id }) => id === frame.id);
+    if (!current) return [];
+    const merged = { ...current };
+    for (const field of GESTURE_FIELDS)
+      if (frame[field] !== before[index][field]) merged[field] = frame[field];
+    return [merged];
+  });
 }
 
 function designReadingRows<T extends DesignRect>(frames: readonly T[]): T[][] {

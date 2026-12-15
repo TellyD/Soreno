@@ -36,26 +36,14 @@ export const deleteDesignBoard = (boardId: string) =>
   invoke<void>("design_delete_board", { boardId });
 export const loadDesignConversation = (boardId: string) =>
   invoke<DesignConversationEntry[]>("design_conversation", { boardId });
-export const loadDesignFrames = (boardId: string) =>
-  invoke<DesignFrame[]>("design_frames", { boardId });
-export const updateDesignFrame = ({
-  boardId,
-  id,
-  x,
-  y,
-  width,
-  height,
-  z,
-}: DesignFrameGeometry) =>
-  invoke<DesignFrame>("design_update_frame", {
-    boardId,
-    frameId: id,
-    x,
-    y,
-    width,
-    height,
-    z,
-  });
+export const loadDesignFrames = (boardId: string, preview = false) =>
+  invoke<DesignFrame[]>("design_frames", { boardId, preview });
+/** Only the fields a gesture changed: the database keeps the others, agent edits included. */
+export type DesignFramePatch = Pick<DesignFrameGeometry, "boardId" | "id"> &
+  Partial<Omit<DesignFrameGeometry, "boardId" | "id">>;
+/** Returns each frame's full geometry from before the update, in order. */
+export const updateDesignFrames = (frames: readonly DesignFramePatch[]) =>
+  invoke<DesignFrameGeometry[]>("design_update_frames", { frames });
 export const restoreDesignFrame = (frame: DesignFrame) =>
   invoke<DesignFrame>("design_restore_frame", { frame });
 /** `paste`: copies the frame from its board, maybe another one, to this position instead of offsetting it. */

@@ -7,9 +7,12 @@ mod token;
 use crate::agent_sessions::{AgentSessions, CreatedIssue, BOARD_CHANGED, FRAME_NOT_FOUND};
 use crate::commands::agents::DESIGN_FRAMES_EVENT;
 use crate::{kanban, linear};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use soreno_cli::message::{Command, OutputFile, Request, Response, Status, MESSAGE_VERSION};
+use soreno_cli::message::{
+    Command, OutputFile, Request, Response, Status, DESIGN_ASSET_LIMIT, MESSAGE_VERSION,
+};
 use std::sync::OnceLock;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -226,6 +229,38 @@ fn run(sessions: &AgentSessions, request: Request) -> Outcome {
             &read_board(sessions, &caller, board.as_deref())?,
             &id,
         ),
+        Command::LinkedBoard => {
+            let board_id = board(&caller)?.to_owned();
+            Ok(Success::new(board_id.clone(), Value::String(board_id)))
+        }
+        Command::FrameExport { id, asset, board } => frame_export(
+            sessions,
+            &read_board(sessions, &caller, board.as_deref())?,
+            &id,
+            &asset,
+            files_dir,
+        ),
+        Command::FrameAsset {
+            extension,
+            data,
+            board: expected,
+        } => {
+            // Rechecked with the import, under the lock: a link changed since the CLI read it is refused.
+            let board_id = expected.as_deref().unwrap_or(board(&caller)?);
+            if data.len() > DESIGN_ASSET_LIMIT.div_ceil(3) * 4 {
+                return Err(Failure::new(
+                    Status::Error,
+                    "Design assets are limited to 32 MiB.",
+                ));
+            }
+            let bytes = STANDARD
+                .decode(&data)
+                .map_err(|_| Failure::new(Status::Error, "Invalid base64 asset."))?;
+            drop(data);
+            let reference =
+                sessions.cli_import_asset(&caller.session_id, board_id, &extension, &bytes)?;
+            Ok(Success::new(reference.clone(), Value::String(reference)))
+        }
         Command::FramePut { id, html } => {
             let board_id = board(&caller)?;
             sessions.cli_put_frame(&caller.session_id, board_id, &id, &html)?;
@@ -260,6 +295,8 @@ fn refusal(caller: &Caller, command: &Command) -> Option<&'static str> {
         Command::DesignGuide
             | Command::FrameList { .. }
             | Command::FrameShow { .. }
+            | Command::FrameAsset { .. }
+            | Command::LinkedBoard
             | Command::FramePut { .. }
             | Command::FrameDelete { .. }
     );
@@ -413,6 +450,57 @@ fn frame_show(sessions: &AgentSessions, board_id: &str, frame_id: &str) -> Outco
         frame.html.clone(),
         serde_json::to_value(frame).unwrap_or_default(),
     ))
+}
+
+/// Hands a coding agent a local copy of an image or font the frame uses, to add to its project.
+fn frame_export(
+    sessions: &AgentSessions,
+    board_id: &str,
+    frame_id: &str,
+    asset: &str,
+    files_dir: &str,
+) -> Outcome {
+    let found = match asset.strip_prefix("soreno-asset:") {
+        Some(hash) => sessions
+            .cli_frame_asset(board_id, frame_id, hash)?
+            .map(|found| (hash, found)),
+        None => None,
+    };
+    let Some((hash, (mime, bytes))) = found else {
+        return Err(Failure::new(
+            Status::NotFound,
+            format!("No frame \"{frame_id}\" using {asset} on this board: `soreno design frame show -- <id>` prints the soreno-asset: references of a frame."),
+        ));
+    };
+    let extension = match mime.as_str() {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/avif" => "avif",
+        "image/svg+xml" => "svg",
+        "font/woff2" => "woff2",
+        "font/woff" => "woff",
+        "font/ttf" => "ttf",
+        "font/otf" => "otf",
+        _ => {
+            return Err(Failure::new(
+                Status::Error,
+                format!("Unknown asset type {mime}."),
+            ))
+        }
+    };
+    let name = format!("{hash}.{extension}");
+    let path = format!("{files_dir}{name}");
+    let mut success = Success::new(
+        path.clone(),
+        json!({ "path": path, "mime": mime, "asset": asset }),
+    );
+    success.files.push(OutputFile {
+        name,
+        data: STANDARD.encode(bytes),
+    });
+    Ok(success)
 }
 
 fn frame_changed(board_id: &str, frame_id: &str, action: &str) -> Outcome {

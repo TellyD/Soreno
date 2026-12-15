@@ -61,9 +61,10 @@ export function DesignImplement({
   const { settings } = useAppSettings();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const id = useId();
-  const targetFrames = designTargetFrames(frames, target);
   const [form, setForm] = useState<{
     scope: "board" | "frame";
+    // A prompt restored behind the dialog must not retarget this launch.
+    frameIds: ReadonlySet<string>;
     projectId: string;
     executable: string | null;
     worktree: boolean;
@@ -81,9 +82,10 @@ export function DesignImplement({
     ? boardProject(board.projectId)
     : projects.find(({ id }) => id === form?.projectId);
   const overview = !!project && overviewProjectIds.has(project.id);
-  const shown = designReadingOrder(
-    form?.scope === "frame" && targetFrames.length ? targetFrames : frames,
-  );
+  const chosen = form ? frames.filter(({ id }) => form.frameIds.has(id)) : [];
+  const shown = form
+    ? designReadingOrder(form.scope === "frame" ? chosen : frames)
+    : [];
   const instructionsAccepted =
     !form || designInstructionsAccepted(form.instructions);
   async function start() {
@@ -118,17 +120,19 @@ export function DesignImplement({
         startIcon={<Hammer />}
         disabled={!frames.length}
         title={frames.length ? undefined : t("design.implement.noFrames")}
-        onClick={() =>
+        onClick={() => {
+          const selected = designTargetFrames(frames, target);
           setForm({
-            scope: targetFrames.length ? "frame" : "board",
+            scope: selected.length ? "frame" : "board",
+            frameIds: new Set(selected.map(({ id }) => id)),
             // shortcut: boards without a project default to the first project by name, not the top of the rail; pass the rail order if users expect it.
             projectId: board.projectId ?? projects[0]?.id ?? "",
             executable: null,
             worktree: true,
             open: false,
             instructions: "",
-          })
-        }
+          });
+        }}
       >
         {t("design.implement.button")}
       </Button>
@@ -161,16 +165,16 @@ export function DesignImplement({
                   {
                     value: "frame",
                     label:
-                      targetFrames.length > 1
+                      chosen.length > 1
                         ? t("design.implement.scopeFrames", {
-                            count: targetFrames.length,
+                            count: chosen.length,
                           })
-                        : targetFrames.length
+                        : chosen.length
                           ? t("design.implement.scopeFrame", {
-                              title: targetFrames[0].title,
+                              title: chosen[0].title,
                             })
                           : t("design.implement.scopeFrameNone"),
-                    disabled: !targetFrames.length,
+                    disabled: !chosen.length,
                   },
                 ]}
                 onValueChange={(scope) =>
@@ -269,7 +273,7 @@ export function DesignImplement({
                   {form.worktree ? (
                     <span className="design-dialog-branch">
                       <GitBranch size={13} aria-hidden="true" />
-                      {designBranchName(board.name)}
+                      {designBranchName(board)}
                     </span>
                   ) : null}
                 </label>

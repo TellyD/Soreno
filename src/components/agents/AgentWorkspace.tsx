@@ -3645,6 +3645,15 @@ export function AgentWorkspace({
       ? undefined
       : (groupOverviewProjects.find((project) => project.id === projectId) ??
         workspace.projects.find((project) => project.id === projectId));
+  // Deleting a temporary task or worktree also deletes any boards it hosts.
+  // Only called with the selected session's project: selectedTask is already its task.
+  function designHostProject(projectId: string) {
+    const hostId = selectedTask
+      ? workspace.groups?.find((group) => group.id === selectedTask.groupId)
+          ?.groupProjectId
+      : (groupByProjectId.get(projectId)?.repositoryProjectId ?? projectId);
+    return hostId ? availableDesignProject(hostId) : undefined;
+  }
   const launchProjects = agentLaunchProjects(
     listedProjects,
     missingProjectIds,
@@ -4380,11 +4389,7 @@ export function AgentWorkspace({
                   boardId={activeDesignLink?.boardId ?? null}
                   running={statusOf(issuePanelSession.id)?.state === "running"}
                   projects={workspace.projects}
-                  // The repository, not the session's worktree: deleting a worktree project would delete its boards.
-                  hostProject={availableDesignProject(
-                    groupByProjectId.get(issuePanelSession.projectId)
-                      ?.repositoryProjectId ?? issuePanelSession.projectId,
-                  )}
+                  hostProject={designHostProject(issuePanelSession.projectId)}
                   visible={
                     !hidden &&
                     !boardSelected &&

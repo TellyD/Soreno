@@ -28,6 +28,28 @@ it("keeps inline scripts blocked by default, allows them when enabled, and alway
   expect(interactiveDoc).toContain("form-action 'none'");
 });
 
+it("resolves repeated assets only at render time and limits their use to board images and fonts", () => {
+  const hash = "ab".repeat(32);
+  const base = "design-media://localhost/3f9a0c2e7b1d4e8fa6c5b2d1e0f9a8b7/";
+  const html = `<img src='soreno-asset:${hash}'><style>body{background:url(soreno-asset:${hash})}</style>`;
+  const doc = new JSDOM(
+    designFrameDocument(
+      html,
+      "tauri://localhost/picker.js",
+      "light",
+      true,
+      base,
+    ),
+  ).window.document;
+  const policy = doc.querySelector("meta").content;
+  expect(policy).toContain(`img-src data: ${base}; font-src data: ${base};`);
+  expect(policy).not.toMatch(/script-src[^;]*design-media/);
+  expect(doc.querySelector("img").src).toBe(base + hash);
+  expect(doc.querySelector("style").textContent).toContain(
+    `url(${base}${hash})`,
+  );
+});
+
 it("takes only well-formed picker reports", () => {
   expect(
     designFramePick({

@@ -53,6 +53,10 @@ pub fn run() {
         desktop_attention::show_main_window(app)
     }));
     let app = builder
+        .register_asynchronous_uri_scheme_protocol(
+            "design-media",
+            commands::design::media_handler(),
+        )
         .plugin(tauri_plugin_deep_link::init())
         .setup(|app| {
             // Installers register the scheme, a portable exe or an AppImage does at launch; the last
@@ -379,7 +383,7 @@ pub fn run() {
             commands::design::design_delete_board,
             commands::design::design_frames,
             commands::design::design_conversation,
-            commands::design::design_update_frame,
+            commands::design::design_update_frames,
             commands::design::design_duplicate_frame,
             commands::design::design_delete_frame,
             commands::design::design_restore_frame,

@@ -7,17 +7,20 @@ export type DesignFrameMode = "canvas" | "target" | "interact";
 
 /**
  * The frame's document: `html` under a policy that runs `picker` (a served file) and, when
- * `scripts` is true, inline prototype scripts — nothing loads, no network or form navigation runs.
+ * `scripts` is true, inline prototypes. Only images and fonts may load from this board.
  */
 export function designFrameDocument(
   html: string,
   picker: string,
   theme: AppTheme,
   scripts = false,
+  assetBase = "",
 ) {
-  // Agent-written: nothing loads, no form submits out, and ingestion already refuses <meta http-equiv>.
   const scriptSrc = scripts ? `${picker} 'unsafe-inline'` : picker;
-  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${scriptSrc}; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'"><base target="_blank"><script src="${picker}" data-theme="${theme}"></script>`;
+  const media = assetBase ? `data: ${assetBase}` : "data:";
+  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${scriptSrc}; style-src 'unsafe-inline'; img-src ${media}; font-src ${media}; form-action 'none'"><base target="_blank"><script src="${picker}" data-theme="${theme}" data-assets="${assetBase}"></script>`;
+  if (assetBase)
+    html = html.replace(/soreno-asset:([a-f0-9]{64})/g, `${assetBase}$1`);
   // The doctype stays first, or the frame would render in quirks mode.
   return `<!doctype html>${policy}${html.replace(/^\s*<!doctype[^>]*>/i, "")}`;
 }
