@@ -812,6 +812,12 @@ export const fr = {
     "Les plantages sont enregistrés automatiquement, sans le contenu de vos notes. Joignez ces fichiers à un signalement de bug.",
   "logs.open": "Ouvrir le dossier des journaux",
   "logs.openError": "Impossible d’ouvrir le dossier des journaux.",
+  "settings.dataDirectory.title": "Données",
+  "settings.dataDirectory.description":
+    "Notes de tous les coffres, pièces jointes, Kanban et designs avec leurs conversations. Les autres sessions d’agents conservent leur historique dans le dossier propre à chaque agent. Fermez Soreno avant de sauvegarder ce dossier.",
+  "settings.dataDirectory.open": "Ouvrir le dossier des données",
+  "settings.dataDirectory.openError":
+    "Impossible d’ouvrir le dossier des données.",
   "app.crash.title": "Soreno a rencontré une erreur",
   "app.crash.description":
     "L’erreur a été enregistrée dans le dossier des journaux. Rechargez l’interface pour continuer.",

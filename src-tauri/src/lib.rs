@@ -360,6 +360,7 @@ pub fn run() {
             commands::app_update::install_rpm_update,
             commands::diagnostics::log_webview_error,
             commands::diagnostics::open_log_directory,
+            commands::diagnostics::open_data_directory,
             commands::library::save_attachment_image,
             commands::note_encryption::get_note_encryption_key,
             commands::note_encryption::store_note_encryption_key,

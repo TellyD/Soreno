@@ -22,3 +22,7 @@ export function reportWebviewError(
 export function openLogDirectory() {
   return invoke<void>("open_log_directory");
 }
+
+export function openDataDirectory() {
+  return invoke<void>("open_data_directory");
+}

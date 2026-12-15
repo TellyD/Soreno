@@ -802,6 +802,11 @@ export const en = {
     "Crashes are recorded automatically, without the content of your notes. Attach these files to a bug report.",
   "logs.open": "Open logs folder",
   "logs.openError": "Could not open the logs folder.",
+  "settings.dataDirectory.title": "Data",
+  "settings.dataDirectory.description":
+    "Notes of every vault, attachments, Kanban and designs with their conversations. Other agent sessions keep their history in each agent’s own folder. Close Soreno before backing up this folder.",
+  "settings.dataDirectory.open": "Open data folder",
+  "settings.dataDirectory.openError": "Could not open the data folder.",
   "app.crash.title": "Soreno ran into an error",
   "app.crash.description":
     "The error was recorded in the logs folder. Reload the interface to continue.",

@@ -1,5 +1,6 @@
+use std::path::PathBuf;
+
 use tauri::AppHandle;
-use tauri_plugin_opener::OpenerExt;
 
 use crate::log_file;
 
@@ -23,8 +24,17 @@ pub(crate) async fn log_webview_error(app: AppHandle, message: String) -> Result
 
 #[tauri::command]
 pub(crate) async fn open_log_directory(app: AppHandle) -> Result<(), String> {
-    let directory = log_file::directory(&app)?;
-    app.opener()
-        .open_path(directory.to_string_lossy(), None::<&str>)
-        .map_err(|error| error.to_string())
+    open_directory(log_file::directory(&app)?).await
+}
+
+#[tauri::command]
+pub(crate) async fn open_data_directory(app: AppHandle) -> Result<(), String> {
+    open_directory(crate::app_state::app_data_dir(&app)?).await
+}
+
+async fn open_directory(directory: PathBuf) -> Result<(), String> {
+    super::run_blocking(move || {
+        tauri_plugin_opener::open_path(directory, None::<&str>).map_err(|error| error.to_string())
+    })
+    .await
 }

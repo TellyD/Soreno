@@ -4,6 +4,7 @@ import {
   Bot,
   CaseUpper,
   Check,
+  Database,
   Files,
   FolderOpen,
   FileText,
@@ -37,7 +38,7 @@ import {
 import { useAppSettings, type AppSettingsPatch } from "../settings";
 import { agentGridLogPath } from "../data/agentSessionsApi";
 import { writeClipboardText } from "../data/clipboard";
-import { openLogDirectory } from "../data/diagnosticsApi";
+import { openDataDirectory, openLogDirectory } from "../data/diagnosticsApi";
 import {
   agentTextSizeOptions,
   noteLockMinutesOptions,
@@ -110,7 +111,6 @@ const settingsNavItems: {
 const settingsUpdateNotificationKey = "settings-update";
 const windowSizesNotificationKey = "settings-window-sizes";
 const terminalLogNotificationKey = "settings-terminal-log";
-const logDirectoryNotificationKey = "settings-log-directory";
 
 export function SettingsModal({
   noteEncryption,
@@ -196,12 +196,15 @@ export function SettingsModal({
     }
   }
 
-  async function handleOpenLogDirectory() {
+  async function handleOpenDirectory(
+    open: () => Promise<void>,
+    errorKey: TranslationKey,
+  ) {
     try {
-      await openLogDirectory();
-      dismissNotification(logDirectoryNotificationKey);
+      await open();
+      dismissNotification(errorKey);
     } catch {
-      notifyError(t("logs.openError"), { key: logDirectoryNotificationKey });
+      notifyError(t(errorKey), { key: errorKey });
     }
   }
 
@@ -490,8 +493,32 @@ export function SettingsModal({
                         <h5>{t("settings.logs.title")}</h5>
                         <p>{t("settings.logs.description")}</p>
                       </div>
-                      <Button onClick={() => void handleOpenLogDirectory()}>
+                      <Button
+                        onClick={() =>
+                          void handleOpenDirectory(
+                            openLogDirectory,
+                            "logs.openError",
+                          )
+                        }
+                      >
                         {t("logs.open")}
+                      </Button>
+                    </div>
+                    <div className="settings-section">
+                      <SettingsIcon icon={Database} />
+                      <div>
+                        <h5>{t("settings.dataDirectory.title")}</h5>
+                        <p>{t("settings.dataDirectory.description")}</p>
+                      </div>
+                      <Button
+                        onClick={() =>
+                          void handleOpenDirectory(
+                            openDataDirectory,
+                            "settings.dataDirectory.openError",
+                          )
+                        }
+                      >
+                        {t("settings.dataDirectory.open")}
                       </Button>
                     </div>
                     <div className="settings-section">
