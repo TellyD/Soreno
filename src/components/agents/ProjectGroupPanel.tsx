@@ -34,7 +34,6 @@ import type {
   AgentTaskMemberStatus,
 } from "../../domain/agentSessions";
 import type { ForgeKind } from "../../domain/forge";
-import { errorMessage } from "../../domain/errors";
 import {
   canResolveGitFile,
   canRestoreGitFile,
@@ -137,7 +136,7 @@ type ProjectGroupPanelProps = {
   /** Bumped when a forge sign-in succeeded: the requests tab reads again. */
   forgeLoginRevision?: number;
   /** A group worktree: its Branches view shows each member's state and offers to finish it. */
-  task?: { id: string; onFinish: () => void };
+  task?: { id: string; onFinish: () => void; finishing?: boolean };
   /** Tab to reopen on mount; the panel remounts whenever another project was selected meanwhile. */
   initialView?: ProjectGroupView;
   onViewChange?: (view: ProjectGroupView) => void;
@@ -254,15 +253,12 @@ export function ProjectGroupPanel({
     Record<string, AgentTaskMemberStatus>
   >({});
   const taskId = task?.id;
-  // Read again once a member's repository changes, so commits made meanwhile show up.
-  const taskStatusKey =
-    taskId && openedViews.has("branches")
-      ? JSON.stringify(
-          connected.map((member) => reads[member.id]?.repo?.version ?? ""),
-        )
-      : null;
+  // Bumped once per settled member refresh: the source branch can move without any member version changing.
+  const [refreshRevision, setRefreshRevision] = useState(0);
+  const readTaskStatus =
+    !!taskId && openedViews.has("branches") && refreshRevision > 0;
   useEffect(() => {
-    if (!taskStatusKey || !taskId) return;
+    if (!readTaskStatus || !taskId) return;
     let current = true;
     readAgentTaskFinishStatus(taskId).then(
       (statuses) => {
@@ -281,7 +277,7 @@ export function ProjectGroupPanel({
     return () => {
       current = false;
     };
-  }, [taskId, taskStatusKey]);
+  }, [readTaskStatus, refreshRevision, taskId]);
   const connectedKey = JSON.stringify(
     connected.map((member) => [member.id, gitReadScope(member)]),
   );
@@ -370,7 +366,7 @@ export function ProjectGroupPanel({
                       ? current[member.id].repo
                       : undefined,
                   error: formatOperationError(s, {
-                    message: errorMessage(error),
+                    message: gitErrorMessage(error),
                   }),
                   loading: false,
                 },
@@ -379,12 +375,11 @@ export function ProjectGroupPanel({
             },
           );
       });
-      return Promise.all(pending).then(
-        (published) =>
-          mountedRef.current &&
-          refreshId.current === id &&
-          published.every(Boolean),
-      );
+      return Promise.all(pending).then((published) => {
+        const current = mountedRef.current && refreshId.current === id;
+        if (current) setRefreshRevision((revision) => revision + 1);
+        return current && published.every(Boolean);
+      });
     },
     [connectedKey, s],
   );
@@ -438,6 +433,15 @@ export function ProjectGroupPanel({
     previousWorking.current = workingKey;
     if (ended && visible) void refresh();
   }, [refresh, visible, workingKey]);
+
+  // Closing the finish dialog: its merges moved source branches, so reread.
+  const finishing = task?.finishing;
+  const wasFinishing = useRef(finishing);
+  useEffect(() => {
+    const closed = wasFinishing.current && !finishing;
+    wasFinishing.current = finishing;
+    if (closed && visible) void refresh();
+  }, [finishing, refresh, visible]);
 
   useEffect(() => {
     if (!visible) return;
@@ -569,7 +573,9 @@ export function ProjectGroupPanel({
           if (current)
             setDiff({
               key,
-              error: formatOperationError(s, { message: errorMessage(error) }),
+              error: formatOperationError(s, {
+                message: gitErrorMessage(error),
+              }),
               loading: false,
             });
         },

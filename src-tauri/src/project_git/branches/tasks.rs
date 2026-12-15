@@ -385,13 +385,15 @@ pub(crate) fn delete_task(
     let mut removed = Vec::with_capacity(targets.len());
     let mut failure = None;
     let branch = &deletion.task.branch;
-    for ((worktree, (name, _)), (rooted, target)) in
+    for ((worktree, (name, source)), (rooted, target)) in
         deletion.worktrees.iter().zip(&members).zip(&targets)
     {
         let Some(target) = target else {
             removed.push(worktree.id.clone());
             // Its source may now point at another repository: never delete a branch there.
-            warnings.push(if delete_branches {
+            warnings.push(if source.is_none() {
+                format!("{name}: branch \"{branch}\" kept and worktree left untouched, its source repository is no longer registered in Soreno.")
+            } else if delete_branches {
                 format!("{name}: branch \"{branch}\" kept, the worktree had already been removed outside Soreno.")
             } else {
                 format!("{name}: the worktree had already been removed outside Soreno.")
@@ -423,11 +425,13 @@ pub(crate) fn delete_task(
     if let Some(failure) = failure {
         // The registry follows the disk: only the removed worktrees leave the task.
         deletion.delete_projects(removed)?;
+        // shortcut: the warnings of members kept so far are dropped here; add them to this error if a kept member's notice goes missing.
         return Err(format!("Worktree deletion stopped. {failure}"));
     }
     removed.push(folder.id.clone());
     deletion.delete_projects(removed)?;
     // shortcut: this warning is shown raw, so in English in a French UI; code it like errors if users report it.
+    // shortcut: a kept member named like a skills folder (.claude, .agents) loses its skill links here; pass kept members to the cleanup if that shows up.
     if !remove_empty_task_folder(&folder.environment, &folder.path) {
         warnings.push(format!(
             "The worktree folder is not empty; it was kept: {}",
@@ -457,17 +461,33 @@ fn removable_worktrees(
         .collect()
 }
 
-/// `None` when the worktree was already removed outside Soreno: its source no longer lists it.
+/// `None` when nothing is to be removed: the worktree was already removed outside Soreno (its
+/// source no longer lists it), or its source is unregistered so it cannot be proven to be the task's.
 fn removable_worktree(
     worktree: &AgentProject,
     source: Option<&AgentProject>,
 ) -> Result<(AgentProject, Option<GitWorktree>), GitError> {
+    let Some(source) = source else {
+        return Ok((worktree.clone(), None));
+    };
     let layout = match worktree_layout(worktree) {
         Ok(layout) => layout,
         // Git cannot run inside a removed worktree: its source repository tells instead.
         Err(error) => return removed_worktree(worktree, source, error),
     };
     let environment = &worktree.environment;
+    // Proves ownership: another repository's worktree may have replaced a removed member.
+    // The source may still list that path as prunable, so its repository root is compared.
+    if !same_worktree_path(
+        environment,
+        &worktree_layout(source)?.root_path,
+        &layout.root_path,
+    ) {
+        return Err(GitError::new(
+            "stale",
+            "this folder is no longer a worktree of its source repository.",
+        ));
+    }
     if layout
         .primary
         .as_ref()
@@ -511,7 +531,7 @@ fn removable_worktree(
 
 fn removed_worktree(
     worktree: &AgentProject,
-    source: Option<&AgentProject>,
+    source: &AgentProject,
     error: GitError,
 ) -> Result<(AgentProject, Option<GitWorktree>), GitError> {
     let unreachable = |reason: &str| {
@@ -520,8 +540,6 @@ fn removed_worktree(
             format!("{} ({reason})", error.message.trim_end_matches('.')),
         )
     };
-    let source = source
-        .ok_or_else(|| unreachable("its source repository is no longer registered in Soreno"))?;
     let layout = worktree_layout(source).map_err(|source_error| {
         unreachable(&format!(
             "its source repository is unreachable: {}",

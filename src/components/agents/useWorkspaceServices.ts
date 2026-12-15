@@ -399,8 +399,11 @@ export function useWorkspaceServices({
     for (const [projectId, sessionIds] of pending)
       void listLiveServiceSessions(projectId, sessionIds).then(
         (live) => {
+          // The bump runs even once this effect is stale: reattaching itself flips the rows to running.
           if (current && live.length > 0)
-            void reattachRef.current(projectId, live);
+            void reattachRef
+              .current(projectId, live)
+              .then(() => live.forEach(bumpRevision));
         },
         // An unreachable server leaves the rows idle; ▶ still reports it.
         () => undefined,

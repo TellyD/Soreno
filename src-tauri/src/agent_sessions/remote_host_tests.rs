@@ -420,6 +420,16 @@ fn stop_kills_the_whole_run_and_removes_its_directory() {
     let child: libc::pid_t = std::fs::read_to_string(&child).unwrap().parse().unwrap();
     std::fs::remove_dir_all(&gone).unwrap();
 
+    // With no installed copy left, the live run keeps the directory it is stopped through.
+    let installed = sandbox.home.join(".cache/soreno/host");
+    let aside = sandbox.home.join("host-aside");
+    std::fs::rename(&installed, &aside).unwrap();
+    let unstoppable = sandbox.run(&stop_script(&["s"]));
+    assert!(!unstoppable.status.success(), "{unstoppable:?}");
+    assert!(sandbox.dir(TERMINALS, "s").join("socket").exists());
+    std::fs::rename(&aside, &installed).unwrap();
+    assert_eq!(sandbox.probe(TERMINALS, "s"), RemoteHost::Live);
+
     // A Chat run lives under its own root, and an ended run's binary may be gone.
     sandbox.spawn(
         &host,
@@ -454,6 +464,40 @@ fn stop_kills_the_whole_run_and_removes_its_directory() {
     }
     // The program's own child went with its process group.
     wait_until("child killed", || unsafe { libc::kill(child, 0) } != 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn stop_lets_the_program_finish_its_term_handler() {
+    let sandbox = Sandbox::new("stop-grace");
+    let host = sandbox.host_path();
+    let fifo = sandbox.home.join("fifo");
+    assert!(Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap()
+        .success());
+    // Read-write: neither end blocks on opening, even once the program is killed.
+    let mut release = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&fifo)
+        .unwrap();
+    sandbox.spawn(
+        &host,
+        "pipes",
+        CONVERSATIONS,
+        "chat",
+        "",
+        None,
+        r#"trap ': > "$HOME/term"; read x < "$HOME/fifo"; : > "$HOME/saved"; exit 0' TERM; : > "$HOME/ready"; while :; do sleep 1; done"#,
+    );
+    wait_until("program ready", || sandbox.home.join("ready").exists());
+    let mut stop = sandbox.command(&stop_script(&["chat"])).spawn().unwrap();
+    wait_until("program got TERM", || sandbox.home.join("term").exists());
+    release.write_all(b"\n").unwrap();
+    assert!(stop.wait().unwrap().success());
+    assert!(sandbox.home.join("saved").exists());
 }
 
 #[cfg(target_os = "linux")]

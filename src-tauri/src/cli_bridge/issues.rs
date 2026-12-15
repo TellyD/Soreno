@@ -669,13 +669,13 @@ pub(super) fn update(
                 return Err(conflict(&current));
             }
             // shortcut: a Linear edit landing between this check and the update is overwritten, Linear has no conditional update; compare again after the update and report it if users lose edits.
-            block_on(linear::update_requested_issue(
+            let revision = block_on(linear::update_requested_issue(
                 &header.id,
                 edit.title.as_deref(),
                 description.as_deref(),
                 state.as_ref().map(|(id, _)| id.as_str()),
             ))?;
-            written_revision(linear_revision(&header.id), &handle)
+            written_revision(Ok(revision), &handle)
         }
     };
     let status = state.map(|(_, name)| name);

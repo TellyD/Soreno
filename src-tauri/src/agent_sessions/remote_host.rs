@@ -17,13 +17,17 @@ macro_rules! purge_prompt {
 const PURGE_PROMPT: &str = purge_prompt!();
 // The grid decodes UTF-8 only: under a POSIX locale (no LANG from a macOS GUI app) readline
 // misreads U+00A0 and non-ASCII prompts. A set LC_ALL overrides LC_CTYPE, so it is the one replaced.
+// Without a terminal, `trap : TERM` (reset by exec) keeps the wrapper, the group leader, until its
+// program ends on Stop. shortcut: a terminal run's foreground job gets only the hangup, no TERM
+// grace, and a HUP-tolerant one survives Stop; terminate run-owned, identity-checked processes if
+// users hit it.
 const WRAPPER: &str = concat!(
-    r#"d=$1; case $(locale charmap 2>/dev/null) in UTF-8) ;; *) for l in C.UTF-8 en_US.UTF-8; do [ "$(LC_ALL=$l locale charmap 2>/dev/null)" = UTF-8 ] && { if [ -n "${LC_ALL:-}" ]; then export LC_ALL=$l; else export LC_CTYPE=$l; fi; break; }; done;; esac; "${SHELL:-/bin/bash}" -ilc "$2"; code=$?; "#,
+    r#"[ -t 0 ] || trap : TERM; d=$1; case $(locale charmap 2>/dev/null) in UTF-8) ;; *) for l in C.UTF-8 en_US.UTF-8; do [ "$(LC_ALL=$l locale charmap 2>/dev/null)" = UTF-8 ] && { if [ -n "${LC_ALL:-}" ]; then export LC_ALL=$l; else export LC_CTYPE=$l; fi; break; }; done;; esac; "${SHELL:-/bin/bash}" -ilc "$2"; code=$?; "#,
     purge_prompt!(),
     r#"; exit "$code""#
 );
 const CONVERSATION_WRAPPER: &str = concat!(
-    r#"d=$1; "${SHELL:-/bin/bash}" -ilc "$2"; code=$?; "#,
+    r#"[ -t 0 ] || trap : TERM; d=$1; "${SHELL:-/bin/bash}" -ilc "$2"; code=$?; "#,
     purge_prompt!(),
     r#"; exit "$code""#
 );
@@ -404,20 +408,24 @@ fn stop_keys_script(keys: &[String]) -> String {
         .flat_map(|key| [TERMINALS, CONVERSATIONS].map(|root| format!("{root}/{key}")))
         .collect::<Vec<_>>()
         .join(" ");
+    // shortcut: a stale socket (master SIGKILLed) with no host installed blocks deletion until a
+    // launch reinstalls soreno-host, as stopping never calls `ensure`; reinstall first if users hit it.
     format!(
         r#"set -u
 base="$HOME/.cache/soreno"
-stopping=
+stopping= unstoppable=
 for k in {keys}; do
   d="$base/$k"
   [ -f "$d/host" ] || continue
   {SESSION_HOST}
-  [ -n "$exe" ] || continue
+  # A master removes its socket on exit: without one the run is dead, else it must stay findable.
+  [ -n "$exe" ] || {{ [ -S "$d/socket" ] && unstoppable=1; continue; }}
   "$exe" stop "$d" & stopping="$stopping $!"
 done
 for p in $stopping; do
   wait "$p" || {{ printf 'A soreno-host session did not stop.\n' >&2; exit 1; }}
 done
+[ -z "$unstoppable" ] || {{ printf 'No soreno-host can stop a running session.\n' >&2; exit 1; }}
 for k in {keys}; do d="$base/$k"; {PURGE_PROMPT}; rm -rf -- "$d" || exit 1; done"#
     )
 }

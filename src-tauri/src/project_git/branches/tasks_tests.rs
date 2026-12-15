@@ -314,6 +314,88 @@ fn refuses_to_delete_a_task_whose_missing_worktree_is_still_registered() {
 }
 
 #[test]
+fn refuses_to_delete_a_member_replaced_by_another_repository_worktree() {
+    let fixture = Fixture::new();
+    fixture.create("one", "feat/one").unwrap();
+    let web = fixture.folder("one").join("web");
+    // Not pruned: Web still lists this path, now held by another repository.
+    std::fs::remove_dir_all(&web).unwrap();
+    let other = fixture.repository("other");
+    std::fs::create_dir_all(&other).unwrap();
+    fixture.git("other", &["init", "-q"]);
+    fixture.git("other", &["commit", "-q", "--allow-empty", "-m", "other"]);
+    fixture.git(
+        "other",
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat/one",
+            web.to_str().unwrap(),
+        ],
+    );
+    let other_head = fixture.git("other", &["rev-parse", "feat/one"]);
+    let projects = fixture.project_ids();
+
+    let error = delete_task(&fixture.sessions, "one", true, None).unwrap_err();
+    assert!(error.starts_with("Web: "), "{error}");
+    assert!(web.join(".git").exists());
+    assert_eq!(fixture.git("other", &["rev-parse", "feat/one"]), other_head);
+    assert!(fixture.folder("one").join("api").join("tracked").exists());
+    assert!(!fixture
+        .git("api", &["branch", "--list", "feat/one"])
+        .is_empty());
+    assert_eq!(fixture.project_ids(), projects);
+}
+
+#[test]
+fn keeps_the_worktree_and_branch_of_a_member_whose_source_is_no_longer_registered() {
+    for removed_outside in [false, true] {
+        let fixture = Fixture::new();
+        fixture.create("one", "feat/one").unwrap();
+        fixture
+            .sessions
+            .save_group(AgentProjectGroupInput {
+                id: "group".into(),
+                name: "Group".into(),
+                project_ids: vec!["api".into()],
+                color: None,
+            })
+            .unwrap();
+        fixture.sessions.delete_project("web").unwrap();
+        let web = fixture.folder("one").join("web");
+        if removed_outside {
+            std::fs::remove_dir_all(&web).unwrap();
+        } else {
+            // Dirty: nothing is removed there, so it must not refuse the deletion.
+            std::fs::write(web.join("draft"), "unsaved\n").unwrap();
+        }
+
+        let deletion = delete_task(&fixture.sessions, "one", true, None).unwrap();
+        let kept = deletion
+            .warnings
+            .iter()
+            .filter(|warning| warning.contains("branch \"feat/one\" kept"))
+            .count();
+        assert_eq!(kept, 1, "{:?}", deletion.warnings);
+        assert_eq!(web.join("draft").exists(), !removed_outside);
+        assert_eq!(fixture.git("web", &["worktree", "list"]).lines().count(), 2);
+        assert!(!fixture
+            .git("web", &["branch", "--list", "feat/one"])
+            .is_empty());
+        assert!(!fixture
+            .project_ids()
+            .iter()
+            .any(|id| id.starts_with("task-one")));
+        assert!(fixture.sessions.workspace().unwrap().tasks.is_empty());
+        assert!(fixture
+            .git("api", &["branch", "--list", "feat/one"])
+            .is_empty());
+    }
+}
+
+#[test]
 fn rollback_keeps_a_created_branch_another_worktree_checked_out_meanwhile() {
     let fixture = Fixture::new();
     let task = fixture.create("one", "feat/one").unwrap();

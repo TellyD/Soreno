@@ -7,6 +7,7 @@ use std::{
     sync::OnceLock,
 };
 
+// shortcut: agents that run commands, designers included, can read this file and sign as another session; hide it from them (Codex `deny`) if designer confinement must hold.
 const SECRET_FILE: &str = "cli-secret";
 const SECRET_LENGTH: usize = 32;
 

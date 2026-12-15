@@ -108,7 +108,7 @@ helper={helper}
 (h="$base/bin" t="$base/bin/.soreno-attach.$$"
 umask 077 && mkdir -p -- "$h" && [ ! -L "$base" ] && [ ! -L "$h" ] || exit
 [ "$(cat -- "$h/soreno-attach" 2>/dev/null)" != "$helper" ] || exit
-printf '%s\n' "$helper" > "$t" && chmod 700 "$t" && mv -f -- "$t" "$h/soreno-attach" || rm -f -- "$t") 2>/dev/null || :
+printf '%s\n' "$helper" > "$t" && chmod 700 "$t" && [ ! -d "$h/soreno-attach" ] && mv -f -- "$t" "$h/soreno-attach" || rm -f -- "$t") 2>/dev/null || :
 {cli}
 versions="$base/host"
 dir="$versions/{hash}"
@@ -143,6 +143,8 @@ cat > "$tmp"
 chmod 700 "$tmp"
 [ "$(hash_file "$tmp")" = {hash} ] || exit 23
 "$tmp" --version >/dev/null 2>&1 || exit 24
+# `mv` would move the file inside a directory, even through a link.
+[ ! -d "$t" ] || exit 25
 mv -f "$tmp" "$t"
 trap - EXIT HUP INT TERM
 a="$HOME/.config/soreno/automations"
@@ -210,7 +212,7 @@ mod tests {
         home
     }
 
-    fn run(script: &str, home: &std::path::Path, input: Option<&[u8]>) -> Vec<u8> {
+    fn output(script: &str, home: &std::path::Path, input: Option<&[u8]>) -> std::process::Output {
         let mut child = Command::new("sh")
             .args(["-c", script])
             .env("HOME", home)
@@ -221,7 +223,11 @@ mod tests {
         if let Some(input) = input {
             child.stdin.take().unwrap().write_all(input).unwrap();
         }
-        let output = child.wait_with_output().unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    fn run(script: &str, home: &std::path::Path, input: Option<&[u8]>) -> Vec<u8> {
+        let output = output(script, home, input);
         assert!(
             output.status.success(),
             "{}",
@@ -292,6 +298,21 @@ mod tests {
     }
 
     #[test]
+    fn installation_never_publishes_into_a_linked_directory() {
+        let home = home("host-install-link");
+        let (binary, _) = native();
+        let elsewhere = home.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let dir = home.join(".cache/soreno/host").join(binary.hash);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, dir.join("soreno-host")).unwrap();
+        let installed = output(&install_script(binary.hash), &home, Some(binary.bytes));
+        assert_eq!(installed.status.code(), Some(25), "{installed:?}");
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
     fn the_cli_is_installed_privately_where_launches_put_it_on_path() {
         let home = home("cli-install");
         let (_, cli) = native();
@@ -341,6 +362,12 @@ mod tests {
         std::os::unix::fs::symlink(&elsewhere, bin).unwrap();
         assert_eq!(run(&cache_script("0", "0"), &home, None), b"sm");
         assert!(!elsewhere.join("soreno-attach").exists());
+
+        std::fs::remove_file(bin).unwrap();
+        std::fs::create_dir(bin).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &helper).unwrap();
+        assert_eq!(run(&cache_script("0", "0"), &home, None), b"sm");
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
         std::fs::remove_dir_all(home).unwrap();
     }
 

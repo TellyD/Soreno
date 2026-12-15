@@ -255,7 +255,6 @@ export function TaskFinishDialog({
           // Its branch is force-deleted: commits the source branch no longer holds would be lost.
           (step.deleteBranches &&
             choice !== "push" &&
-            choice !== "merge" &&
             (now.ahead !== 0 || taskBaseUnknown(now))) ||
           // Removing the worktree would leave its commits on no branch.
           taskDetachedCommits(now)

@@ -4363,6 +4363,7 @@ export function AgentWorkspace({
                     selectedTask && {
                       id: selectedTask.id,
                       onFinish: () => setFinishingTask(selectedTask),
+                      finishing: finishingTask?.id === selectedTask.id,
                     }
                   }
                 />

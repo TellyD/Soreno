@@ -2555,6 +2555,20 @@ describe("finishing a task", () => {
     );
     await click("Terminer", dialog());
   }
+  async function finishDeletingBranches() {
+    await action("feat/x", "Terminer…");
+    await vi.waitFor(() =>
+      expect(button("Terminer", dialog()).disabled).toBe(false),
+    );
+    const deleteBranches = [...dialog().querySelectorAll("label")]
+      .find((label) =>
+        label.textContent?.startsWith("Supprimer aussi les branches locales"),
+      )!
+      .querySelector<HTMLButtonElement>('[role="checkbox"]')!;
+    await act(async () => deleteBranches.click());
+    expect(deleteBranches.getAttribute("aria-checked")).toBe("true");
+    await click("Terminer", dialog());
+  }
 
   it("pushes and opens the PR, merges, then deletes the task", async () => {
     addFinishableTask();
@@ -2612,6 +2626,45 @@ describe("finishing a task", () => {
     expect(container.querySelector(".agent-worktree-name")).toBeNull();
   });
 
+  it("rereads the open task overview after finishing without deleting the worktrees", async () => {
+    addFinishableTask();
+    setGitPanelContainer(document.createElement("div"));
+    document.body.append(gitPanelContainer);
+    await render(false, null, gitPanelContainer);
+    await click("feat/x");
+    await vi.waitFor(() =>
+      expect(gitApi.readGitRepository).toHaveBeenCalledWith("w2"),
+    );
+
+    await action("feat/x", "Terminer…");
+    await vi.waitFor(() =>
+      expect(button("Terminer", dialog()).disabled).toBe(false),
+    );
+    const remove = [...dialog().querySelectorAll("label")]
+      .find((label) =>
+        label.textContent?.startsWith(
+          agentStringsForLocale("fr-FR").finishTaskRemove,
+        ),
+      )!
+      .querySelector<HTMLButtonElement>('[role="checkbox"]')!;
+    await act(async () => remove.click());
+    await click("Terminer", dialog());
+    await vi.waitFor(() => expect(api.mergeAgentTaskMember).toHaveBeenCalled());
+    await vi.waitFor(() =>
+      expect(button("Fermer", dialog()).disabled).toBe(false),
+    );
+    const docsReads = () =>
+      vi
+        .mocked(gitApi.readGitRepository)
+        .mock.calls.filter(([id]) => id === "w2").length;
+    const before = docsReads();
+
+    await click("Fermer", dialog());
+
+    expect(api.deleteAgentTask).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(docsReads()).toBeGreaterThan(before));
+  });
+
   it("deletes nothing when a repository gains a commit during the run", async () => {
     addFinishableTask();
     const statuses = await api.readAgentTaskFinishStatus("t1");
@@ -2657,19 +2710,8 @@ describe("finishing a task", () => {
       return { oid: null, message: "", warning: null };
     });
     await render();
-    await action("feat/x", "Terminer…");
-    await vi.waitFor(() =>
-      expect(button("Terminer", dialog()).disabled).toBe(false),
-    );
-    const deleteBranches = [...dialog().querySelectorAll("label")]
-      .find((label) =>
-        label.textContent?.startsWith("Supprimer aussi les branches locales"),
-      )!
-      .querySelector<HTMLButtonElement>('[role="checkbox"]')!;
-    await act(async () => deleteBranches.click());
-    expect(deleteBranches.getAttribute("aria-checked")).toBe("true");
 
-    await click("Terminer", dialog());
+    await finishDeletingBranches();
 
     await vi.waitFor(() =>
       expect(dialog().querySelector('[role="alert"]')?.textContent).toBe(
@@ -2678,6 +2720,47 @@ describe("finishing a task", () => {
     );
     expect(api.deleteAgentTask).not.toHaveBeenCalled();
   });
+
+  it.each([
+    { ahead: 0, deleted: true },
+    // Docs' main branch is reset after the merge: its HEAD did not move.
+    { ahead: 1, deleted: false },
+  ])(
+    "rechecks a merged branch before deleting it (ahead $ahead after the merge)",
+    async ({ ahead, deleted }) => {
+      addFinishableTask();
+      const statuses = await api.readAgentTaskFinishStatus("t1");
+      vi.mocked(api.mergeAgentTaskMember).mockImplementation(async () => {
+        vi.mocked(api.readAgentTaskFinishStatus).mockResolvedValue(
+          statuses.map((status) => ({
+            ...status,
+            ahead: status.worktreeProjectId === "w2" ? ahead : 0,
+          })),
+        );
+        return null;
+      });
+      await render();
+
+      await finishDeletingBranches();
+
+      if (deleted)
+        await vi.waitFor(() =>
+          expect(api.deleteAgentTask).toHaveBeenCalledExactlyOnceWith(
+            "t1",
+            true,
+            { w1: "c".repeat(40), w2: "c".repeat(40) },
+          ),
+        );
+      else {
+        await vi.waitFor(() =>
+          expect(dialog().querySelector('[role="alert"]')?.textContent).toBe(
+            "Modifié pendant l’opération : Docs. Relancez Terminer.",
+          ),
+        );
+        expect(api.deleteAgentTask).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it("stops on a merge conflict, before deleting anything", async () => {
     addFinishableTask();

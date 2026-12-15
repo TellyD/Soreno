@@ -533,13 +533,13 @@ fn agent_team<'a>(
     })
 }
 
-/// Applies a new title, description and/or state to an issue in one mutation.
+/// Applies a new title, description and/or state to an issue in one mutation; returns its new revision.
 pub async fn update_requested_issue(
     issue_id: &str,
     title: Option<&str>,
     description: Option<&str>,
     state_id: Option<&str>,
-) -> Result<()> {
+) -> Result<String> {
     let mut input = json!({});
     if let Some(title) = title {
         input["title"] = json!(kanban::required_title(title)?);
@@ -556,7 +556,7 @@ pub async fn update_requested_issue(
     let update = graphql::<IssueUpdateData>(&client, &api_key, UPDATE_ISSUE_MUTATION, variables)
         .await?
         .issue_update;
-    applied_issue_update(update, &ProjectLinks::default()).map(drop)
+    applied_issue_update(update, &ProjectLinks::default()).map(|issue| issue.updated_at)
 }
 
 /// The workflow states of the issue's team, in board order.

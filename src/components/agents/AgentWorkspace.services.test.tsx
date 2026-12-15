@@ -26,6 +26,7 @@ import {
 } from "./AgentWorkspaceTestHarness";
 import * as api from "../../data/agentSessionsApi";
 import * as projectFilesApi from "../../data/projectFilesApi";
+import { deferred } from "../../testing/deferred";
 
 const serviceTerminal = () =>
   container.querySelector<HTMLElement>('[data-terminal="service-api"]');
@@ -303,9 +304,13 @@ it("reattaches an idle SSH service whose run still lives on the server, without 
   enableProjectServices();
   data.statuses.find((status) => status.sessionId === "service-api")!.state =
     "idle";
-  vi.mocked(api.listLiveServiceSessions).mockResolvedValue(["service-api"]);
+  const probe = deferred<string[]>();
+  vi.mocked(api.listLiveServiceSessions).mockReturnValue(probe.promise);
   await render();
+  await toggleServices();
+  const revision = serviceTerminal()!.dataset.revision;
 
+  await act(async () => probe.resolve(["service-api"]));
   await vi.waitFor(() =>
     expect(api.startAgentSession).toHaveBeenCalledExactlyOnceWith(
       "service-api",
@@ -315,6 +320,9 @@ it("reattaches an idle SSH service whose run still lives on the server, without 
     "service-api",
   ]);
   expect(api.saveAgentSession).not.toHaveBeenCalled();
+  await vi.waitFor(() =>
+    expect(serviceTerminal()!.dataset.revision).not.toBe(revision),
+  );
 });
 
 it("offers to stop a lost Soreno run that holds the port of a stopped service", async () => {

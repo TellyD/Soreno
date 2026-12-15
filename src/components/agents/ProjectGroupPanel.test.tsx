@@ -631,6 +631,77 @@ it("shows each repository's state in a group worktree's branches and offers to f
   expect(onFinish).toHaveBeenCalledOnce();
 });
 
+const taskStatus = (worktreeProjectId: string, ahead: number) => ({
+  branch: "feat/x",
+  head: "c".repeat(40),
+  operation: null,
+  worktreeProjectId,
+  sourceProjectId: `source-${worktreeProjectId}`,
+  base: "main",
+  ahead,
+  changes: 0,
+});
+const taskRows = () => host.querySelector(".git-branch-groups")?.textContent;
+
+it("rereads a task's status on focus even when no member repository changed", async () => {
+  const { finishTaskAhead } = agentStringsForLocale("fr-FR");
+  vi.mocked(api.readGitRepository).mockResolvedValue(repository({}));
+  vi.mocked(api.readGitBranches).mockResolvedValue([]);
+  vi.mocked(agentApi.readAgentTaskFinishStatus).mockResolvedValue([
+    taskStatus("api", 1),
+  ]);
+  await render([member("api", "API")], [], [], {
+    groupName: "feat/x",
+    task: { id: "t1", onFinish: vi.fn() },
+  });
+  await openTab("Branches");
+  await vi.waitFor(() =>
+    expect(taskRows()).toContain(finishTaskAhead(1, "main")),
+  );
+
+  // The source branch was fast-forwarded: the member version stays "v1".
+  vi.mocked(agentApi.readAgentTaskFinishStatus).mockResolvedValue([
+    taskStatus("api", 0),
+  ]);
+  await act(async () => window.dispatchEvent(new Event("focus")));
+
+  await vi.waitFor(() =>
+    expect(taskRows()).toContain(finishTaskAhead(0, "main")),
+  );
+  expect(taskRows()).not.toContain(finishTaskAhead(1, "main"));
+});
+
+it("reads a task's status once per member refresh batch", async () => {
+  const { finishTaskAhead } = agentStringsForLocale("fr-FR");
+  const reads = {
+    api: deferred<GitRepository>(),
+    docs: deferred<GitRepository>(),
+  };
+  vi.mocked(api.readGitRepository).mockImplementation(
+    (projectId) => reads[projectId as keyof typeof reads].promise,
+  );
+  vi.mocked(api.readGitBranches).mockResolvedValue([]);
+  vi.mocked(agentApi.readAgentTaskFinishStatus).mockResolvedValue([
+    taskStatus("api", 2),
+    taskStatus("docs", 1),
+  ]);
+  await render([member("api", "API"), member("docs", "Docs")], [], [], {
+    groupName: "feat/x",
+    task: { id: "t1", onFinish: vi.fn() },
+    initialView: "branches",
+  });
+
+  await act(async () => reads.api.resolve(repository({ version: "a1" })));
+  expect(agentApi.readAgentTaskFinishStatus).not.toHaveBeenCalled();
+  await act(async () => reads.docs.resolve(repository({ version: "d1" })));
+
+  await vi.waitFor(() =>
+    expect(taskRows()).toContain(finishTaskAhead(2, "main")),
+  );
+  expect(taskRows()).toContain(finishTaskAhead(1, "main"));
+  expect(agentApi.readAgentTaskFinishStatus).toHaveBeenCalledOnce();
+});
+
 it("fetches every member and fast-forwards only the ones behind", async () => {
   vi.mocked(api.readGitRepository).mockImplementation(async (projectId) =>
     repository({
@@ -1265,6 +1336,19 @@ it("shows a repository read error instead of a clean state", async () => {
   expect(host.textContent).not.toContain("private backend detail");
   expect(host.textContent).not.toContain("Aucun changement");
   expect(api.stageGitFiles).not.toHaveBeenCalled();
+
+  // IPC rejects with a structured GitError, whose cause must survive.
+  vi.mocked(api.readGitRepository).mockRejectedValue({
+    code: "inaccessible",
+    message: "private backend detail",
+  });
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  await vi.waitFor(() =>
+    expect(host.textContent).toContain(
+      agentStringsForLocale("fr-FR").operationGitInaccessible,
+    ),
+  );
+  expect(host.textContent).not.toContain("private backend detail");
 });
 
 it("hides a clean project", async () => {
