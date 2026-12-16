@@ -106,7 +106,7 @@ export type DesignConversationEntry = {
   frameIds: string[];
 };
 
-/** What a canvas gesture changes; html and title belong to the agent. */
+/** Geometry gestures are independent of HTML edits and agent-written titles. */
 export type DesignFrameGeometry = Pick<
   DesignFrame,
   "boardId" | "id" | "x" | "y" | "width" | "height" | "z"

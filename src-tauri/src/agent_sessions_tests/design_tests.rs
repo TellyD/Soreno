@@ -775,6 +775,186 @@ fn a_deleted_frame_referencing_assets_in_attributes_text_and_scripts_comes_back(
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
+fn html_change(frame: &DesignFrame, after: &str) -> DesignFrameHtmlChange {
+    DesignFrameHtmlChange {
+        id: frame.id.clone(),
+        before: frame.html.clone(),
+        after: format!("{after}</html>"),
+    }
+}
+
+#[test]
+fn an_html_edit_rewrites_its_frames_together_only_from_their_current_html() {
+    let (state, directory, board) = board_fixture(Some("project"));
+    ingest(&state, &board, "a", "<title>A</title><p>moved</p>").unwrap();
+    ingest(&state, &board, "b", "<title>B</title>").unwrap();
+    state
+        .update_design_frames(vec![moved(&board, "a", -50.0, 30.0, 800.0, 600.0, 7)])
+        .unwrap();
+    let find = |id: &str| {
+        state
+            .design_frames(&board.id)
+            .unwrap()
+            .into_iter()
+            .find(|frame| frame.id == id)
+            .unwrap()
+    };
+    let (a, b) = (find("a"), find("b"));
+    let board_date = || {
+        state
+            .design_boards()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.id == board.id)
+            .unwrap()
+            .updated_at
+    };
+    let old = "2000-01-01T00:00:00.000Z";
+    state
+        .kanban(|db, _| {
+            db.execute("UPDATE design_boards SET updated_at=?1", [old])
+                .map_err(|error| error.to_string())
+        })
+        .unwrap();
+    let svg =
+        "<svg><title>Icon</title></svg><meta name=soreno-frame content=width=2000,height=2000>";
+    state
+        .edit_design_frame_html(
+            &board.id,
+            vec![
+                html_change(&a, svg),
+                html_change(&b, "<title>B</title><p>moved</p>"),
+            ],
+            None,
+        )
+        .unwrap();
+    let (a2, b2) = (find("a"), find("b"));
+    // Only the HTML changes, like a gesture: the title, geometry and write time stay the agent's.
+    let html = format!("{svg}</html>");
+    assert_eq!(a2, DesignFrame { html, ..a });
+    assert_eq!(b2.html, "<title>B</title><p>moved</p></html>");
+    assert_eq!(b2.updated_at, b.updated_at);
+    assert_ne!(board_date(), old);
+
+    // The agent rewrites `b` after the editor read it: neither frame changes.
+    ingest(&state, &board, "b", "<p>agent</p>").unwrap();
+    let stale = vec![
+        html_change(&a2, "<p>user</p>"),
+        html_change(&b2, "<p>user</p>"),
+    ];
+    let refused = state.edit_design_frame_html(&board.id, stale, None);
+    assert!(refused.unwrap_err().starts_with("[Design/frameChanged]"));
+    assert_eq!(find("a"), a2);
+    assert!(find("b").html.contains("agent"));
+
+    let (a2, b3) = (find("a"), find("b"));
+    state.delete_design_frame(&board.id, "b", None).unwrap();
+    for changes in [
+        vec![html_change(&b3, "<p>user</p>")],
+        vec![],
+        vec![html_change(&a2, "<p>1</p>"), html_change(&a2, "<p>2</p>")],
+        vec![
+            html_change(&a2, "<p>1</p>"),
+            html_change(&b3, "<p>2</p>"),
+            html_change(&a2, "<p>3</p>"),
+        ],
+        vec![DesignFrameHtmlChange {
+            after: "<p>unfinished".into(),
+            ..html_change(&a2, "")
+        }],
+        vec![html_change(
+            &a2,
+            &format!("<img src=soreno-asset:{}>", "1".repeat(64)),
+        )],
+    ] {
+        assert!(state
+            .edit_design_frame_html(&board.id, changes, None)
+            .is_err());
+    }
+    assert_eq!(find("a"), a2);
+
+    // Two editors saving from the same HTML: exactly one wins.
+    let results = std::thread::scope(|scope| {
+        ["one", "two"]
+            .map(|text| {
+                let change = html_change(&a2, &format!("<p>{text}</p>"));
+                let (state, board_id) = (&state, &board.id);
+                scope.spawn(move || state.edit_design_frame_html(board_id, vec![change], None))
+            })
+            .map(|thread| thread.join().unwrap())
+    });
+    let winner = results.iter().position(Result::is_ok).unwrap();
+    assert!(results[1 - winner].is_err());
+    assert_eq!(
+        find("a").html,
+        format!("<p>{}</p></html>", ["one", "two"][winner])
+    );
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn an_html_edit_takes_only_the_pasted_blocks_assets_from_the_named_source_board() {
+    let (state, directory, source) = board_fixture(Some("project"));
+    let target = create_board(&state, Some("project"), &directory);
+    let import = |extension, bytes: &[u8]| {
+        state
+            .cli_import_asset(&source.session_id, &source.id, Some(extension), bytes)
+            .unwrap()
+    };
+    let reference = import("png", b"\x89PNG\r\n\x1a\npixels");
+    let other = import("gif", b"GIF89a");
+    let hash = reference.strip_prefix("soreno-asset:").unwrap();
+    let other_hash = other.strip_prefix("soreno-asset:").unwrap();
+    ingest(&state, &target, "home", "<title>Home</title>").unwrap();
+    let home = state.design_frames(&target.id).unwrap().pop().unwrap();
+    let pasted = || vec![html_change(&home, &format!("<img src=\"{reference}\">"))];
+    let from = |board_id: &str, hashes: &[&str]| DesignPasteSource {
+        board_id: board_id.into(),
+        hashes: hashes.iter().map(|hash| (*hash).into()).collect(),
+    };
+
+    for paste_source in [None, Some(from(&target.id, &[hash]))] {
+        assert!(state
+            .edit_design_frame_html(&target.id, pasted(), paste_source)
+            .is_err());
+    }
+    // The target's own text turned literal names a source asset the block did not bring: all refused.
+    let literal = vec![html_change(
+        &home,
+        &format!("<img src=\"{reference}\"><p>{other}</p>"),
+    )];
+    assert!(state
+        .edit_design_frame_html(&target.id, literal, Some(from(&source.id, &[hash])))
+        .unwrap_err()
+        .starts_with("Unknown design asset"));
+    // A stale frame wins over its missing assets.
+    let stale = vec![DesignFrameHtmlChange {
+        before: "<p>old</p></html>".into(),
+        ..html_change(&home, &format!("<p>{other}</p>"))
+    }];
+    assert!(state
+        .edit_design_frame_html(&target.id, stale, None)
+        .unwrap_err()
+        .starts_with("[Design/frameChanged]"));
+    assert_eq!(state.design_frames(&target.id).unwrap(), vec![home.clone()]);
+    assert!(state.design_asset(&target.id, hash).is_err());
+    assert!(state.design_asset(&target.id, other_hash).is_err());
+    state
+        .edit_design_frame_html(
+            &target.id,
+            pasted(),
+            Some(from(&source.id, &[hash, other_hash])),
+        )
+        .unwrap();
+    // Listed but absent from the result: not granted.
+    assert!(state.design_asset(&target.id, other_hash).is_err());
+    assert_eq!(state.design_asset(&target.id, hash).unwrap().0, "image/png");
+    // The asset now belongs to the target: it survives the source board.
+    state.delete_design_board(&source.id).unwrap();
+    assert_eq!(state.design_asset(&target.id, hash).unwrap().0, "image/png");
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
 #[test]
 fn the_conversation_keeps_prompts_and_each_designer_turn_with_its_frames() {
     let (state, directory, board) = board_fixture(None);

@@ -18,6 +18,8 @@ export type NotificationInput = {
   action?: NotificationAction;
   /** Runs only when the user closes the notification, not on programmatic removal. */
   onDismiss?: () => void;
+  /** A recovery path never evicted: past the limit it waits hidden until a shown one goes away. */
+  keep?: boolean;
 };
 
 type NotificationOptions = Omit<NotificationInput, "message" | "tone">;
@@ -29,6 +31,7 @@ export type AppNotification = {
   tone: NotificationTone;
   action?: NotificationAction;
   onDismiss?: () => void;
+  keep?: boolean;
   occurrences: number;
   revision: number;
 };
@@ -36,6 +39,8 @@ export type AppNotification = {
 const maxNotifications = 4;
 const listeners = new Set<() => void>();
 let notifications: readonly AppNotification[] = [];
+// Kept notifications pushed out of view, oldest first.
+let waiting: AppNotification[] = [];
 let nextId = 1;
 let nextRevision = 1;
 
@@ -52,8 +57,19 @@ function notificationKey(input: NotificationInput): string {
 function evictOverflow(items: AppNotification[]): AppNotification[] {
   while (items.length > maxNotifications) {
     const transient = items.findIndex((item) => item.action === undefined);
-    items.splice(transient === -1 ? 0 : transient, 1);
+    // shortcut: four visible drafts crowd out a new retry action; queue it too if recovery often overlaps other failures.
+    const index =
+      transient === -1 ? items.findIndex((item) => !item.keep) : transient;
+    if (index === -1) waiting.push(items.shift()!);
+    else items.splice(index, 1);
   }
+  return items;
+}
+
+// The most recently hidden kept notifications come back first, in their original place.
+function refill(items: AppNotification[]): AppNotification[] {
+  while (items.length < maxNotifications && waiting.length > 0)
+    items.unshift(waiting.pop()!);
   return items;
 }
 
@@ -70,10 +86,12 @@ function notify(input: NotificationInput): string {
     tone,
     action: input.action,
     onDismiss: input.onDismiss,
+    keep: input.keep,
     occurrences: repeated ? existing.occurrences + 1 : 1,
     revision: nextRevision++,
   };
 
+  waiting = waiting.filter((item) => item.key !== key);
   publish(
     evictOverflow([
       ...notifications.filter((item) => item.key !== key),
@@ -105,22 +123,24 @@ export function notifyInfo(
 }
 
 export function dismissNotification(key: string) {
+  waiting = waiting.filter((item) => item.key !== key);
   if (notifications.some((item) => item.key === key)) {
-    publish(notifications.filter((item) => item.key !== key));
+    publish(refill(notifications.filter((item) => item.key !== key)));
   }
 }
 
 export function closeNotification(key: string) {
   const closed = notifications.find((item) => item.key === key);
   if (!closed) return;
-  publish(notifications.filter((item) => item !== closed));
+  publish(refill(notifications.filter((item) => item !== closed)));
   closed.onDismiss?.();
 }
 
+/** Closes the shown notifications only: hidden kept ones take their place. */
 export function clearNotifications() {
   const closed = notifications;
   if (closed.length === 0) return;
-  publish([]);
+  publish(refill([]));
   closed.forEach((item) => item.onDismiss?.());
 }
 

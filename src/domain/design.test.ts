@@ -250,6 +250,19 @@ it("bounds the frame snapshots each stack keeps, always keeping the latest actio
     deletion(300),
   );
   expect(history.redo).toEqual([deletion(300)]);
+
+  // An HTML edit holds two documents per frame.
+  const edit: DesignHistoryEntry = {
+    kind: "html",
+    changes: [{ id: "a", before: "<p>a</p>", after: "<p>b</p>" }],
+  };
+  history = recordDesignAction(
+    recordDesignAction(emptyDesignHistory, deletion(498)),
+    edit,
+  );
+  expect(history.undo).toEqual([deletion(498), edit]);
+  history = recordDesignAction(history, copy);
+  expect(history.undo).toEqual([edit, copy]);
 });
 
 it("points the launch prompt at the attached instructions and the CLI", () => {

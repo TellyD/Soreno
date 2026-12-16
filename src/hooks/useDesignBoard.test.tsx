@@ -18,6 +18,7 @@ vi.mock("../data/designApi", () => ({
   deleteDesignFrame: vi.fn(),
   duplicateDesignFrame: vi.fn(),
   restoreDesignFrame: vi.fn(),
+  editDesignFrameHtml: vi.fn(),
 }));
 vi.mock("../notifications", () => ({ notifyError: vi.fn() }));
 
@@ -262,6 +263,153 @@ it("undoes a deletion by restoring the frame as the server deleted it and redoes
   await act(async () => hook.redo());
   expect(api.deleteDesignFrame).toHaveBeenLastCalledWith("b", "a");
   expect(ids()).toEqual(["c"]);
+});
+
+it("moves a block between two frames in one write, one undo and one redo, without rereading the board", async () => {
+  const move = [
+    { id: "a", before: "<p>a</p>", after: "<p></p>" },
+    { id: "c", before: "<p>c</p>", after: "<p>c</p><p>a</p>" },
+    { id: "a", before: "<p></p>", after: "<p></p>" },
+  ];
+  const write = deferred<void>();
+  vi.mocked(api.editDesignFrameHtml).mockReturnValueOnce(write.promise);
+  let edit: Promise<void> = Promise.resolve();
+  await act(async () => {
+    edit = hook.editFrameHtml(move);
+  });
+  expect(hook.frames.map(({ html }) => html)).toEqual([
+    "<p></p>",
+    "<p>c</p><p>a</p>",
+  ]);
+  // The no-op change is left out.
+  expect(api.editDesignFrameHtml).toHaveBeenCalledExactlyOnceWith(
+    "b",
+    move.slice(0, 2),
+    undefined,
+  );
+  const reads = vi.mocked(api.loadDesignFrames).mock.calls.length;
+  await act(async () => {
+    write.resolve();
+    await edit;
+  });
+  // Only the HTML changed: nothing derived to read back.
+  expect(api.loadDesignFrames).toHaveBeenCalledTimes(reads);
+  expect(hook.canUndo).toBe(true);
+
+  vi.mocked(api.editDesignFrameHtml).mockResolvedValue();
+  vi.mocked(api.loadDesignFrames).mockResolvedValue([frame("a"), frame("c")]);
+  await act(async () => hook.undo());
+  expect(vi.mocked(api.editDesignFrameHtml).mock.lastCall?.[1]).toEqual([
+    { id: "a", before: "<p></p>", after: "<p>a</p>" },
+    { id: "c", before: "<p>c</p><p>a</p>", after: "<p>c</p>" },
+  ]);
+  expect(hook.frames.map(({ html }) => html)).toEqual(["<p>a</p>", "<p>c</p>"]);
+
+  vi.mocked(api.editDesignFrameHtml).mockRejectedValueOnce("Database busy");
+  await act(async () => hook.redo());
+  expect(hook.canRedo).toBe(true);
+  vi.mocked(api.loadDesignFrames).mockResolvedValue([
+    frame("a", { html: "<p></p>" }),
+    frame("c", { html: "<p>c</p><p>a</p>" }),
+  ]);
+  await act(async () => hook.redo());
+  expect(hook.frames.map(({ html }) => html)).toEqual([
+    "<p></p>",
+    "<p>c</p><p>a</p>",
+  ]);
+  expect(hook.canUndo).toBe(true);
+  expect(hook.canRedo).toBe(false);
+});
+
+it("draws a block pasted from another board only once its write linked the assets, and later changes after it", async () => {
+  const write = deferred<void>();
+  vi.mocked(api.editDesignFrameHtml).mockReturnValueOnce(write.promise);
+  vi.mocked(api.editDesignFrameHtml).mockResolvedValue();
+  const source = { boardId: "other", hashes: ["h"] };
+  const paste = { id: "a", before: "<p>a</p>", after: "<p>a</p><img>" };
+  const later = { id: "c", before: "<p>c</p>", after: "<p>c2</p>" };
+  let edits: Promise<void>[] = [];
+  await act(async () => {
+    edits = [hook.editFrameHtml([paste], source), hook.editFrameHtml([later])];
+  });
+  expect(api.editDesignFrameHtml).toHaveBeenCalledExactlyOnceWith(
+    "b",
+    [paste],
+    source,
+  );
+  expect(hook.frames.map(({ html }) => html)).toEqual(["<p>a</p>", "<p>c</p>"]);
+
+  await act(async () => {
+    write.resolve();
+    await Promise.all(edits);
+  });
+  expect(hook.frames.map(({ html }) => html)).toEqual([
+    "<p>a</p><img>",
+    "<p>c2</p>",
+  ]);
+  expect(hook.canUndo).toBe(true);
+});
+
+it("never draws a cross-board paste whose write failed", async () => {
+  vi.mocked(api.editDesignFrameHtml).mockRejectedValueOnce("Database busy");
+  await act(async () =>
+    hook.editFrameHtml(
+      [{ id: "a", before: "<p>a</p>", after: "<p>pasted</p>" }],
+      { boardId: "other", hashes: [] },
+    ),
+  );
+  expect(notifyError).toHaveBeenLastCalledWith("Database busy");
+  expect(hook.frames.map(({ html }) => html)).toEqual(["<p>a</p>", "<p>c</p>"]);
+  expect(hook.canUndo).toBe(false);
+});
+
+it("reports a refused HTML edit only to its own callback when one is given", async () => {
+  vi.mocked(api.editDesignFrameHtml).mockRejectedValueOnce("HTML changed.");
+  const failed = vi.fn();
+  await act(async () =>
+    hook.editFrameHtml(
+      [{ id: "a", before: "<p>a</p>", after: "<p>typed</p>" }],
+      undefined,
+      failed,
+    ),
+  );
+  expect(failed).toHaveBeenCalledWith("HTML changed.");
+  expect(notifyError).not.toHaveBeenCalled();
+  expect(hook.canUndo).toBe(false);
+});
+
+it("records no refused HTML edit and drops an undo the agent's rewrite refuses, showing the backend's frames", async () => {
+  const agent = [frame("a", { html: "<p>agent</p>" }), frame("c")];
+  vi.mocked(api.editDesignFrameHtml).mockRejectedValueOnce("HTML changed.");
+  vi.mocked(api.loadDesignFrames).mockResolvedValue(agent);
+  await act(async () =>
+    hook.editFrameHtml([{ id: "a", before: "<p>a</p>", after: "<p>x</p>" }]),
+  );
+  expect(notifyError).toHaveBeenLastCalledWith("HTML changed.");
+  expect(hook.frames).toEqual(agent);
+  expect(hook.canUndo).toBe(false);
+
+  // Edited from the agent's version, then the agent rewrites the frame again before the undo.
+  vi.mocked(api.editDesignFrameHtml).mockResolvedValueOnce();
+  const edited = [frame("a", { html: "<p>mine</p>" }), frame("c")];
+  vi.mocked(api.loadDesignFrames).mockResolvedValue(edited);
+  await act(async () =>
+    hook.editFrameHtml([
+      { id: "a", before: "<p>agent</p>", after: "<p>mine</p>" },
+    ]),
+  );
+  const rewritten = [frame("a", { html: "<p>again</p>" }), frame("c")];
+  vi.mocked(api.loadDesignFrames).mockResolvedValue(rewritten);
+  await act(async () => framesChanged("b"));
+  vi.mocked(api.editDesignFrameHtml).mockRejectedValueOnce(
+    "[Design/frameChanged] HTML changed.",
+  );
+
+  await act(async () => hook.undo());
+  // Never drawn over the agent's rewrite, and not retried.
+  expect(hook.frames).toEqual(rewritten);
+  expect(hook.canUndo).toBe(false);
+  expect(hook.canRedo).toBe(false);
 });
 
 it("lets Soreno close only once every queued frame write has reached the backend", async () => {

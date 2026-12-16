@@ -15,6 +15,7 @@ use frame_file::{meta_after, meta_size, parse_frame};
 use frame_layout::{ordered_frames, place_after};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fmt::Write;
 
 /// Local project of the boards attached to no project.
@@ -38,6 +39,8 @@ const INSTRUCTION_FILENAME: &str = "design-instructions.md";
 const BOARD_NOT_FOUND: &str = "Board not found.";
 pub(crate) const FRAME_NOT_FOUND: &str = "Frame not found.";
 pub(crate) const BOARD_CHANGED: &str = "The design board linked to this session changed.";
+const FRAME_CHANGED: &str =
+    "[Design/frameChanged] This frame was changed or deleted meanwhile; edit it again.";
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -91,6 +94,23 @@ pub struct DesignFrameEdit {
     pub width: Option<f64>,
     pub height: Option<f64>,
     pub z: Option<i64>,
+}
+
+/// The board a pasted block comes from, and the assets it may bring from there.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DesignPasteSource {
+    pub board_id: String,
+    pub hashes: HashSet<String>,
+}
+
+/// A frame's whole HTML as the editor read it, then as the user left it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DesignFrameHtmlChange {
+    pub id: String,
+    pub before: String,
+    pub after: String,
 }
 
 #[derive(Serialize)]
@@ -771,7 +791,7 @@ impl AgentSessions {
     ) -> Result<Vec<DesignFrameGeometry>> {
         let board_id = &frames.first().ok_or("No frames to update.")?.board_id;
         id(board_id)?;
-        let mut ids = std::collections::HashSet::with_capacity(frames.len());
+        let mut ids = HashSet::with_capacity(frames.len());
         for frame in &frames {
             require_frame_id(&frame.id)?;
             if frame.board_id != *board_id || !ids.insert(&frame.id) {
@@ -887,7 +907,7 @@ impl AgentSessions {
             ));
             validate_geometry(x, y, source.width, source.height)?;
             if source_board_id != board_id {
-                assets::copy(db, source_board_id, board_id, &source.html)?;
+                assets::copy(db, source_board_id, board_id, assets::hashes(&source.html))?;
             }
             let copy_id = (0..)
                 .map(|index| {
@@ -925,6 +945,59 @@ impl AgentSessions {
             .map_err(|error| error.to_string())?;
             touch_board(db, board_id)?;
             Ok(copy)
+        })
+    }
+
+    /// Rewrites one frame, or two for a move between them, in one transaction. Like a gesture,
+    /// it changes only their HTML: title and write time stay, so the turn's frames remain the
+    /// agent's. Refused as a whole when a frame no longer holds `before`, so an agent write is
+    /// never overwritten. `source`: the board a pasted block comes from and the assets it brings.
+    pub fn edit_design_frame_html(
+        &self,
+        board_id: &str,
+        changes: Vec<DesignFrameHtmlChange>,
+        source: Option<DesignPasteSource>,
+    ) -> Result<()> {
+        id(board_id)?;
+        // A paste from this board already holds its assets.
+        let source = source.filter(|source| source.board_id != board_id);
+        if let Some(source) = &source {
+            id(&source.board_id)?;
+        }
+        if !(1..=2).contains(&changes.len()) || changes.len() == 2 && changes[0].id == changes[1].id
+        {
+            return Err("Expected one or two distinct frames.".into());
+        }
+        for change in &changes {
+            require_frame_id(&change.id)?;
+            parse_frame(change.after.as_bytes())?;
+        }
+        self.kanban(|db, _| {
+            require_board(db, board_id)?;
+            // Every conflict before any asset error: the transaction rolls back whole either way.
+            for change in &changes {
+                let updated = db
+                    .execute(
+                        "UPDATE design_frames SET html=?3 WHERE board_id=?1 AND id=?2 AND html=?4",
+                        params![board_id, change.id, change.after, change.before],
+                    )
+                    .map_err(|error| error.to_string())?;
+                if updated == 0 {
+                    return Err(FRAME_CHANGED.into());
+                }
+            }
+            for change in &changes {
+                if let Some(source) = &source {
+                    // Only the block's own assets: a target's reference serialized as text must not import the source's.
+                    let allowed = assets::hashes(&change.after)
+                        .into_iter()
+                        .filter(|hash| source.hashes.contains(*hash));
+                    assets::copy(db, &source.board_id, board_id, allowed)?;
+                }
+                // Like a restore: a legacy malformed mention must not block the user's edit.
+                assets::owned(db, board_id, &change.after)?;
+            }
+            touch_board(db, board_id)
         })
     }
 

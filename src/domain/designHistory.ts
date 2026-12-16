@@ -1,5 +1,10 @@
 import type { DesignFrame, DesignFrameGeometry } from "./design";
 
+/** A manual edit of one frame's whole HTML document. */
+export type DesignHtmlChange = { id: string; before: string; after: string };
+/** The board a pasted block comes from, and the asset hashes the block itself brings. */
+export type DesignPasteSource = { boardId: string; hashes: string[] };
+
 export type DesignHistoryEntry =
   | {
       kind: "update";
@@ -8,7 +13,8 @@ export type DesignHistoryEntry =
         after: DesignFrameGeometry;
       }[];
     }
-  | { kind: "duplicate" | "delete"; frames: readonly DesignFrame[] };
+  | { kind: "duplicate" | "delete"; frames: readonly DesignFrame[] }
+  | { kind: "html"; changes: readonly DesignHtmlChange[] };
 
 export type DesignHistory = {
   undo: readonly DesignHistoryEntry[];
@@ -18,7 +24,7 @@ export type DesignHistory = {
 export type DesignHistoryDirection = "undo" | "redo";
 
 export const DESIGN_HISTORY_LIMIT = 100;
-/** Frame snapshots, HTML included, a stack keeps: a board's capacity, so a whole-board deletion stays undoable. */
+/** HTML documents a stack keeps: a board's frame capacity, so a whole-board deletion stays undoable. */
 export const DESIGN_HISTORY_FRAME_LIMIT = 500;
 export const emptyDesignHistory: DesignHistory = { undo: [], redo: [] };
 
@@ -28,7 +34,8 @@ function capped(entries: readonly DesignHistoryEntry[]) {
   let frames = 0;
   for (let index = entries.length - 1; index >= start; index -= 1) {
     const entry = entries[index];
-    if (entry.kind !== "update") frames += entry.frames.length;
+    if (entry.kind === "html") frames += entry.changes.length * 2;
+    else if (entry.kind !== "update") frames += entry.frames.length;
     if (frames > DESIGN_HISTORY_FRAME_LIMIT && index < entries.length - 1) {
       start = index + 1;
       break;

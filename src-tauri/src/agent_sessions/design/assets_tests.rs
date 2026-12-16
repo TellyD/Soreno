@@ -158,10 +158,17 @@ fn a_board_holds_limited_distinct_asset_bytes_without_breaking_its_frames() {
 
     // A copy counts only what the destination lacks, and is refused whole past the limit.
     let both = format!("<img src=\"{png}\"><img src=\"soreno-asset:{}\">", gif.hash);
-    assert!(copy_within(&db, "a", "b", &both, limit).is_err());
+    assert!(copy_within(&db, "a", "b", hashes(&both), limit).is_err());
     assert!(validate(&db, "b", &png).unwrap_err().starts_with("Unknown"));
-    copy_within(&db, "a", "b", &format!("<img src=\"{png}\">"), limit).unwrap();
-    copy_within(&db, "a", "b", &format!("<img src=\"{png}\">"), 0).unwrap();
+    copy_within(
+        &db,
+        "a",
+        "b",
+        hashes(&format!("<img src=\"{png}\">")),
+        limit,
+    )
+    .unwrap();
+    copy_within(&db, "a", "b", hashes(&format!("<img src=\"{png}\">")), 0).unwrap();
     // A board already past a lowered limit keeps using its assets.
     validate(&db, "a", &both).unwrap();
     assert!(import_within(&db, "a", &image, 1).is_ok());
@@ -173,7 +180,7 @@ fn copied_assets_outlive_the_source_board_and_last_board_releases_the_blob() {
     let reference = add(&db, "a", "png", PNG).unwrap();
     add(&db, "a", "gif", b"GIF89a").unwrap();
     let hash = reference.strip_prefix("soreno-asset:").unwrap();
-    copy(&db, "a", "b", &format!("<img src=\"{reference}\">")).unwrap();
+    copy(&db, "a", "b", hashes(&format!("<img src=\"{reference}\">"))).unwrap();
     // Only referenced assets are granted to the destination.
     assert_eq!(
         db.query_row(
@@ -184,7 +191,7 @@ fn copied_assets_outlive_the_source_board_and_last_board_releases_the_blob() {
         .unwrap(),
         1
     );
-    assert!(copy(&db, "b", "a", &format!("soreno-asset:{}", "1".repeat(64))).is_err());
+    assert!(copy(&db, "b", "a", ["1".repeat(64).as_str()]).is_err());
 
     db.execute("DELETE FROM design_boards WHERE id = 'a'", [])
         .unwrap();

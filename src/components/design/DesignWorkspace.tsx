@@ -292,6 +292,7 @@ export function DesignWorkspace({
           onClose={() => design.selectBoard(null)}
           onStart={onStart}
           onFrameChange={design.updateFrames}
+          onEditHtml={design.editFrameHtml}
           onTidy={() => void design.tidyFrames()}
           onDuplicate={(frameId) => void design.duplicateFrame(frameId)}
           onPasteFrames={(frames) => {

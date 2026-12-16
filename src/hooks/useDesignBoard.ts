@@ -15,8 +15,12 @@ import {
   type DesignHistory,
   type DesignHistoryDirection,
   type DesignHistoryEntry,
+  type DesignHtmlChange,
+  type DesignPasteSource,
 } from "../domain/designHistory";
 import { errorMessage } from "../domain/errors";
+import { useAppLanguage } from "../i18n/I18nProvider";
+import { localizeBackendError } from "../i18n/backendErrors";
 import { notifyError } from "../notifications";
 import { effectSubscription } from "./effectSubscription";
 
@@ -68,6 +72,7 @@ export function useDesignBoard(
   visible: boolean,
   registerTransitionGuard?: RegisterTransitionGuard,
 ) {
+  const language = useAppLanguage();
   const [boards, setBoards] = useState<DesignBoard[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -200,11 +205,20 @@ export function useDesignBoard(
     return subscription.dispose;
   }, [boardId]);
 
-  function schedule(work: () => Promise<void>) {
+  /** `failed`: reports the error instead of the notification. */
+  function schedule(
+    work: () => Promise<void>,
+    failed: (message: string) => void = notifyError,
+  ) {
     pending.current += 1;
     const run = queue.current
       .then(work)
-      .catch((reason) => notifyError(errorMessage(reason)))
+      .catch((reason) => {
+        const message = errorMessage(reason);
+        failed(
+          (language && localizeBackendError(message, language)) ?? message,
+        );
+      })
       .then(() => {
         // Settling invalidates reads started while this work ran.
         revision.current += 1;
@@ -220,23 +234,30 @@ export function useDesignBoard(
   async function drained() {
     while (pending.current > 0) await queue.current;
   }
-  function scheduleInTurn(work: () => Promise<void>) {
+  function scheduleInTurn(
+    work: () => Promise<void>,
+    failed?: (message: string) => void,
+  ) {
     drawingLater.current += 1;
-    const run = schedule(work);
+    const run = schedule(work, failed);
     void run.then(() => {
       drawingLater.current -= 1;
     });
     return run;
   }
   /** Draws the change now, or at its turn while queued work has yet to draw: a later draw must not cover it. */
-  function scheduleChange(show: () => void, work: () => Promise<void>) {
+  function scheduleChange(
+    show: () => void,
+    work: () => Promise<void>,
+    failed?: (message: string) => void,
+  ) {
     if (drawingLater.current > 0)
       return scheduleInTurn(async () => {
         show();
         await work();
-      });
+      }, failed);
     show();
-    return schedule(work);
+    return schedule(work, failed);
   }
 
   // Closing waits for every queued frame write and replay: one queued behind another must still reach the backend.
@@ -338,6 +359,21 @@ export function useDesignBoard(
       throw reason;
     }
   }
+  // All or none: a block moved between two frames must never show in both or neither. A screen already off `before` is read again once the queue drains.
+  function showHtml(id: string, changes: readonly DesignHtmlChange[]) {
+    const shown = new Map(framesOf(id).map((frame) => [frame.id, frame.html]));
+    if (!changes.every((change) => shown.get(change.id) === change.before)) {
+      reloadSkipped.current = true;
+      return;
+    }
+    const next = new Map(changes.map((change) => [change.id, change.after]));
+    setFrames(id, (list) =>
+      list.map((item) => {
+        const html = next.get(item.id);
+        return html === undefined ? item : { ...item, html };
+      }),
+    );
+  }
   /** Hides the frame; the returned step deletes it and resolves with the frame as the server deleted it. */
   function removeFrame(id: string, frameId: string) {
     setFrames(id, (list) => list.filter((item) => item.id !== frameId));
@@ -405,6 +441,28 @@ export function useDesignBoard(
       },
     );
   }
+  /** One or two frames of the open board in one undoable step; refused whole when the agent rewrote one meanwhile. `source`: where a pasted block comes from, for its assets. `failed`: reports a refused write instead of the notification. */
+  function editFrameHtml(
+    changes: readonly DesignHtmlChange[],
+    source?: DesignPasteSource,
+    failed?: (message: string) => void,
+  ) {
+    if (!boardId) return Promise.resolve();
+    const id = boardId;
+    const edits = changes.filter(({ before, after }) => before !== after);
+    if (!edits.length) return Promise.resolve();
+    const write = async () => {
+      await written(api.editDesignFrameHtml(id, edits, source));
+      record(id, { kind: "html", changes: edits });
+    };
+    // Another board's assets load only once the write linked them: drawn earlier, they would fail to load for good.
+    if (source && source.boardId !== id)
+      return scheduleInTurn(async () => {
+        await write();
+        showHtml(id, edits);
+      }, failed);
+    return scheduleChange(() => showHtml(id, edits), write, failed);
+  }
   function tidyFrames() {
     return boardId
       ? updateFrames(designTidy(framesOf(boardId)))
@@ -464,6 +522,26 @@ export function useDesignBoard(
           id,
           settleDesignHistory(historyOf(id), forward ? "undo" : "redo", kept),
         );
+      if (entry.kind === "html") {
+        const changes = forward
+          ? entry.changes
+          : entry.changes.map(({ id, before, after }) => ({
+              id,
+              before: after,
+              after: before,
+            }));
+        showHtml(id, changes);
+        // Assets copied by a paste stay linked to the board for redo.
+        try {
+          await written(api.editDesignFrameHtml(id, changes));
+        } catch (reason) {
+          if (!errorMessage(reason).startsWith("[Design/frameChanged]"))
+            putBack(entry);
+          throw reason;
+        }
+        writeHistory(id, settleDesignHistory(historyOf(id), direction, entry));
+        return;
+      }
       if (entry.kind === "update") {
         // Check at replay time: undoing a local deletion can restore a frame first.
         const present = new Set(loaded.frames.map((frame) => frame.id));
@@ -535,6 +613,7 @@ export function useDesignBoard(
     tidyFrames,
     duplicateFrame,
     deleteFrames,
+    editFrameHtml,
     undo: () => replay("undo"),
     redo: () => replay("redo"),
     canUndo: history.undo.length > 0,

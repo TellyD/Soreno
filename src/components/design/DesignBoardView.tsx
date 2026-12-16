@@ -37,6 +37,7 @@ import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
 import { IconButton } from "../ui/IconButton";
 import { DesignCanvas, type CopiedFrame } from "./DesignCanvas";
+import type { EditFrameHtml } from "./DesignBlockTools";
 import { DesignImplement, type DesignImplementOptions } from "./DesignAgents";
 import { DesignPrompt } from "./DesignPrompt";
 import "../agents/AgentConversationTranscript.css";
@@ -63,6 +64,7 @@ type DesignBoardViewProps = {
   ) => void;
   /** Re-lays each row of frames in its order, one gap apart. */
   onTidy: () => void;
+  onEditHtml: EditFrameHtml;
   onDuplicate: (frameId: string) => void;
   onPasteFrames: (frames: readonly CopiedFrame[]) => void;
   /** One gesture, one call: the frames leave the board as one undoable action. */
@@ -114,6 +116,7 @@ export function DesignBoardView({
   onClose,
   onStart,
   onFrameChange,
+  onEditHtml,
   onTidy,
   onDuplicate,
   onPasteFrames,
@@ -257,6 +260,7 @@ export function DesignBoardView({
         presenting={presenting}
         onPresentingChange={setPresenting}
         onFrameChange={onFrameChange}
+        onEditHtml={onEditHtml}
         onDuplicate={onDuplicate}
         onPasteFrames={onPasteFrames}
         onDelete={onDelete}

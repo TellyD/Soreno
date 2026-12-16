@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DesignFrame, DesignTarget } from "../../domain/design";
 import { DESIGN_ZOOM_STEP } from "../../domain/designCanvas";
+import { clearNotifications, getNotifications } from "../../notifications";
 import { button } from "../ui/testButton";
 import { setInputValue } from "../ui/testInput";
 import { DesignCanvas } from "./DesignCanvas";
@@ -55,7 +56,11 @@ function keyboard(
   target: Element,
   init: KeyboardEventInit,
 ) {
-  const event = new KeyboardEvent(type, { bubbles: true, ...init });
+  const event = new KeyboardEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    ...init,
+  });
   act(() => {
     target.dispatchEvent(event);
   });
@@ -98,6 +103,7 @@ function renderEditor(
       mode="canvas"
       onModeChange={vi.fn()}
       onFrameChange={vi.fn()}
+      onEditHtml={vi.fn()}
       onDuplicate={vi.fn()}
       onPasteFrames={vi.fn()}
       onDelete={vi.fn()}
@@ -963,6 +969,616 @@ it("switches between interact and target without reloading srcDoc, ignoring pick
   expect(onTargetChange).not.toHaveBeenCalled();
   render("interact", true);
   expect(iframe.style.pointerEvents).toBe("");
+});
+
+it("isolates block edits from prototype scripts and never deletes or duplicates the whole frame in block mode", () => {
+  const frame = makeFrame("home", { html: "<html><body>Home</body></html>" });
+  const onDelete = vi.fn();
+  const onDuplicate = vi.fn();
+  const onEditHtml = vi.fn();
+  const onModeChange = vi.fn();
+  const render = (mode: "interact" | "blocks") =>
+    act(() =>
+      renderEditor({
+        viewKey: "block-edits",
+        frames: [frame],
+        mode,
+        onModeChange,
+        shortcuts: true,
+        target: { kind: "frame", frameIds: [frame.id] },
+        onDelete,
+        onDuplicate,
+        onEditHtml,
+      }),
+    );
+  render("interact");
+  const painted = container.querySelector("iframe")!;
+  const prototype = painted.contentWindow;
+  act(() => {
+    painted.dispatchEvent(new Event("load"));
+  });
+  render("blocks");
+  // The previous document stays visible during loading but can no longer receive input.
+  expect(painted.contentWindow).toBe(prototype);
+  expect(painted.hasAttribute("inert")).toBe(true);
+  const editor = container.querySelector<HTMLIFrameElement>(
+    "iframe[data-block-token]",
+  )!;
+  expect(editor.srcdoc).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+  const connect = (source: Window | null, token: string) => {
+    const port = {
+      onmessage: null,
+      postMessage: vi.fn(),
+      close: vi.fn(),
+    } as unknown as MessagePort;
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source,
+          data: { type: "soreno-blocks", token },
+          ports: [port],
+        }),
+      );
+    });
+    return port;
+  };
+  const token = editor.dataset.blockToken!;
+  expect(connect(prototype, token).onmessage).toBeNull();
+  expect(connect(editor.contentWindow, "stale").onmessage).toBeNull();
+  const port = connect(editor.contentWindow, token);
+  const report = (data: unknown) =>
+    act(() => {
+      port.onmessage!.call(port, new MessageEvent("message", { data }));
+    });
+  report({ type: "select", selection: { text: true } });
+  keyboard("keydown", frameElement("home"), { key: "d", ctrlKey: true });
+  keyboard("keydown", frameElement("home"), { key: "Delete" });
+  expect(onDelete).not.toHaveBeenCalled();
+  expect(onDuplicate).not.toHaveBeenCalled();
+  const after = "<html><body></body></html>";
+  const scroll = [[null, 0, 200]];
+  report({ type: "change", html: after, path: null, scroll });
+  expect(onEditHtml.mock.lastCall?.[0]).toEqual([
+    { id: frame.id, before: frame.html, after },
+  ]);
+  keyboard("keydown", frameElement("home"), { key: "v" });
+  expect(onModeChange).toHaveBeenCalledWith("canvas");
+});
+
+it("shows both documents of a block move together once both are painted", () => {
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+    callback(0);
+    return 0;
+  });
+  const render = (
+    frames: DesignFrame[],
+    mode: EditorProps["mode"] = "blocks",
+  ) => act(() => renderEditor({ viewKey: "move", frames, mode }));
+  const load = (title: string) =>
+    act(() => {
+      frameElement(title)
+        .querySelector("iframe:not([inert])")!
+        .dispatchEvent(new Event("load"));
+    });
+  const switching = (title: string) =>
+    !!frameElement(title).querySelector("iframe[inert]");
+  render([
+    makeFrame("a", { html: "<p>A</p><p>Moved</p>" }),
+    makeFrame("b", { html: "<p>B</p>" }),
+  ]);
+  load("a");
+  load("b");
+
+  render([
+    makeFrame("a", { html: "<p>A</p>" }),
+    makeFrame("b", { html: "<p>B</p><p>Moved</p>" }),
+  ]);
+  load("a");
+  // The block would be missing from both frames until the other one loads.
+  expect(switching("a")).toBe(true);
+  expect(switching("b")).toBe(true);
+  load("b");
+  expect(switching("a")).toBe(false);
+  expect(switching("b")).toBe(false);
+
+  // Replacing the document still loading keeps the pair together.
+  render([
+    makeFrame("a", { html: "<p>A</p><p>Moved</p>" }),
+    makeFrame("b", { html: "<p>B</p>" }),
+  ]);
+  load("a");
+  render([
+    makeFrame("a", { html: "<p>A</p><p>Moved</p>" }),
+    makeFrame("b", { html: "<p>B</p><p>Other</p>" }),
+  ]);
+  expect(switching("a")).toBe(true);
+  load("b");
+  expect(switching("a")).toBe(false);
+  expect(switching("b")).toBe(false);
+
+  // So does a mode switch before both are painted.
+  render([
+    makeFrame("a", { html: "<p>A</p>" }),
+    makeFrame("b", { html: "<p>B</p><p>Moved</p>" }),
+  ]);
+  load("a");
+  render(
+    [
+      makeFrame("a", { html: "<p>A</p>" }),
+      makeFrame("b", { html: "<p>B</p><p>Moved</p>" }),
+    ],
+    "target",
+  );
+  load("a");
+  expect(switching("a")).toBe(true);
+  load("b");
+  expect(switching("a")).toBe(false);
+  expect(switching("b")).toBe(false);
+
+  // A later change of one frame alone never waits for the others.
+  render([
+    makeFrame("a", { html: "<p>A2</p>" }),
+    makeFrame("b", { html: "<p>B</p><p>Moved</p>" }),
+  ]);
+  load("a");
+  expect(switching("a")).toBe(false);
+
+  // A frame removed before it loads no longer holds back the other one.
+  render([
+    makeFrame("a", { html: "<p>A3</p>" }),
+    makeFrame("b", { html: "<p>B2</p>" }),
+  ]);
+  load("a");
+  expect(switching("a")).toBe(true);
+  render([makeFrame("a", { html: "<p>A3</p>" })]);
+  expect(switching("a")).toBe(false);
+});
+
+it("only moves a frame by its title in block mode, even while its document switches", () => {
+  const onFrameChange = vi.fn();
+  const render = (html: string) =>
+    act(() =>
+      renderEditor({
+        viewKey: "blocks-body",
+        frames: [makeFrame("home", { html })],
+        mode: "blocks",
+        onFrameChange,
+      }),
+    );
+  render("<p>First</p>");
+  act(() => {
+    container.querySelector("iframe")!.dispatchEvent(new Event("load"));
+  });
+  render("<p>Second</p>");
+  const viewport = container.querySelector('[role="region"]')!;
+  const drag = (target: Element) => {
+    pointer("pointerdown", target, 100, 100);
+    pointer("pointermove", viewport, 150, 140);
+    pointer("pointerup", viewport, 150, 140);
+  };
+  // The inert document lets the press reach the frame's body.
+  drag(frameElement("home"));
+  expect(onFrameChange).not.toHaveBeenCalled();
+  drag(frameLabel("home"));
+  expect(onFrameChange).toHaveBeenCalledOnce();
+});
+
+it("leaves letters and arrows to a focused select", () => {
+  const onModeChange = vi.fn();
+  act(() =>
+    renderEditor({
+      viewKey: "combobox",
+      frames: [makeFrame("home")],
+      onModeChange,
+      shortcuts: true,
+    }),
+  );
+  const trigger = document.createElement("button");
+  trigger.setAttribute("role", "combobox");
+  container.append(trigger);
+  for (const key of ["v", "b", "t", "i"]) keyboard("keydown", trigger, { key });
+  expect(onModeChange).not.toHaveBeenCalled();
+  keyboard("keydown", document.body, { key: "b" });
+  expect(onModeChange).toHaveBeenCalledExactlyOnceWith("blocks");
+});
+
+it("describes the block keys of a frame in block mode", () => {
+  const render = (mode: EditorProps["mode"]) =>
+    act(() =>
+      renderEditor({ viewKey: "hint", frames: [makeFrame("home")], mode }),
+    );
+  const hint = () =>
+    document.getElementById(
+      frameElement("home").getAttribute("aria-describedby")!,
+    )!.textContent;
+  render("canvas");
+  const frameHint = hint();
+  render("blocks");
+  expect(hint()).toBeTruthy();
+  expect(hint()).not.toBe(frameHint);
+});
+
+it("keeps the previous block layout visible until the new one loads", () => {
+  const render = (html: string) =>
+    act(() =>
+      renderEditor({
+        viewKey: "reorder",
+        frames: [makeFrame("home", { html })],
+        mode: "blocks",
+      }),
+    );
+  render("<p>First</p><p>Second</p>");
+  const original = container.querySelector("iframe")!;
+  const initialDocument = original.srcdoc;
+  act(() => {
+    original.dispatchEvent(new Event("load"));
+  });
+  render("<p>Second</p><p>First</p>");
+  expect(original.isConnected).toBe(true);
+  expect(original.srcdoc).toBe(initialDocument);
+  expect(original.hasAttribute("inert")).toBe(true);
+  const replacement = container.querySelector<HTMLIFrameElement>(
+    "iframe:not([inert])",
+  )!;
+  expect(replacement.srcdoc).toContain("<p>Second</p><p>First</p>");
+});
+
+function renderBlocks(frame: DesignFrame, props: Partial<EditorProps> = {}) {
+  act(() =>
+    renderEditor({
+      viewKey: "block-session",
+      frames: [frame],
+      mode: "blocks",
+      shortcuts: true,
+      target: { kind: "frame", frameIds: [frame.id] },
+      ...props,
+    }),
+  );
+  return connectBlocks(
+    container.querySelector<HTMLIFrameElement>("iframe[data-block-token]")!,
+  );
+}
+
+function connectBlocks(iframe: HTMLIFrameElement) {
+  const postMessage = vi.fn();
+  const port = {
+    onmessage: null,
+    postMessage,
+    close: vi.fn(),
+  } as unknown as MessagePort;
+  act(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: iframe.contentWindow,
+        data: { type: "soreno-blocks", token: iframe.dataset.blockToken },
+        ports: [port],
+      }),
+    );
+  });
+  return {
+    postMessage,
+    report: (data: unknown) =>
+      act(() => {
+        port.onmessage!.call(port, new MessageEvent("message", { data }));
+      }),
+  };
+}
+
+const blockSelection = { parent: true, text: true, before: true, after: true };
+
+it("never retargets nor takes focus from the prompt on a block restore or save, only on a click", () => {
+  const frame = makeFrame("home", { html: "<p>A</p><p>B</p>" });
+  const onTargetChange = vi.fn();
+  const onEditHtml = vi.fn();
+  const prompt = document.createElement("textarea");
+  document.body.append(prompt);
+  try {
+    const { report } = renderBlocks(frame, {
+      onTargetChange,
+      onEditHtml,
+      target: { kind: "board" },
+    });
+    prompt.focus();
+    // Restored after another frame was chosen: ignored, the target stays.
+    report({ type: "select", restored: true, selection: blockSelection });
+    expect(() => button("design.blocks.before", container)).toThrow();
+    expect(onTargetChange).not.toHaveBeenCalled();
+    report({ type: "select", selection: blockSelection });
+    expect(onTargetChange).toHaveBeenCalledWith({
+      kind: "frame",
+      frameIds: ["home"],
+    });
+    const after = "<p>B</p><p>A</p>";
+    report({ type: "change", html: after, path: [0], scroll: [] });
+    expect(onEditHtml.mock.lastCall?.[0]).toEqual([
+      { id: "home", before: frame.html, after },
+    ]);
+    expect(document.activeElement).toBe(prompt);
+    report({ type: "focus" });
+    expect(document.activeElement).toBe(
+      container.querySelector('[aria-label="design.canvas.label"]'),
+    );
+  } finally {
+    prompt.remove();
+  }
+});
+
+it("keeps block edit keys within the canvas and never pastes without a copied block", () => {
+  const { postMessage, report } = renderBlocks(
+    makeFrame("home", { html: "<p>A</p>" }),
+  );
+  report({ type: "ready" });
+  report({ type: "select", selection: blockSelection });
+  postMessage.mockClear();
+  const thread = document.createElement("div");
+  thread.tabIndex = 0;
+  document.body.append(thread);
+  try {
+    for (const key of ["Delete", "ArrowUp", "Escape"])
+      expect(keyboard("keydown", thread, { key }).defaultPrevented).toBe(false);
+    expect(postMessage).not.toHaveBeenCalled();
+  } finally {
+    thread.remove();
+  }
+  const paste = keyboard("keydown", frameElement("home"), {
+    key: "v",
+    ctrlKey: true,
+  });
+  expect(paste.defaultPrevented).toBe(false);
+  expect(postMessage).not.toHaveBeenCalled();
+  keyboard("keydown", frameElement("home"), { key: "Delete" });
+  expect(postMessage).toHaveBeenCalledWith({ type: "delete" });
+});
+
+const textOffer = () => {
+  const offers = getNotifications();
+  const offer = offers[offers.length - 1];
+  return offer?.action?.label === "design.blocks.copyText" ? offer : undefined;
+};
+
+it("keeps the frame being typed into through an agent rewrite, then offers to copy the unsaved text instead of applying it", async () => {
+  clearNotifications();
+  const writeText = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("denied"))
+    .mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    value: { writeText },
+    configurable: true,
+  });
+  try {
+    const frame = makeFrame("home", { html: "<p>Old</p>" });
+    const onEditHtml = vi.fn();
+    const { report } = renderBlocks(frame, { onEditHtml });
+    report({ type: "select", selection: blockSelection });
+    report({ type: "edit" });
+    const rewrite = (mode: EditorProps["mode"] = "blocks") =>
+      act(() =>
+        renderEditor({
+          viewKey: "block-session",
+          frames: [{ ...frame, html: "<p>Agent</p>" }],
+          mode,
+          shortcuts: true,
+          target: { kind: "frame", frameIds: [frame.id] },
+          onEditHtml,
+        }),
+      );
+    rewrite();
+    const editor = () =>
+      container.querySelector<HTMLIFrameElement>("iframe:not([inert])")!;
+    expect(editor().srcdoc).toContain("<p>Old</p>");
+    report({
+      type: "change",
+      html: "<p>Draft</p>",
+      text: "Draft",
+      path: [0],
+      scroll: [],
+    });
+    expect(onEditHtml).not.toHaveBeenCalled();
+    expect(textOffer()?.message).toBe("design.blocks.conflict");
+    rewrite();
+    expect(editor().srcdoc).toContain("<p>Agent</p>");
+    // Outlives leaving block mode, and nothing is copied without asking.
+    rewrite("canvas");
+    expect(writeText).not.toHaveBeenCalled();
+    act(() => textOffer()!.action!.onAction());
+    expect(writeText).toHaveBeenCalledWith("Draft");
+    // A refused copy offers the text again.
+    await vi.waitFor(() =>
+      expect(textOffer()?.message).toBe("design.blocks.copyFailed"),
+    );
+    act(() => textOffer()!.action!.onAction());
+    expect(writeText).toHaveBeenLastCalledWith("Draft");
+  } finally {
+    delete (navigator as { clipboard?: unknown }).clipboard;
+    clearNotifications();
+  }
+});
+
+it("offers the typed text when its write is refused later or its frame is deleted mid-typing, without retargeting", () => {
+  clearNotifications();
+  try {
+    const frame = makeFrame("home", { html: "<p>Old</p>" });
+    const onEditHtml = vi.fn();
+    const onTargetChange = vi.fn();
+    const { report } = renderBlocks(frame, {
+      onEditHtml,
+      onTargetChange,
+      target: { kind: "board" },
+    });
+    report({ type: "edit" });
+    report({
+      type: "change",
+      html: "<p>Typed</p>",
+      text: "Typed",
+      path: [0],
+      scroll: [],
+    });
+    // Ended by a click elsewhere, say on another frame: the target stays.
+    expect(onTargetChange).not.toHaveBeenCalled();
+    const failed = onEditHtml.mock.lastCall![2] as (message: string) => void;
+    expect(textOffer()).toBeUndefined();
+    act(() => failed("HTML changed."));
+    expect(textOffer()?.message).toBe("design.blocks.notSaved");
+    expect(getNotifications()).toHaveLength(1);
+
+    clearNotifications();
+    report({ type: "edit" });
+    report({ type: "draft", text: "Half" });
+    act(() =>
+      renderEditor({
+        viewKey: "block-session",
+        frames: [],
+        mode: "blocks",
+        shortcuts: true,
+        onEditHtml,
+      }),
+    );
+    expect(textOffer()?.message).toBe("design.blocks.lost");
+  } finally {
+    clearNotifications();
+  }
+});
+
+it("keeps the typed text through other reports until the frame ends the edit, and offers text it can't apply", () => {
+  clearNotifications();
+  try {
+    const frame = makeFrame("home", { html: "<p>Old</p>" });
+    const close = () =>
+      act(() =>
+        renderEditor({
+          viewKey: "block-session",
+          frames: [],
+          mode: "blocks",
+          shortcuts: true,
+        }),
+      );
+    let { report } = renderBlocks(frame);
+    report({ type: "edit" });
+    report({ type: "draft", text: "Half" });
+    for (const type of ["focus", "ready", "cancel"]) report({ type });
+    report({ type: "select", selection: blockSelection });
+    close();
+    expect(textOffer()?.message).toBe("design.blocks.lost");
+
+    clearNotifications();
+    ({ report } = renderBlocks(frame));
+    report({ type: "edit" });
+    report({ type: "draft", text: "Typed" });
+    // Changed, but the authored text differs from the rendered one.
+    report({ type: "done", text: "Typed" });
+    expect(textOffer()?.message).toBe("design.blocks.unmatched");
+    // Escape or no change: nothing to offer once the frame goes away.
+    report({ type: "edit" });
+    report({ type: "draft", text: "Old" });
+    report({ type: "done" });
+    close();
+    expect(getNotifications()).toHaveLength(1);
+  } finally {
+    clearNotifications();
+  }
+});
+
+it("returns focus to the canvas from either document of a block move once it is validated, never from elsewhere", () => {
+  const a = makeFrame("a", { html: "<p>A</p><p>Moved</p>" });
+  const b = makeFrame("b", { html: "<p>B</p>" });
+  const onEditHtml = vi.fn();
+  act(() =>
+    renderEditor({
+      viewKey: "block-move",
+      frames: [a, b],
+      mode: "blocks",
+      shortcuts: true,
+      onEditHtml,
+    }),
+  );
+  const editor = (title: string) =>
+    frameElement(title).querySelector<HTMLIFrameElement>(
+      "iframe[data-block-token]",
+    )!;
+  const source = connectBlocks(editor("a"));
+  const destination = connectBlocks(editor("b"));
+  const without = "<p>A</p>";
+  const after = "<p>B</p><p>Moved</p>";
+  const move = () => {
+    source.report({
+      type: "start",
+      preview: { left: 0, top: 0, width: 10, height: 10, free: false },
+    });
+    source.report({ type: "drop", x: 0, y: 0 });
+    const { serial } = source.postMessage.mock.lastCall![0];
+    source.report({
+      type: "transfer",
+      serial,
+      block: { html: "<p>Moved</p>", fonts: [] },
+      without,
+      scroll: [],
+    });
+    return serial as number;
+  };
+  const moved = (serial: number) =>
+    destination.report({
+      type: "change",
+      html: after,
+      path: [1],
+      scroll: [],
+      move: serial,
+    });
+  const prompt = document.createElement("textarea");
+  document.body.append(prompt);
+  // jsdom has no layout: the release lands on the destination.
+  Object.defineProperty(document, "elementFromPoint", {
+    value: () => editor("b"),
+    configurable: true,
+  });
+  try {
+    act(() => editor("a").focus());
+    const serial = move();
+    moved(serial + 1);
+    expect(onEditHtml).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(editor("a"));
+    moved(serial);
+    expect(onEditHtml.mock.lastCall?.[0]).toEqual([
+      { id: "b", before: b.html, after },
+      { id: "a", before: a.html, after: without },
+    ]);
+    expect(document.activeElement).toBe(
+      container.querySelector('[aria-label="design.canvas.label"]'),
+    );
+
+    prompt.focus();
+    moved(move());
+    expect(onEditHtml).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(prompt);
+  } finally {
+    prompt.remove();
+    Reflect.deleteProperty(document, "elementFromPoint");
+  }
+});
+
+it("keeps block commands visible but inactive until the frame acknowledges its restore", () => {
+  const { postMessage, report } = renderBlocks(
+    makeFrame("home", { html: "<p>A</p>" }),
+  );
+  report({ type: "select", restored: true, selection: blockSelection });
+  postMessage.mockClear();
+  const remove = button(
+    "design.canvas.delete",
+    container.querySelector(".design-block-tools")!,
+  );
+  expect(remove.disabled).toBe(true);
+  expect(
+    keyboard("keydown", frameElement("home"), { key: "Delete" })
+      .defaultPrevented,
+  ).toBe(false);
+  expect(postMessage).not.toHaveBeenCalled();
+  report({ type: "ready" });
+  expect(remove.disabled).toBe(false);
+  expect(
+    keyboard("keydown", frameElement("home"), { key: "Delete" })
+      .defaultPrevented,
+  ).toBe(true);
+  expect(postMessage).toHaveBeenCalledWith({ type: "delete" });
 });
 
 it("marks only the frames the agent is reworking as busy", () => {

@@ -91,6 +91,21 @@ it("evicts transient notifications before actionable ones", () => {
   ]);
 });
 
+it("keeps recovery notifications past the limit, shown four at a time until each is closed", () => {
+  const action = { label: "Copier", onAction: () => undefined };
+  ["A", "B", "C", "D", "E", "F"].forEach((message) =>
+    notifyError(message, { action, keep: true }),
+  );
+  const shown = () => getNotifications().map(({ message }) => message);
+
+  expect(shown()).toEqual(["C", "D", "E", "F"]);
+  closeNotification("error:D");
+  expect(shown()).toEqual(["B", "C", "E", "F"]);
+  // Dismissing all closes only what is shown.
+  clearNotifications();
+  expect(shown()).toEqual(["A"]);
+});
+
 it("acknowledges only on user close, not on programmatic removal", () => {
   const onDismiss = vi.fn();
   notifyError("Mutation Git incertaine.", { key: "git", onDismiss });

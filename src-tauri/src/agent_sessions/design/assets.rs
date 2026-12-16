@@ -205,15 +205,21 @@ pub(super) fn owned(db: &Connection, board_id: &str, html: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn copy(db: &Connection, source: &str, destination: &str, html: &str) -> Result<()> {
-    copy_within(db, source, destination, html, BOARD_LIMIT)
-}
-
-fn copy_within(
+/// Grants `destination` the distinct `hashes` it lacks from `source`, all or none.
+pub(super) fn copy<'a>(
     db: &Connection,
     source: &str,
     destination: &str,
-    html: &str,
+    hashes: impl IntoIterator<Item = &'a str>,
+) -> Result<()> {
+    copy_within(db, source, destination, hashes, BOARD_LIMIT)
+}
+
+fn copy_within<'a>(
+    db: &Connection,
+    source: &str,
+    destination: &str,
+    hashes: impl IntoIterator<Item = &'a str>,
     limit: i64,
 ) -> Result<()> {
     let mut size = db
@@ -224,7 +230,7 @@ fn copy_within(
         .map_err(|error| error.to_string())?;
     let mut added = 0;
     let mut missing = Vec::new();
-    for hash in hashes(html) {
+    for hash in hashes {
         if linked(db, destination, hash)? {
             continue;
         }

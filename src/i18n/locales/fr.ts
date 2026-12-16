@@ -66,10 +66,36 @@ export const fr = {
   "design.canvas.previousFrame": "Cadre précédent (←)",
   "design.canvas.nextFrame": "Cadre suivant (→)",
   "design.canvas.framePosition": "{current} / {total}",
+  "design.modes.label": "Outils de la maquette",
+  "design.modes.canvas": "Sélection",
+  "design.canvas.select": "Sélectionner et déplacer des cadres",
+  "design.modes.target": "Cibler",
+  "design.modes.blocks": "Blocs",
+  "design.modes.interact": "Interagir",
+  "design.canvas.blocks": "Modifier les blocs",
+  "design.blocks.hint": "Glisser pour trier · Alt pour déplacer librement",
+  "design.blocks.conflict":
+    "Le cadre a changé pendant la saisie : votre texte n’a pas été enregistré.",
+  "design.blocks.lost":
+    "Le cadre s’est fermé pendant la saisie : votre texte n’a pas été enregistré.",
+  "design.blocks.notSaved": "Votre texte n’a pas été enregistré. {message}",
+  "design.blocks.unmatched":
+    "Ce texte ne peut pas être modifié en blocs : votre texte n’a pas été enregistré.",
+  "design.blocks.copyText": "Copier le texte",
+  "design.blocks.copyFailed": "Impossible de copier le texte.",
+  "design.blocks.parent": "Sélectionner le bloc parent",
+  "design.blocks.text": "Modifier le texte (double-clic)",
+  "design.blocks.copy": "Copier le bloc",
+  "design.blocks.paste": "Coller après la sélection ou en fin de cadre",
+  "design.blocks.before": "Déplacer avant le bloc précédent",
+  "design.blocks.after": "Déplacer après le bloc suivant",
+  "design.blocks.exit": "Quitter le mode Blocs (Échap)",
   "design.canvas.target": "Cibler un élément d’un cadre",
   "design.canvas.interact": "Interagir avec un cadre",
   "design.canvas.frameHint":
     "Flèches pour déplacer, Suppr pour supprimer, Ctrl+D pour dupliquer, Maj+clic pour ajouter à la sélection, double-clic pour cibler un élément.",
+  "design.canvas.blockHint":
+    "Cliquer sur un bloc pour le sélectionner. Flèches haut et bas pour le déplacer, Suppr pour le supprimer, Ctrl+D pour le dupliquer, Ctrl+C et Ctrl+V pour le copier et le coller, Échap pour quitter le mode Blocs.",
   "design.canvas.duplicate": "Dupliquer",
   "design.canvas.delete": "Supprimer",
   "editor.ariaLabel": "Éditeur",
@@ -259,6 +285,8 @@ export const fr = {
     "systemd a refusé le minuteur de l’automatisation : consultez `systemctl --user status 'soreno-automation-*'` sur le serveur.",
   "backendError.Automation.writeFailed":
     "Impossible d’écrire les fichiers de l’automatisation sur le serveur (`~/.config/soreno/automations`, `~/.config/systemd/user`).",
+  "backendError.Design.frameChanged":
+    "Le cadre a été modifié ou supprimé entre-temps. Votre modification n’a pas été enregistrée.",
   "backendError.Design.notRunning":
     "Le tableau est lié, mais l’agent est arrêté et n’a pas pu être prévenu.",
   "backendError.Env.commandLineTooLong":
@@ -981,11 +1009,13 @@ export const fr = {
   "settings.shortcuts.design.undo": "Annuler une modification du tableau",
   "settings.shortcuts.design.redo": "Rétablir une modification du tableau",
   "settings.shortcuts.design.selectAll": "Sélectionner tous les cadres",
-  "settings.shortcuts.design.duplicate": "Dupliquer le cadre sélectionné",
-  "settings.shortcuts.design.copy": "Copier les cadres sélectionnés",
+  "settings.shortcuts.design.duplicate":
+    "Dupliquer le cadre ou le bloc sélectionné",
+  "settings.shortcuts.design.copy": "Copier les cadres ou le bloc sélectionné",
   "settings.shortcuts.design.paste":
-    "Coller les cadres copiés, sur ce tableau ou un autre",
-  "settings.shortcuts.design.delete": "Supprimer le cadre sélectionné",
+    "Coller les cadres ou le bloc sur ce tableau ou un autre",
+  "settings.shortcuts.design.delete":
+    "Supprimer le cadre ou le bloc sélectionné",
   "settings.shortcuts.design.zoomIn": "Zoomer",
   "settings.shortcuts.design.zoomOut": "Dézoomer",
   "settings.shortcuts.design.fit": "Afficher tous les cadres",

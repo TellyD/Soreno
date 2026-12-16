@@ -9,6 +9,10 @@ import type {
   DesignFrameGeometry,
   DesignLaunch,
 } from "../domain/design";
+import type {
+  DesignHtmlChange,
+  DesignPasteSource,
+} from "../domain/designHistory";
 
 export const loadDesignBoards = () => invoke<DesignBoard[]>("design_boards");
 export const listDesignOmpSkills = (projectId: string | null) =>
@@ -58,6 +62,12 @@ export const duplicateDesignFrame = (
     sourceBoardId: paste?.boardId,
     position: paste && [paste.x, paste.y],
   });
+/** All or nothing, refused when a frame's HTML is no longer `before`. `source`: the board a pasted block comes from and the assets it brings. */
+export const editDesignFrameHtml = (
+  boardId: string,
+  changes: readonly DesignHtmlChange[],
+  source?: DesignPasteSource,
+) => invoke<void>("design_edit_frame_html", { boardId, changes, source });
 /** Returns the frame as it was deleted, for undo. */
 export const deleteDesignFrame = (boardId: string, frameId: string) =>
   invoke<DesignFrame>("design_delete_frame", { boardId, frameId });

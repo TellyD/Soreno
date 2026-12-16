@@ -70,6 +70,8 @@
 
 /* Transparent until the frame paints, even when re-shown: a white backdrop here flashes in the dark theme. */
 .design-canvas-frame > iframe {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
@@ -194,6 +196,18 @@
 .design-canvas-selection:not(:has(.app-input))
   > :is(:nth-child(4), :nth-child(7)) {
   margin-left: 8px;
+}
+
+.design-block-tools {
+  min-width: 0;
+  max-width: calc(100% - 12px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.design-block-tools .design-canvas-toolbar-position {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .design-canvas-selection .app-input {

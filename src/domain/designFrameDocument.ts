@@ -3,7 +3,7 @@ import type { AppTheme } from "./theme";
 
 const OUTER_HTML_LIMIT = 2048;
 
-export type DesignFrameMode = "canvas" | "target" | "interact";
+export type DesignFrameMode = "canvas" | "target" | "interact" | "blocks";
 
 /**
  * The frame's document: `html` under a policy that runs `picker` (a served file) and, when
@@ -15,14 +15,22 @@ export function designFrameDocument(
   theme: AppTheme,
   scripts = false,
   assetBase = "",
+  blocks?: { url: string; token: string },
 ) {
-  const scriptSrc = scripts ? `${picker} 'unsafe-inline'` : picker;
+  const scriptSrc = blocks
+    ? `${picker} ${blocks.url}`
+    : scripts
+      ? `${picker} 'unsafe-inline'`
+      : picker;
   const media = assetBase ? `data: ${assetBase}` : "data:";
   const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${scriptSrc}; style-src 'unsafe-inline'; img-src ${media}; font-src ${media}; form-action 'none'"><base target="_blank"><script src="${picker}" data-theme="${theme}" data-assets="${assetBase}"></script>`;
   if (assetBase)
     html = html.replace(/soreno-asset:([a-f0-9]{64})/g, `${assetBase}$1`);
   // The doctype stays first, or the frame would render in quirks mode.
-  return `<!doctype html>${policy}${html.replace(/^\s*<!doctype[^>]*>/i, "")}`;
+  const editor = blocks
+    ? `<script src="${blocks.url}" data-token="${blocks.token}" data-assets="${assetBase}"></script>`
+    : "";
+  return `<!doctype html>${policy}${editor}${html.replace(/^\s*<!doctype[^>]*>/i, "")}`;
 }
 
 type DesignFramePick =

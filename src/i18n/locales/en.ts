@@ -70,10 +70,36 @@ export const en = {
   "design.canvas.previousFrame": "Previous frame (←)",
   "design.canvas.nextFrame": "Next frame (→)",
   "design.canvas.framePosition": "{current} / {total}",
+  "design.modes.label": "Design tools",
+  "design.modes.canvas": "Select",
+  "design.canvas.select": "Select and move frames",
+  "design.modes.target": "Target",
+  "design.modes.blocks": "Blocks",
+  "design.modes.interact": "Interact",
+  "design.canvas.blocks": "Edit blocks",
+  "design.blocks.hint": "Drag to reorder · Alt to move freely",
+  "design.blocks.conflict":
+    "The frame changed while you were typing: your text wasn't saved.",
+  "design.blocks.lost":
+    "The frame closed while you were typing: your text wasn't saved.",
+  "design.blocks.notSaved": "Your text wasn't saved. {message}",
+  "design.blocks.unmatched":
+    "This text can't be edited in blocks: your text wasn't saved.",
+  "design.blocks.copyText": "Copy text",
+  "design.blocks.copyFailed": "Couldn't copy the text.",
+  "design.blocks.parent": "Select parent block",
+  "design.blocks.text": "Edit text (double-click)",
+  "design.blocks.copy": "Copy block",
+  "design.blocks.paste": "Paste after selection or at end of frame",
+  "design.blocks.before": "Move before previous block",
+  "design.blocks.after": "Move after next block",
+  "design.blocks.exit": "Exit block mode (Esc)",
   "design.canvas.target": "Target an element in a frame",
   "design.canvas.interact": "Interact with a frame",
   "design.canvas.frameHint":
     "Arrow keys to move, Delete to delete, Ctrl+D to duplicate, Shift+click to add to the selection, double-click to target an element.",
+  "design.canvas.blockHint":
+    "Click a block to select it. Up and down arrows to move it, Delete to delete it, Ctrl+D to duplicate it, Ctrl+C and Ctrl+V to copy and paste it, Escape to leave block mode.",
   "design.canvas.duplicate": "Duplicate",
   "design.canvas.delete": "Delete",
   "editor.ariaLabel": "Editor",
@@ -256,6 +282,8 @@ export const en = {
     "systemd rejected the automation timer: check `systemctl --user status 'soreno-automation-*'` on the server.",
   "backendError.Automation.writeFailed":
     "Could not write the automation files on the server (`~/.config/soreno/automations`, `~/.config/systemd/user`).",
+  "backendError.Design.frameChanged":
+    "The frame was changed or deleted in the meantime. Your change was not saved.",
   "backendError.Design.notRunning":
     "The board is linked, but the agent wasn’t notified because it isn’t running.",
   "backendError.Env.commandLineTooLong":
@@ -964,11 +992,12 @@ export const en = {
   "settings.shortcuts.design.undo": "Undo a board change",
   "settings.shortcuts.design.redo": "Redo a board change",
   "settings.shortcuts.design.selectAll": "Select all frames",
-  "settings.shortcuts.design.duplicate": "Duplicate the selected frame",
-  "settings.shortcuts.design.copy": "Copy the selected frames",
+  "settings.shortcuts.design.duplicate":
+    "Duplicate the selected frame or block",
+  "settings.shortcuts.design.copy": "Copy the selected frames or block",
   "settings.shortcuts.design.paste":
-    "Paste the copied frames, on this board or another",
-  "settings.shortcuts.design.delete": "Delete the selected frame",
+    "Paste frames or a block on this board or another",
+  "settings.shortcuts.design.delete": "Delete the selected frame or block",
   "settings.shortcuts.design.zoomIn": "Zoom in",
   "settings.shortcuts.design.zoomOut": "Zoom out",
   "settings.shortcuts.design.fit": "Show all frames",

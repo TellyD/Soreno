@@ -15,6 +15,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -61,7 +62,8 @@ import {
   isContextMenuKey,
   openContextMenuFromKeyboard,
 } from "../agents/contextMenuKeyboard";
-import { DesignFrameView } from "./DesignFrameView";
+import { DesignCanvasFrame, RevealBatch } from "./DesignCanvasFrame";
+import { DesignBlockTools, type EditFrameHtml } from "./DesignBlockTools";
 import { DesignSelectionTools } from "./DesignSelectionTools";
 import "./DesignCanvas.css";
 
@@ -128,6 +130,7 @@ type DesignCanvasEditing = {
     frames: DesignFrame[],
     nudge?: { dx: number; dy: number },
   ) => void;
+  onEditHtml: EditFrameHtml;
   onDuplicate: (frameId: string) => void;
   /** Copied frames, maybe of another board, each at the position it lands on this one. */
   onPasteFrames: (frames: readonly CopiedFrame[]) => void;
@@ -188,7 +191,7 @@ export function DesignCanvas(
   const target = (presenting && slideTarget) || editor?.target || boardTarget;
   // A presentation never targets: a click would change the next prompt's target.
   const mode: DesignFrameMode =
-    !editor || (presenting && editor.mode === "target")
+    !editor || (presenting && editor.mode !== "interact")
       ? "canvas"
       : editor.mode;
   const onTargetChange =
@@ -198,7 +201,6 @@ export function DesignCanvas(
   const onPasteFrames = editor?.onPasteFrames ?? ignore;
   const onDelete = editor?.onDelete ?? ignore;
   const setMode = editor?.onModeChange ?? ignore;
-  const frameInteractive = mode !== "canvas";
   const { t } = useI18n();
   const hintId = useId();
   const viewport = useRef<HTMLDivElement>(null);
@@ -210,6 +212,9 @@ export function DesignCanvas(
   if (ownPresenting && props.readOnly && !props.visible)
     setOwnPresenting(false);
   const [spaceHeld, setSpaceHeld] = useState(false);
+  // The block frame being typed into keeps its document: an agent rewrite would unmount the draft.
+  const [inlineFrame, setInlineFrame] = useState<DesignFrame | null>(null);
+  if (mode !== "blocks" && inlineFrame) setInlineFrame(null);
   // The frames being moved, resized or nudged, until the gesture is committed.
   const [live, setLive] = useState<DesignFrame[] | null>(null);
   const gesture = useRef<Gesture | null>(null);
@@ -234,6 +239,8 @@ export function DesignCanvas(
   const slide = slides.findIndex((frame) => frame.id === selected?.id);
 
   useEffect(() => setLive(null), [frames]);
+  // Frames arrive together when one edit changes several, such as a block moved between frames.
+  const revealBatch = useMemo(() => new RevealBatch(), [frames]);
   useLayoutEffect(() => {
     const element = viewport.current!;
     const measure = () =>
@@ -409,6 +416,7 @@ export function DesignCanvas(
         return;
       }
       if (pick?.type === "escape") {
+        if (mode === "blocks") return;
         if (!editor || mode === "canvas") return;
         frameElements.current.get(frameId)?.focus({ preventScroll: true });
         if (mode === "interact" || presenting) setMode("canvas");
@@ -431,7 +439,7 @@ export function DesignCanvas(
     return () => removeEventListener("message", listen);
   });
 
-  // Syncs the frame script's mode without changing srcDoc so interactive state survives mode switches.
+  // Canvas, targeting and interaction share a prototype; block edits use a script-free copy.
   useEffect(() => {
     for (const iframe of iframes.current.values())
       iframe.contentWindow?.postMessage(
@@ -512,6 +520,13 @@ export function DesignCanvas(
     )
       return;
     const command = event.ctrlKey || event.metaKey;
+    // A Select takes letters, arrows and Escape for its typeahead and list.
+    if (
+      !command &&
+      event.target instanceof Element &&
+      event.target.closest('[role="combobox"], [role="listbox"]')
+    )
+      return;
     let action: (() => void) | null = null;
     const step = presenting && !command ? SLIDE_STEPS[event.key] : undefined;
     if (step) action = () => showSlide(slide + step);
@@ -523,6 +538,7 @@ export function DesignCanvas(
       // Selected text, such as a reply in the thread, keeps the native copy.
       if (
         key === "c" &&
+        mode !== "blocks" &&
         editor &&
         !presenting &&
         selection.length &&
@@ -543,6 +559,7 @@ export function DesignCanvas(
         };
       else if (
         key === "v" &&
+        mode !== "blocks" &&
         editor &&
         !presenting &&
         !event.repeat &&
@@ -582,7 +599,11 @@ export function DesignCanvas(
       frames.length
     ) {
       const key = event.key.toLowerCase();
-      if (key === "t" && editor && !presenting)
+      if (key === "v" && editor && !presenting)
+        action = () => setMode("canvas");
+      else if (key === "b" && editor && !presenting)
+        action = () => setMode(mode === "blocks" ? "canvas" : "blocks");
+      else if (key === "t" && editor && !presenting)
         action = () => setMode(mode === "target" ? "canvas" : "target");
       else if (key === "i" && editor)
         action = () => setMode(mode === "interact" ? "canvas" : "interact");
@@ -668,6 +689,12 @@ export function DesignCanvas(
     event.stopPropagation();
     if (event.button === 1 || spaceHeld || !editor || presenting)
       return startBackground(event, false);
+    // The body belongs to the block editor, even while a switching document lets presses through.
+    if (
+      mode === "blocks" &&
+      !(event.target as Element).closest(".design-canvas-frame-label")
+    )
+      return;
     pressed.current = frame.id;
     const additive =
       event.button === 0 &&
@@ -809,6 +836,7 @@ export function DesignCanvas(
       }
       return;
     }
+    if (mode === "blocks") return;
     if (event.key === "Escape") {
       if (target.kind === "board" && mode === "canvas") return;
       event.preventDefault();
@@ -977,7 +1005,7 @@ export function DesignCanvas(
             return (
               <ContextMenu.Root
                 key={frame.id}
-                disabled={!editor || presenting}
+                disabled={!editor || presenting || mode === "blocks"}
                 onOpenChange={(open, details) => {
                   // A touch long press opens the menu apart from the ignored pointerdown.
                   if (open && gesture.current?.kind === "select")
@@ -1009,7 +1037,9 @@ export function DesignCanvas(
                     if (gesture.current?.kind === "select")
                       event.preventBaseUIHandler();
                   }}
-                  onDoubleClick={() => presenting || setMode("target")}
+                  onDoubleClick={() =>
+                    presenting || mode === "blocks" || setMode("target")
+                  }
                   onFocus={() => {
                     // During a marquee, focus stays on the view: Escape or Delete must not act on this frame.
                     if (gesture.current?.kind === "select")
@@ -1034,27 +1064,20 @@ export function DesignCanvas(
                     ) : null}
                     {frame.title}
                   </div>
-                  <DesignFrameView
-                    frame={frame}
-                    interactive={!!editor}
-                    ref={(element) => {
-                      if (element) iframes.current.set(frame.id, element);
-                      else iframes.current.delete(frame.id);
-                    }}
-                    onLoad={(event) => {
-                      event.currentTarget.dataset.loaded = "";
-                      event.currentTarget.contentWindow?.postMessage(
-                        { type: "soreno-frame-mode", mode },
-                        "*",
-                      );
-                    }}
-                    tabIndex={frameInteractive ? undefined : -1}
-                    style={{
-                      pointerEvents:
-                        frameInteractive && !spaceHeld ? undefined : "none",
-                    }}
+                  <DesignCanvasFrame
+                    frame={
+                      inlineFrame?.id === frame.id
+                        ? { ...frame, html: inlineFrame.html }
+                        : frame
+                    }
+                    mode={mode}
+                    editable={!!editor}
+                    spaceHeld={spaceHeld}
+                    iframes={iframes.current}
+                    batch={revealBatch}
                   />
                   {frameSelected &&
+                  mode !== "blocks" &&
                   selection.length === 1 &&
                   !presenting &&
                   !marquee
@@ -1140,11 +1163,33 @@ export function DesignCanvas(
         </div>
       </div>
       <span id={hintId} hidden>
-        {t("design.canvas.frameHint")}
+        {t(
+          mode === "blocks"
+            ? "design.canvas.blockHint"
+            : "design.canvas.frameHint",
+        )}
       </span>
       {frames.length ? null : (
         <div className="design-canvas-empty">{empty}</div>
       )}
+      {editor && mode === "blocks" ? (
+        <DesignBlockTools
+          frames={frames}
+          iframes={iframes.current}
+          active={!!editor.shortcuts}
+          selectedId={selected?.id}
+          onSelect={(id) => onTargetChange({ kind: "frame", frameIds: [id] })}
+          focusCanvas={() => {
+            const element = viewport.current;
+            if (element?.parentElement)
+              element.parentElement.dataset.pointer = "";
+            element?.focus({ preventScroll: true });
+          }}
+          onInlineEdit={setInlineFrame}
+          onEdit={editor.onEditHtml}
+          onExit={() => setMode("canvas")}
+        />
+      ) : null}
       {editor && !presenting && mode === "canvas" && selection.length > 0 ? (
         <DesignSelectionTools
           selection={selection}

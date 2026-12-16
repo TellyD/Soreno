@@ -386,6 +386,7 @@ pub fn run() {
             commands::design::design_frames,
             commands::design::design_conversation,
             commands::design::design_update_frames,
+            commands::design::design_edit_frame_html,
             commands::design::design_duplicate_frame,
             commands::design::design_delete_frame,
             commands::design::design_restore_frame,

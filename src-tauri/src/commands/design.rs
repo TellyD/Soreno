@@ -1,7 +1,7 @@
 use super::agents::{blocking, notify_reply};
 use crate::agent_sessions::{
     AgentSessionMessage, AgentSessions, DesignBoard, DesignConversationEntry, DesignFrame,
-    DesignFrameEdit, DesignFrameGeometry, DesignLaunch,
+    DesignFrameEdit, DesignFrameGeometry, DesignFrameHtmlChange, DesignLaunch, DesignPasteSource,
 };
 use std::sync::mpsc::TrySendError;
 use tauri::{
@@ -174,6 +174,19 @@ pub(crate) async fn design_update_frames(
     frames: Vec<DesignFrameEdit>,
 ) -> Result<Vec<DesignFrameGeometry>, String> {
     blocking(app, move |state| state.update_design_frames(frames)).await
+}
+
+#[tauri::command]
+pub(crate) async fn design_edit_frame_html(
+    app: AppHandle,
+    board_id: String,
+    changes: Vec<DesignFrameHtmlChange>,
+    source: Option<DesignPasteSource>,
+) -> Result<(), String> {
+    blocking(app, move |state| {
+        state.edit_design_frame_html(&board_id, changes, source)
+    })
+    .await
 }
 
 #[tauri::command]
