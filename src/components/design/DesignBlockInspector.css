@@ -1,0 +1,330 @@
+/* Docked left under the board toolbar row, opaque over the whiteboard like the other floating controls. */
+.design-block-inspector {
+  --inspector-top: calc(12px + var(--control-height-small) + 8px);
+  --inspector-control: 28px;
+
+  position: absolute;
+  top: var(--inspector-top);
+  left: 12px;
+  z-index: 2;
+  box-sizing: border-box;
+  width: 264px;
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - var(--inspector-top) - 12px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-muted);
+  border-radius: 12px;
+  color: var(--text-soft);
+  background: var(--surface);
+  font-size: var(--control-font-size);
+}
+
+/* Below the selection toolbar once it takes the second row (see DesignWorkspace.css). */
+@container design-board (max-width: 1000px) {
+  .design-block-inspector {
+    --inspector-top: calc(28px + 2 * var(--control-height-small));
+  }
+}
+
+@container design-board (max-width: 1280px) {
+  .design-workspace:has(> .design-toolbar > :nth-child(8))
+    .design-block-inspector {
+    --inspector-top: calc(28px + 2 * var(--control-height-small));
+  }
+}
+
+/* Figma-like fields: filled, borderless until hovered or focused. */
+.design-block-inspector {
+  --inspector-field: var(--surface-hover);
+  --inspector-field-hover: var(--surface-active);
+}
+
+:root[data-theme="dark"] .design-block-inspector {
+  --inspector-field: var(--surface-highlight);
+}
+
+.design-inspector-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  border-bottom: 1px solid var(--border-muted);
+  padding: 12px;
+  overflow: hidden;
+  color: var(--text-heading);
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.design-inspector-body {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+/* Same dimming as the disabled ui primitives; scrub labels are spans, so pointer events go too. */
+.design-inspector-body:disabled {
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+.design-inspector-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 12px 14px;
+}
+
+.design-inspector-section + .design-inspector-section {
+  border-top: 1px solid var(--border-muted);
+}
+
+.design-inspector-section.is-empty {
+  padding-bottom: 12px;
+}
+
+.design-inspector-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+  margin: -2px 0;
+}
+
+.design-inspector-section h3 {
+  margin: 0;
+  color: var(--text-heading);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.design-inspector-section.is-empty h3 {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.design-block-inspector .design-inspector-action {
+  --app-icon-button-size: 24px;
+
+  margin-right: -4px;
+}
+
+.design-inspector-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.design-inspector-caption {
+  color: var(--text-meta);
+  font-size: 11px;
+  line-height: 14px;
+}
+
+.design-inspector-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 8px;
+}
+
+.design-inspector-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.design-inspector-line > :not(.app-icon-button) {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.design-inspector-line > .app-icon-button {
+  align-self: flex-start;
+}
+
+.design-block-inspector .app-input {
+  --app-input-height: var(--inspector-control);
+  --app-input-padding-x: 7px;
+  --app-input-gap: 6px;
+
+  border-color: transparent;
+  background: var(--inspector-field);
+}
+
+.design-block-inspector .app-select {
+  --app-select-height: var(--inspector-control);
+  --app-select-padding-x: 8px;
+
+  border-color: transparent;
+  background: var(--inspector-field);
+  font-weight: 500;
+}
+
+.design-block-inspector .app-input:hover:not(.app-input-disabled),
+.design-block-inspector .app-select:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--inspector-field-hover);
+}
+
+.design-block-inspector .app-input:focus-within,
+.design-block-inspector .app-select:focus-visible,
+.design-block-inspector .app-select[data-popup-open] {
+  border-color: var(--focus-ring);
+  background: var(--surface);
+}
+
+.design-block-inspector .app-icon-button {
+  --app-icon-button-size: var(--inspector-control);
+}
+
+.design-block-inspector .app-button {
+  align-self: flex-start;
+}
+
+.design-inspector-field .app-input-element {
+  color: var(--text-heading);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Dragging the label scrubs the value, as in design tools. */
+.design-inspector-scrub {
+  display: inline-flex;
+  align-items: center;
+  min-width: 10px;
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+/* A quiet raised segment on a filled track, rather than the app's primary fill. */
+.design-inspector-segments {
+  --segmented-active-bg: var(--surface);
+  --segmented-active-border: var(--border);
+
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  width: 100%;
+  min-height: var(--inspector-control);
+  box-sizing: border-box;
+  border-color: transparent;
+  padding: 2px;
+  background: var(--inspector-field);
+}
+
+.design-inspector-segments::before {
+  top: 2px;
+  bottom: 2px;
+}
+
+.design-inspector-segments .app-segmented-control-item {
+  padding: 0;
+  color: var(--text-muted);
+}
+
+.design-inspector-segments .app-segmented-control-item.selected,
+.design-inspector-segments
+  .app-segmented-control-item.selected:hover:not(:disabled) {
+  color: var(--text-heading);
+}
+
+.design-inspector-segments .app-segmented-control-item:hover:not(:disabled) {
+  background: transparent;
+}
+
+/* Inside the color field; a checkerboard under the color shows its transparency. */
+.design-inspector-swatch {
+  position: relative;
+  background:
+    linear-gradient(var(--swatch-color), var(--swatch-color)),
+    repeating-conic-gradient(var(--border) 0 25%, var(--surface) 0 50%) 0 0 /
+      6px 6px;
+  flex: none;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 1px solid color-mix(in srgb, var(--text-heading) 14%, transparent);
+  border-radius: 3px;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.design-inspector-swatch:focus-within {
+  outline: 2px solid color-mix(in srgb, var(--focus-ring) 28%, transparent);
+  outline-offset: 1px;
+}
+
+.design-inspector-swatch input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.design-inspector-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.design-inspector-matrix {
+  display: grid;
+  grid-template: repeat(3, 1fr) / repeat(3, 1fr);
+  box-sizing: border-box;
+  width: 100%;
+  height: calc(2 * var(--inspector-control) + 6px);
+  border-radius: var(--control-radius);
+  padding: 3px;
+  background: var(--inspector-field);
+}
+
+.design-inspector-matrix button {
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 4px;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.design-inspector-matrix button::after {
+  width: 3px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--text-faint);
+  content: "";
+}
+
+.design-inspector-matrix button:hover::after {
+  width: 8px;
+  height: 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--button-primary-bg) 55%, transparent);
+}
+
+.design-inspector-matrix button[aria-pressed="true"]::after {
+  width: 12px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--button-primary-bg);
+}
+
+.design-inspector-matrix button:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus-ring) 28%, transparent);
+  outline-offset: -1px;
+}

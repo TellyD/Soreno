@@ -151,9 +151,11 @@ export function DesignBoardView({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   // The frames edited on the canvas: a restored prompt's target leaves them, so a key never acts on frames the user did not pick.
   const [selection, setSelection] = useState(target);
-  function retarget(next: DesignTarget) {
+  function retarget(next: DesignTarget, restored?: boolean) {
     setSelection(next);
-    setTarget(next);
+    // A block restore in the canvas selection leaves a prompt restored onto another frame alone.
+    // shortcut: reads this render's selection and target, so a pick and a restore handled before React re-renders keep them apart until the next pick; read current values from a ref if prompts keep stale targets.
+    if (!restored || selection === target) setTarget(next);
   }
   // A picked element outlined in its frame stands for the target: once the target is another, only its frame stays selected.
   const canvasSelection: DesignTarget =
@@ -374,8 +376,6 @@ export function DesignBoardView({
         target={target}
         onRetarget={retarget}
         onSent={onSent}
-        mode={mode}
-        onModeChange={setMode}
         launchLocked={launchLocked}
         onLaunchChange={changeLaunch}
         terminalOpen={terminalOpen}

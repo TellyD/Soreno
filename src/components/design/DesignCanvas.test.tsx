@@ -1030,7 +1030,7 @@ it("isolates block edits from prototype scripts and never deletes or duplicates 
     act(() => {
       port.onmessage!.call(port, new MessageEvent("message", { data }));
     });
-  report({ type: "select", selection: { text: true } });
+  report({ type: "select", selection: blockSelection });
   keyboard("keydown", frameElement("home"), { key: "d", ctrlKey: true });
   keyboard("keydown", frameElement("home"), { key: "Delete" });
   expect(onDelete).not.toHaveBeenCalled();
@@ -1264,7 +1264,26 @@ function connectBlocks(iframe: HTMLIFrameElement) {
   };
 }
 
-const blockSelection = { parent: true, text: true, before: true, after: true };
+// Unlisted computed properties read as empty.
+const blockStyle = () => ({
+  label: "p",
+  computed: new Proxy<Record<string, string>>(
+    { display: "block", position: "static" },
+    { get: (values, key: string) => values[key] ?? "" },
+  ),
+  inline: {},
+  parent: { display: "block", flexDirection: "row" },
+  fonts: [],
+});
+
+const blockSelection = {
+  parent: true,
+  text: true,
+  before: true,
+  after: true,
+  style: blockStyle(),
+  target: { selector: "body > p:nth-of-type(1)", outerHTML: "<p>A</p>" },
+};
 
 it("never retargets nor takes focus from the prompt on a block restore or save, only on a click", () => {
   const frame = makeFrame("home", { html: "<p>A</p><p>B</p>" });
@@ -1281,13 +1300,14 @@ it("never retargets nor takes focus from the prompt on a block restore or save, 
     prompt.focus();
     // Restored after another frame was chosen: ignored, the target stays.
     report({ type: "select", restored: true, selection: blockSelection });
-    expect(() => button("design.blocks.before", container)).toThrow();
+    expect(button("design.blocks.before", container).disabled).toBe(true);
     expect(onTargetChange).not.toHaveBeenCalled();
+    // A picked block is the prompt's target.
     report({ type: "select", selection: blockSelection });
-    expect(onTargetChange).toHaveBeenCalledWith({
-      kind: "frame",
-      frameIds: ["home"],
-    });
+    expect(onTargetChange).toHaveBeenCalledWith(
+      { kind: "element", frameId: "home", ...blockSelection.target },
+      undefined,
+    );
     const after = "<p>B</p><p>A</p>";
     report({ type: "change", html: after, path: [0], scroll: [] });
     expect(onEditHtml.mock.lastCall?.[0]).toEqual([
@@ -1301,6 +1321,46 @@ it("never retargets nor takes focus from the prompt on a block restore or save, 
   } finally {
     prompt.remove();
   }
+});
+
+it("retargets the frame once its targeted block is gone, forwards a restore in that frame as restored, never one from another frame", () => {
+  const frame = makeFrame("home", { html: "<p>A</p><p>B</p>" });
+  const onTargetChange = vi.fn();
+  const element = {
+    kind: "element",
+    frameId: "home",
+    ...blockSelection.target,
+  } as DesignTarget;
+  const { report } = renderBlocks(frame, {
+    onTargetChange,
+    target: element,
+  });
+  report({ type: "change", html: "<p>B</p>", path: null, scroll: [] });
+  expect(onTargetChange).toHaveBeenCalledWith(
+    { kind: "frame", frameIds: ["home"] },
+    true,
+  );
+  const retarget = (target: DesignTarget) =>
+    act(() =>
+      renderEditor({
+        viewKey: "block-session",
+        frames: [frame],
+        mode: "blocks",
+        shortcuts: true,
+        onTargetChange,
+        target,
+      }),
+    );
+  // A block moved or pasted into the targeted frame: its restore aims the prompt at it.
+  retarget({ kind: "frame", frameIds: ["home"] });
+  onTargetChange.mockClear();
+  report({ type: "select", restored: true, selection: blockSelection });
+  expect(onTargetChange).toHaveBeenCalledExactlyOnceWith(element, true);
+  // The canvas moved on to another frame.
+  retarget({ kind: "board" });
+  onTargetChange.mockClear();
+  report({ type: "select", restored: true, selection: blockSelection });
+  expect(onTargetChange).not.toHaveBeenCalled();
 });
 
 it("keeps block edit keys within the canvas and never pastes without a copied block", () => {
@@ -1579,6 +1639,145 @@ it("keeps block commands visible but inactive until the frame acknowledges its r
       .defaultPrevented,
   ).toBe(true);
   expect(postMessage).toHaveBeenCalledWith({ type: "delete" });
+});
+
+it("edits the selected block's styles from the inspector, one save at a time, without its keys acting on the block", () => {
+  const frame = makeFrame("home", { html: "<p>A</p>" });
+  const { postMessage, report } = renderBlocks(frame);
+  report({ type: "ready" });
+  report({ type: "select", selection: blockSelection });
+  postMessage.mockClear();
+  const inspector = container.querySelector<HTMLElement>(
+    '[aria-label="design.inspector.label"]',
+  )!;
+  const field = (label: string) =>
+    inspector.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+  const commit = (label: string, value: string) => {
+    act(() => field(label).focus());
+    act(() => setInputValue(field(label), value));
+    keyboard("keydown", field(label), { key: "Enter" });
+  };
+  commit("design.inspector.padding.vertical", "24");
+  expect(postMessage).toHaveBeenCalledExactlyOnceWith({
+    type: "style",
+    changes: { "padding-top": "24px", "padding-bottom": "24px" },
+    commit: true,
+  });
+  // A key on an inspector control stays there.
+  const flex = button("design.inspector.display.flex", inspector);
+  expect(keyboard("keydown", flex, { key: "Delete" }).defaultPrevented).toBe(
+    false,
+  );
+  expect(postMessage).toHaveBeenCalledOnce();
+
+  // Until the frame reloads with the saved style, later commits wait, merged.
+  commit("design.inspector.padding.horizontal", "8");
+  commit("design.inspector.margin.vertical", "4");
+  expect(postMessage).toHaveBeenCalledOnce();
+  const reloaded = connectBlocks(
+    container.querySelector<HTMLIFrameElement>("iframe[data-block-token]")!,
+  );
+  reloaded.report({
+    type: "select",
+    restored: true,
+    selection: { ...blockSelection, style: blockStyle() },
+  });
+  expect(reloaded.postMessage).not.toHaveBeenCalledWith(
+    expect.objectContaining({ type: "style" }),
+  );
+  reloaded.report({ type: "ready" });
+  expect(reloaded.postMessage).toHaveBeenLastCalledWith({
+    type: "style",
+    changes: {
+      "padding-left": "8px",
+      "padding-right": "8px",
+      "margin-top": "4px",
+      "margin-bottom": "4px",
+    },
+    commit: true,
+  });
+
+  // A style the frame couldn't save reloads nothing: the next one isn't held for a reload.
+  reloaded.report({ type: "unchanged" });
+  reloaded.postMessage.mockClear();
+  commit("design.inspector.padding.vertical", "12");
+  expect(reloaded.postMessage).toHaveBeenCalledExactlyOnceWith({
+    type: "style",
+    changes: { "padding-top": "12px", "padding-bottom": "12px" },
+    commit: true,
+  });
+});
+
+it("keeps the edited block selected through undo and redo of its style", () => {
+  const before = "<p>A</p>";
+  const after = '<p style="width: 320px;">A</p>';
+  const frame = makeFrame("home", { html: before });
+  const { report } = renderBlocks(frame);
+  report({ type: "ready" });
+  report({ type: "select", selection: blockSelection });
+  // As a resize handle saves, without going through the inspector.
+  report({
+    type: "change",
+    html: after,
+    path: [0, 1],
+    scroll: [],
+    restyled: true,
+  });
+  const show = (html: string) => {
+    act(() =>
+      renderEditor({
+        viewKey: "block-session",
+        frames: [{ ...frame, html }],
+        mode: "blocks",
+        shortcuts: true,
+        target: { kind: "frame", frameIds: [frame.id] },
+      }),
+    );
+    return connectBlocks(
+      container.querySelector<HTMLIFrameElement>(
+        "iframe[data-block-token]:not([inert])",
+      )!,
+    ).postMessage;
+  };
+  const init = { type: "init", path: [0, 1] };
+  expect(show(after)).toHaveBeenCalledWith(expect.objectContaining(init));
+  // Undo, then redo: each document comes back with the block selected.
+  expect(show(before)).toHaveBeenCalledWith(expect.objectContaining(init));
+  expect(show(after)).toHaveBeenCalledWith(expect.objectContaining(init));
+});
+
+it("saves a label drag released after the frame reloads", () => {
+  const frame = makeFrame("home", { html: "<p>A</p>" });
+  const { report } = renderBlocks(frame);
+  report({ type: "ready" });
+  report({ type: "select", selection: blockSelection });
+  const field = (label: string) =>
+    container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+  act(() => field("design.inspector.padding.vertical").focus());
+  act(() => setInputValue(field("design.inspector.padding.vertical"), "24"));
+  keyboard("keydown", field("design.inspector.padding.vertical"), {
+    key: "Enter",
+  });
+  const handle = field("design.inspector.width").parentElement!.querySelector(
+    ".design-inspector-scrub",
+  )!;
+  pointer("pointerdown", handle, 0, 0, { pointerId: 1 });
+  pointer("pointermove", handle, 5, 0, { pointerId: 1 });
+  const reloaded = connectBlocks(
+    container.querySelector<HTMLIFrameElement>("iframe[data-block-token]")!,
+  );
+  reloaded.report({
+    type: "select",
+    restored: true,
+    selection: { ...blockSelection, style: blockStyle() },
+  });
+  reloaded.report({ type: "ready" });
+  pointer("pointerup", handle, 5, 0, { pointerId: 1 });
+  expect(reloaded.postMessage).toHaveBeenLastCalledWith({
+    type: "style",
+    changes: { width: expect.any(String) },
+    commit: true,
+  });
 });
 
 it("marks only the frames the agent is reworking as busy", () => {

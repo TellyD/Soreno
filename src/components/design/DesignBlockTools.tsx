@@ -21,6 +21,7 @@ import type {
   DesignBlockRestore,
   DesignBlockSelection,
   DesignDragPreview,
+  DesignStyleChanges,
 } from "../../domain/designBlockMessages";
 import type {
   DesignHtmlChange,
@@ -34,6 +35,7 @@ import {
 import { useI18n } from "../../i18n";
 import { notifyError } from "../../notifications";
 import { IconButton } from "../ui/IconButton";
+import { DesignBlockInspector } from "./DesignBlockInspector";
 
 export type EditFrameHtml = (
   changes: readonly DesignHtmlChange[],
@@ -62,18 +64,25 @@ export function DesignBlockTools({
   onInlineEdit,
   onEdit,
   onExit,
+  scale,
 }: {
   frames: readonly DesignFrame[];
   iframes: Map<string, HTMLIFrameElement>;
   active: boolean;
   selectedId?: string;
-  /** Targets the frame, without moving focus: a restore or save must not take it from the prompt. */
-  onSelect: (id: string) => void;
+  /** Targets the frame, or its picked block, without moving focus: a restore or save must not take it from the prompt. */
+  onSelect: (
+    id: string,
+    block?: DesignBlockSelection["target"],
+    restored?: boolean,
+  ) => void;
   focusCanvas: () => void;
   /** The frame as its inline text edit started, or null once it ends: its document must stay mounted meanwhile. */
   onInlineEdit: (frame: DesignFrame | null) => void;
   onEdit: EditFrameHtml;
   onExit: () => void;
+  /** The canvas zoom: each frame keeps its selection chrome at screen size. */
+  scale: number;
 }) {
   const { t } = useI18n();
   const ports = useRef(new Map<string, Connection>()).current;
@@ -82,12 +91,25 @@ export function DesignBlockTools({
     selection: DesignBlockSelection;
   } | null>(null);
   const [copied, setCopied] = useState(false);
+  // Counts blocks the user picked, not restores: each pick opens a fresh inspector, without the last block's toggles.
+  const [picks, setPicks] = useState(0);
   // Connections whose document acknowledged its init and restore: commands sent earlier would be dropped.
   const [ready, setReady] = useState<ReadonlySet<Connection>>(() => new Set());
   // The frame being typed into and its typed text, if changed: kept outside React so nothing renders per key.
   const inline = useRef<{ id: string; text?: string } | null>(null);
   const toolbar = useRef<HTMLDivElement>(null);
+  const inspector = useRef<HTMLElement>(null);
+  // A committed style reloads its frame, whose document would then save without it: later commits wait for the reload.
+  const saving = useRef<Connection | null>(null);
+  const queued = useRef<{ id: string; changes: DesignStyleChanges } | null>(
+    null,
+  );
   const restore = useRef(new Map<string, DesignBlockRestore>()).current;
+  // Where to resume each document a block edit saved or replaced, so undo and redo keep the selected block.
+  // shortcut: keyed by HTML alone, so redoing edit A after undoing a later edit B of another block reselects B, and deleted frames keep their entries until Blocks mode closes; key by history step if users notice.
+  const seen = useRef(
+    new Map<string, Map<string, DesignBlockRestore>>(),
+  ).current;
   const drag = useRef<{
     source: Connection;
     preview: DesignDragPreview;
@@ -100,6 +122,15 @@ export function DesignBlockTools({
   const selection = picked?.id === selectedId ? picked?.selection : null;
   const connected = selectedId ? ports.get(selectedId) : undefined;
   const live = connected && ready.has(connected) ? connected : undefined;
+
+  function remember(id: string, at: DesignBlockRestore) {
+    const kept = seen.get(id) ?? new Map<string, DesignBlockRestore>();
+    kept.delete(at.html);
+    kept.set(at.html, at);
+    // Enough for a run of undos; the oldest document goes first.
+    if (kept.size > 50) kept.delete(kept.keys().next().value!);
+    seen.set(id, kept);
+  }
 
   function unready(connection: Connection) {
     setReady((current) => {
@@ -164,23 +195,37 @@ export function DesignBlockTools({
     switch (data.type) {
       case "ready":
         setReady((current) => new Set(current).add(connection));
+        post(connection, { type: "zoom", scale });
         break;
       case "draft":
         if (inline.current?.id === id) inline.current.text = data.text;
         break;
       case "select":
-        // The user may have moved on before the frame loaded: a restore never retargets.
+        // The user may have moved on before the frame loaded: a restore never retargets another frame.
         if (data.restored) {
-          if (id === selectedId)
+          if (id === selectedId) {
             setPicked(
               data.selection ? { id, selection: data.selection } : null,
             );
+            // The saved block's fresh HTML for the prompt.
+            onSelect(id, data.selection?.target, true);
+          }
           break;
         }
         cancelDrag();
+        // shortcut: a commit queued behind a reload is dropped when another block is picked, or Blocks mode closed, before it lands; send it with its block's path if fast pickers lose edits.
+        queued.current = null;
+        setPicks((count) => count + 1);
         setPicked(data.selection ? { id, selection: data.selection } : null);
         setCopied(false);
-        onSelect(id);
+        onSelect(id, data.selection?.target);
+        break;
+      case "unchanged":
+        // No reload follows: the next style goes out at once.
+        if (saving.current === connection) {
+          saving.current = null;
+          flush(connection);
+        }
         break;
       case "copy":
         clipboard = { boardId, block: data.block };
@@ -323,14 +368,31 @@ export function DesignBlockTools({
         }
         // A move from another frame replaces its document too.
         keepFocus(iframe, replaced);
-        if (data.html === frame.html) return;
+        if (data.html === frame.html) {
+          // Nothing to reload: the frame takes the next style at once.
+          if (saving.current === connection) {
+            saving.current = null;
+            flush(connection);
+          }
+          return;
+        }
         restore.set(id, data);
+        remember(id, data);
+        // A style or text edit keeps the document's structure: its block sits at the same path before it.
+        if (data.restyled || text !== undefined)
+          remember(id, {
+            html: frame.html,
+            scroll: data.scroll,
+            path: data.path,
+          });
         // A text edit ends on blur, maybe from a click on another frame: it never retargets.
         if (text === undefined || id === selectedId)
           setPicked((current) =>
             current && data.path ? { id, selection: current.selection } : null,
           );
-        if (text === undefined) onSelect(id);
+        // Within the selected frame, a block still selected stays the prompt's target; a gone one resets it like a restore, never over a prompt aimed elsewhere.
+        if (text === undefined && (id !== selectedId || !data.path))
+          onSelect(id, undefined, id === selectedId);
         onEdit(
           changes,
           data.source,
@@ -350,7 +412,13 @@ export function DesignBlockTools({
         ports.delete(id);
         unready(connection);
         loseInline(id);
-        if (picked?.id === id && !restore.get(id)?.path) setPicked(null);
+        const html = frames.find((frame) => frame.id === id)?.html;
+        if (
+          picked?.id === id &&
+          !restore.get(id)?.path &&
+          !(html !== undefined && seen.get(id)?.get(html)?.path)
+        )
+          setPicked(null);
       } else {
         connection.port.onmessage = ({ data }) => receive(connection, data);
       }
@@ -373,16 +441,21 @@ export function DesignBlockTools({
       }
       ports.set(frame.id, connection);
       port.onmessage = ({ data }) => receive(connection, data);
-      const next = restore.get(frame.id);
+      const saved = restore.get(frame.id);
       restore.delete(frame.id);
-      const resume = next?.html === frame.html;
-      if (next?.path && !resume && picked?.id === frame.id) setPicked(null);
+      // Not the saved document: an undo or redo may bring back one seen earlier.
+      const next =
+        saved?.html === frame.html
+          ? saved
+          : seen.get(frame.id)?.get(frame.html);
+      if (saved?.path && !next?.path && picked?.id === frame.id)
+        setPicked(null);
       post(connection, {
         type: "init",
         html: frame.html,
-        path: resume && selectedId === frame.id ? next.path : null,
-        scroll: resume ? next.scroll : undefined,
-        reveal: next?.move === undefined,
+        path: next && selectedId === frame.id ? next.path : null,
+        scroll: next?.scroll,
+        reveal: saved?.move === undefined,
       });
     }
     function outside(event: PointerEvent) {
@@ -421,6 +494,41 @@ export function DesignBlockTools({
     if (picked && picked.id !== selectedId) setPicked(null);
   }, [ports, selectedId]);
 
+  useLayoutEffect(() => {
+    for (const connection of ready) post(connection, { type: "zoom", scale });
+    // Only a zoom: a newly ready frame gets it with its ready report.
+  }, [scale]);
+
+  function flush(connection: Connection) {
+    const next = queued.current;
+    queued.current = null;
+    if (next?.id === connection.frame.id) style(next.changes, true);
+  }
+  useLayoutEffect(() => {
+    if (live && saving.current !== live) flush(live);
+  }, [live]);
+
+  function style(changes: DesignStyleChanges, commit: boolean) {
+    if (live && saving.current !== live && selection) {
+      post(live, { type: "style", changes, commit });
+      if (commit) saving.current = live;
+    } else if (commit && selectedId)
+      queued.current = {
+        id: selectedId,
+        changes: {
+          ...(queued.current?.id === selectedId && queued.current.changes),
+          ...changes,
+        },
+      };
+  }
+
+  function revert() {
+    if (live && saving.current !== live) post(live, { type: "revert" });
+  }
+  // The inspector's drag listeners outlive their render: they must reach the current connection.
+  const latest = useRef({ style, revert });
+  latest.current = { style, revert };
+
   function action(type: DesignBlockAction | "paste" | "exit") {
     if (type === "exit") return onExit();
     if (!live) return;
@@ -439,6 +547,7 @@ export function DesignBlockTools({
         event.shiftKey ||
         isImeComposing(event) ||
         isTextFieldTarget(event.target) ||
+        inspector.current?.contains(event.target as Node) ||
         isModalOpen()
       )
         return;
@@ -480,38 +589,41 @@ export function DesignBlockTools({
     ["exit", X, true],
   ] as const;
   return (
-    <div
-      ref={toolbar}
-      className="design-canvas-toolbar design-canvas-selection design-block-tools"
-      role="toolbar"
-      aria-label={t("design.canvas.blocks")}
-    >
-      {!selection && (
-        <span className="design-canvas-toolbar-position">
-          {t("design.blocks.hint")}
-        </span>
-      )}
-      {buttons.map(([type, Icon, enabled]) => {
-        if (!selection && type !== "exit" && !(type === "paste" && enabled))
-          return null;
-        const label = t(
-          type === "delete" || type === "duplicate"
-            ? `design.canvas.${type}`
-            : `design.blocks.${type}`,
-        );
-        return (
-          <IconButton
-            key={type}
-            size="small"
-            title={label}
-            aria-label={label}
-            disabled={!enabled || (type !== "exit" && !live)}
-            onClick={() => action(type)}
-          >
-            <Icon />
-          </IconButton>
-        );
-      })}
-    </div>
+    <>
+      <div
+        ref={toolbar}
+        className="design-canvas-toolbar design-canvas-selection design-block-tools"
+        role="toolbar"
+        aria-label={t("design.canvas.blocks")}
+      >
+        {buttons.map(([type, Icon, enabled]) => {
+          const label = t(
+            type === "delete" || type === "duplicate"
+              ? `design.canvas.${type}`
+              : `design.blocks.${type}`,
+          );
+          return (
+            <IconButton
+              key={type}
+              size="small"
+              title={label}
+              aria-label={label}
+              disabled={!enabled || (type !== "exit" && !live)}
+              onClick={() => action(type)}
+            >
+              <Icon />
+            </IconButton>
+          );
+        })}
+      </div>
+      <DesignBlockInspector
+        key={picks}
+        ref={inspector}
+        style={selection?.style ?? null}
+        onPreview={(changes) => latest.current.style(changes, false)}
+        onCommit={(changes) => latest.current.style(changes, true)}
+        onRevert={() => latest.current.revert()}
+      />
+    </>
   );
 }

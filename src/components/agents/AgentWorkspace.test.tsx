@@ -92,6 +92,19 @@ vi.mock("../design/DesignCanvas", async (importOriginal) => {
               }
             />
           ))}
+          {frames.map((frame) => (
+            <button
+              key={frame.id}
+              type="button"
+              aria-label={`restore ${frame.id}`}
+              onClick={() =>
+                editor?.onTargetChange(
+                  { kind: "frame", frameIds: [frame.id] },
+                  true,
+                )
+              }
+            />
+          ))}
         </div>
       );
     },
@@ -2308,7 +2321,7 @@ it("keeps the canvas selection when a refused prompt returns on other frames: De
     });
 
   // Another element of the same frame picked meanwhile: its outline no longer stands for the target, so it goes.
-  await click("design.canvas.target");
+  await designKey("t");
   await pick("a.cta");
   await sendDesign("m1", "Plus sombre");
   await pick("h1");
@@ -2316,7 +2329,7 @@ it("keeps the canvas selection when a refused prompt returns on other frames: De
   await fail("m1");
   expect(designPrompt().value).toBe("Plus sombre");
   expect(postMessage).toHaveBeenCalledWith("soreno-frame-clear", "*");
-  await click("design.canvas.target");
+  await designKey("t");
 
   // A press on the frame already selected takes the target back to it.
   const home = designFrame("Home");
@@ -2338,6 +2351,21 @@ it("keeps the canvas selection when a refused prompt returns on other frames: De
   );
   await sendDesign("m3");
   expect(designTargets()).toEqual(["a.cta", "home", "home"]);
+});
+
+it("never lets a block restore in the canvas selection retarget a refused prompt returned on another frame", async () => {
+  await designTwoFrames();
+  const fail = designDeliveries();
+  await renderDesignBoard();
+  await click("select notes");
+  await sendDesign("m1", "Ombre");
+  await click("select home");
+  await fail("m1");
+  await click("restore home");
+  await sendDesign("m2");
+  await click("restore home");
+  await sendDesign("m3", "Fond");
+  expect(designTargets()).toEqual(["notes", "notes", "notes"]);
 });
 
 it("presents a Design board's frames without retargeting its prompt, from the selected frame or the first one", async ({

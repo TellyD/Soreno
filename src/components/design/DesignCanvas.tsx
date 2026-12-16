@@ -1,10 +1,12 @@
 import { ContextMenu } from "@base-ui/react/context-menu";
 import {
+  Blocks,
   ChevronLeft,
   ChevronRight,
   Copy,
   LoaderCircle,
   Maximize,
+  MousePointerClick,
   Presentation,
   Trash2,
   X,
@@ -68,6 +70,11 @@ import { DesignSelectionTools } from "./DesignSelectionTools";
 import "./DesignCanvas.css";
 
 const HANDLES: DesignHandle[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
+// Targeting stays on T and a frame double-click: block selection already targets blocks for the agent.
+const frameModes = [
+  ["blocks", Blocks, "B"],
+  ["interact", MousePointerClick, "I"],
+] as const;
 // Screen pixels within which a moved or resized edge snaps.
 const SNAP_DISTANCE = 6;
 const NUDGES: Record<string, [number, number]> = {
@@ -124,7 +131,8 @@ export type CopiedFrame = Pick<
 type DesignCanvasEditing = {
   readOnly?: false;
   target: DesignTarget;
-  onTargetChange: (target: DesignTarget) => void;
+  /** `restored`: a background block restore, which must not retarget a prompt restored elsewhere. */
+  onTargetChange: (target: DesignTarget, restored?: boolean) => void;
   /** Geometry/z/title committed once per gesture (drag end, resize end, bring to front); a nudge also gives its offset. */
   onFrameChange: (
     frames: DesignFrame[],
@@ -1178,7 +1186,14 @@ export function DesignCanvas(
           iframes={iframes.current}
           active={!!editor.shortcuts}
           selectedId={selected?.id}
-          onSelect={(id) => onTargetChange({ kind: "frame", frameIds: [id] })}
+          onSelect={(id, block, restored) =>
+            editor.onTargetChange(
+              block
+                ? { kind: "element", frameId: id, ...block }
+                : { kind: "frame", frameIds: [id] },
+              restored,
+            )
+          }
           focusCanvas={() => {
             const element = viewport.current;
             if (element?.parentElement)
@@ -1188,6 +1203,7 @@ export function DesignCanvas(
           onInlineEdit={setInlineFrame}
           onEdit={editor.onEditHtml}
           onExit={() => setMode("canvas")}
+          scale={view.scale}
         />
       ) : null}
       {editor && !presenting && mode === "canvas" && selection.length > 0 ? (
@@ -1247,6 +1263,32 @@ export function DesignCanvas(
           </>
         ) : (
           <>
+            {editor ? (
+              <>
+                {frameModes.map(([tool, Icon, shortcut]) => {
+                  const label = t(`design.canvas.${tool}`);
+                  return (
+                    <IconButton
+                      key={tool}
+                      size="small"
+                      aria-label={label}
+                      aria-keyshortcuts={shortcut}
+                      title={`${label} (${shortcut})`}
+                      aria-pressed={mode === tool}
+                      selected={mode === tool}
+                      disabled={!frames.length}
+                      onClick={() => setMode(mode === tool ? "canvas" : tool)}
+                    >
+                      <Icon />
+                    </IconButton>
+                  );
+                })}
+                <span
+                  className="design-canvas-toolbar-separator"
+                  aria-hidden="true"
+                />
+              </>
+            ) : null}
             <IconButton
               size="small"
               aria-label={t("design.canvas.zoomOut")}

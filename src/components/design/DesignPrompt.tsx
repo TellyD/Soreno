@@ -1,13 +1,9 @@
 import { isTauri } from "@tauri-apps/api/core";
 import {
   ArrowUp,
-  Blocks,
-  Crosshair,
   FileText,
   FileUp,
   LoaderCircle,
-  MousePointer2,
-  MousePointerClick,
   Palette,
   Paperclip,
   X,
@@ -55,7 +51,6 @@ import {
   type DesignLaunch,
   type DesignTarget,
 } from "../../domain/design";
-import type { DesignFrameMode } from "../../domain/designFrameDocument";
 import { isImeComposing } from "../../domain/keyboard";
 import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
 import { useDesignConversation } from "../../hooks/useDesignConversation";
@@ -68,17 +63,9 @@ import { useAgentStrings } from "../agents/agentStrings";
 import { AgentConversationDraftBackdrop } from "../agents/AgentConversationDraftBackdrop";
 import { AgentImagePreview } from "../agents/AgentImagePreview";
 import { IconButton } from "../ui/IconButton";
-import { SegmentedControl, SegmentedControlItem } from "../ui/SegmentedControl";
 import { Select } from "../ui/Select";
 import { useDesignLaunchOptions } from "./DesignBoardForm";
 import { DesignSkills } from "./DesignSkills";
-
-const frameModes = [
-  ["canvas", MousePointer2, "V"],
-  ["target", Crosshair, "T"],
-  ["blocks", Blocks, "B"],
-  ["interact", MousePointerClick, "I"],
-] as const;
 
 // Within this distance of the end, the thread follows new replies.
 const STICK_PX = 80;
@@ -107,8 +94,6 @@ type DesignPromptProps = {
     draft: DesignDraft,
     target: DesignTarget,
   ) => void;
-  mode: DesignFrameMode;
-  onModeChange: (mode: DesignFrameMode) => void;
   launchLocked: boolean;
   onLaunchChange: (change: Partial<DesignLaunch>) => void;
   terminalOpen: boolean;
@@ -147,8 +132,6 @@ export function DesignPrompt({
   target,
   onRetarget: retarget,
   onSent,
-  mode,
-  onModeChange: setMode,
   launchLocked,
   onLaunchChange: changeLaunch,
   terminalOpen,
@@ -555,32 +538,7 @@ export function DesignPrompt({
           textareaRef.current?.focus();
         }}
       >
-        <SegmentedControl
-          className="design-prompt-modes"
-          aria-label={t("design.modes.label")}
-        >
-          {frameModes.map(([tool, Icon, shortcut]) => {
-            const description = t(
-              tool === "canvas"
-                ? "design.canvas.select"
-                : `design.canvas.${tool}`,
-            );
-            return (
-              <SegmentedControlItem
-                key={tool}
-                aria-label={description}
-                aria-keyshortcuts={shortcut}
-                title={`${description} (${shortcut})`}
-                selected={mode === tool}
-                disabled={!frames.length}
-                onClick={() => setMode(mode === tool ? "canvas" : tool)}
-              >
-                <Icon size={15} aria-hidden="true" />
-                {t(`design.modes.${tool}`)}
-              </SegmentedControlItem>
-            );
-          })}
-        </SegmentedControl>
+        {/* The turn status sits beside the target, near the field, leaving the controls row to the model and effort. */}
         <div className="design-prompt-header">
           <ul
             className="agent-conversation-attachments"

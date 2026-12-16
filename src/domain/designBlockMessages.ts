@@ -2,11 +2,104 @@
 import type { DesignPasteSource } from "./designHistory";
 
 export type DesignBlock = { html: string; fonts: string[] };
+
+/** CSS longhands the inspector reads and edits on the selected block. */
+export type DesignStyleProperty =
+  | "display"
+  | "flex-direction"
+  | "flex-wrap"
+  | "justify-content"
+  | "align-items"
+  | "align-content"
+  | "row-gap"
+  | "column-gap"
+  | "grid-template-columns"
+  | "grid-template-rows"
+  | "grid-auto-flow"
+  | "justify-items"
+  | "align-self"
+  | "justify-self"
+  | "flex-grow"
+  | "flex-shrink"
+  | "flex-basis"
+  | "order"
+  | "grid-column"
+  | "grid-row"
+  | "width"
+  | "height"
+  | "min-width"
+  | "max-width"
+  | "min-height"
+  | "max-height"
+  | "box-sizing"
+  | "overflow"
+  | "margin-top"
+  | "margin-right"
+  | "margin-bottom"
+  | "margin-left"
+  | "padding-top"
+  | "padding-right"
+  | "padding-bottom"
+  | "padding-left"
+  | "position"
+  | "top"
+  | "right"
+  | "bottom"
+  | "left"
+  | "z-index"
+  | "transform"
+  | "font-family"
+  | "font-size"
+  | "font-weight"
+  | "font-style"
+  | "line-height"
+  | "letter-spacing"
+  | "text-align"
+  | "text-transform"
+  | "text-decoration-line"
+  | "color"
+  | "background-color"
+  | "opacity"
+  | "border-top-width"
+  | "border-right-width"
+  | "border-bottom-width"
+  | "border-left-width"
+  | "border-top-style"
+  | "border-right-style"
+  | "border-bottom-style"
+  | "border-left-style"
+  | "border-top-color"
+  | "border-right-color"
+  | "border-bottom-color"
+  | "border-left-color"
+  | "border-top-left-radius"
+  | "border-top-right-radius"
+  | "border-bottom-right-radius"
+  | "border-bottom-left-radius";
+
+/** Inline declarations to set on the selected block; "" removes one, falling back to the stylesheet. */
+export type DesignStyleChanges = Partial<Record<DesignStyleProperty, string>>;
+
+export type DesignBlockStyle = {
+  /** The tag with its id or first class, e.g. "section.hero". */
+  label: string;
+  computed: Record<DesignStyleProperty, string>;
+  /** Declared on the block itself; the rest comes from the stylesheet. */
+  inline: DesignStyleChanges;
+  /** The parent's layout: flex and grid children get their own options. */
+  parent: { display: string; flexDirection: string };
+  /** Families the document declares with @font-face or renders. */
+  fonts: string[];
+};
+
 export type DesignBlockSelection = {
   parent: boolean;
   text: boolean;
   before: boolean;
   after: boolean;
+  style: DesignBlockStyle;
+  /** The block as the agent's prompt targets it. */
+  target: { selector: string; outerHTML: string };
 };
 /** The dragged block's box, relative to the pointer. `free`: moved by offset rather than reordered. */
 export type DesignDragPreview = {
@@ -38,6 +131,8 @@ export type DesignBlockReport =
     }
   | { type: "copy"; block: DesignBlock }
   | { type: "exit" | "cancel" | "focus" | "edit" | "ready" }
+  /** A style commit that saved nothing: no reload follows. */
+  | { type: "unchanged" }
   | { type: "draft"; text: string }
   /** A text edit ended unsaved; `text` if it was changed but can't be applied. */
   | { type: "done"; text?: string }
@@ -54,6 +149,8 @@ export type DesignBlockReport =
       type: "change";
       source?: DesignPasteSource;
       text?: string;
+      /** A style commit: the document keeps its structure, so `path` also holds before it. */
+      restyled?: true;
     } & DesignBlockRestore);
 
 /** Commands on the selected block. */
@@ -77,7 +174,12 @@ export type DesignBlockCommand =
       scroll?: DesignScrollPosition;
       reveal: boolean;
     }
-  | { type: "clear" | "end" | "hide" }
+  /** Drops the styles previewed since the last commit. */
+  | { type: "clear" | "end" | "hide" | "revert" }
+  /** The canvas zoom, so the selection chrome keeps its screen size. */
+  | { type: "zoom"; scale: number }
+  /** `commit: false` previews on the rendered block only; `true` also saves into the document. */
+  | { type: "style"; changes: DesignStyleChanges; commit: boolean }
   | { type: "transfer"; serial: number }
   | ({ type: "drag"; local: boolean } & DesignBlockPointer)
   | ({ type: "drop"; local: true } & DesignBlockPointer)

@@ -64,6 +64,13 @@ type Report = {
   type: string;
   html: string;
   block: Block;
+  selection?: {
+    style: {
+      label: string;
+      computed: Record<string, string>;
+      inline: Record<string, string>;
+    };
+  } | null;
   move?: number;
   source?: { boardId: string; hashes: string[] };
 };
@@ -118,15 +125,19 @@ function blockFrame(live: string, html = live, assets = "") {
   window.eval(frameBlocks);
   const port = channel.port2;
   let resolve: ((report: Report) => void) | undefined;
+  let picked: ((report: Report) => void) | undefined;
   port.onmessage = ({ data }: MessageEvent<Report>) => {
-    if (data.type !== "select" && data.type !== "ready") resolve?.(data);
+    if (data.type === "select") picked?.(data);
+    else if (data.type !== "ready") resolve?.(data);
   };
   port.postMessage({ type: "init", html });
   return {
     document: window.document,
     parse: (text: string) =>
       new window.DOMParser().parseFromString(text, "text/html"),
+    /** Resolves with the selection's report. */
     select(element: unknown) {
+      const report = new Promise<Report>((done) => (picked = done));
       window.document.elementFromPoint = () => element;
       for (const type of ["pointerdown", "pointerup"])
         window.document.body.dispatchEvent(
@@ -141,6 +152,7 @@ function blockFrame(live: string, html = live, assets = "") {
             },
           ),
         );
+      return report;
     },
     reply(message: object) {
       return new Promise<Report>((done) => {
@@ -422,6 +434,42 @@ it("duplicates an element with an id without losing its #id style, its templates
   );
   expect(doc.querySelector("#card-2 template").innerHTML).toBe("<p>Later</p>");
   expect(doc.querySelectorAll("style")).toHaveLength(1);
+});
+
+it("reports the selected block's style, previews changes reversibly and saves committed ones", async () => {
+  const frame = blockFrame(
+    '<style>p {margin-top: 10px}</style><p class="lead" style="color: red; padding-top: 4px">Hi</p>',
+  );
+  const p = frame.document.querySelector("p")!;
+  const { selection } = await frame.select(p);
+  expect(selection!.style.label).toBe("p.lead");
+  expect(selection!.style.inline).toEqual({
+    color: "red",
+    "padding-top": "4px",
+  });
+  expect(selection!.style.computed["margin-top"]).toBe("10px");
+
+  // A preview changes only the rendering: the next report is the copy, not a change.
+  frame.reply({
+    type: "style",
+    changes: { "padding-top": "30px" },
+    commit: false,
+  });
+  expect((await frame.reply({ type: "copy" })).type).toBe("copy");
+  expect(p.style.paddingTop).toBe("30px");
+  frame.reply({ type: "revert" });
+  await frame.reply({ type: "copy" });
+  expect(p.getAttribute("style")).toBe("color: red; padding-top: 4px");
+
+  const { html } = await frame.reply({
+    type: "style",
+    changes: { "margin-left": "12px", color: "", background: "blue" },
+    commit: true,
+  });
+  const saved = frame.parse(html).querySelector("p")!;
+  expect(saved.getAttribute("style")).toBe(
+    "padding-top: 4px; margin-left: 12px;",
+  );
 });
 
 it("takes only well-formed picker reports", () => {

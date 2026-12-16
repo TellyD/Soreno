@@ -4,13 +4,21 @@ import type {
   DesignBlock,
   DesignBlockCommand,
   DesignBlockReport,
+  DesignBlockStyle,
   DesignScrollPosition,
+  DesignStyleChanges,
+  DesignStyleProperty,
 } from "../../domain/designBlockMessages";
 import type { DesignPasteSource } from "../../domain/designHistory";
 
 type Box = Pick<DOMRect, "left" | "top" | "width" | "height">;
 type Point = Pick<DOMRect, "left" | "top">;
-type Extra = { text?: string; move?: number; source?: DesignPasteSource };
+type Extra = {
+  text?: string;
+  move?: number;
+  source?: DesignPasteSource;
+  restyled?: true;
+};
 type Source = {
   doc: Document;
   positions: [node: Element | null, x: number, y: number][];
@@ -22,6 +30,27 @@ type Press = {
   free: boolean;
   element: Element | null;
   dragging?: boolean;
+};
+type Side = "top" | "right" | "bottom" | "left";
+type Edges = Pick<DOMRect, Side>;
+type Zone =
+  | { kind: "margin" | "padding"; side: Side }
+  | { kind: "gap" }
+  | { kind: "size"; side: "right" | "bottom" | "corner" };
+// A handle dragged on the selected block; `done`: cancelled, waiting for the release.
+type Grab = {
+  id: number;
+  x: number;
+  y: number;
+  zone: Zone;
+  property: string;
+  start: number;
+  width: number;
+  height: number;
+  extraX: number;
+  extraY: number;
+  changes?: DesignStyleChanges;
+  done?: boolean;
 };
 
 (() => {
@@ -44,11 +73,20 @@ type Press = {
   const hover = overlay.cloneNode() as HTMLElement;
   const line = overlay.cloneNode() as HTMLElement;
   const ghost = overlay.cloneNode() as HTMLElement;
-  ghost.style.outline = "2px solid #2f5ec4";
   ghost.style.background = "rgba(47, 94, 196, 0.12)";
-  overlay.style.outline = "2px solid #2f5ec4";
-  hover.style.outline = "2px dashed #2f5ec4";
   line.style.background = "#2f5ec4";
+  // Frame pixels per screen pixel: the canvas zoom scales this document, its chrome keeps its screen size.
+  let inverse = 1;
+  function outlines() {
+    overlay.style.outline = `${inverse}px solid #2f5ec4`;
+    ghost.style.outline = `${inverse}px solid #2f5ec4`;
+    hover.style.outline = `${inverse}px dashed #2f5ec4`;
+    Object.assign(badge.style, {
+      font: `${11 * inverse}px/${16 * inverse}px system-ui,sans-serif`,
+      padding: `0 ${4 * inverse}px`,
+      borderRadius: `${3 * inverse}px`,
+    });
+  }
   function place(box: HTMLElement, rect: Box | null | undefined | false) {
     if (!rect) {
       box.style.display = "none";
@@ -65,7 +103,11 @@ type Press = {
   }
   function follow() {
     place(hover, null);
-    place(overlay, selected?.getBoundingClientRect());
+    // A box-less block (display: none) stays selected but gets no outline or handles.
+    const rect =
+      !!selected?.getClientRects().length && selected.getBoundingClientRect();
+    place(overlay, rect);
+    handles(!editing && !press?.dragging && rect);
   }
   const scrolled = new Set<Element>();
   addEventListener(
@@ -157,7 +199,39 @@ type Press = {
         return node;
     }
   }
+  // Same selector as framePicker.ts builds for the live prototype (frame scripts compile alone, so it can't be shared).
+  function selector(element: Element) {
+    const parts: string[] = [];
+    let node: Element | null = element;
+    for (
+      ;
+      node && node !== document.body && node !== document.documentElement;
+      node = node.parentElement
+    ) {
+      if (node.id) {
+        parts.unshift(`${node.localName}#${CSS.escape(node.id)}`);
+        break;
+      }
+      const classes = [...node.classList]
+        .slice(0, 2)
+        .map((name) => `.${CSS.escape(name)}`)
+        .join("");
+      const { localName } = node;
+      const twins = node.parentElement
+        ? [...node.parentElement.children].filter(
+            (child) => child.localName === localName,
+          )
+        : [];
+      parts.unshift(
+        localName +
+          classes +
+          (twins.length > 1 ? `:nth-of-type(${twins.indexOf(node) + 1})` : ""),
+      );
+    }
+    return (node === document.body ? "body > " : "") + parts.join(" > ");
+  }
   function select(element: Element | null, restored?: boolean) {
+    if (element !== selected) revert();
     observer.disconnect();
     selected = element;
     if (selected) observer.observe(selected);
@@ -171,12 +245,26 @@ type Press = {
             text: !!textIn(selected),
             before: !!sibling(selected, "previousElementSibling"),
             after: !!sibling(selected, "nextElementSibling"),
+            style: styleOf(selected),
+            target: {
+              selector: selector(selected).slice(0, 500),
+              outerHTML: (assets
+                ? selected.outerHTML.split(assets).join("soreno-asset:")
+                : selected.outerHTML
+              ).slice(0, 2048),
+            },
           }
         : null,
     });
   }
   function hit(x: number, y: number) {
-    const el = document.elementFromPoint(x, y);
+    let el = document.elementFromPoint(x, y);
+    // Handles sit over the page, also while a drop is on its way: look through them.
+    if (el && zones.has(el as HTMLElement)) {
+      for (const zone of zones.keys()) zone.style.pointerEvents = "none";
+      el = document.elementFromPoint(x, y);
+      for (const zone of zones.keys()) zone.style.pointerEvents = "auto";
+    }
     if (!el || el === document.body || !document.body.contains(el)) return null;
     const leaf =
       el.closest("button, select, a, label") || el.closest("svg") || el;
@@ -189,11 +277,11 @@ type Press = {
     const index = Array.prototype.indexOf.call(parent.childNodes, text);
     const span = document.createElement("span");
     span.contentEditable = "plaintext-only";
-    span.style.cssText =
-      "user-select:text;cursor:text;outline:2px solid #2f5ec4";
+    span.style.cssText = `user-select:text;cursor:text;outline:${inverse}px solid #2f5ec4`;
     span.textContent = text.data;
     editing = span;
     text.replaceWith(span);
+    follow();
     // The parent keeps this document mounted until the edit ends, whatever the agent writes.
     send({ type: "edit" });
     span.addEventListener(
@@ -202,6 +290,7 @@ type Press = {
         const value = span.textContent!;
         span.replaceWith(text);
         editing = null;
+        follow();
         const source = original();
         const node = twin(source.doc, parent)?.childNodes[index] as
           Text | undefined;
@@ -236,6 +325,473 @@ type Press = {
     });
     span.focus();
     getSelection()!.selectAllChildren(span);
+  }
+
+  // Every DesignStyleProperty: the compiler flags one missing here.
+  const styleKeys: Record<DesignStyleProperty, true> = {
+    display: true,
+    "flex-direction": true,
+    "flex-wrap": true,
+    "justify-content": true,
+    "align-items": true,
+    "align-content": true,
+    "row-gap": true,
+    "column-gap": true,
+    "grid-template-columns": true,
+    "grid-template-rows": true,
+    "grid-auto-flow": true,
+    "justify-items": true,
+    "align-self": true,
+    "justify-self": true,
+    "flex-grow": true,
+    "flex-shrink": true,
+    "flex-basis": true,
+    order: true,
+    "grid-column": true,
+    "grid-row": true,
+    width: true,
+    height: true,
+    "min-width": true,
+    "max-width": true,
+    "min-height": true,
+    "max-height": true,
+    "box-sizing": true,
+    overflow: true,
+    "margin-top": true,
+    "margin-right": true,
+    "margin-bottom": true,
+    "margin-left": true,
+    "padding-top": true,
+    "padding-right": true,
+    "padding-bottom": true,
+    "padding-left": true,
+    position: true,
+    top: true,
+    right: true,
+    bottom: true,
+    left: true,
+    "z-index": true,
+    transform: true,
+    "font-family": true,
+    "font-size": true,
+    "font-weight": true,
+    "font-style": true,
+    "line-height": true,
+    "letter-spacing": true,
+    "text-align": true,
+    "text-transform": true,
+    "text-decoration-line": true,
+    color: true,
+    "background-color": true,
+    opacity: true,
+    "border-top-width": true,
+    "border-right-width": true,
+    "border-bottom-width": true,
+    "border-left-width": true,
+    "border-top-style": true,
+    "border-right-style": true,
+    "border-bottom-style": true,
+    "border-left-style": true,
+    "border-top-color": true,
+    "border-right-color": true,
+    "border-bottom-color": true,
+    "border-left-color": true,
+    "border-top-left-radius": true,
+    "border-top-right-radius": true,
+    "border-bottom-right-radius": true,
+    "border-bottom-left-radius": true,
+  };
+  const styleProperties = Object.keys(styleKeys) as DesignStyleProperty[];
+  // As firstFontFamily in designBlockStyle.ts: a quoted name may hold commas and quotes.
+  const firstFamily = (families: string) => {
+    const match = /^\s*(?:"([^"]*)"|'([^']*)'|([^,]*))/.exec(families);
+    return (match?.[1] ?? match?.[2] ?? match?.[3] ?? "").trim();
+  };
+  function styleOf(element: Element): DesignBlockStyle {
+    const css = getComputedStyle(element);
+    const own = (element as HTMLElement).style;
+    const computed = {} as DesignBlockStyle["computed"];
+    const inline: DesignStyleChanges = {};
+    for (const key of styleProperties) {
+      computed[key] = css.getPropertyValue(key);
+      const value = own?.getPropertyValue(key);
+      if (value) inline[key] = value;
+    }
+    // shortcut: the direct parent, so a `display: contents` wrapper hides flex/grid child controls; skip such wrappers if frames use them.
+    const layout = getComputedStyle(element.parentElement!);
+    const fonts = new Set<string>();
+    for (const rule of rules())
+      if (rule instanceof CSSFontFaceRule && active(rule))
+        fonts.add(firstFamily(rule.style.getPropertyValue("font-family")));
+    fonts.add(firstFamily(css.fontFamily));
+    fonts.add(firstFamily(getComputedStyle(document.body).fontFamily));
+    fonts.delete("");
+    const { id, classList } = element;
+    return {
+      label:
+        element.tagName.toLowerCase() +
+        (id ? `#${id}` : classList.length ? `.${classList[0]}` : ""),
+      computed,
+      inline,
+      parent: { display: layout.display, flexDirection: layout.flexDirection },
+      fonts: [...fonts],
+    };
+  }
+  // Only known properties with plausible values: the rest of the message is ignored.
+  function styleChanges(changes: unknown) {
+    const valid: DesignStyleChanges = {};
+    if (changes && typeof changes === "object")
+      for (const [key, value] of Object.entries(changes))
+        if (
+          Object.prototype.hasOwnProperty.call(styleKeys, key) &&
+          typeof value === "string" &&
+          value.length <= 4096
+        )
+          valid[key as DesignStyleProperty] = value;
+    return valid;
+  }
+  // The live block's style attribute before the first uncommitted preview.
+  let previewed: { element: Element; style: string | null } | null = null;
+  // shortcut: a stylesheet `!important` rule still beats the inline value, so such an edit saves but shows no change; raise its priority if frames use important rules.
+  function apply(element: Element, changes: DesignStyleChanges) {
+    const { style } = element as HTMLElement;
+    for (const [key, value] of Object.entries(changes))
+      if (value) style.setProperty(key, value, style.getPropertyPriority(key));
+      else style.removeProperty(key);
+  }
+  function preview(changes: DesignStyleChanges) {
+    previewed ??= {
+      element: selected!,
+      style: selected!.getAttribute("style"),
+    };
+    apply(selected!, changes);
+    follow();
+  }
+  function revert() {
+    if (!previewed) return;
+    const { element, style } = previewed;
+    previewed = null;
+    if (style === null) element.removeAttribute("style");
+    else element.setAttribute("style", style);
+    follow();
+  }
+  // Shown at once, saved as one undo step; the reload then reports the fresh style.
+  function commit(changes: DesignStyleChanges) {
+    revert();
+    preview(changes);
+    const source = original();
+    const node = twin(source.doc, selected!);
+    const before = node?.getAttribute("style");
+    if (node) apply(node, changes);
+    if (node && node.getAttribute("style") !== before) {
+      previewed = null;
+      return save(source, node, { restyled: true });
+    }
+    // A rendering that diverged from the stored HTML, or nothing changed: the parent resyncs.
+    revert();
+    select(selected, true);
+    send({ type: "unchanged" });
+  }
+
+  // On-canvas box model of the selected block: dragging a strip or square previews, releasing commits.
+  // shortcut: strips are laid out from the transformed bounding box with untransformed sizes; map through the transform if rotated or scaled blocks need handles.
+  // shortcut: strips ignore ancestor overflow clipping, so a block cut off by a scroll container keeps handles over the content past it; clip them if users grab the wrong block.
+  const sides = ["top", "right", "bottom", "left"] as const;
+  const vertical = (side: Side) => side === "top" || side === "bottom";
+  const grip = 6;
+  const tints = {
+    margin: "246, 178, 107",
+    padding: "147, 196, 125",
+    gap: "190, 120, 220",
+  };
+  const zones = new Map<HTMLElement, Zone>();
+  const gaps: HTMLElement[] = [];
+  let lit: Element | null = null;
+  // The pointer is over the selected block or its handles: strips tint only then, to keep the design readable.
+  let near = false;
+  let grab: Grab | null = null;
+  const badge = overlay.cloneNode() as HTMLElement;
+  badge.style.cssText += ";color:#fff;background:#2f5ec4;white-space:nowrap";
+  outlines();
+  function zone(spec: Zone, cursor: string) {
+    const el = document.createElement("soreno-handle");
+    // The page's `body *` grab cursor doesn't reach outside the body.
+    el.style.cssText = `all:initial;position:fixed;z-index:2147483647;display:none;box-sizing:border-box;pointer-events:auto;touch-action:none;cursor:${cursor}`;
+    el.addEventListener("pointerenter", () => {
+      lit = el;
+      follow();
+    });
+    el.addEventListener("pointerleave", () => {
+      lit = null;
+      follow();
+    });
+    zones.set(el, spec);
+    return el;
+  }
+  for (const kind of ["margin", "padding"] as const)
+    for (const side of sides)
+      zone({ kind, side }, vertical(side) ? "row-resize" : "col-resize");
+  zone({ kind: "size", side: "right" }, "ew-resize");
+  zone({ kind: "size", side: "bottom" }, "ns-resize");
+  zone({ kind: "size", side: "corner" }, "nwse-resize");
+  function paint(el: HTMLElement, kind: keyof typeof tints, size: number) {
+    el.style.background =
+      el === lit
+        ? `rgba(${tints[kind]}, 0.6)`
+        : size > 0 && (near || grab)
+          ? `rgba(${tints[kind]}, 0.3)`
+          : "transparent";
+  }
+  // A side's strip `t` thick along `edges`, inside or outside them, spanning `from` to `to` on the other axis.
+  function strip(
+    edges: Edges,
+    side: Side,
+    t: number,
+    inward: boolean,
+    from: number,
+    to: number,
+  ): Box {
+    const at =
+      (side === "top" || side === "left") === inward
+        ? edges[side]
+        : edges[side] - t;
+    const span = Math.max(0, to - from);
+    return vertical(side)
+      ? { left: from, top: at, width: span, height: t }
+      : { left: at, top: from, width: t, height: span };
+  }
+  function handles(rect: DOMRect | false | undefined) {
+    if (!rect) {
+      for (const el of zones.keys()) place(el, null);
+      return;
+    }
+    const css = getComputedStyle(selected!);
+    const px = (key: string) =>
+      Math.max(0, parseFloat(css.getPropertyValue(key)) || 0);
+    const inner = {
+      left: rect.left + px("border-left-width"),
+      top: rect.top + px("border-top-width"),
+      right: rect.right - px("border-right-width"),
+      bottom: rect.bottom - px("border-bottom-width"),
+    };
+    for (const [el, spec] of zones) {
+      if (spec.kind === "gap") continue;
+      if (spec.kind === "size") {
+        const x =
+          spec.side === "bottom" ? rect.left + rect.width / 2 : rect.right;
+        const y =
+          spec.side === "right" ? rect.top + rect.height / 2 : rect.bottom;
+        el.style.border = `${inverse}px solid #2f5ec4`;
+        el.style.background = el === lit ? "#2f5ec4" : "#fff";
+        const square = 7 * inverse;
+        // Non-replaced inline boxes ignore width and height.
+        place(
+          el,
+          (css.display !== "inline" ||
+            selected!.matches(
+              "img,svg,video,canvas,iframe,embed,object,audio,input,select,textarea",
+            )) && {
+            left: x - square / 2,
+            top: y - square / 2,
+            width: square,
+            height: square,
+          },
+        );
+        continue;
+      }
+      const { kind, side } = spec;
+      const size = px(`${kind}-${side}`);
+      const t = Math.max(size, grip * inverse);
+      paint(el, kind, size);
+      place(
+        el,
+        kind === "margin"
+          ? vertical(side)
+            ? strip(rect, side, t, false, rect.left, rect.right)
+            : strip(rect, side, t, false, rect.top, rect.bottom)
+          : vertical(side)
+            ? strip(inner, side, t, true, inner.left, inner.right)
+            : strip(
+                inner,
+                side,
+                t,
+                true,
+                inner.top + px("padding-top"),
+                inner.bottom - px("padding-bottom"),
+              ),
+      );
+    }
+    let used = 0;
+    if (css.display.endsWith("flex")) {
+      const row = css.flexDirection.startsWith("row");
+      const size = px(row ? "column-gap" : "row-gap");
+      // shortcut: the first 100 children only, in DOM order (`order` ignored); measure all if long flex lists need gap handles.
+      const items = [...selected!.children]
+        .slice(0, 100)
+        .filter(
+          (child) =>
+            !child.matches(hidden) &&
+            !/^(absolute|fixed)$/.test(getComputedStyle(child).position),
+        )
+        .map((child) => child.getBoundingClientRect())
+        .filter((box) => box.width || box.height);
+      for (let index = 1; index < items.length; index++) {
+        const [a, b] = [items[index - 1], items[index]].sort((p, q) =>
+          row ? p.left - q.left : p.top - q.top,
+        );
+        // Not on the same flex line.
+        if (
+          row
+            ? a.top >= b.bottom || b.top >= a.bottom
+            : a.left >= b.right || b.left >= a.right
+        )
+          continue;
+        const from = row ? a.right : a.bottom;
+        const to = row ? b.left : b.top;
+        if (to < from - 1) continue;
+        const t = Math.max(to - from, grip * inverse);
+        const at = (from + to - t) / 2;
+        const start = row ? Math.min(a.top, b.top) : Math.min(a.left, b.left);
+        const end = row
+          ? Math.max(a.bottom, b.bottom)
+          : Math.max(a.right, b.right);
+        let el = gaps[used++];
+        if (!el) {
+          el = zone({ kind: "gap" }, "");
+          gaps.push(el);
+          document.documentElement.append(el);
+        }
+        el.style.cursor = row ? "col-resize" : "row-resize";
+        paint(el, "gap", size);
+        place(
+          el,
+          row
+            ? { left: at, top: start, width: t, height: end - start }
+            : { left: start, top: at, width: end - start, height: t },
+        );
+      }
+    }
+    for (const el of gaps.slice(used)) place(el, null);
+  }
+  function startGrab(event: PointerEvent, zone: Zone) {
+    revert();
+    const css = getComputedStyle(selected!);
+    const px = (key: string) => parseFloat(css.getPropertyValue(key)) || 0;
+    const content = css.boxSizing === "content-box";
+    const property =
+      zone.kind === "gap"
+        ? css.flexDirection.startsWith("row")
+          ? "column-gap"
+          : "row-gap"
+        : zone.kind === "size"
+          ? ""
+          : `${zone.kind}-${zone.side}`;
+    const rect = selected!.getBoundingClientRect();
+    const width = parseFloat(css.width);
+    const height = parseFloat(css.height);
+    grab = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      zone,
+      property,
+      // shortcut: a percentage gap stays a percentage in computed style, so its drag starts from that number as pixels; resolve it if frames use % gaps.
+      start: property ? px(property) : 0,
+      // The used `width` already follows box-sizing; a non-replaced inline box reports `auto`.
+      width: Number.isFinite(width) ? width : rect.width,
+      height: Number.isFinite(height) ? height : rect.height,
+      extraX: content
+        ? px("padding-left") +
+          px("padding-right") +
+          px("border-left-width") +
+          px("border-right-width")
+        : 0,
+      extraY: content
+        ? px("padding-top") +
+          px("padding-bottom") +
+          px("border-top-width") +
+          px("border-bottom-width")
+        : 0,
+    };
+    (event.target as Element).setPointerCapture(event.pointerId);
+  }
+  // Pointer deltas are frame CSS pixels: the canvas zoom is already applied to them.
+  function resize(event: PointerEvent) {
+    const g = grab!;
+    const dx = event.clientX - g.x;
+    const dy = event.clientY - g.y;
+    if (!g.changes && Math.hypot(dx, dy) < 3) return;
+    const { zone } = g;
+    const changes: DesignStyleChanges = {};
+    let label: string;
+    if (zone.kind === "size") {
+      const w0 = g.width + g.extraX;
+      const h0 = g.height + g.extraY;
+      let w = w0 + (zone.side === "bottom" ? 0 : dx);
+      let h = h0 + (zone.side === "right" ? 0 : dy);
+      // shortcut: Shift keeps the border-box ratio, so a content-box image with padding or borders drifts from its own ratio; constrain content sizes if padded images get resized.
+      if (zone.side === "corner" && event.shiftKey && w0 && h0) {
+        if (Math.abs(dx) / w0 > Math.abs(dy) / h0) h = (w * h0) / w0;
+        else w = (h * w0) / h0;
+      }
+      const width = Math.max(0, Math.round(w - g.extraX));
+      const height = Math.max(0, Math.round(h - g.extraY));
+      if (zone.side !== "bottom") changes.width = `${width}px`;
+      if (zone.side !== "right") changes.height = `${height}px`;
+      label =
+        zone.side === "corner"
+          ? `${width} × ${height}`
+          : zone.side === "right"
+            ? `width ${width}`
+            : `height ${height}`;
+    } else {
+      const side =
+        zone.kind === "gap"
+          ? g.property === "column-gap"
+            ? "left"
+            : "top"
+          : zone.side;
+      const first = side === "top" || side === "left";
+      // Padding follows its inner edge, margin its outer edge.
+      const sign = zone.kind === "margin" ? (first ? -1 : 1) : first ? 1 : -1;
+      let value = Math.round(g.start + sign * (vertical(side) ? dy : dx));
+      if (zone.kind !== "margin") value = Math.max(0, value);
+      const across = sides[(sides.indexOf(side) + 2) % 4];
+      const keys =
+        zone.kind === "gap"
+          ? [g.property]
+          : sides
+              .filter(
+                (other) =>
+                  event.shiftKey ||
+                  other === side ||
+                  (event.altKey && other === across),
+              )
+              .map((other) => `${zone.kind}-${other}`);
+      for (const key of keys)
+        changes[key as DesignStyleProperty] = `${value}px`;
+      label = `${zone.kind !== "gap" && event.shiftKey ? zone.kind : g.property} ${value}`;
+    }
+    g.changes = changes;
+    revert();
+    preview(changes);
+    badge.textContent = label;
+    Object.assign(badge.style, {
+      display: "block",
+      left: `${event.clientX + 12}px`,
+      top: `${event.clientY + 12}px`,
+    });
+  }
+  // Escape or clear: the release that follows must not start anything.
+  function abort() {
+    if (grab) grab.done = true;
+    place(badge, null);
+    revert();
+  }
+  function letGo() {
+    grab = null;
+    place(badge, null);
+    revert();
   }
 
   // Carry the rendered appearance without importing broad stylesheet rules into another screen.
@@ -654,16 +1210,16 @@ type Press = {
       : y < box.top + box.height / 2;
     const rect = horizontal
       ? {
-          left: (before ? box.left : box.right) - 1,
+          left: (before ? box.left : box.right) - inverse,
           top: box.top,
-          width: 3,
+          width: 2 * inverse,
           height: box.height,
         }
       : {
           left: box.left,
-          top: (before || !ref ? box.top : box.bottom) - 1,
+          top: (before || !ref ? box.top : box.bottom) - inverse,
           width: box.width,
-          height: 3,
+          height: 2 * inverse,
         };
     return { ref, before, rect };
   }
@@ -747,6 +1303,12 @@ type Press = {
           behavior: "instant",
         });
       select(node, true);
+      // The load event can precede the first layout: computed sizes then read "auto".
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (selected === node) select(node, true);
+        }),
+      );
     }
     send({ type: "ready" });
   }
@@ -763,6 +1325,7 @@ type Press = {
       case "clear":
         // Another frame was selected before this one loaded: only its scroll comes back.
         if (restoring) restoring.path = null;
+        abort();
         selected = null;
         observer.disconnect();
         follow();
@@ -785,10 +1348,16 @@ type Press = {
       }
       case "end":
         press = null;
-        return;
+        return follow();
       case "hide":
         place(ghost, null);
         return place(line, null);
+      case "zoom":
+        if (!(data.scale > 0)) return;
+        inverse = 1 / data.scale;
+        outlines();
+        if (editing) editing.style.outline = `${inverse}px solid #2f5ec4`;
+        return follow();
       case "drag":
       case "drop":
         // Never into a text being typed: its document is kept until the edit ends.
@@ -815,6 +1384,13 @@ type Press = {
       });
     }
     if (!selected) return;
+    if (data.type === "revert") return revert();
+    if (data.type === "style") {
+      const changes = styleChanges(data.changes);
+      if (Object.keys(changes).length)
+        (data.commit ? commit : preview)(changes);
+      return;
+    }
     if (data.type === "parent")
       return select(
         selected.parentElement === document.body
@@ -862,6 +1438,8 @@ type Press = {
       // The port queues the first gesture even if the original HTML is still in transit.
       if (event.button || !event.isPrimary || editing) return;
       event.preventDefault();
+      const spec = zones.get(event.target as HTMLElement);
+      if (spec && selected) return startGrab(event, spec);
       const element = hit(event.clientX, event.clientY);
       press = {
         id: event.pointerId,
@@ -875,6 +1453,10 @@ type Press = {
     true,
   );
   addEventListener("pointermove", (event) => {
+    if (grab) {
+      if (!grab.done && event.pointerId === grab.id) resize(event);
+      return;
+    }
     if (editing) return;
     const { clientX: x, clientY: y } = event;
     if (!press) {
@@ -883,6 +1465,13 @@ type Press = {
         return send({ type: "drag", x, y });
       }
       const element = hit(x, y);
+      const over =
+        zones.has(event.target as HTMLElement) ||
+        !!(element && selected?.contains(element));
+      if (over !== near) {
+        near = over;
+        follow();
+      }
       place(hover, element !== selected && element?.getBoundingClientRect());
       return;
     }
@@ -890,6 +1479,7 @@ type Press = {
     if (!press.dragging) {
       if (Math.hypot(x - press.x, y - press.y) < 5) return;
       press.dragging = true;
+      revert();
       select(selected?.contains(press.element) ? selected : press.element);
       const box = selected!.getBoundingClientRect();
       send({
@@ -910,6 +1500,18 @@ type Press = {
     send({ type: "drag", x, y });
   });
   addEventListener("pointerup", (event) => {
+    if (grab) {
+      if (event.pointerId !== grab.id) return;
+      const { changes, done } = grab;
+      grab = null;
+      place(badge, null);
+      if (done) return;
+      if (changes) return commit(changes);
+      // A click without a drag selects what the handle covers, as without handles.
+      select(hit(event.clientX, event.clientY));
+      clicked = true;
+      return;
+    }
     // shortcut: a release delivered here mid-edit can leave a drag pending; cancel explicitly if a WebView bypasses capture.
     if (editing || !event.isPrimary || event.button) return;
     if (!press || press.dragging)
@@ -919,18 +1521,24 @@ type Press = {
       clicked = true;
     }
     press = null;
+    follow();
   });
   function cancel() {
+    if (grab) letGo();
     if (press?.dragging) send({ type: "cancel" });
     press = null;
+    follow();
   }
   addEventListener("lostpointercapture", () => {
+    if (grab) letGo();
     press = null;
+    follow();
   });
   addEventListener("pointercancel", cancel);
   addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || editing) return;
-    if (press) cancel();
+    if (grab) abort();
+    else if (press) cancel();
     else send({ type: "exit" });
   });
   addEventListener(
@@ -945,25 +1553,41 @@ type Press = {
     true,
   );
   addEventListener("dblclick", (event) => {
-    if (editing || !selected) return;
+    const zone = zones.get(event.target as HTMLElement);
+    if (editing || !selected || (zone && zone.kind !== "padding")) return;
     const { clientX: x, clientY: y } = event;
+    // Padding strips cover the text of a block without padding: look through them.
+    if (zone) for (const z of zones.keys()) z.style.pointerEvents = "none";
     const text =
       document.caretPositionFromPoint?.(x, y)?.offsetNode ??
       document.caretRangeFromPoint?.(x, y)?.startContainer;
+    const target = zone ? document.elementFromPoint(x, y) : event.target;
+    if (zone) for (const z of zones.keys()) z.style.pointerEvents = "auto";
     editText(
       text?.nodeType === Node.TEXT_NODE &&
         selected.contains(text) &&
         !text.parentElement!.closest("svg, select, textarea")
         ? (text as Text)
-        : (textIn(event.target as Node) ?? textIn(selected)),
+        : ((target && textIn(target as Node)) ?? textIn(selected)),
     );
   });
-  document.addEventListener("mouseleave", () => place(hover, null));
+  document.addEventListener("mouseleave", () => {
+    near = false;
+    follow();
+  });
   document.addEventListener("DOMContentLoaded", () => {
     const style = document.createElement("style");
     style.textContent =
       "body, body * {cursor: grab !important; user-select: none; touch-action: none} body *:disabled {pointer-events:none !important} body [contenteditable=plaintext-only] {cursor:text !important;user-select:text}";
-    document.documentElement.append(style, overlay, hover, ghost, line);
+    document.documentElement.append(
+      style,
+      overlay,
+      hover,
+      ghost,
+      line,
+      ...zones.keys(),
+      badge,
+    );
     parent.postMessage({ type: "soreno-blocks", token }, "*", [port2]);
   });
 })();
