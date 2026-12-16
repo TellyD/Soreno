@@ -615,7 +615,7 @@ export function DesignCanvas(
     action();
   }
 
-  // shortcut: keys other than Escape typed while focus is inside a frame's iframe never reach this document listener; relay more through framePicker.js if keyboard users hit it.
+  // shortcut: keys other than Escape typed while focus is inside a frame's iframe never reach this document listener; relay more through framePicker.ts if keyboard users hit it.
   // A presentation covers the window: its keys work wherever focus is.
   // shortcut: Tab can still reach the controls a read-only presentation covers (the session terminal, which keeps arrows and Escape); trap focus or make them inert if keyboard users hit it.
   const shortcuts = !!editor?.shortcuts || presenting;

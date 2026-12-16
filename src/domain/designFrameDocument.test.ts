@@ -1,12 +1,20 @@
 // @ts-expect-error jsdom ships no type declarations in this repo.
 import { JSDOM } from "jsdom";
+import { transformWithEsbuild } from "vite";
 import { afterEach, expect, it } from "vitest";
-import framePicker from "../components/design/framePicker.js?raw";
-import frameBlocks from "../components/design/frameBlocks.js?raw";
+import pickerSource from "../components/design/framePicker.ts?raw";
+import blocksSource from "../components/design/frameBlocks.ts?raw";
 import { designFrameDocument, designFramePick } from "./designFrameDocument";
 
+// As the frames run them: compiled alone, like the `frameScripts` Vite plugin does.
+const [framePicker, frameBlocks] = await Promise.all(
+  [pickerSource, blocksSource].map(
+    async (source) => (await transformWithEsbuild(source, "frame.ts")).code,
+  ),
+);
+
 it("keeps inline scripts blocked by default, allows them when enabled, and always blocks loads and form actions", () => {
-  const picker = "http://localhost:1420/src/components/design/framePicker.js";
+  const picker = "http://localhost:1420/src/components/design/framePicker.ts";
   const html =
     '  <!DOCTYPE html>\n<html><img src="https://example.com/x.png"><script>alert(1)</script>';
   const staticDoc = designFrameDocument(html, picker, "dark");

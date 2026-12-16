@@ -14,6 +14,15 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { writeClipboardText } from "../../data/clipboard";
 import type { DesignFrame } from "../../domain/design";
 import type {
+  DesignBlock,
+  DesignBlockAction,
+  DesignBlockCommand,
+  DesignBlockReport,
+  DesignBlockRestore,
+  DesignBlockSelection,
+  DesignDragPreview,
+} from "../../domain/designBlockMessages";
+import type {
   DesignHtmlChange,
   DesignPasteSource,
 } from "../../domain/designHistory";
@@ -33,48 +42,14 @@ export type EditFrameHtml = (
   failed?: (message: string) => void,
 ) => void;
 
-type Block = { html: string; fonts: string[] };
 type Connection = { port: MessagePort; token: string; frame: DesignFrame };
-type Selection = {
-  parent: boolean;
-  text: boolean;
-  before: boolean;
-  after: boolean;
-};
-type DragPreview = {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-  free: boolean;
-};
-type ScrollPosition = [path: number[] | null, x: number, y: number][];
-type Restore = {
-  html: string;
-  scroll: ScrollPosition;
-  path: number[] | null;
-  move?: number;
-};
-type Report =
-  | { type: "select"; selection: Selection | null; restored?: true }
-  | { type: "copy"; block: Block }
-  | { type: "exit" | "cancel" | "focus" | "edit" | "ready" }
-  | { type: "draft"; text: string }
-  /** A text edit ended unsaved; `text` if it was changed but can't be applied. */
-  | { type: "done"; text?: string }
-  | { type: "start"; preview: DragPreview }
-  | {
-      type: "transfer";
-      serial: number;
-      block: Block;
-      without: string;
-      scroll: ScrollPosition;
-    }
-  | { type: "drag" | "drop"; x: number; y: number }
-  | ({ type: "change"; source?: DesignPasteSource; text?: string } & Restore);
+
+// The port carries anything: this keeps every command to the frame's protocol.
+const post = (connection: Connection, command: DesignBlockCommand) =>
+  connection.port.postMessage(command);
 
 // A block snapshot survives switching boards, independently of the system clipboard.
-let clipboard: { boardId: string; block: Block } | undefined;
+let clipboard: { boardId: string; block: DesignBlock } | undefined;
 let unsaved = 0;
 
 export function DesignBlockTools({
@@ -104,7 +79,7 @@ export function DesignBlockTools({
   const ports = useRef(new Map<string, Connection>()).current;
   const [picked, setPicked] = useState<{
     id: string;
-    selection: Selection;
+    selection: DesignBlockSelection;
   } | null>(null);
   const [copied, setCopied] = useState(false);
   // Connections whose document acknowledged its init and restore: commands sent earlier would be dropped.
@@ -112,13 +87,13 @@ export function DesignBlockTools({
   // The frame being typed into and its typed text, if changed: kept outside React so nothing renders per key.
   const inline = useRef<{ id: string; text?: string } | null>(null);
   const toolbar = useRef<HTMLDivElement>(null);
-  const restore = useRef(new Map<string, Restore>()).current;
+  const restore = useRef(new Map<string, DesignBlockRestore>()).current;
   const drag = useRef<{
     source: Connection;
-    preview: DragPreview;
+    preview: DesignDragPreview;
     over?: Connection;
     drop?: { x: number; y: number };
-    without?: Restore;
+    without?: DesignBlockRestore;
     serial: number;
   } | null>(null);
   const serial = useRef(0);
@@ -151,8 +126,9 @@ export function DesignBlockTools({
   }
 
   function cancelDrag() {
-    drag.current?.over?.port.postMessage({ type: "hide" });
-    drag.current?.source.port.postMessage({ type: "end" });
+    const move = drag.current;
+    if (move?.over) post(move.over, { type: "hide" });
+    if (move) post(move.source, { type: "end" });
     drag.current = null;
   }
 
@@ -169,7 +145,7 @@ export function DesignBlockTools({
     if (text !== undefined) offerText(text, t("design.blocks.lost"));
   }
 
-  function receive(connection: Connection, data: Report) {
+  function receive(connection: Connection, data: DesignBlockReport) {
     const { frame, token } = connection;
     const { id, boardId } = frame;
     const iframe = iframes.get(id);
@@ -244,13 +220,15 @@ export function DesignBlockTools({
         )
           return;
         move.without = { html: data.without, scroll: data.scroll, path: null };
-        move.over?.port.postMessage({
-          type: "drop",
-          preview: move.preview,
-          serial: move.serial,
-          ...move.drop,
-          block: data.block,
-        });
+        if (move.over)
+          post(move.over, {
+            type: "drop",
+            local: false,
+            preview: move.preview,
+            serial: move.serial,
+            ...move.drop,
+            block: data.block,
+          });
         break;
       }
       case "drag":
@@ -270,7 +248,7 @@ export function DesignBlockTools({
             element = candidate;
             break;
           }
-        if (move.over !== over) move.over?.port.postMessage({ type: "hide" });
+        if (move.over && move.over !== over) post(move.over, { type: "hide" });
         move.over = over;
         if (!over || !element) {
           if (data.type === "drop") cancelDrag();
@@ -284,18 +262,20 @@ export function DesignBlockTools({
         // Measuring and cloning the subtree is only necessary for a cross-frame drop.
         if (data.type === "drop" && over !== move.source) {
           move.drop = point;
-          move.source.port.postMessage({
-            type: "transfer",
-            serial: move.serial,
-          });
+          post(move.source, { type: "transfer", serial: move.serial });
         } else {
-          over.port.postMessage({
-            type: data.type,
+          const pointer = {
             serial: move.serial,
-            local: over === move.source,
             preview: move.preview,
             ...point,
-          });
+          };
+          // A release here is over its own frame: another frame's goes through "transfer".
+          post(
+            over,
+            data.type === "drop"
+              ? { type: "drop", local: true, ...pointer }
+              : { type: "drag", local: over === move.source, ...pointer },
+          );
         }
         break;
       }
@@ -397,11 +377,11 @@ export function DesignBlockTools({
       restore.delete(frame.id);
       const resume = next?.html === frame.html;
       if (next?.path && !resume && picked?.id === frame.id) setPicked(null);
-      port.postMessage({
+      post(connection, {
         type: "init",
         html: frame.html,
-        path: resume && selectedId === frame.id && next.path,
-        scroll: resume && next.scroll,
+        path: resume && selectedId === frame.id ? next.path : null,
+        scroll: resume ? next.scroll : undefined,
         reveal: next?.move === undefined,
       });
     }
@@ -409,7 +389,7 @@ export function DesignBlockTools({
       if (!drag.current || drag.current.drop) return;
       if (event.type !== "pointermove" || !event.buttons) cancelDrag();
       else {
-        drag.current.over?.port.postMessage({ type: "hide" });
+        if (drag.current.over) post(drag.current.over, { type: "hide" });
         drag.current.over = undefined;
       }
     }
@@ -436,17 +416,17 @@ export function DesignBlockTools({
     [ports],
   );
   useLayoutEffect(() => {
-    for (const [id, { port }] of ports)
-      if (id !== selectedId) port.postMessage({ type: "clear" });
+    for (const [id, connection] of ports)
+      if (id !== selectedId) post(connection, { type: "clear" });
     if (picked && picked.id !== selectedId) setPicked(null);
   }, [ports, selectedId]);
 
-  function action(type: string) {
+  function action(type: DesignBlockAction | "paste" | "exit") {
     if (type === "exit") return onExit();
     if (!live) return;
     if (type === "paste") {
-      if (clipboard) live.port.postMessage({ type, ...clipboard });
-    } else if (selection) live.port.postMessage({ type });
+      if (clipboard) post(live, { type, ...clipboard });
+    } else if (selection) post(live, { type });
   }
   useLayoutEffect(() => {
     // Only within the canvas and this toolbar: arrows and Delete stay native in the thread.
@@ -463,7 +443,7 @@ export function DesignBlockTools({
       )
         return;
       const command = event.metaKey || event.ctrlKey;
-      const keys: Record<string, string> = command
+      const keys: Record<string, DesignBlockAction | "paste" | "exit"> = command
         ? { c: "copy", v: "paste", d: "duplicate" }
         : {
             Delete: "delete",

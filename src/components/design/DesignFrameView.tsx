@@ -3,8 +3,8 @@ import { useMemo, type ComponentProps } from "react";
 import type { DesignFrame } from "../../domain/design";
 import { designFrameDocument } from "../../domain/designFrameDocument";
 import { useTheme } from "../../theme/ThemeProvider";
-import pickerUrl from "./framePicker.js?url&no-inline";
-import blocksUrl from "./frameBlocks.js?url&no-inline";
+import pickerUrl from "./framePicker.ts?frame-script";
+import blocksUrl from "./frameBlocks.ts?frame-script";
 
 const picker = new URL(pickerUrl, location.href).href;
 const blockEditor = new URL(blocksUrl, location.href).href;

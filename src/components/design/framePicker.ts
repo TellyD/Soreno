@@ -11,7 +11,10 @@
     "webkitRTCPeerConnection",
     "mozRTCPeerConnection",
   ]) {
-    if (name in globalThis && globalThis[name] !== undefined) {
+    if (
+      name in globalThis &&
+      (globalThis as Record<string, unknown>)[name] !== undefined
+    ) {
       try {
         Object.defineProperty(globalThis, name, {
           value: undefined,
@@ -21,7 +24,7 @@
       } catch {}
     }
   }
-  function outline(style) {
+  function outline(style: string) {
     // A custom element under `all: initial`: the frame's styles must not reach it.
     const box = document.createElement("soreno-outline");
     box.style.cssText = `all: initial; position: fixed; z-index: 2147483647; pointer-events: none; box-sizing: border-box; border-radius: 3px; display: none; ${style}`;
@@ -31,8 +34,8 @@
   const picked = outline(
     "outline: 2px solid #2f5ec4; outline-offset: -2px; background: rgba(47, 94, 196, 0.08)",
   );
-  let selected = null;
-  let mode = "canvas";
+  let selected: Element | null = null;
+  let mode: "canvas" | "target" | "interact" = "canvas";
   // Disabled controls dispatch no mouse events; let them fall through to their parent in target mode, then refine.
   // Not bare `:disabled`: a disabled fieldset would pass its legend and labels through too.
   // shortcut: disabled rows of an open listbox (option, optgroup) still swallow clicks; add them here if frames show such lists.
@@ -56,7 +59,7 @@
   // The frame paints its own white page when it sets no background: a backdrop behind the iframe would flash.
   // shortcut: checked once at load, so white hides a root background that only a media query applies after a resize, and a translucent root background shows the canvas through; composite white under the authored background if frames use either.
   document.addEventListener("DOMContentLoaded", () => {
-    const bare = (element) => {
+    const bare = (element: Element | null) => {
       const style = element && getComputedStyle(element);
       return (
         !style ||
@@ -82,12 +85,12 @@
     }, 0);
   });
 
-  function bounds(element) {
+  function bounds(element: Element) {
     const { left, top, right, bottom } = element.getBoundingClientRect();
     return { left, top, right, bottom };
   }
 
-  function place(box, element) {
+  function place(box: HTMLElement, element: Element | null) {
     if (!element) {
       box.style.display = "none";
       return;
@@ -102,7 +105,7 @@
   }
 
   // The page itself stands for the whole frame, not its outermost boxes.
-  function target(event) {
+  function target(event: MouseEvent) {
     let node = event.target;
     if (node instanceof Element) {
       const { clientX: x, clientY: y } = event;
@@ -112,7 +115,7 @@
           return x >= left && x <= right && y >= top && y <= bottom;
         },
       );
-      node = disabled.at(-1) ?? node;
+      node = disabled.pop() ?? node;
     }
     return node instanceof Element &&
       node !== document.documentElement &&
@@ -121,9 +124,9 @@
       : null;
   }
 
-  function path(element) {
-    const parts = [];
-    let node = element;
+  function path(element: Element) {
+    const parts: string[] = [];
+    let node: Element | null = element;
     for (
       ;
       node && node !== document.body && node !== document.documentElement;
@@ -137,13 +140,14 @@
         .slice(0, 2)
         .map((name) => `.${CSS.escape(name)}`)
         .join("");
+      const { localName } = node;
       const twins = node.parentElement
         ? [...node.parentElement.children].filter(
-            (child) => child.localName === node.localName,
+            (child) => child.localName === localName,
           )
         : [];
       parts.unshift(
-        node.localName +
+        localName +
           classes +
           (twins.length > 1 ? `:nth-of-type(${twins.indexOf(node) + 1})` : ""),
       );
@@ -179,7 +183,7 @@
           // Soreno bounds it again.
           html: selected
             ? (assetBase
-                ? selected.outerHTML.replaceAll(assetBase, "soreno-asset:")
+                ? selected.outerHTML.split(assetBase).join("soreno-asset:")
                 : selected.outerHTML
               ).slice(0, 2048)
             : "",
