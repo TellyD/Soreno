@@ -953,6 +953,8 @@ export function DesignCanvas(
         if (event.currentTarget.contains(event.relatedTarget as Node | null))
           return;
         commitNudge();
+        // Leaving the window keeps focus here: returning must not show the ring.
+        if (!document.hasFocus()) return;
         // Tabbing back in starts outside the canvas, where the Tab keydown is not seen.
         delete event.currentTarget.dataset.pointer;
       }}

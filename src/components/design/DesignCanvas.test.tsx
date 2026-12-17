@@ -1791,3 +1791,18 @@ it("marks only the frames the agent is reworking as busy", () => {
   expect(frameElement("a").getAttribute("aria-busy")).toBeNull();
   expect(frameElement("b").getAttribute("aria-busy")).toBe("true");
 });
+
+it("keeps the clicked board's focus ring hidden across a window switch", () => {
+  act(() => renderEditor({ frames: [], viewKey: "ring" }));
+  const viewport = container.querySelector<HTMLElement>('[role="region"]')!;
+  const pointerMode = () => "pointer" in viewport.parentElement!.dataset;
+  pointer("pointerdown", viewport, 10, 10, { button: 2 });
+  act(() => viewport.focus());
+  const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  act(() => viewport.blur());
+  expect(pointerMode()).toBe(true);
+  act(() => viewport.focus());
+  hasFocus.mockReturnValue(true);
+  act(() => viewport.blur());
+  expect(pointerMode()).toBe(false);
+});
