@@ -37,13 +37,15 @@ import {
   Underline,
   UnfoldHorizontal,
   UnfoldVertical,
+  Pipette,
+  Check,
   type LucideIcon,
 } from "lucide-react";
+import { Popover } from "@base-ui/react/popover";
+import { HexAlphaColorPicker } from "react-colorful";
 import {
   createContext,
   useContext,
-  useEffect,
-  useRef,
   useState,
   type CSSProperties,
   type KeyboardEvent,
@@ -71,6 +73,7 @@ import { useI18n, type TranslationKey } from "../../i18n";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
+import { MenuSurface } from "../ui/Menu";
 import { SegmentedControl, SegmentedControlItem } from "../ui/SegmentedControl";
 import { Select } from "../ui/Select";
 import "./DesignBlockInspector.css";
@@ -137,7 +140,15 @@ const NO_STYLE: DesignBlockStyle = {
   inline: {},
   parent: { display: "", flexDirection: "" },
   fonts: [],
+  colors: [],
 };
+
+// Chromium only (WebView2): WebKit on macOS and Linux has no EyeDropper.
+const EyeDropper = (
+  globalThis as {
+    EyeDropper?: new () => { open(): Promise<{ sRGBHex: string }> };
+  }
+).EyeDropper;
 
 const valueOf = (style: DesignBlockStyle, property: DesignStyleProperty) =>
   style.inline[property] ?? style.computed[property] ?? "";
@@ -191,6 +202,16 @@ function useField(
   function show(next: string) {
     setDraft({ text: next, style, previewed: true, committed: false });
     edit.preview(changes(fieldValue(property, next)));
+  }
+
+  /** Ends a draft: saves it, or drops its preview. */
+  function end(keep: boolean) {
+    if (!current || current.committed) return;
+    if (keep) save(current.text);
+    else {
+      if (current.previewed) edit.revert();
+      setDraft(null);
+    }
   }
 
   function save(next: string) {
@@ -267,6 +288,7 @@ function useField(
   return {
     text,
     drafting: !!current,
+    end,
     scrub,
     input: {
       value: text,
@@ -279,14 +301,12 @@ function useField(
         }),
       onFocus: (event: { currentTarget: HTMLInputElement }) =>
         event.currentTarget.select(),
-      onBlur: () => {
-        if (current && !current.committed) save(current.text);
-      },
+      onBlur: () => end(true),
       onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
         if (isImeComposing(event.nativeEvent)) return;
         if (event.key === "Enter") {
           event.preventDefault();
-          if (current && !current.committed) save(current.text);
+          end(true);
         } else if (event.key === "Escape" && current) {
           event.preventDefault();
           if (current.previewed) edit.revert();
@@ -354,29 +374,18 @@ function ColorField({
   targets?: readonly DesignStyleProperty[];
   label: string;
 }) {
+  const { t } = useI18n();
   const field = useField(property, targets, false);
   const { style } = useEdit();
-  const picker = useRef<HTMLInputElement>(null);
   const declared = colorHex(field.text);
   // A frame-local expression (`var(--brand)`) resolves only in the frame: use its rendered rgb().
   const hex = declared ?? colorHex(style.computed[property] ?? "");
-  // The native picker has no alpha: a translucent color keeps its own, a transparent one turns opaque.
-  const alpha = hex?.length === 9 && !hex.endsWith("00") ? hex.slice(7) : "";
   // Rendered colors read as rgb(): shown as hex, but never rewritten mid-typing.
   const text = field.drafting
     ? field.text
     : declared?.endsWith("00") && declared.length === 9
       ? "transparent"
       : (declared ?? field.text);
-  // React's onChange fires on every input; the native change ends a pick.
-  const saveRef = useRef(field.save);
-  saveRef.current = (value) => field.save(value + alpha);
-  useEffect(() => {
-    const input = picker.current!;
-    const change = () => saveRef.current(input.value);
-    input.addEventListener("change", change);
-    return () => input.removeEventListener("change", change);
-  }, []);
   return (
     <Input
       size="small"
@@ -385,19 +394,86 @@ function ColorField({
       title={label}
       spellCheck={false}
       startIcon={
-        <label
-          className="design-inspector-swatch"
-          style={{ "--swatch-color": hex ?? field.text } as CSSProperties}
-          title={label}
+        <Popover.Root
+          // Modal: its backdrop catches clicks that would reach a frame and skip the close/save.
+          modal
+          // A drag previews; closing saves it, Escape drops it.
+          onOpenChange={(open, { reason }) => {
+            if (!open) field.end(reason !== "escape-key");
+          }}
         >
-          <input
-            ref={picker}
-            type="color"
+          <Popover.Trigger
+            className="design-inspector-swatch"
+            style={{ "--swatch-color": hex ?? field.text } as CSSProperties}
             aria-label={label}
-            value={hex?.slice(0, 7) ?? "#000000"}
-            onChange={(event) => field.show(event.currentTarget.value + alpha)}
+            title={label}
           />
-        </label>
+          <Popover.Portal>
+            <Popover.Positioner
+              className="design-color-positioner"
+              align="start"
+              collisionPadding={8}
+              sideOffset={6}
+            >
+              <Popover.Popup
+                // The portal still bubbles through the field, which would take focus.
+                onMouseDown={(event) => event.stopPropagation()}
+                render={
+                  <MenuSurface
+                    className="design-color-popup"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={label}
+                  />
+                }
+              >
+                <HexAlphaColorPicker
+                  color={hex ?? "#000000"}
+                  onChange={field.show}
+                />
+                <div className="design-color-swatches">
+                  {EyeDropper && (
+                    <IconButton
+                      size="small"
+                      aria-label={t("design.inspector.eyedropper")}
+                      title={t("design.inspector.eyedropper")}
+                      onClick={() =>
+                        new EyeDropper().open().then(
+                          ({ sRGBHex }) => field.save(sRGBHex),
+                          () => {}, // Escape cancels the pick.
+                        )
+                      }
+                    >
+                      <Pipette size={14} />
+                    </IconButton>
+                  )}
+                  {style.colors.map((color) => (
+                    <button
+                      key={color}
+                      type="button"
+                      className="design-inspector-swatch"
+                      style={{ "--swatch-color": color } as CSSProperties}
+                      aria-label={color}
+                      title={color}
+                      onClick={() => field.save(color)}
+                    />
+                  ))}
+                  {/* Base UI traps focus in a modal popover only when it holds a Close part. */}
+                  <Popover.Close
+                    className="design-color-done"
+                    aria-label={t("design.inspector.colorDone")}
+                    title={t("design.inspector.colorDone")}
+                    render={
+                      <IconButton size="small">
+                        <Check size={14} />
+                      </IconButton>
+                    }
+                  />
+                </div>
+              </Popover.Popup>
+            </Popover.Positioner>
+          </Popover.Portal>
+        </Popover.Root>
       }
       {...field.input}
       value={text}

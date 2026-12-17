@@ -90,6 +90,8 @@ export type DesignBlockStyle = {
   parent: { display: string; flexDirection: string };
   /** Families the document declares with @font-face or renders. */
   fonts: string[];
+  /** The document's most rendered colors, most frequent first. */
+  colors: string[];
 };
 
 export type DesignBlockSelection = {

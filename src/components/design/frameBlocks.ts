@@ -426,6 +426,21 @@ type Grab = {
     fonts.add(firstFamily(css.fontFamily));
     fonts.add(firstFamily(getComputedStyle(document.body).fontFamily));
     fonts.delete("");
+    const counts = new Map<string, number>();
+    // Includes html and body: backgrounds don't inherit, so the page's would be missed.
+    for (const node of [
+      document.documentElement,
+      document.body,
+      ...document.body.querySelectorAll("*"),
+    ]) {
+      if (node.localName.startsWith("soreno-") || node.matches(hidden))
+        continue;
+      const { color, backgroundColor } = getComputedStyle(node);
+      for (const value of [color, backgroundColor])
+        // Skips zero alpha only, `rgba(0, 0, 0, 0)` or `… / 0)`, not `rgb(255, 0, 0)`.
+        if (!/^rgba\(.*,\s*0\)$|\/\s*0\)$/.test(value))
+          counts.set(value, (counts.get(value) ?? 0) + 1);
+    }
     const { id, classList } = element;
     return {
       label:
@@ -435,6 +450,10 @@ type Grab = {
       inline,
       parent: { display: layout.display, flexDirection: layout.flexDirection },
       fonts: [...fonts],
+      colors: [...counts]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 16)
+        .map(([value]) => value),
     };
   }
   // Only known properties with plausible values: the rest of the message is ignored.

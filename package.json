@@ -52,6 +52,7 @@
     "micromark-util-decode-string": "^2.0.1",
     "pele": "^1.6.0",
     "react": "^19.1.0",
+    "react-colorful": "^5.9.0",
     "react-dom": "^19.1.0",
     "remark-gfm": "4.0.1",
     "remark-parse": "11.0.0",

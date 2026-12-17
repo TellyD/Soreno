@@ -219,6 +219,8 @@ export const en = {
   "design.inspector.lineHeight": "Line height",
   "design.inspector.letterSpacing": "Letter spacing",
   "design.inspector.color": "Text color",
+  "design.inspector.eyedropper": "Pick a color on screen",
+  "design.inspector.colorDone": "Done",
   "design.inspector.textAlign": "Text alignment",
   "design.inspector.textAlign.left": "Align left",
   "design.inspector.textAlign.center": "Center",

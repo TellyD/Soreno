@@ -6,6 +6,7 @@ import type { DesignFrame, DesignTarget } from "../../domain/design";
 import { DESIGN_ZOOM_STEP } from "../../domain/designCanvas";
 import { clearNotifications, getNotifications } from "../../notifications";
 import { button } from "../ui/testButton";
+import { stubModalSelector } from "../ui/testTopLayer";
 import { setInputValue } from "../ui/testInput";
 import { DesignCanvas } from "./DesignCanvas";
 
@@ -1274,6 +1275,7 @@ const blockStyle = () => ({
   inline: {},
   parent: { display: "block", flexDirection: "row" },
   fonts: [],
+  colors: [],
 });
 
 const blockSelection = {
@@ -1710,6 +1712,48 @@ it("edits the selected block's styles from the inspector, one save at a time, wi
     changes: { "padding-top": "12px", "padding-bottom": "12px" },
     commit: true,
   });
+});
+
+it("previews a picked color while the picker is open, saves it on close and drops it on Escape", async () => {
+  stubModalSelector();
+  const frame = makeFrame("home", { html: "<p>A</p>" });
+  const onModeChange = vi.fn();
+  const { postMessage, report } = renderBlocks(frame, { onModeChange });
+  report({ type: "ready" });
+  report({ type: "select", selection: blockSelection });
+  const pick = () => {
+    act(() => button("design.inspector.color").click());
+    // react-colorful reads keyCode.
+    keyboard("keydown", document.querySelector('[aria-label="Color"]')!, {
+      key: "ArrowUp",
+      keyCode: 38,
+    });
+  };
+  postMessage.mockClear();
+  pick();
+  expect(postMessage).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ type: "style", commit: false }),
+  );
+  // Board shortcuts stay off while focus is in the picker.
+  keyboard("keydown", document.querySelector('[aria-label="Color"]')!, {
+    key: "b",
+  });
+  expect(onModeChange).not.toHaveBeenCalled();
+  keyboard("keydown", document.querySelector('[aria-label="Color"]')!, {
+    key: "Escape",
+  });
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "revert" });
+
+  postMessage.mockClear();
+  pick();
+  act(() => button("design.inspector.colorDone").click());
+  expect(postMessage).toHaveBeenLastCalledWith({
+    type: "style",
+    changes: { color: expect.stringMatching(/^#[\da-f]{6}$/) },
+    commit: true,
+  });
+  // The popup unmounts a frame after closing: done while `:modal` is still stubbed.
+  await act(() => new Promise(requestAnimationFrame));
 });
 
 it("keeps the edited block selected through undo and redo of its style", () => {

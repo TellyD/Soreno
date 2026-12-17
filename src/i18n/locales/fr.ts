@@ -215,6 +215,8 @@ export const fr = {
   "design.inspector.lineHeight": "Hauteur de ligne",
   "design.inspector.letterSpacing": "Espacement des lettres",
   "design.inspector.color": "Couleur du texte",
+  "design.inspector.eyedropper": "Prélever une couleur à l’écran",
+  "design.inspector.colorDone": "Valider",
   "design.inspector.textAlign": "Alignement du texte",
   "design.inspector.textAlign.left": "Aligner à gauche",
   "design.inspector.textAlign.center": "Centrer",
