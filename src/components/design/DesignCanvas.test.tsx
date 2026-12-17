@@ -1616,7 +1616,7 @@ it("returns focus to the canvas from either document of a block move once it is 
   }
 });
 
-it("keeps block commands visible but inactive until the frame acknowledges its restore", () => {
+it("holds block commands until the frame acknowledges its restore", () => {
   const { postMessage, report } = renderBlocks(
     makeFrame("home", { html: "<p>A</p>" }),
   );
@@ -1626,14 +1626,13 @@ it("keeps block commands visible but inactive until the frame acknowledges its r
     "design.canvas.delete",
     container.querySelector(".design-block-tools")!,
   );
-  expect(remove.disabled).toBe(true);
+  act(() => remove.click());
   expect(
     keyboard("keydown", frameElement("home"), { key: "Delete" })
       .defaultPrevented,
   ).toBe(false);
   expect(postMessage).not.toHaveBeenCalled();
   report({ type: "ready" });
-  expect(remove.disabled).toBe(false);
   expect(
     keyboard("keydown", frameElement("home"), { key: "Delete" })
       .defaultPrevented,

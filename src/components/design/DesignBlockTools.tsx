@@ -608,7 +608,8 @@ export function DesignBlockTools({
               size="small"
               title={label}
               aria-label={label}
-              disabled={!enabled || (type !== "exit" && !live)}
+              // Not gated on `live`: each save or undo reloads the frame and would blink the toolbar; `action` drops a click until it reconnects.
+              disabled={!enabled}
               onClick={() => action(type)}
             >
               <Icon />
