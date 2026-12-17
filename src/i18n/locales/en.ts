@@ -81,7 +81,7 @@ export const en = {
     "This text can't be edited in blocks: your text wasn't saved.",
   "design.blocks.copyText": "Copy text",
   "design.blocks.copyFailed": "Couldn't copy the text.",
-  "design.blocks.parent": "Select parent block",
+  "design.blocks.parent": "Select parent block (Shift+Enter)",
   "design.blocks.text": "Edit text (double-click)",
   "design.blocks.copy": "Copy block",
   "design.blocks.paste": "Paste after selection or at end of frame",

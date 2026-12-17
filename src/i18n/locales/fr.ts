@@ -77,7 +77,7 @@ export const fr = {
     "Ce texte ne peut pas être modifié en blocs : votre texte n’a pas été enregistré.",
   "design.blocks.copyText": "Copier le texte",
   "design.blocks.copyFailed": "Impossible de copier le texte.",
-  "design.blocks.parent": "Sélectionner le bloc parent",
+  "design.blocks.parent": "Sélectionner le bloc parent (Maj+Entrée)",
   "design.blocks.text": "Modifier le texte (double-clic)",
   "design.blocks.copy": "Copier le bloc",
   "design.blocks.paste": "Coller après la sélection ou en fin de cadre",

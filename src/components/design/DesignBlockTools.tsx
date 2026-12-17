@@ -541,17 +541,17 @@ export function DesignBlockTools({
     const root = toolbar.current?.closest<HTMLElement>(".design-canvas");
     if (!active || !root) return;
     function key(event: KeyboardEvent) {
+      const command = event.metaKey || event.ctrlKey;
       if (
         event.defaultPrevented ||
         event.altKey ||
-        event.shiftKey ||
+        (event.shiftKey && command) ||
         isImeComposing(event) ||
         isTextFieldTarget(event.target) ||
         inspector.current?.contains(event.target as Node) ||
         isModalOpen()
       )
         return;
-      const command = event.metaKey || event.ctrlKey;
       const keys: Record<string, DesignBlockAction | "paste" | "exit"> = command
         ? { c: "copy", v: "paste", d: "duplicate" }
         : {
@@ -560,8 +560,14 @@ export function DesignBlockTools({
             ArrowUp: "before",
             ArrowDown: "after",
             Escape: "exit",
+            "Shift+Enter": "parent",
           };
-      const type = keys[command ? event.key.toLowerCase() : event.key];
+      const type =
+        keys[
+          command
+            ? event.key.toLowerCase()
+            : (event.shiftKey ? "Shift+" : "") + event.key
+        ];
       if (
         !type ||
         // Left to the page until the frame can act on it.

@@ -1388,6 +1388,11 @@ it("keeps block edit keys within the canvas and never pastes without a copied bl
   expect(postMessage).not.toHaveBeenCalled();
   keyboard("keydown", frameElement("home"), { key: "Delete" });
   expect(postMessage).toHaveBeenCalledWith({ type: "delete" });
+  postMessage.mockClear();
+  keyboard("keydown", frameElement("home"), { key: "Enter" });
+  expect(postMessage).not.toHaveBeenCalled();
+  keyboard("keydown", frameElement("home"), { key: "Enter", shiftKey: true });
+  expect(postMessage).toHaveBeenCalledExactlyOnceWith({ type: "parent" });
 });
 
 const textOffer = () => {
