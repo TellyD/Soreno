@@ -115,7 +115,7 @@ fn probe(dir: &Path) -> Status {
         let activity = fs::read_to_string(ACTIVITY)
             .ok()
             .map(|text| text.trim().to_owned())
-            .filter(|text| matches!(text.as_str(), "working" | "blocked" | "idle"));
+            .filter(|text| matches!(text.as_str(), "working" | "blocked" | "done" | "idle"));
         return Status::Live {
             kind,
             run,

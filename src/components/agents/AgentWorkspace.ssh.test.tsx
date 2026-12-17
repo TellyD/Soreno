@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import {
   runtime,
   container,
@@ -32,6 +32,7 @@ import {
   retryFromNotification,
   requestAutomations,
   requestDesign,
+  requestKanban,
 } from "./AgentWorkspaceTestHarness";
 import { localTestProject as project } from "./testProject";
 import type { AgentProjectWorktreeSnapshot } from "../../domain/agentSessions";
@@ -50,6 +51,11 @@ vi.mock("../../data/automationsApi", () => ({
   refreshAgentAutomations: vi.fn(),
   markAgentAutomationSeen: vi.fn(),
 }));
+// The workspace reads automations as soon as it mounts.
+beforeEach(() => {
+  vi.mocked(automationsApi.loadAgentAutomations).mockResolvedValue([]);
+  vi.mocked(automationsApi.refreshAgentAutomations).mockResolvedValue([]);
+});
 
 const operationFailed = expect.objectContaining({
   message: "L’opération a échoué. Réessayez.",
@@ -914,11 +920,11 @@ it("attaches to the open automation session the server launched", async () => {
     {
       sessionId: "s2",
       prompt: "/revue",
-      frequency: "daily" as const,
-      weekday: 1,
+      weekdays: [1, 2, 3, 4, 5, 6, 7],
       time: "08:00",
       timeZone: "Europe/Paris",
       enabled: true,
+      runs: [],
       lastRun: null,
       seenRunAt: null,
     },
@@ -940,6 +946,63 @@ it("attaches to the open automation session the server launched", async () => {
   await vi.waitFor(() =>
     expect(api.startAgentSession).toHaveBeenCalledExactlyOnceWith("s2"),
   );
+});
+
+it("counts a run finished on another view without waking a dormant server", async () => {
+  vi.useFakeTimers();
+  data.projects = [
+    { ...project, environment: sshEnvironment() },
+    {
+      ...project,
+      id: "dormant",
+      name: "Dormant",
+      path: "/srv/dormant",
+      environment: sshEnvironment(),
+    },
+  ];
+  data.disconnectedProjectIds = ["dormant"];
+  data.dormantProjectIds = ["dormant"];
+  const automation = {
+    sessionId: "s2",
+    prompt: "/revue",
+    weekdays: [1, 2, 3, 4, 5, 6, 7],
+    time: "08:00",
+    timeZone: "Europe/Paris",
+    enabled: true,
+    runs: [],
+    lastRun: null,
+    seenRunAt: null,
+  };
+  vi.mocked(automationsApi.loadAgentAutomations).mockResolvedValue([
+    automation,
+  ]);
+  vi.mocked(automationsApi.refreshAgentAutomations).mockResolvedValue([
+    automation,
+  ]);
+  await render();
+  await requestKanban(true);
+  expect(runtime.automationAttention).toHaveBeenLastCalledWith(0);
+
+  vi.mocked(automationsApi.refreshAgentAutomations).mockResolvedValue([
+    {
+      ...automation,
+      lastRun: {
+        at: 200,
+        outcome: "started",
+        exitCode: 0,
+        running: false,
+        reason: null,
+        trigger: "timer",
+      },
+    },
+  ]);
+  await act(async () => vi.advanceTimersByTimeAsync(300_000));
+
+  expect(runtime.automationAttention).toHaveBeenLastCalledWith(1);
+  expect(vi.mocked(automationsApi.refreshAgentAutomations).mock.calls).toEqual([
+    ["p1"],
+    ["p1"],
+  ]);
 });
 
 it.each([false, true])(

@@ -728,32 +728,49 @@ while :; do sleep 1 & wait $!; done
         .install_unscheduled_automation(crate::agent_sessions::AgentAutomationInput {
             session_id: scheduled.id.clone(),
             prompt: "exit=3".into(),
-            frequency: "daily".into(),
-            weekday: 1,
+            weekdays: vec![1, 2, 3, 4, 5, 6, 7],
             time: "09:00".into(),
             time_zone: "UTC".into(),
             enabled: true,
         })
         .unwrap();
-    run(&connection, &fire, None, 100).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(15);
-    let last = loop {
-        let automations = sessions.refresh_automations(&project.id).unwrap();
-        let last = automations
-            .into_iter()
-            .find(|automation| automation.input.session_id == scheduled.id)
-            .and_then(|automation| automation.last_run)
-            .unwrap();
-        if !last.running && last.exit_code.is_some() {
-            break last;
+    let ended = || {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let automation = sessions
+                .refresh_automations(&project.id)
+                .unwrap()
+                .into_iter()
+                .find(|automation| automation.input.session_id == scheduled.id)
+                .unwrap();
+            let last = automation.last_run.clone().unwrap();
+            if !last.running && last.exit_code.is_some() {
+                break automation;
+            }
+            assert!(Instant::now() < deadline, "automation run did not end");
+            thread::sleep(Duration::from_millis(200));
         }
-        assert!(Instant::now() < deadline, "automation run did not end");
-        thread::sleep(Duration::from_millis(200));
     };
+    // Each run ends before the next fires: three runs, three records, newest first.
+    for _ in 0..3 {
+        run(&connection, &fire, None, 100).unwrap();
+        ended();
+    }
+    let automation = ended();
+    let last = automation.last_run.unwrap();
     assert_eq!(
         (last.outcome.as_str(), last.exit_code),
         ("started", Some(3))
     );
+    assert_eq!(automation.runs.len(), 3, "{:?}", automation.runs);
+    assert!(automation
+        .runs
+        .iter()
+        .all(|run| run.outcome == "started" && run.trigger == "timer"));
+    assert!(automation
+        .runs
+        .windows(2)
+        .all(|pair| pair[0].at >= pair[1].at));
 
     sessions.shutdown();
     drop(sessions);

@@ -15,8 +15,9 @@ pub const CODE: &str = "code";
 pub const JOURNAL: &str = "journal";
 pub const STDERR: &str = "stderr";
 pub const CLIENTS: &str = "clients";
-/// `working`, `blocked` or `idle`, terminal sessions only.
-pub const ACTIVITY: &str = "activity";
+/// `working`, `blocked`, `done` or `idle` once the program reported it, terminal sessions only. Not
+/// `activity`, where older masters wrote `idle` at spawn before any report.
+pub const ACTIVITY: &str = "program-state";
 /// Written by Soreno's shell for the run only.
 pub const AGENT: &str = "agent";
 pub const CLIPBOARD: &str = "clipboard";

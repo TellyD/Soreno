@@ -252,6 +252,20 @@
   overflow-y: auto;
 }
 
+.automations-skills-connect {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.automations-skills-status {
+  margin: 0;
+  padding: 6px 8px;
+  color: var(--text-meta);
+  font-size: 12px;
+}
+
 .automations-skill-detail {
   margin-left: 8px;
   color: var(--text-meta);
@@ -288,12 +302,6 @@
   font-size: 11.5px;
 }
 
-/* Equal columns would all take the longest label's width and overflow the panel. */
-.automations-frequency {
-  grid-auto-columns: auto;
-  max-width: 100%;
-}
-
 .automations-time-row {
   display: flex;
   flex-wrap: wrap;
@@ -302,8 +310,48 @@
   margin-top: 6px;
 }
 
-.automations-weekday {
-  width: 128px;
+/* Framed like a segmented control, but each day toggles on its own. */
+.automations-days {
+  display: inline-flex;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius, 6px);
+  padding: 2px;
+  background: var(--surface-control);
+}
+
+.automations-day {
+  min-width: 34px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--control-radius, 6px);
+  padding: 0 6px;
+  color: var(--text-soft);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.automations-day:hover:not(:disabled) {
+  color: var(--text-heading);
+  background: var(--surface-hover);
+}
+
+.automations-day[aria-pressed="true"],
+.automations-day[aria-pressed="true"]:hover:not(:disabled) {
+  color: var(--button-primary-text);
+  background: var(--button-primary-bg);
+}
+
+.automations-day:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.automations-day:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .automations-active {
@@ -350,6 +398,27 @@
 .automations-runs dd {
   margin: 0;
   color: var(--text-strong);
+}
+
+.automations-history {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.automations-history li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.automations-history-empty {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: 12px;
 }
 
 .automations-danger {

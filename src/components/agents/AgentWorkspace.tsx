@@ -95,6 +95,8 @@ import {
   useAgentSessions,
 } from "../../hooks/useAgentSessions";
 import { useAgentAttention } from "../../hooks/useAgentAttention";
+import { useAgentAutomations } from "../../hooks/useAgentAutomations";
+import { automationsNeedingAttention } from "../../domain/automations";
 import { useAgentTabReorder } from "../../hooks/useAgentTabReorder";
 import { usePersistedValue } from "../../hooks/usePersistedValue";
 import { KanbanControllerProvider } from "../../hooks/useKanbanController";
@@ -259,6 +261,8 @@ type AgentWorkspaceProps = {
   boardIssuePanelHidden?: boolean;
   onBoardIssuePanelHiddenChange?: (hidden: boolean) => void;
   onProjectToolsAvailableChange?: (available: boolean) => void;
+  /** Automations whose last run is unread or failed, for the activity bar. */
+  onAutomationAttentionChange?: (count: number) => void;
   /** Brings the workspace on screen on `board`, for a notification or a shortcut. */
   onShowWorkspace?: (board: AgentBoard | null) => void;
   sidebarContainer?: HTMLElement | null;
@@ -298,6 +302,7 @@ export function AgentWorkspace({
   boardIssuePanelHidden = false,
   onBoardIssuePanelHiddenChange,
   onProjectToolsAvailableChange,
+  onAutomationAttentionChange,
   onShowWorkspace,
   sessionRequest,
   locationRequest,
@@ -364,6 +369,21 @@ export function AgentWorkspace({
   // Keeps the board's move queue alive across toggles without fetching Kanban before first use.
   const [kanbanOpened, setKanbanOpened] = useState(kanbanSelected);
   const [automationsOpened, setAutomationsOpened] = useState(false);
+  // Read here, not in the lazily mounted board, so the activity bar count stays current from any view.
+  const automationState = useAgentAutomations(
+    desktop,
+    !hidden && board === "automations",
+    workspace.projects
+      .filter(
+        (project) =>
+          project.environment.kind === "ssh" &&
+          !workspace.disconnectedProjectIds?.includes(project.id),
+      )
+      .map((project) => project.id),
+  );
+  const automationAttention = automationsNeedingAttention(
+    automationState.automations,
+  );
   const [designOpened, setDesignOpened] = useState(false);
   const [designSessionRequest, setDesignSessionRequest] =
     useState<AgentSessionRequest>();
@@ -2178,6 +2198,10 @@ export function AgentWorkspace({
     onProjectToolsAvailableChange?.(projectToolsAvailable);
   }, [projectToolsAvailable, onProjectToolsAvailableChange]);
 
+  useEffect(() => {
+    onAutomationAttentionChange?.(automationAttention);
+  }, [automationAttention, onAutomationAttentionChange]);
+
   // Only a new request object navigates; re-renders must not replay it.
   useEffect(() => {
     if (!boardRequest) return;
@@ -3865,7 +3889,7 @@ export function AgentWorkspace({
                   {/* shortcut: its saves are not in the close guard, so closing during an edit's SSH call can
                       leave the server's schedule newer than the list's; guard them if users report it. */}
                   <AutomationsBoard
-                    visible={!hidden && board === "automations"}
+                    automationState={automationState}
                     projects={[
                       ...listedProjects.filter(
                         (project) => !missingProjectIds.includes(project.id),

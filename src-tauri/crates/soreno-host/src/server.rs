@@ -56,8 +56,15 @@ fn message(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
+/// Set on `spawn` for a run started without a client: the master then replies to the program's
+/// OSC 7501 query, as Soreno does once attached, so agents that probe first still report.
+const ANSWER_STATUS: &str = "SORENO_HOST_ANSWER_STATUS";
+/// Same reply as Soreno's `program_status::QUERY_REPLY`.
+const STATUS_REPLY: &[u8] = b"\x1b]7501;?\x1b\\";
+
 /// Starts the master and its program; returns once the socket accepts clients.
 pub fn spawn(request: Spawn) -> Result<(), String> {
+    let answer_status = std::env::var_os(ANSWER_STATUS).is_some();
     let cwd = std::env::current_dir().map_err(message)?;
     let dir = cwd.join(&request.dir);
     let exe = session::exe_path().ok_or("soreno-host path not found.")?;
@@ -95,6 +102,7 @@ pub fn spawn(request: Spawn) -> Result<(), String> {
                 cols: request.cols,
                 rows: request.rows,
                 program: request.program,
+                answer_status,
             };
             daemon(listener, report, launch)
         }
@@ -122,6 +130,7 @@ struct Launch {
     cols: u16,
     rows: u16,
     program: Vec<OsString>,
+    answer_status: bool,
 }
 
 fn daemon(listener: UnixListener, mut report: UnixStream, launch: Launch) -> ! {
@@ -162,9 +171,6 @@ fn daemon(listener: UnixListener, mut report: UnixStream, launch: Launch) -> ! {
         pty,
         journal,
     } = program;
-    if pty.is_some() {
-        let _ = session::write_atomic(ACTIVITY, b"idle\n");
-    }
     let state = State {
         terminal: pty
             .is_some()
@@ -191,6 +197,7 @@ fn daemon(listener: UnixListener, mut report: UnixStream, launch: Launch) -> ! {
         input: Mutex::new(input),
         pty: pty.map(Mutex::new),
         journal,
+        answer_status: launch.answer_status,
     });
     let spawn = |work: Box<dyn FnOnce(&Master) + Send>| {
         let master = master.clone();
@@ -258,6 +265,7 @@ fn start(launch: &Launch) -> io::Result<Program> {
             command.env("SORENO_HOST_SESSION", &launch.dir);
             command.env("SORENO_SOCKET", &socket);
             command.env("TERM", "xterm-256color");
+            command.env_remove(ANSWER_STATUS);
             let child = pair
                 .slave
                 .spawn_command(command)
@@ -384,6 +392,8 @@ struct Master {
     input: Mutex<Box<dyn Write + Send>>,
     pty: Option<Mutex<Box<dyn MasterPty + Send>>>,
     journal: Option<File>,
+    /// Replies to the program's OSC 7501 query while no client is attached to reply.
+    answer_status: bool,
 }
 
 fn shutdown(stream: &UnixStream) {
@@ -451,17 +461,16 @@ impl Master {
                 written,
                 ..
             } = &mut *state;
+            let mut answer = false;
             match terminal {
                 Some(terminal) => {
                     let activity = terminal.activity();
                     terminal.append(bytes);
-                    if terminal.activity() != activity {
+                    if let Some(now) = terminal.activity().filter(|now| Some(*now) != activity) {
                         // Under the lock: once `exit` is set, `run` has removed the file for good.
-                        let _ = session::write_atomic(
-                            ACTIVITY,
-                            format!("{}\n", terminal.activity()).as_bytes(),
-                        );
+                        let _ = session::write_atomic(ACTIVITY, format!("{now}\n").as_bytes());
                     }
+                    answer = terminal.take_query() && self.answer_status && clients.is_empty();
                     let start = terminal.start();
                     // Too slow: unblock its writer, the others go on.
                     for client in clients.values().filter(|client| client.cursor < start) {
@@ -471,6 +480,14 @@ impl Master {
                 None => *written += count as u64,
             }
             self.changed.notify_all();
+            drop(state);
+            if answer {
+                let mut input = self
+                    .input
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                let _ = input.write_all(STATUS_REPLY).and_then(|()| input.flush());
+            }
         }
         self.lock().open -= 1;
         self.changed.notify_all();

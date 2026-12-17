@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "../../data/automationsApi";
 import { listSkills } from "../../data/skillsApi";
 import type { AgentProject, AgentSession } from "../../domain/agentSessions";
+import { useAgentAutomations } from "../../hooks/useAgentAutomations";
 import { I18nProvider } from "../../i18n";
 import { notifyError } from "../../notifications";
 import { setInputValue } from "../ui/testInput";
@@ -64,6 +65,7 @@ const onDeleteSession = vi.fn();
 const onRenameSession = vi.fn();
 const onServerReached = vi.fn();
 const onOpenSession = vi.fn();
+const onConnectProject = vi.fn();
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -85,21 +87,31 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function render(sessions = [session]) {
+// The workspace owns the automations; here the board shows them for its only, connected project.
+function Board(
+  props: Omit<ComponentProps<typeof AutomationsBoard>, "automationState">,
+) {
+  const automationState = useAgentAutomations(true, true, [project.id]);
+  return <AutomationsBoard automationState={automationState} {...props} />;
+}
+
+async function render(
+  sessions = [session],
+  disconnectedProjectIds: string[] = [],
+) {
   await act(async () =>
     root.render(
       <I18nProvider>
-        <AutomationsBoard
-          visible
+        <Board
           projects={[project]}
           sessions={sessions}
-          disconnectedProjectIds={[]}
+          disconnectedProjectIds={disconnectedProjectIds}
           blockedProjectIds={[]}
           onCreateSession={onCreateSession}
           onDeleteSession={onDeleteSession}
           onRenameSession={onRenameSession}
           onOpenSession={onOpenSession}
-          onConnectProject={vi.fn()}
+          onConnectProject={onConnectProject}
           onAddSshProject={vi.fn()}
           onServerReached={onServerReached}
           onAutomationDeleted={vi.fn()}
@@ -114,7 +126,7 @@ const button = (label: string) =>
     (item) => item.textContent === label,
   )!;
 
-async function createAutomation() {
+async function createAutomation(toggledDays: string[] = []) {
   await act(async () => button("Nouvelle automatisation").click());
   await act(async () => {
     setInputValue(
@@ -123,6 +135,10 @@ async function createAutomation() {
     );
     setInputValue(host.querySelector("textarea")!, "/revue-du-matin");
   });
+  for (const day of toggledDays)
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>(`[aria-label="${day}"]`)!.click(),
+    );
   await act(async () => button("Créer").click());
 }
 
@@ -146,20 +162,20 @@ it("removes the new session when the server refuses its automation", async () =>
   expect(host.querySelector(".automations-list li")).toBeNull();
 });
 
-it("lists a created automation with its schedule in this computer's zone", async () => {
+it("lists a created automation with its days in this computer's zone", async () => {
   vi.mocked(api.saveAgentAutomation).mockImplementation(async (input) => ({
     ...input,
+    runs: [],
     lastRun: null,
     seenRunAt: null,
   }));
   await render();
-  await createAutomation();
+  await createAutomation(["mardi", "jeudi"]);
 
   expect(api.saveAgentAutomation).toHaveBeenCalledWith({
     sessionId: session.id,
     prompt: "/revue-du-matin",
-    frequency: "weekdays",
-    weekday: 1,
+    weekdays: [1, 3, 5],
     time: "08:00",
     enabled: true,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -167,7 +183,7 @@ it("lists a created automation with its schedule in this computer's zone", async
   expect(onDeleteSession).not.toHaveBeenCalled();
   const row = host.querySelector(".automations-list li")!;
   expect(row.textContent).toContain("Revue du matin");
-  expect(row.textContent).toContain("08:00");
+  expect(row.textContent).toContain("lun., mer., ven. · 08:00");
 });
 
 it("keeps another automation open when a creation finishes behind it", async () => {
@@ -180,11 +196,11 @@ it("keeps another automation open when a creation finishes behind it", async () 
   const automation = {
     sessionId: other.id,
     prompt: "/rapport",
-    frequency: "daily" as const,
-    weekday: 1,
+    weekdays: [1, 2, 3, 4, 5, 6, 7],
     time: "08:00",
     timeZone: "Europe/Paris",
     enabled: true,
+    runs: [],
     lastRun: null,
     seenRunAt: null,
   };
@@ -194,7 +210,8 @@ it("keeps another automation open when a creation finishes behind it", async () 
   vi.mocked(api.saveAgentAutomation).mockImplementation(
     (input) =>
       new Promise((resolve) => {
-        finish = () => resolve({ ...input, lastRun: null, seenRunAt: null });
+        finish = () =>
+          resolve({ ...input, runs: [], lastRun: null, seenRunAt: null });
       }),
   );
   await render([session, other]);
@@ -225,16 +242,18 @@ it.each([
       {
         sessionId: session.id,
         prompt: "/revue-du-matin",
-        frequency: "daily" as const,
-        weekday: 1,
+        weekdays: [1, 2, 3, 4, 5, 6, 7],
         time: "08:00",
         timeZone: "Europe/Paris",
         enabled: true,
+        runs: [],
         lastRun: {
           at: 200,
           outcome: "started" as const,
           exitCode: null,
           running: true,
+          reason: null,
+          trigger: "timer" as const,
         },
         seenRunAt: 100,
       },
@@ -262,11 +281,12 @@ it("pauses at once from the saved schedule, leaving a pending edit unsaved", asy
   const automation = {
     sessionId: session.id,
     prompt: "/revue-du-matin",
-    frequency: "daily" as const,
-    weekday: 1,
+    weekdays: [1, 2, 3, 4, 5, 6, 7],
     time: "08:00",
-    timeZone: "Europe/Paris",
+    // Not this computer's: pausing must not move the schedule to its zone.
+    timeZone: "Pacific/Chatham",
     enabled: true,
+    runs: [],
     lastRun: null,
     seenRunAt: null,
   };
@@ -274,6 +294,7 @@ it("pauses at once from the saved schedule, leaving a pending edit unsaved", asy
   vi.mocked(api.refreshAgentAutomations).mockResolvedValue([automation]);
   vi.mocked(api.saveAgentAutomation).mockImplementation(async (input) => ({
     ...input,
+    runs: [],
     lastRun: null,
     seenRunAt: null,
   }));
@@ -292,7 +313,11 @@ it("pauses at once from the saved schedule, leaving a pending edit unsaved", asy
   await act(async () => active.click());
 
   expect(api.saveAgentAutomation).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ prompt: "/revue-du-matin", enabled: false }),
+    expect.objectContaining({
+      prompt: "/revue-du-matin",
+      enabled: false,
+      timeZone: "Pacific/Chatham",
+    }),
   );
   expect(active.getAttribute("aria-checked")).toBe("false");
   expect(host.querySelector("textarea")!.value).toBe("/autre");
@@ -303,11 +328,11 @@ it("renames an automation without reaching its server", async () => {
   const automation = {
     sessionId: session.id,
     prompt: "/revue-du-matin",
-    frequency: "daily" as const,
-    weekday: 1,
+    weekdays: [1, 2, 3, 4, 5, 6, 7],
     time: "08:00",
     timeZone: "Europe/Paris",
     enabled: true,
+    runs: [],
     lastRun: null,
     seenRunAt: null,
   };
@@ -339,11 +364,11 @@ it("keeps a rename made elsewhere when saving another change", async () => {
   const automation = {
     sessionId: session.id,
     prompt: "/revue-du-matin",
-    frequency: "daily" as const,
-    weekday: 1,
+    weekdays: [1, 2, 3, 4, 5, 6, 7],
     time: "08:00",
     timeZone: "Europe/Paris",
     enabled: true,
+    runs: [],
     lastRun: null,
     seenRunAt: null,
   };
@@ -351,6 +376,7 @@ it("keeps a rename made elsewhere when saving another change", async () => {
   vi.mocked(api.refreshAgentAutomations).mockResolvedValue([automation]);
   vi.mocked(api.saveAgentAutomation).mockImplementation(async (input) => ({
     ...input,
+    runs: [],
     lastRun: null,
     seenRunAt: null,
   }));
@@ -374,7 +400,7 @@ it("keeps a rename made elsewhere when saving another change", async () => {
   );
 });
 
-it("completes `/` with the project's and server's skills in the agent's syntax", async () => {
+it("completes `/` with the project's and server's skills in the agent's syntax, once connected", async () => {
   const skill = (name: string, description: string) => ({
     name,
     title: name,
@@ -387,9 +413,17 @@ it("completes `/` with the project's and server's skills in the agent's syntax",
         ? [skill("revue-du-matin", "Projet")]
         : [skill("revue-du-matin", "Serveur"), skill("rapport", "Hebdo")],
   }));
-  await render();
+  // Not reached since launch: `/` waits for the user to connect it.
+  await render([session], [project.id]);
   await act(async () => button("Nouvelle automatisation").click());
   const prompt = host.querySelector("textarea")!;
+  await act(async () => setInputValue(prompt, "/rev"));
+  expect(listSkills).not.toHaveBeenCalled();
+  await act(async () => button("Connecter").click());
+  expect(onConnectProject).toHaveBeenCalledWith(project.id);
+
+  await render();
+  await act(async () => setInputValue(prompt, ""));
   await act(async () => setInputValue(prompt, "/rev"));
 
   expect(listSkills).toHaveBeenCalledWith({
@@ -409,6 +443,26 @@ it("completes `/` with the project's and server's skills in the agent's syntax",
   );
   expect(prompt.value).toBe("/revue-du-matin ");
   expect(host.querySelector('[role="listbox"]')).toBeNull();
+});
+
+it("says why `/` offers no skill, and reads again on the next `/`", async () => {
+  vi.mocked(listSkills).mockRejectedValue({
+    code: "ssh",
+    message: "Permission denied (publickey).",
+  });
+  await render();
+  await act(async () => button("Nouvelle automatisation").click());
+  const prompt = host.querySelector("textarea")!;
+  const status = () => host.querySelector('[role="status"]')?.textContent;
+  await act(async () => setInputValue(prompt, "/"));
+  expect(status()).toBe(
+    "Impossible de lister les skills : Permission denied (publickey).",
+  );
+
+  vi.mocked(listSkills).mockResolvedValue({ skills: [] });
+  await act(async () => setInputValue(prompt, ""));
+  await act(async () => setInputValue(prompt, "/"));
+  expect(status()).toBe("Aucun skill dans ce projet ni sur ce serveur.");
 });
 
 it("leaves an IME composition's Enter to the input method", async () => {
@@ -483,17 +537,17 @@ it("scrolls the option ↑ wraps to into view", async () => {
   }
 });
 
-it("shows a run the server starts while the view stays open", async () => {
+it("shows a run the server starts while the view stays open, with its history", async () => {
   vi.useFakeTimers();
   try {
     const automation = {
       sessionId: session.id,
       prompt: "/revue-du-matin",
-      frequency: "daily" as const,
-      weekday: 1,
+      weekdays: [1, 2, 3, 4, 5, 6, 7],
       time: "08:00",
       timeZone: "Europe/Paris",
       enabled: true,
+      runs: [],
       lastRun: null,
       seenRunAt: null,
     };
@@ -503,16 +557,47 @@ it("shows a run the server starts while the view stays open", async () => {
     const unread = () => host.querySelector('.automations-list [role="img"]');
     expect(unread()).toBeNull();
 
+    const started = {
+      at: 200,
+      outcome: "started" as const,
+      exitCode: null,
+      running: true,
+      reason: null,
+      trigger: "timer" as const,
+    };
     vi.mocked(api.refreshAgentAutomations).mockResolvedValue([
       {
         ...automation,
-        lastRun: { at: 200, outcome: "started", exitCode: null, running: true },
+        runs: [
+          started,
+          {
+            ...started,
+            at: 150,
+            outcome: "skipped",
+            running: false,
+            reason: "working",
+            trigger: "manual",
+          },
+        ],
+        lastRun: started,
       },
     ]);
     await act(async () => vi.advanceTimersByTimeAsync(30_000));
 
     expect(api.refreshAgentAutomations).toHaveBeenCalledTimes(2);
     expect(unread()).not.toBeNull();
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(".automations-list li button")!
+        .click(),
+    );
+    const history = host.querySelector('[aria-labelledby$="-history"]')!;
+    expect(
+      [...history.querySelectorAll("li")].map((entry) => entry.textContent),
+    ).toEqual([
+      expect.stringMatching(/Session ouverte.*Planifiée$/),
+      expect.stringMatching(/Sautée · agent encore au travail.*Manuelle$/),
+    ]);
   } finally {
     vi.useRealTimers();
   }
