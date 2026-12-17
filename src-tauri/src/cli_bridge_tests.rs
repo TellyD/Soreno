@@ -612,6 +612,45 @@ fn agent_comments_are_signed_and_description_edits_add_none() {
 }
 
 #[test]
+fn an_agent_deletes_one_comment_by_the_id_show_prints_or_all() {
+    let fixture = fixture();
+    for body in ["Fait.", "Encore."] {
+        agent_call(
+            &fixture,
+            json!({ "name": "issue-comment", "id": "SOR-1", "body": body }),
+        );
+    }
+    let shown = agent_call(&fixture, json!({ "name": "issue-show", "id": "SOR-1" }));
+    let comment = shown.json["comments"][0]["id"].as_str().unwrap().to_owned();
+    assert!(shown.text.contains(&comment), "{}", shown.text);
+    let delete = json!({ "name": "issue-delete-comment", "id": "SOR-1", "comment": comment });
+    let deleted = agent_call(&fixture, delete.clone());
+    assert_eq!(
+        deleted.json["deleted"],
+        json!([comment]),
+        "{}",
+        deleted.text
+    );
+    assert_eq!(agent_call(&fixture, delete).status, Status::NotFound);
+    let all = json!({ "name": "issue-delete-comment", "id": "SOR-1", "comment": null });
+    let deleted = agent_call(&fixture, all.clone());
+    assert_eq!(
+        deleted.json["deleted"].as_array().unwrap().len(),
+        1,
+        "{}",
+        deleted.text
+    );
+    let id = fixture.issue_id.clone();
+    let left = fixture
+        .sessions
+        .kanban(move |db, _| kanban::load_issue(db, &id))
+        .unwrap()
+        .comments;
+    assert!(left.is_empty());
+    assert_eq!(agent_call(&fixture, all).status, Status::Ok);
+}
+
+#[test]
 fn a_local_issue_sharing_the_linked_linear_identifier_is_named_by_its_id() {
     let fixture = fixture();
     let caller = Caller {

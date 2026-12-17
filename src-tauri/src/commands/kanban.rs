@@ -80,7 +80,7 @@ pub(crate) async fn delete_kanban_comment(
     comment_id: String,
 ) -> Result<(), String> {
     blocking(app, move |state| {
-        state.kanban(|db, _| kanban::delete_comment(db, &issue_id, &comment_id))
+        state.kanban(|db, _| kanban::delete_comment(db, &issue_id, &comment_id).map(drop))
     })
     .await
 }
