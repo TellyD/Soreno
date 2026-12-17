@@ -468,7 +468,11 @@ impl Master {
                     terminal.append(bytes);
                     if let Some(now) = terminal.activity().filter(|now| Some(*now) != activity) {
                         // Under the lock: once `exit` is set, `run` has removed the file for good.
-                        let _ = session::write_atomic(ACTIVITY, format!("{now}\n").as_bytes());
+                        // A stale `idle` could get a working agent relaunched; missing reads as unknown.
+                        // shortcut: if the removal fails too (read-only filesystem), the stale state stays, mark it if seen.
+                        if session::write_atomic(ACTIVITY, format!("{now}\n").as_bytes()).is_err() {
+                            let _ = fs::remove_file(ACTIVITY);
+                        }
                     }
                     answer = terminal.take_query() && self.answer_status && clients.is_empty();
                     let start = terminal.start();
