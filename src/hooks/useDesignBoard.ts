@@ -23,6 +23,7 @@ import { useAppLanguage } from "../i18n/I18nProvider";
 import { localizeBackendError } from "../i18n/backendErrors";
 import { notifyError } from "../notifications";
 import { effectSubscription } from "./effectSubscription";
+import { designFrameCache } from "./useDesignFrames";
 
 // Undo history lives as long as the app runs: it survives board switches and the view's unmounts.
 const histories = new Map<string, DesignHistory>();
@@ -86,6 +87,13 @@ export function useDesignBoard(
   const board = boards.find((item) => item.id === selectedId) ?? null;
   const boardId = board?.id ?? null;
   const frames = loadedFrames.boardId === boardId ? loadedFrames.frames : [];
+  // Read since the board was selected: frames shown from before may predate an agent's writes.
+  const [framesRead, setFramesRead] = useState<{
+    boardId: string | null;
+    read: boolean;
+  }>({ boardId, read: false });
+  if (framesRead.boardId !== boardId) setFramesRead({ boardId, read: false });
+  const framesFresh = framesRead.boardId === boardId && framesRead.read;
   // A deleted open board leaves `selectedId` set: the gallery shows all the same.
   const inGallery = boardId === null;
   // Every frame write and history replay joins one queue when requested, its history entry included.
@@ -109,10 +117,18 @@ export function useDesignBoard(
     setShownGallery(inGallery);
     if (inGallery && pending.current > 0) setLoaded(false);
   }
+  // A board read before shows its last frames at once; the read below refreshes them.
+  if (
+    boardId &&
+    loadedFrames.boardId !== boardId &&
+    designFrameCache.has(boardId)
+  )
+    showFrames({ boardId, frames: designFrameCache.get(boardId)! });
 
   function showFrames(next: LoadedFrames) {
     loadedRef.current = next;
     setLoadedFrames(next);
+    if (next.boardId) designFrameCache.set(next.boardId, next.frames);
   }
   function setFrames(
     id: string,
@@ -188,6 +204,7 @@ export function useDesignBoard(
           return;
         }
         showFrames({ boardId, frames: list });
+        setFramesRead({ boardId, read: true });
       } catch (reason) {
         if (!subscription.disposed) notifyError(errorMessage(reason));
       }
@@ -604,6 +621,7 @@ export function useDesignBoard(
     loaded,
     board,
     frames,
+    framesFresh,
     selectBoard: setSelectedId,
     createBoard,
     renameBoard,

@@ -60,6 +60,7 @@ export function useDesignPrompts({
   loaded,
   board,
   frames,
+  framesFresh,
   statusOf,
   renameBoard,
 }: {
@@ -68,6 +69,8 @@ export function useDesignPrompts({
   board: DesignBoard | null;
   /** The open board's frames. */
   frames: readonly DesignFrame[];
+  /** The frames were read since the board was opened: only they may set an unknown baseline. */
+  framesFresh: boolean;
   statusOf: (sessionId: string) => AgentSessionStatus | undefined;
   renameBoard: (boardId: string, name: string) => Promise<unknown>;
 }) {
@@ -284,7 +287,8 @@ export function useDesignPrompts({
             ...item,
             readStatus: status ?? null,
             // Rewrites made while the board was away may predate the read.
-            baselineKnown: item.baselineKnown && item.boardId === board?.id,
+            baselineKnown:
+              item.baselineKnown && item.boardId === board?.id && framesFresh,
           },
         ];
       }
@@ -300,7 +304,7 @@ export function useDesignPrompts({
         return [];
       }
       let updated = item;
-      if (!item.baselineKnown && frame)
+      if (!item.baselineKnown && frame && framesFresh)
         updated = {
           ...updated,
           updatedAt: frame.updatedAt,
@@ -363,6 +367,7 @@ export function useDesignPrompts({
           boardId,
           frameId: frame.id,
           updatedAt: frame.updatedAt,
+          // shortcut: a prompt sent on cached frames before their refresh keeps them as baseline; if its delivery and the refresh land in one render, the mark clears early. Use the send-time `framesFresh` if marks vanish too soon.
           baselineKnown: true,
           sentId: sent.id,
           sawWorking: false,

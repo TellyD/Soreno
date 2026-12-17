@@ -64,8 +64,13 @@ function BoardPreview({
   useEffect(() => {
     const node = ref.current;
     if (!node || !scrollRoot) return;
+    // Stays loaded once near: scrolling back must not rebuild its documents.
     const observer = new IntersectionObserver(
-      (entries) => setNear(entries[entries.length - 1].isIntersecting),
+      (entries) => {
+        if (!entries[entries.length - 1].isIntersecting) return;
+        setNear(true);
+        observer.disconnect();
+      },
       { root: scrollRoot, rootMargin: "200px" },
     );
     observer.observe(node);

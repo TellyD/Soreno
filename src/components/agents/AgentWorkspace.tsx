@@ -1446,6 +1446,34 @@ export function AgentWorkspace({
     onGitPanelExpandedChange,
     onIssueOpen: () => setKanbanOpened(true),
   });
+  // The last three linked Design panels shown stay mounted, hidden: coming back keeps their frames' documents, each a live iframe.
+  const [keptDesignSessionIds, setKeptDesignSessionIds] = useState<
+    readonly string[]
+  >([]);
+  const shownDesignSessionId =
+    designShown && activeDesignLink ? issuePanelSession?.id : undefined;
+  if (shownDesignSessionId && keptDesignSessionIds[0] !== shownDesignSessionId)
+    setKeptDesignSessionIds(
+      [
+        shownDesignSessionId,
+        ...keptDesignSessionIds.filter((id) => id !== shownDesignSessionId),
+      ].slice(0, 3),
+    );
+  const designBoardIds = new Map(
+    (fullWorkspace.designBoardSessions ?? []).map((link) => [
+      link.sessionId,
+      link.boardId,
+    ]),
+  );
+  // Sorted by id: a moved iframe reloads, so mounted panels never change order.
+  const designPanelSessions = workspace.sessions
+    .filter(
+      (session) =>
+        (designShown && session.id === issuePanelSession?.id) ||
+        (keptDesignSessionIds.includes(session.id) &&
+          designBoardIds.has(session.id)),
+    )
+    .sort((a, b) => a.id.localeCompare(b.id));
   const paletteCommands = useRef<() => PaletteCommand[]>(() => []);
   paletteCommands.current = () => {
     const tools = !hidden && !boardSelected;
@@ -4397,29 +4425,29 @@ export function AgentWorkspace({
                   onOpenInKanban={openIssueInKanban}
                 />
               ) : null}
-              {designShown && issuePanelSession ? (
-                <DesignSessionPanel
-                  key={issuePanelSession.id}
-                  sessionId={issuePanelSession.id}
-                  projectId={
-                    groupByProjectId.get(issuePanelSession.projectId)
-                      ?.repositoryProjectId ?? issuePanelSession.projectId
-                  }
-                  boardId={activeDesignLink?.boardId ?? null}
-                  running={statusOf(issuePanelSession.id)?.state === "running"}
-                  projects={workspace.projects}
-                  hostProject={designHostProject(issuePanelSession.projectId)}
-                  visible={
-                    !hidden &&
-                    !boardSelected &&
-                    gitPanelVisible &&
-                    projectToolsAvailable
-                  }
-                  onLinkChange={() => void retry()}
-                  onOpenBoard={(board) => openDesignBoard(board.sessionId)}
-                  onClose={closeDesignPanel}
-                />
-              ) : null}
+              {designPanelSessions.map((session) => {
+                const shown =
+                  designShown && session.id === issuePanelSession?.id;
+                return (
+                  <DesignSessionPanel
+                    key={session.id}
+                    hidden={!shown}
+                    sessionId={session.id}
+                    projectId={
+                      groupByProjectId.get(session.projectId)
+                        ?.repositoryProjectId ?? session.projectId
+                    }
+                    boardId={designBoardIds.get(session.id) ?? null}
+                    running={statusOf(session.id)?.state === "running"}
+                    projects={workspace.projects}
+                    hostProject={designHostProject(session.projectId)}
+                    visible={shown && !hidden && projectToolsAvailable}
+                    onLinkChange={() => void retry()}
+                    onOpenBoard={(board) => openDesignBoard(board.sessionId)}
+                    onClose={closeDesignPanel}
+                  />
+                );
+              })}
             </>,
             gitPanelContainer,
           )

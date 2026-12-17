@@ -147,6 +147,7 @@ export function DesignWorkspace({
       loaded: design.loaded,
       board,
       frames: design.frames,
+      framesFresh: design.framesFresh,
       statusOf,
       renameBoard: design.renameBoard,
     });

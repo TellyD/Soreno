@@ -1963,6 +1963,46 @@ it("keeps a frame marked through the earlier turn's end, until the agent works o
   expect(busy()).toBe("");
 });
 
+it("keeps a frame marked when its prompt is read while away and the board reopens on frames older than its refresh", async () => {
+  vi.useFakeTimers();
+  designBoardSetup();
+  data.statuses = data.statuses.map((item) =>
+    item.sessionId === "design-1" ? { ...item, working: true } : item,
+  );
+  let messagesChanged: (sessionId: string) => void = () => {};
+  vi.mocked(api.listenAgentSessionMessages).mockImplementation(
+    async (onChange) => {
+      messagesChanged = onChange;
+      return () => {};
+    },
+  );
+  await renderDesignBoard();
+  await click("select home");
+  await sendDesign("m1", "Plus sombre");
+  const busy = () =>
+    container.querySelector<HTMLElement>('[data-testid="design-canvas"]')!
+      .dataset.busy;
+  expect(busy()).toBe("home");
+
+  // Away, the earlier turn rewrites the frame, then the prompt is read.
+  await click("design.close");
+  const [home] = await vi.mocked(designApi.loadDesignFrames)("board-1");
+  const rewritten = { ...home, updatedAt: "2026-01-02T00:00:00Z" };
+  vi.mocked(designApi.loadDesignFrames).mockResolvedValue([rewritten]);
+  vi.mocked(api.listAgentSessionMessages).mockResolvedValue([
+    deliveredMessage("m1"),
+  ]);
+  await act(async () => messagesChanged("design-1"));
+
+  const refresh = deferred<(typeof rewritten)[]>();
+  vi.mocked(designApi.loadDesignFrames).mockReturnValue(refresh.promise);
+  await click("Accueil");
+  expect(busy()).toBe("home");
+  await act(async () => refresh.resolve([rewritten]));
+
+  expect(busy()).toBe("home");
+});
+
 it("offers the terminal for a queued Design prompt only once a stateless agent holds it, or at once when blocked", async () => {
   vi.useFakeTimers();
   designBoardSetup();
@@ -2750,6 +2790,33 @@ it("creates a Design board in the session's project from its side panel, links t
     "s1",
     "board-2",
   );
+});
+
+it("keeps a linked session's Design preview mounted while another session shows", async () => {
+  designBoardSetup();
+  data.designBoardSessions = [
+    { boardId: "board-1", sessionId: "s1", linkedAt: "" },
+  ];
+  const gitPanel = document.createElement("div");
+  setGitPanelContainer(gitPanel);
+  document.body.append(gitPanel);
+  await render(false, null, gitPanel);
+  await click("Pi notes");
+  await click("Tableau Design");
+  const canvas = await vi.waitFor(() => {
+    const found = gitPanel.querySelector<HTMLElement>(
+      '[data-testid="design-canvas"]',
+    );
+    expect(found).not.toBeNull();
+    return found!;
+  });
+
+  await click("Codex tests");
+  expect(canvas.closest("[hidden]")).not.toBeNull();
+
+  await click("Pi notes");
+  expect(gitPanel.querySelector('[data-testid="design-canvas"]')).toBe(canvas);
+  expect(canvas.closest("[hidden]")).toBeNull();
 });
 
 describe("tasks", () => {

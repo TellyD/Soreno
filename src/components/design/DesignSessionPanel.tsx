@@ -40,6 +40,8 @@ type DesignSessionPanelProps = {
   hostProject: AgentProject | undefined;
   /** The panel is on screen: a preview presentation ends when it leaves. */
   visible: boolean;
+  /** Kept mounted while another session shows: its frames' documents survive the switch. */
+  hidden?: boolean;
   /** The link changed: the workspace reloads its links. */
   onLinkChange: () => void;
   onOpenBoard: (board: DesignBoard) => void;
@@ -58,6 +60,7 @@ export function DesignSessionPanel({
   projects,
   hostProject,
   visible,
+  hidden = false,
   onLinkChange,
   onOpenBoard,
   onClose,
@@ -98,6 +101,7 @@ export function DesignSessionPanel({
   }, [board]);
 
   useEffect(() => {
+    if (hidden) return;
     let current = true;
     void designApi.loadDesignBoards().then(
       (list) => {
@@ -109,9 +113,10 @@ export function DesignSessionPanel({
     return () => {
       current = false;
     };
-  }, [boardId]);
+  }, [boardId, hidden]);
 
-  const frames = useDesignFrames(boardId);
+  // Read again when shown: edits made in the Design view meanwhile send no event.
+  const frames = useDesignFrames(boardId, false, !hidden);
 
   useEffect(() => {
     if (delivery?.status !== "failed") return;
@@ -202,7 +207,7 @@ export function DesignSessionPanel({
 
   if (!boards)
     return (
-      <div className="kanban-issue-panel">
+      <div className="kanban-issue-panel" hidden={hidden}>
         <section
           aria-label={t(boardId ? "design.panel.title" : "design.panel.link")}
           className="kanban-issue-attach design-session-panel"
@@ -226,7 +231,7 @@ export function DesignSessionPanel({
           ? t("design.panel.delivered")
           : t("design.panel.sendFailed");
     return (
-      <div className="kanban-issue-panel">
+      <div className="kanban-issue-panel" hidden={hidden}>
         <section
           aria-label={t("design.panel.title")}
           className="kanban-issue-attach design-session-panel"
@@ -317,7 +322,7 @@ export function DesignSessionPanel({
   );
 
   return (
-    <div className="kanban-issue-panel">
+    <div className="kanban-issue-panel" hidden={hidden}>
       <section
         aria-label={t("design.panel.link")}
         className="kanban-issue-attach design-session-panel"
