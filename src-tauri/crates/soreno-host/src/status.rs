@@ -3,7 +3,7 @@
 
 const ESC: u8 = 0x1b;
 const PREFIX: &[u8] = b"\x1b]7501;";
-/// OSC 133 `A`, a new shell prompt, which ends `working` and `blocked` like in Soreno.
+/// OSC 133 `A`, a new shell prompt, which ends `working` and `blocked` like in Soreno, and `done`'s activity.
 const PROMPT: &[u8] = b"\x1b]133;A";
 /// `ESC ]` through `ESC \`.
 const LIMIT: usize = 4096;
@@ -26,8 +26,12 @@ pub struct RootRecord {
     /// The OSC so far, while it may still be a root record.
     sequence: Vec<u8>,
     record: Option<(u64, Vec<u8>)>,
-    /// `working` or `blocked` when the record says so.
+    /// `working`, `blocked` or `done` (for `done` and `error`) when the record says so.
     busy: Option<&'static str>,
+    /// A root record came: a program that never reports has no activity rather than `idle`.
+    reported: bool,
+    /// A feature query not taken yet.
+    query: bool,
 }
 
 impl RootRecord {
@@ -38,8 +42,12 @@ impl RootRecord {
             .map(|(offset, bytes)| (*offset, bytes.as_slice()))
     }
 
-    pub fn activity(&self) -> &'static str {
-        self.busy.unwrap_or("idle")
+    pub fn activity(&self) -> Option<&'static str> {
+        self.reported.then(|| self.busy.unwrap_or("idle"))
+    }
+
+    pub fn take_query(&mut self) -> bool {
+        std::mem::take(&mut self.query)
     }
 
     pub fn feed(&mut self, bytes: &[u8], offset: u64) {
@@ -99,10 +107,11 @@ impl RootRecord {
             return;
         }
         if sequence.starts_with(PROMPT) {
-            if self.busy.is_some() {
+            // Soreno keeps a `done` record past a prompt, so only its activity ends.
+            if matches!(self.busy, Some("working" | "blocked")) {
                 self.record = None;
-                self.busy = None;
             }
+            self.busy = None;
             return;
         }
         if !sequence.starts_with(PREFIX) {
@@ -121,6 +130,8 @@ impl RootRecord {
                     busy = match pair[split + 1..].trim_ascii() {
                         b"working" => Some("working"),
                         b"blocked" => Some("blocked"),
+                        // Claude Code reports `done` while its background agents still run.
+                        b"done" | b"error" => Some("done"),
                         _ => None,
                     }
                 }
@@ -129,9 +140,12 @@ impl RootRecord {
         }
         // The feature query, and child records, never address the root.
         // shortcut: a root report without a known state replaces the last valid one the app would keep; validate it like the app if a program sends one.
-        if pairs != b"?" && !child {
+        if pairs == b"?" {
+            self.query = true;
+        } else if !child {
             self.record = Some((self.start, sequence));
             self.busy = busy;
+            self.reported = true;
         }
     }
 }
@@ -157,23 +171,37 @@ mod tests {
     #[test]
     fn activity_follows_the_root_state_until_a_prompt_or_ris() {
         for (stream, expected) in [
-            (&b""[..], "idle"),
-            (b"\x1b]7501;state=working\x07", "working"),
-            (b"\x1b]7501;state=blocked:kind=question\x1b\\", "blocked"),
+            (&b""[..], None),
+            (
+                b"\x1b]7501;?\x07\x1b]7501;state=done:id=task\x07\x1b]133;A\x07",
+                None,
+            ),
+            (b"\x1b]7501;state=working\x07", Some("working")),
+            (
+                b"\x1b]7501;state=blocked:kind=question\x1b\\",
+                Some("blocked"),
+            ),
             (
                 b"\x1b]7501;state=working\x07\x1b]7501;state=idle\x07",
-                "idle",
+                Some("idle"),
             ),
             (
                 b"\x1b]7501;state=working\x07\x1b]7501;state=done:id=task\x07",
-                "working",
+                Some("working"),
             ),
-            (b"\x1b]7501;state=blocked\x07\x1b]133;A\x07", "idle"),
-            (b"\x1b]7501;state=working\x07\x1b]133;B\x07", "working"),
-            (b"\x1b]7501;state=working\x07\x1bc", "idle"),
+            (b"\x1b]7501;state=blocked\x07\x1b]133;A\x07", Some("idle")),
+            (b"\x1b]7501;state=done\x07", Some("done")),
+            (b"\x1b]7501;state=error:msg=x\x07", Some("done")),
+            (b"\x1b]7501;state=done\x07\x1b]133;A\x07", Some("idle")),
+            (b"\x1b]7501;state=done\x07\x1bc", Some("idle")),
+            (
+                b"\x1b]7501;state=working\x07\x1b]133;B\x07",
+                Some("working"),
+            ),
+            (b"\x1b]7501;state=working\x07\x1bc", Some("idle")),
             (
                 b"\x1b]7501;state=working\x07\x1bc\x1b]7501;state=blocked\x07",
-                "blocked",
+                Some("blocked"),
             ),
         ] {
             for piece in [1, 4, stream.len().max(1)] {
@@ -185,6 +213,14 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_feature_query_is_taken_once() {
+        let mut root = fed(b"\x1b]7501;?\x1b\\", 2);
+        assert!(root.take_query());
+        assert!(!root.take_query());
+        assert!(!fed(b"\x1b]7501;state=working\x07", 1).take_query());
     }
 
     #[test]

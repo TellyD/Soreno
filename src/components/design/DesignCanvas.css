@@ -29,7 +29,7 @@
   .design-canvas-viewport:focus-visible
   ~ .design-canvas-toolbar:not(.design-canvas-selection) {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: -2px;
 }
 
 .design-canvas-viewport.is-grabbing {
@@ -167,7 +167,7 @@
   pointer-events: auto;
 }
 
-/* Same height as the board toolbar on the left: one border, borderless controls inside. */
+/* Same look as the board toolbar on the left: one border, borderless controls inside. */
 .design-canvas-toolbar {
   position: absolute;
   top: 12px;
@@ -222,7 +222,8 @@
   text-align: center;
 }
 
-.design-canvas-toolbar > .app-button {
+.design-canvas-toolbar > .app-button,
+.design-toolbar > .app-button {
   --app-button-height: 24px;
   --app-button-min-width: 48px;
   --app-button-padding-x: 6px;

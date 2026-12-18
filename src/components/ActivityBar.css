@@ -36,7 +36,20 @@
   --app-icon-button-icon-size: var(--icon-size-xl);
   --app-icon-button-selected-color: var(--primary);
   --app-icon-button-selected-bg: var(--surface-selected);
+  position: relative;
   border-radius: 8px;
+}
+
+.activity-bar .activity-bar-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 16px;
+  pointer-events: none;
 }
 
 .activity-bar-items {

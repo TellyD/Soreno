@@ -267,9 +267,10 @@ fn the_server_list_reports_each_run_and_its_activity_in_one_script() {
     let runs = runs_of(parse_list(&output.stdout).unwrap());
     assert_eq!(
         runs[&key("web")],
+        // A program that never reported has no activity, not `idle`.
         RemoteRun {
             host: RemoteHost::Live,
-            activity: Some("idle".into())
+            activity: None
         }
     );
     assert!(!runs.contains_key(&key("never started")));
@@ -375,7 +376,8 @@ fn a_started_run_is_attached_and_blocks_a_second_start_until_it_ends() {
         quote(&host),
         scheduled_script("s", "Soreno", "true")
     );
-    assert_eq!(sandbox.run(&scheduled).status.code(), Some(75));
+    // Watched by its client, even a run that never reported is left alone.
+    assert_eq!(sandbox.run(&scheduled).status.code(), Some(78));
 
     input.input(b"fin\r").unwrap();
     loop {

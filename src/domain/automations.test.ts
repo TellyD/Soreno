@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   automationRunState,
   automationUnread,
+  automationSkillAt,
   automationSkillToken,
+  automationsNeedingAttention,
   nextAutomationRun,
   type AgentAutomation,
 } from "./automations";
@@ -10,49 +12,76 @@ import {
 const automation = (patch: Partial<AgentAutomation> = {}): AgentAutomation => ({
   sessionId: "s",
   prompt: "/revue",
-  frequency: "weekdays",
-  weekday: 1,
+  weekdays: [1, 2, 3, 4, 5],
   time: "08:00",
   timeZone: "Europe/Paris",
   enabled: true,
+  runs: [],
   lastRun: null,
   seenRunAt: null,
   ...patch,
 });
 
 describe("nextAutomationRun", () => {
-  // Friday 23 October 2026, local time.
+  // Friday 23 October 2026 in UTC; Paris leaves summer time (UTC+2) on Sunday 25 at 01:00 UTC.
   const friday = (hours: number, minutes = 0) =>
-    new Date(2026, 9, 23, hours, minutes);
+    new Date(Date.UTC(2026, 9, 23, hours, minutes));
+  const everyDay = [1, 2, 3, 4, 5, 6, 7];
 
   it.each([
-    ["later today", "daily", 1, friday(7, 59), new Date(2026, 9, 23, 8)],
+    ["later today", everyDay, "Europe/Paris", friday(5, 59), friday(6)],
     [
       "tomorrow once today's time passed",
-      "daily",
-      1,
-      friday(8),
-      new Date(2026, 9, 24, 8),
+      everyDay,
+      "Europe/Paris",
+      friday(6),
+      new Date("2026-10-24T06:00Z"),
     ],
     [
-      "Monday after a Friday run",
-      "weekdays",
-      1,
-      friday(9),
-      new Date(2026, 9, 26, 8),
+      "Monday after a Friday run, in winter time",
+      [1, 2, 3, 4, 5],
+      "Europe/Paris",
+      friday(7),
+      new Date("2026-10-26T07:00Z"),
+    ],
+    [
+      "the next of several days",
+      [1, 3, 5],
+      "Europe/Paris",
+      friday(6, 1),
+      new Date("2026-10-26T07:00Z"),
     ],
     [
       "the chosen day next week",
-      "weekly",
-      5,
-      friday(8, 1),
-      new Date(2026, 9, 30, 8),
+      [5],
+      "Europe/Paris",
+      friday(6, 1),
+      new Date("2026-10-30T07:00Z"),
     ],
-    ["Sunday as day 7", "weekly", 7, friday(9), new Date(2026, 9, 25, 8)],
-  ] as const)("finds %s", (_, frequency, weekday, now, expected) => {
-    expect(nextAutomationRun(automation({ frequency, weekday }), now)).toEqual(
-      expected,
-    );
+    [
+      "Sunday as day 7, the day summer time ends",
+      [7],
+      "Europe/Paris",
+      friday(7),
+      new Date("2026-10-25T07:00Z"),
+    ],
+    [
+      "Friday in a zone where it is still Thursday",
+      [5],
+      "America/New_York",
+      friday(2),
+      friday(12),
+    ],
+  ] as const)("finds %s", (_, weekdays, timeZone, now, expected) => {
+    expect(
+      nextAutomationRun(automation({ weekdays: [...weekdays], timeZone }), now),
+    ).toEqual(expected);
+  });
+
+  it("has none in a zone this WebView does not know", () => {
+    expect(
+      nextAutomationRun(automation({ timeZone: "Mars/Olympus" }), friday(7)),
+    ).toBeNull();
   });
 
   it("has none while paused", () => {
@@ -68,6 +97,8 @@ describe("automation runs", () => {
     outcome: "started" as const,
     exitCode: null,
     running: false,
+    reason: null,
+    trigger: "timer" as const,
     ...patch,
   });
 
@@ -101,10 +132,49 @@ describe("automation runs", () => {
 });
 
 it.each([
+  ["claude", "/rev", true],
+  ["claude", "/revue /rap", true],
+  ["claude", "/a /b /c /d /e /f", true],
+  ["claude", "/a /b /c /d /e /f /g", false],
+  ["claude", "/revue puis /rap", false],
+  ["/usr/local/bin/codex", "$revue puis /rap", true],
+  ["/usr/local/bin/codex", "/compact puis /rap", true],
+  ["omp", "/skill:revue puis /rap", true],
+  ["omp", "relis puis /rap", true],
+  ["omp", "/compact puis /rap", false],
+  ["claude", " /rev", false],
+  ["omp", "  /rev", true],
+  ["pi", "  /rev", false],
+  ["pi", "/skill:revue puis /rap", false],
+])("for %s, completes the skill ending %j: %s", (executable, text, read) => {
+  expect(automationSkillAt(executable, text, text.length) !== null).toBe(read);
+});
+
+it.each([
   ["claude", { prefix: "/", name: "revue" }],
   ["/usr/local/bin/codex", { prefix: "$", name: "revue" }],
   ["omp", { prefix: "/", name: "skill:revue" }],
   ["pi", { prefix: "/", name: "skill:revue" }],
 ])("writes a skill for %s as its CLI invokes it", (executable, token) => {
   expect(automationSkillToken(executable, "revue")).toEqual(token);
+});
+
+it("counts automations whose last run is unread or failed, even once read", () => {
+  const lastRun = (exitCode: number | null, at = 100) => ({
+    at,
+    outcome: "started" as const,
+    exitCode,
+    running: false,
+    reason: null,
+    trigger: "timer" as const,
+  });
+  expect(
+    automationsNeedingAttention([
+      automation(),
+      automation({ lastRun: lastRun(0), seenRunAt: 100 }),
+      automation({ lastRun: lastRun(0, 200), seenRunAt: 100 }),
+      automation({ lastRun: lastRun(1), seenRunAt: 100 }),
+      automation({ lastRun: lastRun(209), seenRunAt: 100 }),
+    ]),
+  ).toBe(3);
 });

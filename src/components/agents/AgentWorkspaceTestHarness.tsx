@@ -44,6 +44,7 @@ const runtime = vi.hoisted(() => ({
   },
   settingsLoaded: true,
   showWorkspace: vi.fn(),
+  automationAttention: vi.fn(),
   ompModels: [] as unknown[],
 }));
 vi.mock("@tauri-apps/api/core", () => ({
@@ -875,6 +876,7 @@ async function render(
         registerTransitionGuard={register}
         sessionRequest={sessionRequest}
         onShowWorkspace={runtime.showWorkspace}
+        onAutomationAttentionChange={runtime.automationAttention}
       />,
     ),
   );

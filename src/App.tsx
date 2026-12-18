@@ -240,6 +240,7 @@ function App() {
   const [isAgentBoardIssueHidden, setIsAgentBoardIssueHidden] = useState(false);
   const [agentProjectToolsAvailable, setAgentProjectToolsAvailable] =
     useState(true);
+  const [automationAttention, setAutomationAttention] = useState(0);
   const [agentBoard, setAgentBoard] = useState<AgentBoard | null>(() =>
     readKanbanSelected() ? "kanban" : null,
   );
@@ -962,7 +963,12 @@ function App() {
               automations: (
                 <ActivityBarItem
                   icon={<CalendarClock />}
-                  label={t("views.automations")}
+                  label={
+                    automationAttention > 0
+                      ? `${t("views.automations")} · ${t("automations.attention", { count: automationAttention })}`
+                      : t("views.automations")
+                  }
+                  badge={automationAttention}
                   selected={isAgentsView && agentBoard === "automations"}
                   onFocus={() => void loadAgentWorkspace()}
                   onPointerEnter={() => void loadAgentWorkspace()}
@@ -1139,6 +1145,7 @@ function App() {
                     onProjectToolsAvailableChange={
                       setAgentProjectToolsAvailable
                     }
+                    onAutomationAttentionChange={setAutomationAttention}
                     onShowWorkspace={handleShowAgentWorkspace}
                     sessionRequest={agentSessionRequest}
                     locationRequest={agentLocationRequest}

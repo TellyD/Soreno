@@ -21,7 +21,12 @@
   grid-template-columns: subgrid;
   align-content: start;
   row-gap: 8px;
-  padding-top: 12px;
+}
+
+/* Docked to the top edge like the board toolbar. */
+.design-workspace .design-canvas:not(.is-presenting) > .design-canvas-toolbar {
+  border-top-width: 0;
+  border-radius: 0 0 var(--control-radius) var(--control-radius);
 }
 
 .design-workspace
@@ -30,29 +35,26 @@
   position: relative;
   inset: auto;
   grid-area: 1 / 3;
-  margin: 0 12px 0 8px;
+  margin-left: 8px;
+  border-right-width: 0;
+  border-radius: 0 0 0 var(--control-radius);
 }
 
-/* Floating over the whiteboard: borders and opaque fills instead of shadows. */
+/* Docked in the top left corner: borders and opaque fills instead of shadows. */
 .design-toolbar {
   grid-area: 1 / 1;
   align-self: start;
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
+  box-sizing: border-box;
   min-width: 0;
-  margin: 12px 0 0 12px;
-}
-
-.design-toolbar .app-button-secondary {
-  --app-button-bg: var(--surface);
-}
-
-.design-toolbar .app-icon-button {
-  --app-icon-button-size: var(--control-height-small);
-
-  border-color: var(--border-muted);
+  height: var(--control-height-small);
+  padding: 0 2px;
+  border: 1px solid var(--border-muted);
+  border-width: 0 1px 1px 0;
+  border-radius: 0 0 var(--control-radius) 0;
   background: var(--surface);
 }
 
@@ -98,13 +100,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  box-sizing: border-box;
-  height: var(--control-height-small);
-  border: 1px solid var(--border-muted);
-  border-radius: 999px;
-  padding: 0 10px;
+  padding: 0 6px;
   color: var(--text-muted);
-  background: var(--surface);
   font-size: 12px;
   white-space: nowrap;
 }
@@ -139,7 +136,7 @@
 
 /* When the selection no longer fits beside Close, selection and zoom take a second row,
    reserved even without a selection so a fit does not jump. The two blocks hold the same rules:
-   under 1000px for the usual toolbar, under 1280px once a Start button or linked agents add an eighth item. */
+   under 1000px for the usual toolbar, under 1280px once a Start button or linked agents add an eleventh child. */
 @container design-board (max-width: 1000px) {
   .design-workspace > .design-canvas:not(.is-presenting) {
     grid-template-rows: var(--control-height-small);
@@ -148,18 +145,33 @@
   .design-workspace > .design-toolbar {
     grid-column: 1 / -1;
     justify-self: start;
-    max-width: calc(100% - 24px);
+    max-width: calc(100% - 12px);
+  }
+
+  /* The second row keeps its top border; selection and zoom stay docked to the side edges. */
+  .design-workspace
+    .design-canvas:not(.is-presenting)
+    > .design-canvas-toolbar {
+    border-top-width: 1px;
   }
 
   .design-workspace .design-canvas-selection {
     grid-area: 2 / 1 / 3 / 3;
-    margin-left: 12px;
+    margin-left: 0;
+  }
+
+  .design-workspace
+    .design-canvas:not(.is-presenting)
+    > .design-canvas-selection {
+    border-left-width: 0;
+    border-radius: 0 var(--control-radius) var(--control-radius) 0;
   }
 
   .design-workspace
     .design-canvas:not(.is-presenting)
     > .design-canvas-toolbar:not(.design-canvas-selection) {
     grid-row: 2;
+    border-radius: var(--control-radius) 0 0 var(--control-radius);
   }
 
   /* Read by the fit, which frames below the second row; Tab also reveals frames below it. */
@@ -179,42 +191,56 @@
 }
 
 @container design-board (max-width: 1280px) {
-  .design-workspace:has(> .design-toolbar > :nth-child(8))
+  .design-workspace:has(> .design-toolbar > :nth-child(11))
     > .design-canvas:not(.is-presenting) {
     grid-template-rows: var(--control-height-small);
   }
 
-  .design-workspace:has(> .design-toolbar > :nth-child(8)) > .design-toolbar {
+  .design-workspace:has(> .design-toolbar > :nth-child(11)) > .design-toolbar {
     grid-column: 1 / -1;
     justify-self: start;
-    max-width: calc(100% - 24px);
+    max-width: calc(100% - 12px);
   }
 
-  .design-workspace:has(> .design-toolbar > :nth-child(8))
+  .design-workspace:has(> .design-toolbar > :nth-child(11))
+    .design-canvas:not(.is-presenting)
+    > .design-canvas-toolbar {
+    border-top-width: 1px;
+    border-radius: var(--control-radius) 0 0 var(--control-radius);
+  }
+
+  .design-workspace:has(> .design-toolbar > :nth-child(11))
     .design-canvas-selection {
     grid-area: 2 / 1 / 3 / 3;
-    margin-left: 12px;
+    margin-left: 0;
   }
 
-  .design-workspace:has(> .design-toolbar > :nth-child(8))
+  .design-workspace:has(> .design-toolbar > :nth-child(11))
+    .design-canvas:not(.is-presenting)
+    > .design-canvas-selection {
+    border-left-width: 0;
+    border-radius: 0 var(--control-radius) var(--control-radius) 0;
+  }
+
+  .design-workspace:has(> .design-toolbar > :nth-child(11))
     .design-canvas:not(.is-presenting)
     > .design-canvas-toolbar:not(.design-canvas-selection) {
     grid-row: 2;
   }
 
-  .design-workspace:has(> .design-toolbar > :nth-child(8))
+  .design-workspace:has(> .design-toolbar > :nth-child(11))
     .design-canvas:not(.is-presenting)
     > .design-canvas-viewport {
     scroll-padding-top: calc(var(--control-height-small) + 8px);
   }
 
-  .design-workspace:has(> .design-toolbar > :nth-child(8))
+  .design-workspace:has(> .design-toolbar > :nth-child(11))
     > .design-canvas
     ~ .design-prompt {
     max-height: calc(100% - 104px);
   }
 
-  .design-workspace:has(> .design-toolbar > :nth-child(8))
+  .design-workspace:has(> .design-toolbar > :nth-child(11))
     > .design-canvas
     ~ .design-prompt:has(.design-thread-entries) {
     top: 88px;
@@ -228,8 +254,7 @@
   )
   > .design-toolbar {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-  border-radius: var(--control-radius);
+  outline-offset: -2px;
 }
 
 .design-prompt:has(.design-thread-entries) .design-thread,

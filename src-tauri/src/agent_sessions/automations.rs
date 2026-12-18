@@ -7,12 +7,13 @@ use super::{
 };
 use crate::ssh::{quote, SshConnection};
 use rusqlite::Connection;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 const OUTPUT_LIMIT: usize = 64 * 1024;
 const PROMPT_LIMIT: usize = 16 * 1024;
+const HISTORY_LIMIT: usize = 30;
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 pub(crate) const HAS_AUTOMATION: &str =
     "[Session/hasAutomation]\nDelete this session's automation first.";
@@ -22,10 +23,8 @@ pub(crate) const HAS_AUTOMATION: &str =
 pub struct AgentAutomationInput {
     pub session_id: String,
     pub prompt: String,
-    /// `daily`, `weekdays` or `weekly`.
-    pub frequency: String,
-    /// 1 (Monday) to 7 (Sunday); read for `weekly` only.
-    pub weekday: u8,
+    /// 1 (Monday) to 7 (Sunday), ascending, without duplicates.
+    pub weekdays: Vec<u8>,
     /// `HH:MM`, in `time_zone`.
     pub time: String,
     /// IANA name, appended to systemd's `OnCalendar`.
@@ -43,15 +42,47 @@ pub struct AgentAutomationRun {
     pub exit_code: Option<i32>,
     /// The started run still lives on the server.
     pub running: bool,
+    /// Why a run was skipped: `working`, `blocked`, `attached` or `unknown`; none in older records.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// `timer` or `manual`.
+    #[serde(default = "timer")]
+    pub trigger: String,
+}
+
+fn timer() -> String {
+    "timer".into()
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentAutomation {
-    #[serde(flatten)]
+    #[serde(flatten, deserialize_with = "stored_input")]
     pub input: AgentAutomationInput,
+    /// The server's latest runs, newest first, as last read.
+    #[serde(default)]
+    pub runs: Vec<AgentAutomationRun>,
+    /// The first of `runs`.
     pub last_run: Option<AgentAutomationRun>,
     pub seen_run_at: Option<u64>,
+}
+
+/// Rows saved before multi-day schedules hold `frequency` and `weekday` instead of `weekdays`.
+fn stored_input<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<AgentAutomationInput, D::Error> {
+    let mut row = serde_json::Map::deserialize(deserializer)?;
+    if let Some(frequency) = row.remove("frequency") {
+        let weekday = row.remove("weekday");
+        let weekdays = match frequency.as_str() {
+            Some("daily") => (1..=7).map(serde_json::Value::from).collect(),
+            Some("weekdays") => (1..=5).map(serde_json::Value::from).collect(),
+            _ => vec![weekday.unwrap_or_default()],
+        };
+        row.insert("weekdays".into(), serde_json::Value::Array(weekdays));
+    }
+    AgentAutomationInput::deserialize(serde_json::Value::Object(row))
+        .map_err(serde::de::Error::custom)
 }
 
 pub(super) fn initialize(db: &Connection) -> Result<()> {
@@ -97,10 +128,11 @@ fn validate(input: &AgentAutomationInput) -> Result<()> {
     if prompt.is_empty() || input.prompt.len() > PROMPT_LIMIT || input.prompt.contains('\0') {
         return Err("The prompt is required (16 KiB max, no NUL character).".into());
     }
-    if !matches!(input.frequency.as_str(), "daily" | "weekdays" | "weekly")
-        || !(1..=7).contains(&input.weekday)
+    if input.weekdays.is_empty()
+        || !input.weekdays.windows(2).all(|pair| pair[0] < pair[1])
+        || !input.weekdays.iter().all(|day| (1..=7).contains(day))
     {
-        return Err("Invalid frequency.".into());
+        return Err("Invalid weekdays.".into());
     }
     let time = input.time.as_bytes();
     let valid_time = time.len() == 5
@@ -131,10 +163,11 @@ fn validate(input: &AgentAutomationInput) -> Result<()> {
 }
 
 fn on_calendar(input: &AgentAutomationInput) -> String {
-    let days = match input.frequency.as_str() {
-        "weekdays" => "Mon..Fri ".to_owned(),
-        "weekly" => format!("{} ", DAYS[usize::from(input.weekday - 1)]),
-        _ => String::new(),
+    let days = if input.weekdays.len() == DAYS.len() {
+        String::new()
+    } else {
+        let names = input.weekdays.iter().map(|day| DAYS[usize::from(day - 1)]);
+        format!("{} ", names.collect::<Vec<_>>().join(","))
     };
     format!("{days}*-*-* {}:00 {}", input.time, input.time_zone)
 }
@@ -173,10 +206,15 @@ fn launch_command(
     }
     launch.args.push(prompt.into());
     super::validate_launch_args(launch.args.iter().map(String::as_str))?;
+    let mut environment = environment.to_vec();
+    // As `prepare_launch`: Pi reports its activity, which the next scheduled start reads, only with it.
+    if conversations::provider(&launch.executable) == Some(conversations::Provider::Pi) {
+        environment.push(("PI_PROGRAM_STATUS".into(), "1".into()));
+    }
     Ok(posix_command_in_with_environment(
         directory,
         &launch,
-        environment,
+        &environment,
         false,
     ))
 }
@@ -252,23 +290,46 @@ fn run_script(
 ) -> Result<String> {
     let (_, key) = names(&session.id);
     let inner = launch_command(project, session, prompt, environment)?;
+    let skips: String = remote_host::SKIPS
+        .iter()
+        .map(|(code, reason)| format!("  {code}) record skipped {reason} ;;\n"))
+        .collect();
     // The TUI gets a terminal type as over SSH; the login shell of the wrapper sets PATH.
+    // `history`: one `<at> <outcome> <code|reason|-> <trigger>` line per run, oldest first; it
+    // starts from the `last` line older run scripts wrote. The next run writes the exit code of
+    // a `started` run before its spawn removes the session directory.
+    // shortcut: a `started` line copied from an older `last` has no detail field, so the code of that
+    // run is not written and it shows as finished; match `NF == 2` too if such failures go unnoticed.
     Ok(format!(
         r#"#!/bin/sh
 a="$HOME/.config/soreno/automations/{key}"
 now=$(date +%s)
+t=timer
+if [ -e "$a/manual" ]; then rm -f -- "$a/manual"; t=manual; fi
+[ -f "$a/history" ] || [ ! -f "$a/last" ] || cp -- "$a/last" "$a/history"
+record() {{
+  printf '%s %s %s %s\n' "$now" "$1" "$2" "$t" >> "$a/history"
+  tail -n {HISTORY_LIMIT} -- "$a/history" > "$a/history.tmp" && mv -f -- "$a/history.tmp" "$a/history"
+}}
 h=
 IFS= read -r h 2>/dev/null < "$HOME/.config/soreno/automations/host"
-if [ ! -x "$h" ]; then printf '%s failed 127\n' "$now" > "$a/last"; exit 1; fi
+if [ ! -x "$h" ]; then record failed 127; exit 1; fi
+s=$("$h" status {} 2>/dev/null)
+case $s in *'"state":"exited"'*)
+  c=${{s#*'"code":'}}; c=${{c%%[!0-9-]*}}
+  case $c in ''|-|*[!0-9-]*) ;; *)
+    awk -v c="$c" 'NR == FNR {{ if ($2 == "started" && $3 == "-") n = FNR; next }} FNR == n {{ $3 = c }} 1' "$a/history" "$a/history" > "$a/history.tmp" && mv -f -- "$a/history.tmp" "$a/history" ;;
+  esac ;;
+esac
 ( {} )
 code=$?
 case "$code" in
-  0) printf '%s started\n' "$now" > "$a/last" ;;
-  75) printf '%s skipped\n' "$now" > "$a/last" ;;
-  *) printf '%s failed %s\n' "$now" "$code" > "$a/last" ;;
+  0) record started - ;;
+{skips}  *) record failed "$code" ;;
 esac
 exit 0
 "#,
+        remote_host::session_dir(remote_host::TERMINALS, &session.id),
         remote_host::scheduled_script(&session.id, &label(project, session), &inner)
     ))
 }
@@ -334,29 +395,35 @@ exit 0
     )
 }
 
+// The `manual` marker tells the run it was not the timer.
 fn run_now_script(session_id: &str, host: &str) -> String {
-    let (unit, _) = names(session_id);
+    let (unit, key) = names(session_id);
     format!(
         r#"set -u
 {SYSTEMD}[ -f "$units/{unit}.service" ] || exit 35
-{}systemctl --user start {unit}.service >/dev/null 2>&1 || exit 34
+{}: > "$base/{key}/manual" || exit 32
+systemctl --user start {unit}.service >/dev/null 2>&1; c=$?
+# A start joining a run already activating leaves the marker to the next one.
+rm -f -- "$base/{key}/manual"
+[ "$c" = 0 ] || exit 34
 "#,
         host_line(host)
     )
 }
 
-/// One line per session: key, probe, the `last` record, and `stale` while its `run` script
-/// still launches dtach or lacks the `soreno` CLI environment.
+/// One line per session: key, probe, `stale` while its `run` script predates the run history,
+/// then its runs, oldest first: `history`, else the `last` line of older run scripts.
 fn state_script(session_ids: &[&str]) -> String {
     let mut script = String::new();
     for session_id in session_ids {
         let key = remote_host::key(session_id);
         script.push_str(&format!(
-            r#"printf '%s\t%s\t' {key} "$( ( {} ) )"
-l=; IFS= read -r l 2>/dev/null < "$HOME/.config/soreno/automations/{key}/last"
-r="$HOME/.config/soreno/automations/{key}/run"
-m=; [ -f "$r" ] && {{ grep -q 'automations/dtach' "$r" || ! grep -q SORENO_SESSION_TOKEN "$r"; }} 2>/dev/null && m=stale
-printf '%s\t%s\n' "$l" "$m"
+            r#"a="$HOME/.config/soreno/automations/{key}"
+m=; [ -f "$a/run" ] && ! grep -q '/history"' "$a/run" 2>/dev/null && m=stale
+printf '%s\t%s\t%s' {key} "$( ( {} ) )" "$m"
+f="$a/history"; [ -f "$f" ] || f="$a/last"
+[ ! -f "$f" ] || tail -n {HISTORY_LIMIT} -- "$f" 2>/dev/null | while IFS= read -r l; do printf '\t%s' "$l"; done
+printf '\n'
 "#,
             remote_host::probe_body(remote_host::TERMINALS, session_id)
         ));
@@ -364,42 +431,60 @@ printf '%s\t%s\n' "$l" "$m"
     script
 }
 
-/// The last run of each session, if any, and whether its timer needs its `run` rewritten.
-fn parse_state(output: &[u8]) -> Vec<(String, Option<AgentAutomationRun>, bool)> {
+/// The runs of each session, newest first, and whether its timer needs its `run` rewritten.
+fn parse_state(output: &[u8]) -> Vec<(String, Vec<AgentAutomationRun>, bool)> {
     String::from_utf8_lossy(output)
         .lines()
         .filter_map(|line| {
             let mut fields = line.split('\t');
             let key = fields.next()?.to_owned();
             let probe = fields.next()?;
-            let last = fields.next()?;
-            let stale = fields.next() == Some("stale");
-            Some((key, last_run(probe, last), stale))
+            let stale = fields.next()? == "stale";
+            let host = remote_host::parse_probe(probe.as_bytes())
+                .unwrap_or(remote_host::RemoteHost::Absent);
+            let mut runs = fields.rev().filter_map(parse_run).collect::<Vec<_>>();
+            // Only the latest start can be the session's current run.
+            if let Some(run) = runs.iter_mut().find(|run| run.outcome == "started") {
+                match host {
+                    remote_host::RemoteHost::Live => run.running = true,
+                    remote_host::RemoteHost::Exited { code, .. } => run.exit_code = Some(code),
+                    remote_host::RemoteHost::Absent => {}
+                }
+            }
+            Some((key, runs, stale))
         })
         .collect()
 }
 
-fn last_run(probe: &str, last: &str) -> Option<AgentAutomationRun> {
-    let mut last = last.split_whitespace();
-    let at = last.next()?.parse::<u64>().ok()?;
-    let outcome = last.next()?;
-    if !matches!(outcome, "started" | "skipped" | "failed") {
-        return None;
-    }
-    let failure = last.next().and_then(|code| code.parse::<i32>().ok());
-    let host =
-        remote_host::parse_probe(probe.as_bytes()).unwrap_or(remote_host::RemoteHost::Absent);
-    let started = outcome == "started";
-    let (running, status) = match host {
-        remote_host::RemoteHost::Live => (started, None),
-        remote_host::RemoteHost::Exited { code, .. } => (false, Some(code)),
-        remote_host::RemoteHost::Absent => (false, None),
+/// `<at> <outcome> [<code|reason|->] [<trigger>]`; older run scripts wrote no reason nor trigger.
+fn parse_run(record: &str) -> Option<AgentAutomationRun> {
+    let mut fields = record.split_whitespace();
+    let at = fields.next()?.parse::<u64>().ok()?;
+    let outcome = fields.next()?;
+    let detail = fields.next();
+    let (exit_code, reason) = match outcome {
+        "started" => (detail.and_then(|code| code.parse::<i32>().ok()), None),
+        "failed" => (detail.and_then(|code| code.parse::<i32>().ok()), None),
+        "skipped" => (
+            None,
+            detail
+                .filter(|reason| remote_host::SKIPS.iter().any(|(_, known)| known == reason))
+                .map(str::to_owned),
+        ),
+        _ => return None,
     };
     Some(AgentAutomationRun {
         at,
         outcome: outcome.into(),
-        exit_code: if started && !running { status } else { failure },
-        running,
+        exit_code,
+        running: false,
+        reason,
+        trigger: if fields.next() == Some("manual") {
+            "manual"
+        } else {
+            "timer"
+        }
+        .into(),
     })
 }
 
@@ -473,7 +558,8 @@ impl AgentSessions {
         })
     }
 
-    pub fn save_automation(&self, input: AgentAutomationInput) -> Result<AgentAutomation> {
+    pub fn save_automation(&self, mut input: AgentAutomationInput) -> Result<AgentAutomation> {
+        input.weekdays.sort_unstable();
         validate(&input)?;
         let _connection_change = lock(&self.connection_changes)?;
         let target = self.automation_target(&input.session_id)?;
@@ -488,10 +574,14 @@ impl AgentSessions {
             let previous =
                 get::<AgentAutomation>(&store.db, "agent_automations", &input.session_id)?;
             let created = previous.is_none();
-            let automation = AgentAutomation {
-                input,
-                last_run: previous.as_ref().and_then(|value| value.last_run.clone()),
-                seen_run_at: previous.and_then(|value| value.seen_run_at),
+            let automation = match previous {
+                Some(previous) => AgentAutomation { input, ..previous },
+                None => AgentAutomation {
+                    input,
+                    runs: Vec::new(),
+                    last_run: None,
+                    seen_run_at: None,
+                },
             };
             // Written before the timer is enabled: a lost SSH reply must not leave it invisible.
             if created {
@@ -617,7 +707,7 @@ impl AgentSessions {
             let store = lock(&self.store)?;
             for session_id in session_ids {
                 let key = remote_host::key(session_id);
-                let Some((_, run, stale)) = states.iter().find(|(found, _, _)| *found == key)
+                let Some((_, runs, stale)) = states.iter().find(|(found, _, _)| *found == key)
                 else {
                     continue;
                 };
@@ -626,8 +716,10 @@ impl AgentSessions {
                 else {
                     continue;
                 };
-                if let Some(run) = run {
-                    automation.last_run = Some(run.clone());
+                // The server's list replaces the copy: nothing to merge or deduplicate.
+                if automation.runs != *runs {
+                    automation.last_run = runs.first().cloned();
+                    automation.runs = runs.clone();
                     put(&store.db, &automation)?;
                 }
                 if *stale {
@@ -678,6 +770,7 @@ impl AgentSessions {
             &lock(&self.store)?.db,
             &AgentAutomation {
                 input,
+                runs: Vec::new(),
                 last_run: None,
                 seen_run_at: None,
             },

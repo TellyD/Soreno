@@ -350,15 +350,35 @@ pub(super) fn conversation_script(
     )
 }
 
-/// Starts the terminal run detached with `"$h"`, where the desktop's next open attaches.
-/// Exits 75 while a run of it still lives, else with spawn's status.
+/// Exit codes of a scheduled start skipped because the previous run still lives.
+pub(super) const SKIPS: [(i32, &str); 4] = [
+    (75, "unknown"),
+    (76, "working"),
+    (77, "blocked"),
+    (78, "attached"),
+];
+
+/// Starts the terminal run detached with `"$h"`, where the desktop's next open attaches. A previous
+/// run that reported `idle` with no client is stopped first; any other live one is left alone and
+/// the start exits with its `SKIPS` code. Else exits with spawn's status.
+// `"$h" status`: an older session host reports `idle` for a program that never reported anything.
 // shortcut: a desktop launch probed `Absent` just before the timer fires still recreates the directory
 // between the check and the spawn; add a per-session remote lock if launches at the scheduled minute matter.
+// shortcut: a client attaching between the status read and the stop sees its idle run replaced; lock the
+// session in soreno-host if users open runs at the scheduled minute.
 // shortcut: a run that ended without any client keeps its master live for soreno-host's 5 s `FIRST_ATTACH`, so a timer firing then is skipped; have `status` report `exited` once the code is written if back-to-back runs need it.
 pub(super) fn scheduled_script(session_id: &str, label: &str, inner: &str) -> String {
     format!(
-        "live=$( ( {} ) )\ncase \"$live\" in *'\"state\":\"live\"'*) exit 75;; esac\n{}",
-        probe_body(TERMINALS, session_id),
+        r#"d={}
+s=$("$h" status "$d" 2>/dev/null)
+case $s in *'"state":"live"'*)
+  case $s in *'"activity":"working"'*) exit 76;; *'"activity":"blocked"'*) exit 77;; esac
+  case $s in *'"clients":0,'*|*'"clients":0}}'*) ;; *) exit 78;; esac
+  case $s in *'"activity":"idle"'*) "$h" stop "$d" >/dev/null || exit;; *) exit 75;; esac
+esac
+export SORENO_HOST_ANSWER_STATUS=1
+{}"#,
+        session_dir(TERMINALS, session_id),
         spawn_lines(
             "\"$h\"",
             "terminal",
