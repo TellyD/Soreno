@@ -99,8 +99,11 @@ export const ConversationEntry = memo(function ConversationEntry({
     );
   }
 
-  if (entry.role === "user") {
-    const notices = entry.images.length ? null : sorenoNotices(entry.text);
+  if (entry.role === "user" || entry.role === "btw") {
+    const notices =
+      entry.role === "btw" || entry.images.length
+        ? null
+        : sorenoNotices(entry.text);
     if (notices)
       return (
         <article className="agent-conversation-message">
@@ -136,9 +139,15 @@ export const ConversationEntry = memo(function ConversationEntry({
           </div>
         </article>
       );
+    // shortcut: a literal Soreno file block in a /btw steer shows only its filename; revisit if steers quote raw prompts.
     const { text, files } = splitAgentConversationPrompt(entry.text);
     return (
       <article className="agent-conversation-message">
+        {entry.role === "btw" ? (
+          <p className="agent-conversation-notice agent-conversation-steer">
+            {s.btwSteer}
+          </p>
+        ) : null}
         {entry.images.length > 0 ? (
           <div className="agent-conversation-images">
             {entry.images.map((image, index) => (

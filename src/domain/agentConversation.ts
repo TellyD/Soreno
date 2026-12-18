@@ -75,6 +75,8 @@ type AgentConversationNotice =
 
 export type AgentConversationEntry =
   | { id: number; role: "user"; text: string; images: AgentConversationImage[] }
+  /** A steer drafted by a side question (`/btw`) for the main conversation, not typed by the user. */
+  | { id: number; role: "btw"; text: string; images: AgentConversationImage[] }
   | {
       id: number;
       role: "assistant";
@@ -472,12 +474,16 @@ function appendMessage(
         images: contentImages(message.content),
       });
     case "custom": {
+      if (message.attribution !== "user") return state;
+      // OMP 19.8.2 sends a steer drafted by `/btw` as this custom message, no longer as a user one.
+      if (message.customType === "btw-inject")
+        return withEntry(state, {
+          role: "btw",
+          text: contentText(message.content),
+          images: contentImages(message.content),
+        });
       // A `/skill:` command is stored expanded; its details keep what the user typed.
-      if (
-        message.customType !== "skill-prompt" ||
-        message.attribution !== "user"
-      )
-        return state;
+      if (message.customType !== "skill-prompt") return state;
       const details = isObject(message.details) ? message.details : {};
       const name = text(details.name);
       const args = text(details.args).trim();

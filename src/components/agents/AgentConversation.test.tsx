@@ -975,7 +975,23 @@ it("recalls sent messages with ↑ and ↓ from the edge lines, then the draft",
     respond(emit, sent());
     for (const content of ["Un", "Deux"])
       emit({ type: "message_start", message: { role: "user", content } });
+    // OMP 19.8.2: a steer drafted by `/btw` is shown but was not typed here.
+    emit({
+      type: "message_start",
+      message: {
+        role: "custom",
+        customType: "btw-inject",
+        content: "Corrige le build",
+        display: true,
+        attribution: "user",
+      },
+    });
   });
+  const shown = container.querySelector(
+    ".agent-conversation-history",
+  )!.textContent;
+  expect(shown).toContain("Corrige le build");
+  expect(shown).toContain(s.btwSteer);
   const composer = container.querySelector("textarea")!;
   const press = (key: string) => keydown(composer, key, { cancelable: true });
   await act(async () => setInputValue(composer, "brouillon\nfin"));
