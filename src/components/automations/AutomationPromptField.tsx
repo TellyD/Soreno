@@ -2,13 +2,16 @@ import { Sparkle } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { listSkills } from "../../data/skillsApi";
 import {
-  agentConversationCommandAt,
   insertAgentConversationCommand,
   type AgentConversationCommandToken,
 } from "../../domain/agentConversationCommands";
-import { automationSkillToken } from "../../domain/automations";
+import {
+  automationSkillAt,
+  automationSkillToken,
+} from "../../domain/automations";
 import { isImeComposing, listNavigation } from "../../domain/keyboard";
 import { filterSkills, type InstalledSkill } from "../../domain/skills";
+import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
 import { useI18n } from "../../i18n";
 import { MenuItem, MenuSurface } from "../ui/Menu";
 
@@ -34,6 +37,7 @@ export function AutomationPromptField({
   hintId,
 }: AutomationPromptFieldProps) {
   const { t } = useI18n();
+  const formatError = useBackendErrorFormatter();
   const listId = useId();
   const textarea = useRef<HTMLTextAreaElement>(null);
   const pendingCaret = useRef<number | null>(null);
@@ -43,18 +47,20 @@ export function AutomationPromptField({
   const [skills, setSkills] = useState<{
     projectId: string;
     skills: InstalledSkill[];
+    /** The first failed read; the next `/` reads again. */
+    error: unknown;
   } | null>(null);
   const [index, setIndex] = useState(0);
   const wanted = token !== null && projectId !== null;
-  const loaded = skills?.projectId === projectId ? skills.skills : null;
+  const listed = skills?.projectId === projectId ? skills : null;
+  const loaded = listed && !listed.error ? listed.skills : null;
 
-  // shortcut: a failed read is kept as an empty list until the panel remounts; retry failures on the
-  // next `/` if servers often drop while composing.
   // Read on the first `/`, not on opening the panel: listing skills runs commands on the server.
   useEffect(() => {
     if (!wanted || loaded) return;
     let current = true;
     const target = projectId;
+    setSkills(null);
     void Promise.allSettled([
       listSkills({ scope: "project", projectId: target }),
       listSkills({ scope: "global", projectId: target }),
@@ -70,6 +76,7 @@ export function AutomationPromptField({
         skills: [...byName.values()].sort((left, right) =>
           left.name.localeCompare(right.name),
         ),
+        error: results.find((result) => result.status === "rejected")?.reason,
       });
     });
     return () => {
@@ -96,15 +103,33 @@ export function AutomationPromptField({
 
   // shortcut: lists every skill of the project and server, including those the chosen agent does not read; filter by each CLI's skill folders if users pick unreadable ones.
   const matches =
-    token && loaded
-      ? filterSkills(loaded, token.query).slice(0, SKILL_RESULTS)
+    token && listed
+      ? filterSkills(listed.skills, token.query).slice(0, SKILL_RESULTS)
       : [];
+  // Says why `/` offers nothing; a query matching none of the listed skills stays quiet.
+  const status =
+    !token || matches.length > 0 || projectId === null
+      ? null
+      : !listed
+        ? t("automations.skillsLoading")
+        : listed.error
+          ? t("automations.skillsFailed", {
+              // `skills_list` rejects with `{ code, message }`.
+              error: formatError(
+                typeof listed.error === "object" && "message" in listed.error
+                  ? listed.error.message
+                  : listed.error,
+              ),
+            })
+          : listed.skills.length === 0
+            ? t("automations.skillsNone")
+            : null;
 
   function track(element: HTMLTextAreaElement) {
     const caret = element.selectionStart;
     setToken(
       caret === element.selectionEnd
-        ? agentConversationCommandAt(element.value, caret)
+        ? automationSkillAt(executable, element.value, caret)
         : null,
     );
     setIndex(0);
@@ -162,6 +187,13 @@ export function AutomationPromptField({
         onKeyDown={onKeyDown}
         onBlur={() => setToken(null)}
       />
+      {status ? (
+        <MenuSurface className="automations-skills">
+          <p className="automations-skills-status" role="status">
+            {status}
+          </p>
+        </MenuSurface>
+      ) : null}
       {matches.length > 0 ? (
         <MenuSurface
           id={listId}

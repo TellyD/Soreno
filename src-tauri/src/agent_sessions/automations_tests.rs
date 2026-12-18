@@ -6,8 +6,7 @@ fn input() -> AgentAutomationInput {
     AgentAutomationInput {
         session_id: "session".into(),
         prompt: "/revue-du-matin".into(),
-        frequency: "weekdays".into(),
-        weekday: 1,
+        weekdays: vec![1, 2, 3, 4, 5],
         time: "08:05".into(),
         time_zone: "Europe/Paris".into(),
         enabled: true,
@@ -66,17 +65,31 @@ fn schedules_are_validated_then_written_for_systemd() {
         ),
         (
             AgentAutomationInput {
-                frequency: "hourly".into(),
+                weekdays: Vec::new(),
                 ..input()
             },
-            "frequency",
+            "no weekday",
         ),
         (
             AgentAutomationInput {
-                weekday: 8,
+                weekdays: vec![0, 1],
                 ..input()
             },
-            "weekday",
+            "weekday 0",
+        ),
+        (
+            AgentAutomationInput {
+                weekdays: vec![1, 8],
+                ..input()
+            },
+            "weekday 8",
+        ),
+        (
+            AgentAutomationInput {
+                weekdays: vec![1, 3, 3],
+                ..input()
+            },
+            "duplicate weekday",
         ),
         (
             AgentAutomationInput {
@@ -119,14 +132,17 @@ fn schedules_are_validated_then_written_for_systemd() {
     }
     assert!(validate(&input()).is_ok());
 
-    for (frequency, weekday, expected) in [
-        ("daily", 3, "*-*-* 08:05:00 Europe/Paris"),
-        ("weekdays", 3, "Mon..Fri *-*-* 08:05:00 Europe/Paris"),
-        ("weekly", 7, "Sun *-*-* 08:05:00 Europe/Paris"),
+    for (weekdays, expected) in [
+        (vec![1, 2, 3, 4, 5, 6, 7], "*-*-* 08:05:00 Europe/Paris"),
+        (
+            vec![1, 2, 3, 4, 5],
+            "Mon,Tue,Wed,Thu,Fri *-*-* 08:05:00 Europe/Paris",
+        ),
+        (vec![1, 3, 5], "Mon,Wed,Fri *-*-* 08:05:00 Europe/Paris"),
+        (vec![7], "Sun *-*-* 08:05:00 Europe/Paris"),
     ] {
         let schedule = AgentAutomationInput {
-            frequency: frequency.into(),
-            weekday,
+            weekdays,
             ..input()
         };
         assert_eq!(on_calendar(&schedule), expected);
@@ -144,15 +160,16 @@ fn a_scheduled_session_cannot_be_deleted_before_its_automation() {
             ..session("session", "claude", &[])
         })
         .unwrap();
-    put(
-        &lock(&state.store).unwrap().db,
-        &AgentAutomation {
-            input: input(),
-            last_run: None,
-            seen_run_at: None,
-        },
-    )
-    .unwrap();
+    // A row saved before multi-day schedules.
+    lock(&state.store)
+        .unwrap()
+        .db
+        .execute(
+            "INSERT INTO agent_automations (id, data) VALUES ('session', ?1)",
+            [r#"{"sessionId":"session","prompt":"/revue","frequency":"weekly","weekday":3,"time":"08:05","timeZone":"Europe/Paris","enabled":true,"lastRun":null,"seenRunAt":null}"#],
+        )
+        .unwrap();
+    assert_eq!(state.automations().unwrap()[0].input.weekdays, [3]);
 
     assert_eq!(state.delete_session("session").unwrap_err(), HAS_AUTOMATION);
     assert_eq!(state.delete_project("project").unwrap_err(), HAS_AUTOMATION);
@@ -182,6 +199,7 @@ fn a_failed_creation_is_forgotten_only_once_its_timer_is_removed() {
         .unwrap();
     let automation = AgentAutomation {
         input: input(),
+        runs: Vec::new(),
         last_run: None,
         seen_run_at: None,
     };
@@ -249,36 +267,61 @@ fn a_scheduled_codex_in_workspace_write_may_reach_the_soreno_cli() {
 }
 
 #[test]
-fn states_report_the_run_code_from_soreno_host() {
+fn states_report_the_run_history_newest_first_with_the_code_from_soreno_host() {
     let run_id = "0123456789abcdef0123456789abcdef";
+    let live = "{\"state\":\"live\",\"kind\":\"terminal\",\"run\":\"r\",\"clients\":0}";
     let output = [
-        "live\t{\"state\":\"live\",\"kind\":\"terminal\",\"run\":\"r\",\"clients\":0}\t100 started\t".to_owned(),
-        format!("ended\t{{\"state\":\"exited\",\"kind\":\"terminal\",\"run\":\"{run_id}\",\"code\":3}}\t101 started\t"),
-        "failed\tabsent\t104 failed 127\t".into(),
-        "skipped\t{\"state\":\"live\",\"kind\":\"terminal\",\"run\":\"r\",\"clients\":1}\t105 skipped\t".into(),
-        "never\tabsent\t\t".into(),
-        "stale\tabsent\t\tstale".into(),
-        "garbled\tabsent\t106 exploded\t".into(),
+        format!("live\t{live}\t\t100 started - timer\t101 skipped working manual\t102 skipped bogus timer"),
+        format!("ended\t{{\"state\":\"exited\",\"kind\":\"terminal\",\"run\":\"{run_id}\",\"code\":3}}\t\t98 started 3 timer\t99 started - timer\t101 started - manual\t104 failed 127 timer"),
+        // `last` of older run scripts: no reason nor trigger.
+        "old\tabsent\tstale\t105 skipped".into(),
+        "never\tabsent\t".into(),
+        "garbled\tabsent\t\t106 exploded\tnope\t107 started - timer".into(),
     ]
     .join("\n");
-    let run = |at, outcome: &str, exit_code, running| {
-        Some(AgentAutomationRun {
+    let run = |at, outcome: &str, exit_code, running, reason: Option<&str>, trigger: &str| {
+        AgentAutomationRun {
             at,
             outcome: outcome.into(),
             exit_code,
             running,
-        })
+            reason: reason.map(Into::into),
+            trigger: trigger.into(),
+        }
     };
     assert_eq!(
         parse_state(output.as_bytes()),
         vec![
-            ("live".into(), run(100, "started", None, true), false),
-            ("ended".into(), run(101, "started", Some(3), false), false),
-            ("failed".into(), run(104, "failed", Some(127), false), false),
-            ("skipped".into(), run(105, "skipped", None, false), false),
-            ("never".into(), None, false),
-            ("stale".into(), None, true),
-            ("garbled".into(), None, false),
+            (
+                "live".into(),
+                vec![
+                    run(102, "skipped", None, false, None, "timer"),
+                    run(101, "skipped", None, false, Some("working"), "manual"),
+                    run(100, "started", None, true, None, "timer"),
+                ],
+                false
+            ),
+            (
+                "ended".into(),
+                vec![
+                    run(104, "failed", Some(127), false, None, "timer"),
+                    run(101, "started", Some(3), false, None, "manual"),
+                    run(99, "started", None, false, None, "timer"),
+                    run(98, "started", Some(3), false, None, "timer"),
+                ],
+                false
+            ),
+            (
+                "old".into(),
+                vec![run(105, "skipped", None, false, None, "timer")],
+                true
+            ),
+            ("never".into(), Vec::new(), false),
+            (
+                "garbled".into(),
+                vec![run(107, "started", None, false, None, "timer")],
+                false
+            ),
         ]
     );
 }
@@ -297,8 +340,8 @@ mod server {
         host: String,
     }
     impl Server {
-        fn new() -> Self {
-            let root = Path::new("/tmp").join(format!("soreno-au-{}", std::process::id()));
+        fn new(name: &str) -> Self {
+            let root = Path::new("/tmp").join(format!("soreno-au-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             let home = root.join("home");
             let automations = home.join(".config/soreno/automations");
@@ -330,12 +373,14 @@ mod server {
             std::fs::write(directory.join("run"), script).unwrap();
             self.sh(&format!("/bin/sh {}", directory.join("run").display()));
         }
-        fn state(&self, session_id: &str) -> AgentAutomationRun {
+        fn runs(&self, session_id: &str) -> Vec<AgentAutomationRun> {
             parse_state(&self.sh(&state_script(&[session_id])))
                 .pop()
                 .unwrap()
                 .1
-                .unwrap()
+        }
+        fn state(&self, session_id: &str) -> AgentAutomationRun {
+            self.runs(session_id).remove(0)
         }
         fn wait_for(&self, session_id: &str, check: impl Fn(&AgentAutomationRun) -> bool) {
             let deadline = Instant::now() + Duration::from_secs(10);
@@ -345,6 +390,24 @@ mod server {
                     return;
                 }
                 assert!(Instant::now() < deadline, "{run:?}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        /// Waits for the activity the session's program reported.
+        fn wait_activity(&self, session_id: &str, activity: &str) {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let expected = format!("\"activity\":\"{activity}\"");
+            loop {
+                let status = String::from_utf8(self.sh(&format!(
+                    "{} status \"$HOME/.cache/soreno/sessions/{}\"",
+                    quote(&self.host),
+                    remote_host::key(session_id)
+                )))
+                .unwrap();
+                if status.contains(&expected) {
+                    return;
+                }
+                assert!(Instant::now() < deadline, "{status}");
                 std::thread::sleep(Duration::from_millis(50));
             }
         }
@@ -372,17 +435,77 @@ mod server {
     }
 
     #[test]
-    fn a_run_starts_detached_skips_while_open_and_reports_a_missing_agent() {
-        let server = Server::new();
+    fn an_idle_run_is_replaced_and_a_busy_or_silent_one_skipped() {
+        let server = Server::new("idle");
+        // Reports only once its OSC 7501 query is answered, as Claude Code does.
+        let idle = session(
+            "idle",
+            "/bin/sh",
+            &[
+                "-c",
+                r"stty raw -echo; printf '\033]7501;?\033\\'; dd bs=10 count=1 >/dev/null 2>&1; printf '\033]7501;state=idle\033\\'; sleep 30",
+            ],
+        );
+        server.fire(&idle);
+        server.wait_activity("idle", "idle");
+        server.sh(&format!(
+            ": > \"$HOME/.config/soreno/automations/{}/manual\"",
+            remote_host::key("idle")
+        ));
+        server.fire(&idle);
+        server.wait_for("idle", |run| run.running);
+        let runs = server.runs("idle");
+        assert_eq!(
+            runs.iter()
+                .map(|run| (
+                    run.outcome.as_str(),
+                    run.running,
+                    run.exit_code,
+                    run.trigger.as_str()
+                ))
+                .collect::<Vec<_>>(),
+            // The replaced run was live when stopped: it has no exit code to keep.
+            [
+                ("started", true, None, "manual"),
+                ("started", false, None, "timer")
+            ]
+        );
+        assert!(runs[0].at >= runs[1].at);
+
+        for (state, reason) in [("working", "working"), ("blocked", "blocked")] {
+            let agent = session(
+                state,
+                "/bin/sh",
+                &[
+                    "-c",
+                    &format!(r"printf '\033]7501;state={state}\033\\'; sleep 30"),
+                ],
+            );
+            server.fire(&agent);
+            server.wait_activity(state, state);
+            server.fire(&agent);
+            let skipped = server.state(state);
+            assert_eq!(
+                (skipped.outcome.as_str(), skipped.reason.as_deref()),
+                ("skipped", Some(reason))
+            );
+            assert_eq!(server.runs(state).len(), 2);
+        }
+    }
+
+    #[test]
+    fn a_run_starts_detached_skips_while_silent_and_reports_a_missing_agent() {
+        let server = Server::new("silent");
         let agent = session("agent", "/bin/sh", &["-c", "sleep 30"]);
         server.fire(&agent);
         server.wait_for("agent", |run| run.running);
         assert_eq!(server.state("agent").outcome, "started");
 
-        // The user's open session is never replaced by the next run.
+        // A program that never reported its activity may be working: it is never replaced.
         server.fire(&agent);
         let skipped = server.state("agent");
         assert_eq!(skipped.outcome, "skipped");
+        assert_eq!(skipped.reason.as_deref(), Some("unknown"));
         assert!(!skipped.running);
         // Stopped from Soreno, the next run reports the signal that ended it.
         server.stop("agent");
@@ -391,6 +514,19 @@ mod server {
         server.wait_for("agent", |run| run.outcome == "started" && run.running);
         server.stop("agent");
         server.wait_for("agent", |run| !run.running && run.exit_code == Some(143));
+        assert_eq!(
+            server
+                .runs("agent")
+                .iter()
+                .map(|run| (run.outcome.as_str(), run.exit_code))
+                .collect::<Vec<_>>(),
+            // The earlier run keeps its code once the next start removed its session.
+            [
+                ("started", Some(143)),
+                ("skipped", None),
+                ("started", Some(143))
+            ]
+        );
 
         let missing = session("missing", "soreno-missing-agent", &[]);
         server.fire(&missing);
@@ -423,6 +559,18 @@ mod server {
                 .map(|(_, _, stale)| *stale)
                 .collect::<Vec<_>>(),
             [true, true, true, false]
+        );
+        assert_eq!(states[0].1.len(), 1);
+        // The rewritten timer's first run keeps the older run's record.
+        let old = session("old", "/bin/sh", &["-c", "exit 0"]);
+        server.fire(&old);
+        assert_eq!(
+            server
+                .runs("old")
+                .iter()
+                .map(|run| run.at == 100)
+                .collect::<Vec<_>>(),
+            [false, true]
         );
     }
 }

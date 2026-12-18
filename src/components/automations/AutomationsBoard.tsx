@@ -15,17 +15,17 @@ import {
   type AgentSession,
 } from "../../domain/agentSessions";
 import {
+  automationRecentRuns,
   automationRunState,
   automationUnread,
   nextAutomationRun,
   type AgentAutomation,
   type AgentAutomationInput,
   type AgentAutomationRun,
-  type AutomationFrequency,
 } from "../../domain/automations";
 import { formatShortDateTime } from "../../domain/dateTime";
 import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
-import { useAgentAutomations } from "../../hooks/useAgentAutomations";
+import type { AgentAutomationsState } from "../../hooks/useAgentAutomations";
 import { useI18n } from "../../i18n";
 import { notifyError } from "../../notifications";
 import { AgentProjectIcon } from "../agents/AgentProjectIcon";
@@ -36,21 +36,22 @@ import { CountBadge } from "../ui/CountBadge";
 import { EmptyState } from "../ui/EmptyState";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
-import { SegmentedControl, SegmentedControlItem } from "../ui/SegmentedControl";
 import { Select } from "../ui/Select";
 import { Switch } from "../ui/Switch";
 import { TimeSelect } from "../ui/TimeSelect";
 import { AutomationPromptField } from "./AutomationPromptField";
 import "./AutomationsBoard.css";
 
-const frequencies: AutomationFrequency[] = ["daily", "weekdays", "weekly"];
+const everyDay = [1, 2, 3, 4, 5, 6, 7];
+const workdays = [1, 2, 3, 4, 5];
+const HISTORY_SHOWN = 7;
 // Pi, OMP, Codex, Claude Code: the CLIs a scheduled run can start with a first message.
 const presets = agentLaunchPresets.filter(
   (preset) => preset.executable !== ompConversationExecutable,
 );
 
 type AutomationsBoardProps = {
-  visible: boolean;
+  automationState: AgentAutomationsState;
   projects: AgentProject[];
   sessions: AgentSession[];
   /** Projects without automatic SSH access, dormant ones included. */
@@ -85,11 +86,22 @@ type Draft = Omit<AgentAutomationInput, "sessionId" | "timeZone"> & {
 
 type Selection = { kind: "new" } | { kind: "edit"; sessionId: string } | null;
 
+/** A saved schedule keeps its zone until its days or time change: a pause elsewhere must not move it. */
+const scheduleTimeZone = (
+  saved: AgentAutomationInput | undefined,
+  draft: Pick<Draft, "weekdays" | "time">,
+) =>
+  saved &&
+  saved.time === draft.time &&
+  saved.weekdays.join() === draft.weekdays.join()
+    ? saved.timeZone
+    : Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
 const sessionName = (session: AgentSession | undefined) =>
   session?.customName ?? session?.name ?? "";
 
 export function AutomationsBoard({
-  visible,
+  automationState,
   projects,
   sessions,
   disconnectedProjectIds,
@@ -109,11 +121,7 @@ export function AutomationsBoard({
     .sort(compareByName);
   const sessionById = new Map(sessions.map((session) => [session.id, session]));
   const projectById = new Map(projects.map((project) => [project.id, project]));
-  const connectedProjectIds = sshProjects
-    .map((project) => project.id)
-    .filter((id) => !disconnectedProjectIds.includes(id));
-  const { automations, loaded, save, remove, run, markSeen } =
-    useAgentAutomations(visible, connectedProjectIds);
+  const { automations, loaded, save, remove, run, markSeen } = automationState;
   const rows = automations.flatMap((automation) => {
     const session = sessionById.get(automation.sessionId);
     const project = session && projectById.get(session.projectId);
@@ -125,24 +133,41 @@ export function AutomationsBoard({
       ? rows.find((row) => row.session.id === selection.sessionId)
       : undefined;
   const now = new Date();
-  const weekdayLabel = (weekday: number) =>
-    new Intl.DateTimeFormat(locale, { weekday: "long" }).format(
+  // 1 January 2024 is a Monday.
+  const weekdayLabel = (weekday: number, width: "long" | "short") =>
+    new Intl.DateTimeFormat(locale, { weekday: width }).format(
       new Date(2024, 0, weekday),
     );
-  const scheduleLabel = (automation: AgentAutomationInput) =>
-    `${
-      automation.frequency === "weekly"
-        ? weekdayLabel(automation.weekday)
-        : t(`automations.frequency.${automation.frequency}`)
-    } · ${automation.time}`;
+  const scheduleLabel = ({ weekdays, time }: AgentAutomationInput) => {
+    const days = weekdays.join();
+    const label =
+      days === everyDay.join()
+        ? t("automations.days.every")
+        : days === workdays.join()
+          ? t("automations.days.weekdays")
+          : weekdays.map((day) => weekdayLabel(day, "short")).join(", ");
+    return `${label} · ${time}`;
+  };
   const dateLabel = (date: Date) =>
     formatShortDateTime(date.toISOString(), locale);
   const runLabel = (run: AgentAutomationRun | null) => {
     const state = automationRunState(run);
     const date = run ? dateLabel(new Date(run.at * 1000)) : "";
+    const reason = t(`automations.skip.${run?.reason ?? "unknown"}`);
     return {
       state,
-      label: t(`automations.run.${state}`, { date }),
+      label: t(`automations.run.${state}`, { date, reason }),
+    };
+  };
+  const historyEntry = (run: AgentAutomationRun) => {
+    const state = automationRunState(run);
+    return {
+      state,
+      date: dateLabel(new Date(run.at * 1000)),
+      trigger: t(`automations.trigger.${run.trigger}`),
+      label: t(`automations.history.${state}`, {
+        reason: t(`automations.skip.${run.reason ?? "unknown"}`),
+      }),
     };
   };
 
@@ -302,27 +327,29 @@ export function AutomationsBoard({
             sshProjects={sshProjects.filter(
               (project) => !blockedProjectIds.includes(project.id),
             )}
-            connectedProjectIds={connectedProjectIds}
+            disconnectedProjectIds={disconnectedProjectIds}
+            onConnectProject={onConnectProject}
             scheduleNext={(automation) => {
               const next = nextAutomationRun(automation, now);
-              return next ? dateLabel(next) : t("automations.paused");
+              if (next) return dateLabel(next);
+              return automation.enabled ? "—" : t("automations.paused");
             }}
-            lastRun={
-              selected ? runLabel(selected.automation.lastRun).label : ""
+            history={
+              selected
+                ? automationRecentRuns(selected.automation, HISTORY_SHOWN).map(
+                    historyEntry,
+                  )
+                : []
             }
             weekdayLabel={weekdayLabel}
             onClose={() => setSelection(null)}
             onSave={async (draft) => {
               const input = {
                 prompt: draft.prompt,
-                frequency: draft.frequency,
-                weekday: draft.weekday,
+                weekdays: draft.weekdays,
                 time: draft.time,
                 enabled: draft.enabled,
-                // shortcut: every save, a pause included, takes this computer's zone, so pausing after a
-                // zone change moves the schedule; keep the saved zone for pauses if users travel with Soreno.
-                timeZone:
-                  Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+                timeZone: scheduleTimeZone(selected?.automation, draft),
               };
               if (selected) {
                 const name = draft.name.trim();
@@ -336,8 +363,7 @@ export function AutomationsBoard({
                 const saved = selected.automation;
                 if (
                   input.prompt !== saved.prompt ||
-                  input.frequency !== saved.frequency ||
-                  input.weekday !== saved.weekday ||
+                  input.weekdays.join() !== saved.weekdays.join() ||
                   input.time !== saved.time ||
                   input.enabled !== saved.enabled
                 ) {
@@ -398,11 +424,13 @@ type AutomationDetailProps = {
   session?: AgentSession;
   project?: AgentProject;
   sshProjects: AgentProject[];
-  /** Projects whose server may be reached to list skills. */
-  connectedProjectIds: readonly string[];
+  /** Their server is not reached to list skills until connected. */
+  disconnectedProjectIds: readonly string[];
+  onConnectProject: (projectId: string) => void;
   scheduleNext: (automation: AgentAutomationInput) => string;
-  lastRun: string;
-  weekdayLabel: (weekday: number) => string;
+  /** The latest runs, newest first. */
+  history: { state: string; date: string; trigger: string; label: string }[];
+  weekdayLabel: (weekday: number, width: "long" | "short") => string;
   onClose: () => void;
   onSave: (draft: Draft) => Promise<void>;
   onOpenSession: () => void;
@@ -415,9 +443,10 @@ function AutomationDetail({
   session,
   project,
   sshProjects,
-  connectedProjectIds,
+  disconnectedProjectIds,
+  onConnectProject,
   scheduleNext,
-  lastRun,
+  history,
   weekdayLabel,
   onClose,
   onSave,
@@ -433,8 +462,7 @@ function AutomationDetail({
     projectId: project?.id ?? sshProjects[0]?.id ?? "",
     executable: session?.executable ?? "claude",
     prompt: automation?.prompt ?? "",
-    frequency: automation?.frequency ?? "weekdays",
-    weekday: automation?.weekday ?? 1,
+    weekdays: automation?.weekdays ?? workdays,
     time: automation?.time ?? "08:00",
     enabled: automation?.enabled ?? true,
   };
@@ -453,6 +481,7 @@ function AutomationDetail({
   const changed = JSON.stringify(draft) !== JSON.stringify(initial);
   const valid =
     draft.prompt.trim() !== "" &&
+    draft.weekdays.length > 0 &&
     /^\d{2}:\d{2}$/.test(draft.time) &&
     draft.name.trim() !== "" &&
     (editing || draft.projectId !== "");
@@ -472,6 +501,8 @@ function AutomationDetail({
     }
   };
   const busy = pending !== null;
+  const connected =
+    draft.projectId !== "" && !disconnectedProjectIds.includes(draft.projectId);
 
   return (
     <aside className="automations-detail" aria-labelledby={`${id}-title`}>
@@ -606,52 +637,73 @@ function AutomationDetail({
               value={draft.prompt}
               onChange={(prompt) => update({ prompt })}
               executable={draft.executable}
-              projectId={
-                connectedProjectIds.includes(draft.projectId)
-                  ? draft.projectId
-                  : null
-              }
+              projectId={connected ? draft.projectId : null}
               labelId={`${id}-prompt`}
               hintId={`${id}-prompt-hint`}
             />
             <span className="automations-hint" id={`${id}-prompt-hint`}>
               {t("automations.field.promptHint")}
             </span>
+            {draft.projectId && !connected ? (
+              <div className="automations-skills-connect">
+                <span className="automations-hint">
+                  {t("automations.skillsConnect")}
+                </span>
+                <Button
+                  size="small"
+                  onClick={() => onConnectProject(draft.projectId)}
+                >
+                  {t("automations.connect")}
+                </Button>
+              </div>
+            ) : null}
           </div>
           <div className="automations-section">
-            <span className="automations-label">
+            <span className="automations-label" id={`${id}-schedule`}>
               {t("automations.field.schedule")}
             </span>
-            <SegmentedControl
-              aria-label={t("automations.field.schedule")}
-              className="automations-frequency"
-            >
-              {frequencies.map((frequency) => (
-                <SegmentedControlItem
-                  key={frequency}
-                  selected={draft.frequency === frequency}
-                  onClick={() => update({ frequency })}
-                >
-                  {t(`automations.frequency.${frequency}`)}
-                </SegmentedControlItem>
-              ))}
-            </SegmentedControl>
             <div className="automations-time-row">
-              {draft.frequency === "weekly" ? (
-                <Select
-                  size="small"
-                  aria-label={t("automations.field.weekday")}
-                  className="automations-weekday"
-                  value={String(draft.weekday)}
-                  options={[1, 2, 3, 4, 5, 6, 7].map((weekday) => ({
-                    value: String(weekday),
-                    label: weekdayLabel(weekday),
-                  }))}
-                  onValueChange={(weekday) =>
-                    update({ weekday: Number(weekday) })
-                  }
-                />
-              ) : null}
+              <div
+                role="group"
+                aria-labelledby={`${id}-schedule`}
+                className="automations-days"
+              >
+                {everyDay.map((day) => {
+                  const selected = draft.weekdays.includes(day);
+                  return (
+                    <button
+                      key={day}
+                      type="button"
+                      className="automations-day"
+                      aria-pressed={selected}
+                      aria-label={weekdayLabel(day, "long")}
+                      onClick={() =>
+                        update({
+                          weekdays: selected
+                            ? draft.weekdays.filter((other) => other !== day)
+                            : [...draft.weekdays, day].sort((a, b) => a - b),
+                        })
+                      }
+                    >
+                      {weekdayLabel(day, "short")}
+                    </button>
+                  );
+                })}
+              </div>
+              <Button
+                size="small"
+                onClick={() => update({ weekdays: everyDay })}
+              >
+                {t("automations.days.every")}
+              </Button>
+              <Button
+                size="small"
+                onClick={() => update({ weekdays: workdays })}
+              >
+                {t("automations.days.weekdays")}
+              </Button>
+            </div>
+            <div className="automations-time-row">
               <TimeSelect
                 value={draft.time}
                 hourLabel={t("automations.field.time")}
@@ -660,7 +712,7 @@ function AutomationDetail({
               />
               <span className="automations-hint">
                 {t("automations.field.timeZone", {
-                  zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+                  zone: scheduleTimeZone(automation, draft),
                 })}
               </span>
             </div>
@@ -710,9 +762,32 @@ function AutomationDetail({
             <dl className="automations-runs">
               <dt>{t("automations.nextRun")}</dt>
               <dd>{scheduleNext(automation)}</dd>
-              <dt>{t("automations.lastRun")}</dt>
-              <dd>{lastRun}</dd>
             </dl>
+          </div>
+          <div className="automations-section">
+            <p className="automations-label" id={`${id}-history`}>
+              {t("automations.historyTitle")}
+            </p>
+            {history.length > 0 ? (
+              <ol
+                className="automations-history"
+                aria-labelledby={`${id}-history`}
+              >
+                {history.map((entry, index) => (
+                  <li key={index}>
+                    <span className="automations-muted">{entry.date}</span>
+                    <span className={`automations-last is-${entry.state}`}>
+                      {entry.label}
+                    </span>
+                    <span className="automations-muted">{entry.trigger}</span>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="automations-history-empty">
+                {t("automations.run.never")}
+              </p>
+            )}
           </div>
           <div className="automations-run-actions">
             <Button

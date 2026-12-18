@@ -1,13 +1,11 @@
+import type { AgentConversationCommandToken } from "./agentConversationCommands";
 import { agentProviderOf } from "./agentSessions";
-
-export type AutomationFrequency = "daily" | "weekdays" | "weekly";
 
 export type AgentAutomationInput = {
   sessionId: string;
   prompt: string;
-  frequency: AutomationFrequency;
-  /** 1 (Monday) to 7 (Sunday); read for `weekly` only. */
-  weekday: number;
+  /** 1 (Monday) to 7 (Sunday), ascending, without duplicates. */
+  weekdays: number[];
   /** `HH:MM` in `timeZone`. */
   time: string;
   timeZone: string;
@@ -21,12 +19,31 @@ export type AgentAutomationRun = {
   exitCode: number | null;
   /** The started run still lives on the server. */
   running: boolean;
+  /** Why a run was skipped; null for other runs and older records. */
+  reason: "working" | "blocked" | "attached" | "unknown" | null;
+  trigger: "timer" | "manual";
 };
 
 export type AgentAutomation = AgentAutomationInput & {
+  /** The server's latest runs, newest first, as last read. */
+  runs: AgentAutomationRun[];
+  /** The first of `runs`. */
   lastRun: AgentAutomationRun | null;
   seenRunAt: number | null;
 };
+
+/** The latest runs, newest first; a row saved before the run history has only its last one. */
+export function automationRecentRuns(
+  automation: AgentAutomation,
+  limit: number,
+): AgentAutomationRun[] {
+  const runs = automation.runs.length
+    ? automation.runs
+    : automation.lastRun
+      ? [automation.lastRun]
+      : [];
+  return runs.slice(0, limit);
+}
 
 type AutomationRunState =
   "never" | "running" | "finished" | "skipped" | "missingAgent" | "failed";
@@ -53,40 +70,63 @@ export function automationUnread(automation: AgentAutomation): boolean {
   );
 }
 
-function runsOn(frequency: AutomationFrequency, weekday: number, date: Date) {
-  const day = date.getDay() || 7;
-  if (frequency === "weekdays") return day <= 5;
-  if (frequency === "weekly") return day === weekday;
-  return true;
-}
-
-/**
- * The next scheduled start after `now`.
- * shortcut: computed in this computer's time zone, which the schedule was saved with; compute in
- * `timeZone` if schedules saved elsewhere must show their own next run.
- */
+/** The next scheduled start after `now`, as systemd computes it in the automation's `timeZone`. */
 export function nextAutomationRun(
   automation: Pick<
     AgentAutomationInput,
-    "frequency" | "weekday" | "time" | "enabled"
+    "weekdays" | "time" | "timeZone" | "enabled"
   >,
   now: Date,
 ): Date | null {
   if (!automation.enabled) return null;
   const [hours, minutes] = automation.time.split(":").map(Number);
+  let format: Intl.DateTimeFormat;
+  try {
+    format = new Intl.DateTimeFormat("en-US", {
+      timeZone: automation.timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+    });
+  } catch {
+    // A zone saved from a machine whose ICU knows it, unknown to this WebView.
+    return null;
+  }
+  // The zone's wall clock at `instant`, as UTC milliseconds.
+  const wallClock = (instant: number) => {
+    const part = Object.fromEntries(
+      format.formatToParts(instant).map(({ type, value }) => [type, +value]),
+    );
+    return Date.UTC(
+      part.year,
+      part.month - 1,
+      part.day,
+      part.hour,
+      part.minute,
+      part.second,
+    );
+  };
+  const today = new Date(wallClock(now.getTime()));
   for (let offset = 0; offset <= 7; offset += 1) {
-    const candidate = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate() + offset,
+    const wall = Date.UTC(
+      today.getUTCFullYear(),
+      today.getUTCMonth(),
+      today.getUTCDate() + offset,
       hours,
       minutes,
     );
-    if (
-      candidate > now &&
-      runsOn(automation.frequency, automation.weekday, candidate)
-    )
-      return candidate;
+    if (!automation.weekdays.includes(new Date(wall).getUTCDay() || 7))
+      continue;
+    // The zone's offset is read again at the start itself, which may follow a DST change.
+    // shortcut: a time repeated when clocks go back resolves to its second occurrence, while systemd
+    // fires the first, so the next run shows one hour late that night; resolve both if users schedule then.
+    const guess = wall - (wallClock(wall) - wall);
+    const start = wall - (wallClock(guess) - guess);
+    if (start > now.getTime()) return new Date(start);
   }
   return null;
 }
@@ -102,4 +142,43 @@ export function automationSkillToken(
   if (provider === "pi" || provider === "omp")
     return { prefix: "/", name: `skill:${skill}` };
   return { prefix: "/", name: skill };
+}
+
+/**
+ * The skill being typed before `caret`, where the agent's CLI reads one: Codex reads `$skill`
+ * anywhere; OMP reads `/skill:` tokens in prose unless the prompt opens with another command;
+ * Claude Code chains up to six skills at the very start; Pi reads one, at the very start.
+ */
+export function automationSkillAt(
+  executable: string,
+  text: string,
+  caret: number,
+): AgentConversationCommandToken | null {
+  const match = /(^|\s)\/([^\s/]*)$/.exec(text.slice(0, caret));
+  if (!match) return null;
+  const start = match.index + match[1].length;
+  const before = text.slice(0, start);
+  const provider = agentProviderOf(executable);
+  // Only OMP trims the prompt; Pi and Claude Code receive it as typed.
+  const trimmed = before.trimStart();
+  const read =
+    provider === "codex" ||
+    (provider === "omp"
+      ? !(trimmed.startsWith("/") && !trimmed.startsWith("/skill:"))
+      : start === 0 || (provider !== "pi" && /^(\/\S+\s+){1,5}$/.test(before)));
+  return read ? { start, query: match[2] } : null;
+}
+
+/** Automations whose last run awaits the user: unread, or failed even once read. */
+export function automationsNeedingAttention(
+  automations: readonly AgentAutomation[],
+): number {
+  return automations.filter((automation) => {
+    const state = automationRunState(automation.lastRun);
+    return (
+      automationUnread(automation) ||
+      state === "failed" ||
+      state === "missingAgent"
+    );
+  }).length;
 }

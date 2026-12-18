@@ -38,8 +38,12 @@ impl Terminal {
         self.end
     }
 
-    pub fn activity(&self) -> &'static str {
+    pub fn activity(&self) -> Option<&'static str> {
         self.root.activity()
+    }
+
+    pub fn take_query(&mut self) -> bool {
+        self.root.take_query()
     }
 
     /// Same retention as Soreno's `Output::extend`.

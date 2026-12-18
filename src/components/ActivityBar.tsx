@@ -1,6 +1,7 @@
 import { Tooltip } from "@base-ui/react/tooltip";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { useAgentTabReorder } from "../hooks/useAgentTabReorder";
+import { CountBadge } from "./ui/CountBadge";
 import { IconButton } from "./ui/IconButton";
 import "./ActivityBar.css";
 
@@ -18,6 +19,8 @@ type ActivityBarItemProps = Omit<
   icon: ReactNode;
   label: string;
   selected: boolean;
+  /** Shown from 1; `label` must say what it counts. */
+  badge?: number;
 };
 
 export function ActivityBar({
@@ -44,6 +47,7 @@ export function ActivityBarItem({
   icon,
   label,
   selected,
+  badge = 0,
   ...props
 }: ActivityBarItemProps) {
   return (
@@ -59,6 +63,13 @@ export function ActivityBarItem({
             {...props}
           >
             {icon}
+            {badge > 0 ? (
+              <CountBadge
+                className="activity-bar-badge"
+                count={badge}
+                aria-hidden="true"
+              />
+            ) : null}
           </IconButton>
         }
       />

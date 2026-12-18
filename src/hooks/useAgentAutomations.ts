@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "../data/automationsApi";
 import type {
   AgentAutomation,
@@ -7,28 +7,42 @@ import type {
 import { useBackendErrorFormatter } from "./useBackendErrorFormatter";
 import { notifyError } from "../notifications";
 
-const REFRESH_INTERVAL = 30_000;
+const VISIBLE_REFRESH_INTERVAL = 30_000;
+// Outside the view only the activity bar count needs them.
+const BACKGROUND_REFRESH_INTERVAL = 300_000;
 
 const replaced = (list: AgentAutomation[], next: AgentAutomation) =>
   list.some((item) => item.sessionId === next.sessionId)
     ? list.map((item) => (item.sessionId === next.sessionId ? next : item))
     : [...list, next];
 
+export type AgentAutomationsState = {
+  automations: AgentAutomation[];
+  loaded: boolean;
+  save: (input: AgentAutomationInput) => Promise<AgentAutomation>;
+  remove: (sessionId: string) => Promise<void>;
+  run: (sessionId: string) => Promise<void>;
+  markSeen: (sessionId: string) => Promise<void>;
+};
+
 /**
- * Automations and their last runs, read from the servers of `connectedProjectIds` while visible.
- * Dormant projects are never listed there: reading must not wake a server.
+ * Automations and their last runs, read from the servers of `connectedProjectIds`: often while
+ * `visible`, rarely otherwise. Dormant projects are never listed there: reading must not wake a server.
  */
 export function useAgentAutomations(
+  enabled: boolean,
   visible: boolean,
   connectedProjectIds: readonly string[],
-) {
+): AgentAutomationsState {
   const formatError = useBackendErrorFormatter();
   const [automations, setAutomations] = useState<AgentAutomation[]>([]);
   const [loaded, setLoaded] = useState(false);
   const refreshKey = connectedProjectIds.join("\n");
+  const lastPass = useRef<{ key: string; at: number } | null>(null);
 
+  // Opening or leaving the view rereads the local list, which also retries a failed first read.
   useEffect(() => {
-    if (!visible) return;
+    if (!enabled) return;
     let current = true;
     void api.loadAgentAutomations().then(
       (list) => {
@@ -41,16 +55,20 @@ export function useAgentAutomations(
     return () => {
       current = false;
     };
-  }, [visible]);
+  }, [enabled, visible]);
 
-  // shortcut: a read still pending when the view closes is not awaited by the next opening, and a pass
+  // shortcut: a read still pending when the view opens or closes is not awaited by the next pass, and a pass
   // checks `document.hidden` only before starting; share the in-flight pass if slow servers pile reads up.
   // One pass at a time, then the next one later: a slow server never stacks reads.
   useEffect(() => {
-    if (!visible || !loaded || !refreshKey) return;
+    if (!enabled || !loaded || !refreshKey) return;
+    const interval = visible
+      ? VISIBLE_REFRESH_INTERVAL
+      : BACKGROUND_REFRESH_INTERVAL;
     let current = true;
     let timer: number | undefined;
     const refresh = async () => {
+      lastPass.current = { key: refreshKey, at: Date.now() };
       // A hidden window reads nothing; the next pass after it shows again catches up.
       if (!document.hidden)
         for (const projectId of refreshKey.split("\n")) {
@@ -66,14 +84,19 @@ export function useAgentAutomations(
           }
           if (!current) return;
         }
-      if (current) timer = window.setTimeout(refresh, REFRESH_INTERVAL);
+      if (current) timer = window.setTimeout(refresh, interval);
     };
-    void refresh();
+    // Switching between the view and the rest waits out the current interval; a new server reads now.
+    const previous = lastPass.current;
+    const wait =
+      previous?.key === refreshKey ? previous.at + interval - Date.now() : 0;
+    if (wait > 0) timer = window.setTimeout(refresh, wait);
+    else void refresh();
     return () => {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [visible, loaded, refreshKey]);
+  }, [enabled, visible, loaded, refreshKey]);
 
   const save = useCallback(async (input: AgentAutomationInput) => {
     const saved = await api.saveAgentAutomation(input);
