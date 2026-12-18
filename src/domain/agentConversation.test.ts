@@ -495,7 +495,7 @@ describe("OMP conversation transcript", () => {
     expect(new Set(state.entries.map(({ id }) => id)).size).toBe(2);
   });
 
-  it("shows a skill command as the user typed it, live and from history", () => {
+  it("shows a skill command as the user typed it and a side question's steer as its own, live and from history", () => {
     const image = { type: "image", data: "aGk=", mimeType: "image/png" };
     const skill = (details: Record<string, unknown>) => ({
       role: "custom",
@@ -532,14 +532,23 @@ describe("OMP conversation transcript", () => {
             skill({ name: "review", args: "src" }),
             { ...skill({ name: "review" }), attribution: "agent" },
             { ...skill({}), customType: "custom-message" },
+            // OMP 19.8.2: a steer drafted by `/btw`.
+            {
+              role: "custom",
+              customType: "btw-inject",
+              content: "Fix the build first.",
+              display: true,
+              attribution: "user",
+            },
           ],
         },
       },
     ]);
     expect(history.entries).toMatchObject([
       { role: "user", text: "/skill:review src" },
+      { role: "btw", text: "Fix the build first." },
     ]);
-    expect(history.entries).toHaveLength(1);
+    expect(history.entries).toHaveLength(2);
   });
 
   it("shows a local command's output as plain text and follows the model it switched to", () => {

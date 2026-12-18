@@ -151,6 +151,11 @@
   overflow-wrap: anywhere;
 }
 
+.agent-conversation-steer {
+  justify-self: end;
+  color: var(--text-soft);
+}
+
 .agent-conversation-notice.is-error {
   color: var(--danger-text);
 }
