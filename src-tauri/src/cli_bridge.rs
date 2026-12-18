@@ -39,6 +39,8 @@ pub(crate) struct Caller {
 struct Failure {
     status: Status,
     text: String,
+    /// Interface events to emit despite the failure, for changes made before it.
+    events: Vec<(&'static str, Value)>,
 }
 
 impl Failure {
@@ -46,6 +48,7 @@ impl Failure {
         Self {
             status,
             text: text.into(),
+            events: Vec::new(),
         }
     }
 }
@@ -144,7 +147,10 @@ fn handle(sessions: &AgentSessions, payload: &[u8]) -> (Response, Vec<(&'static 
             },
             success.events,
         ),
-        Err(failure) => (Response::failure(failure.status, failure.text), Vec::new()),
+        Err(failure) => (
+            Response::failure(failure.status, failure.text),
+            failure.events,
+        ),
     }
 }
 
@@ -215,6 +221,9 @@ fn run(sessions: &AgentSessions, request: Request) -> Outcome {
         ),
         Command::IssueComment { id, body } => {
             issues::comment(sessions, &caller, id.as_deref(), &body, files_dir)
+        }
+        Command::IssueDeleteComment { id, comment } => {
+            issues::delete_comments(sessions, &caller, id.as_deref(), comment.as_deref())
         }
         Command::BoardList => board_list(sessions, &caller),
         Command::DesignGuide => {

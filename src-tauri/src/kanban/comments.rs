@@ -18,8 +18,8 @@ pub(crate) fn create_comment(db: &Connection, issue_id: &str, body: &str) -> Res
     comment(db, &comment_id)
 }
 
-/// Deleting a comment already gone succeeds: the user wanted it removed.
-pub(crate) fn delete_comment(db: &Connection, issue_id: &str, comment_id: &str) -> Result<()> {
+/// Deleting a comment already gone succeeds: the user wanted it removed. `false`: nothing deleted.
+pub(crate) fn delete_comment(db: &Connection, issue_id: &str, comment_id: &str) -> Result<bool> {
     issue_team(db, issue_id)?;
     let deleted = db
         .execute(
@@ -30,7 +30,7 @@ pub(crate) fn delete_comment(db: &Connection, issue_id: &str, comment_id: &str) 
     if deleted > 0 {
         touch(db, issue_id)?;
     }
-    Ok(())
+    Ok(deleted > 0)
 }
 
 fn comment(db: &Connection, comment_id: &str) -> Result<KanbanComment> {

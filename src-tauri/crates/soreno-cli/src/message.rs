@@ -53,6 +53,11 @@ pub enum Command {
         id: Option<String>,
         body: String,
     },
+    IssueDeleteComment {
+        id: Option<String>,
+        /// None: every comment of the issue.
+        comment: Option<String>,
+    },
     BoardList,
     /// How to write frames.
     DesignGuide,

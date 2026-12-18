@@ -16,6 +16,7 @@ Usage:
   soreno issue create --title T [--description-file F] [--linear [--team K]] [--project P]
   soreno issue update [<ID>] [--title T] [--description-file F] [--status S] --expect-revision R
   soreno issue comment [<ID>] --body-file F
+  soreno issue delete-comment [<ID>] (--comment C | --all)
   soreno design board list
   soreno design guide
   soreno design frame list [--board B]
@@ -37,6 +38,8 @@ Options:
   --team K                issue create --linear: the Linear team key (ENG for ENG-12), or Workspace/KEY when several workspaces use it; required when several Linear workspaces are connected and the project is not linked to a Linear project
   --expect-revision R     issue update: the revision `issue show` printed; refused if the issue changed since
   --body-file F           issue comment: the comment, Markdown
+  --comment C             issue delete-comment: the comment id `issue show` prints
+  --all                   issue delete-comment: delete every comment of the issue
   --board B               design frame list/show/export: a board id from `design board list`; default: this session's board
                           design frame delete: require that this session is linked to B
   --file F                design frame put: the frame's HTML, at most 512 KiB
@@ -91,6 +94,7 @@ const VALUES: &[&str] = &[
     "--description-file",
     "--expect-revision",
     "--body-file",
+    "--comment",
     "--file",
     "--url",
     "--board",
@@ -124,7 +128,7 @@ pub fn parse(args: &[String], stdin: &mut dyn Read) -> Result<Parsed, ArgError> 
     }
     let mut words = Vec::new();
     let mut values: Vec<(&str, String)> = Vec::new();
-    let (mut json, mut linear) = (false, false);
+    let (mut json, mut linear, mut all) = (false, false, false);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
@@ -134,6 +138,7 @@ pub fn parse(args: &[String], stdin: &mut dyn Read) -> Result<Parsed, ArgError> 
             }
             "--json" => json = true,
             "--linear" => linear = true,
+            "--all" => all = true,
             "-" => return Err(usage("`-` is only a file value")),
             option if option.starts_with('-') => {
                 let (name, inline) = match option.split_once('=') {
@@ -177,6 +182,7 @@ pub fn parse(args: &[String], stdin: &mut dyn Read) -> Result<Parsed, ArgError> 
             ],
         ),
         ["issue", "comment", ..] => (Some(issue_comment), &["--body-file"]),
+        ["issue", "delete-comment", ..] => (Some(issue_delete_comment), &["--comment"]),
         ["design", "board", "list"] => (Some(|_| Ok(Command::BoardList)), &[]),
         ["design", "guide"] => (Some(|_| Ok(Command::DesignGuide)), &[]),
         ["design", "frame", "list"] => (Some(frame_list), &["--board"]),
@@ -193,10 +199,14 @@ pub fn parse(args: &[String], stdin: &mut dyn Read) -> Result<Parsed, ArgError> 
     if linear && words != ["issue", "create"] {
         return Err(usage("--linear only applies to issue create"));
     }
+    if all && !words.starts_with(&["issue", "delete-comment"]) {
+        return Err(usage("--all only applies to issue delete-comment"));
+    }
     let mut options = Options {
         words: &words,
         values,
         linear,
+        all,
         stdin,
     };
     let Some(command) = command else {
@@ -221,6 +231,7 @@ struct Options<'a> {
     words: &'a [&'a str],
     values: Vec<(&'static str, String)>,
     linear: bool,
+    all: bool,
     stdin: &'a mut dyn Read,
 }
 
@@ -322,6 +333,19 @@ fn issue_comment(options: &mut Options) -> Result<Command, ArgError> {
         .text("--body-file", usize::MAX)?
         .ok_or_else(|| usage("--body-file is required"))?;
     Ok(Command::IssueComment { id, body })
+}
+
+fn issue_delete_comment(options: &mut Options) -> Result<Command, ArgError> {
+    let comment = options.value("--comment");
+    if comment.is_some() == options.all {
+        return Err(usage(
+            "issue delete-comment needs either --comment or --all",
+        ));
+    }
+    Ok(Command::IssueDeleteComment {
+        id: options.issue_id()?,
+        comment,
+    })
 }
 
 fn frame_list(options: &mut Options) -> Result<Command, ArgError> {
@@ -624,6 +648,9 @@ mod tests {
         for args in [
             "issue create",
             "issue comment SOR-1",
+            "issue delete-comment SOR-1",
+            "issue delete-comment SOR-1 --comment c --all",
+            "issue show --all",
             "design frame put f1",
             "design frame show",
             "design frame delete",

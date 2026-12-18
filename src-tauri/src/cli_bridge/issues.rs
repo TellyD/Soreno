@@ -347,7 +347,7 @@ pub(super) fn show(
         .iter()
         .map(|comment| {
             let author = comment.user.clone().flatten().map(|user| user.name);
-            json!({ "author": author, "createdAt": comment.created_at, "body": comment.body })
+            json!({ "id": comment.id, "author": author, "createdAt": comment.created_at, "body": comment.body })
         })
         .collect::<Vec<_>>();
     if !detail.comments.is_empty() {
@@ -356,9 +356,10 @@ pub(super) fn show(
             let author = comment.user.clone().flatten().map(|user| user.name);
             let _ = writeln!(
                 text,
-                "\n--- {}{}\n{}",
+                "\n--- {}{}, id {}\n{}",
                 author.map_or_else(String::new, |author| format!("{author}, ")),
                 comment.created_at,
+                comment.id,
                 comment.body.trim()
             );
         }
@@ -733,5 +734,81 @@ pub(super) fn comment(
     success
         .events
         .push(issue_event(caller, &identifier, true, target.created()));
+    Ok(success)
+}
+
+/// Deletes comment `only` of the issue, or all its comments without `only`.
+pub(super) fn delete_comments(
+    sessions: &AgentSessions,
+    caller: &Caller,
+    id: Option<&str>,
+    only: Option<&str>,
+) -> Outcome {
+    let target = resolve(sessions, caller, id)?;
+    let identifier = target.identifier().to_owned();
+    let handle = issue_handle(sessions, caller, &target.created())?;
+    let wanted = |comment_id: &str| only.is_none_or(|only| only == comment_id);
+    let (deleted, (revision, revision_json)) = match &target {
+        Target::Local { id, .. } => {
+            let (deleted, revision) = sessions.kanban(|db, _| {
+                let mut deleted = Vec::new();
+                for comment in kanban::load_issue(db, id)?.comments {
+                    if wanted(&comment.id) && kanban::delete_comment(db, id, &comment.id)? {
+                        deleted.push(comment.id);
+                    }
+                }
+                Ok((deleted, kanban::revision(db, id)?))
+            })?;
+            (deleted, written_revision(Ok(revision), &handle))
+        }
+        // Linear deletes any comment by id: only those of this issue may go.
+        // shortcut: `load_issue` reads at most 2,000 comments, `--all` leaves the rest; page to the end if issues get that long.
+        Target::Linear(header) => {
+            let links = sessions.linear_project_links()?;
+            let detail = block_on(linear::load_issue(&header.id, &links))?;
+            let mut deleted = Vec::new();
+            for comment in detail.comments {
+                if wanted(&comment.id) {
+                    if let Err(error) = block_on(linear::delete_comment(&comment.id)) {
+                        let mut failure = Failure::from(error);
+                        if !deleted.is_empty() {
+                            failure.text +=
+                                &format!(" ({} comment(s) deleted before)", deleted.len());
+                            failure.events.push(issue_event(
+                                caller,
+                                &identifier,
+                                true,
+                                target.created(),
+                            ));
+                        }
+                        return Err(failure);
+                    }
+                    deleted.push(comment.id);
+                }
+            }
+            (
+                deleted,
+                written_revision(linear_revision(&header.id), &handle),
+            )
+        }
+    };
+    if let (Some(only), true) = (only, deleted.is_empty()) {
+        return Err(Failure::new(
+            Status::NotFound,
+            format!("No comment {only} on {identifier}: `soreno issue show {handle}` prints the comment ids."),
+        ));
+    }
+    let mut success = Success::new(
+        format!(
+            "Deleted {} comment(s) from {identifier}.\nRevision: {revision}",
+            deleted.len()
+        ),
+        json!({ "identifier": identifier, "deleted": deleted, "revision": revision_json }),
+    );
+    if !deleted.is_empty() {
+        success
+            .events
+            .push(issue_event(caller, &identifier, true, target.created()));
+    }
     Ok(success)
 }

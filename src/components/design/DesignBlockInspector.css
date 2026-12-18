@@ -1,36 +1,41 @@
-/* Docked left under the board toolbar row, opaque over the whiteboard like the other floating controls. */
+/* Docked to the left edge, hanging from the board toolbar: the overlapping borders draw one outline. */
 .design-block-inspector {
-  --inspector-top: calc(12px + var(--control-height-small) + 8px);
+  --inspector-top: calc(var(--control-height-small) - 1px);
   --inspector-control: 28px;
 
   position: absolute;
   top: var(--inspector-top);
-  left: 12px;
+  left: 0;
   z-index: 2;
   box-sizing: border-box;
   width: 264px;
-  max-width: calc(100% - 24px);
+  max-width: calc(100% - 12px);
   max-height: calc(100% - var(--inspector-top) - 12px);
   overflow-y: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--border-muted);
-  border-radius: 12px;
+  border-left: 0;
+  border-radius: 0 0 var(--control-radius) 0;
   color: var(--text-soft);
   background: var(--surface);
   font-size: var(--control-font-size);
 }
 
-/* Below the selection toolbar once it takes the second row (see DesignWorkspace.css). */
+/* Detached below the selection toolbar once it takes the second row (see DesignWorkspace.css). */
 @container design-board (max-width: 1000px) {
   .design-block-inspector {
-    --inspector-top: calc(28px + 2 * var(--control-height-small));
+    --inspector-top: calc(16px + 2 * var(--control-height-small));
+
+    border-radius: 0 var(--control-radius) var(--control-radius) 0;
   }
 }
 
 @container design-board (max-width: 1280px) {
-  .design-workspace:has(> .design-toolbar > :nth-child(8))
+  .design-workspace:has(> .design-toolbar > :nth-child(11))
     .design-block-inspector {
-    --inspector-top: calc(28px + 2 * var(--control-height-small));
+    --inspector-top: calc(16px + 2 * var(--control-height-small));
+
+    border-radius: 0 var(--control-radius) var(--control-radius) 0;
   }
 }
 

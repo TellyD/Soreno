@@ -318,7 +318,9 @@ export function DesignBoardView({
             {t("design.start")}
           </Button>
         ) : null}
+        <span className="design-canvas-toolbar-separator" aria-hidden="true" />
         <IconButton
+          size="small"
           aria-label={undoLabel}
           title={undoLabel}
           disabled={!history.canUndo}
@@ -327,6 +329,7 @@ export function DesignBoardView({
           <Undo2 />
         </IconButton>
         <IconButton
+          size="small"
           aria-label={redoLabel}
           title={redoLabel}
           disabled={!history.canRedo}
@@ -335,6 +338,7 @@ export function DesignBoardView({
           <Redo2 />
         </IconButton>
         <IconButton
+          size="small"
           aria-label={t("design.tidy")}
           title={t("design.tidy")}
           disabled={!designTidy(frames).length}
@@ -342,6 +346,7 @@ export function DesignBoardView({
         >
           <AlignHorizontalSpaceAround />
         </IconButton>
+        <span className="design-canvas-toolbar-separator" aria-hidden="true" />
         {agents}
         <DesignImplement
           board={board}
@@ -349,7 +354,9 @@ export function DesignBoardView({
           target={canvasSelection}
           options={implement}
         />
+        <span className="design-canvas-toolbar-separator" aria-hidden="true" />
         <IconButton
+          size="small"
           aria-label={t("design.close")}
           title={t("design.close")}
           onClick={onClose}
