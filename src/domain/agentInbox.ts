@@ -280,6 +280,9 @@ export function agentAutoSettleIds(
   });
 }
 
+export const agentSettledDeadline = (settledAt: string, days: number) =>
+  inboxTime(settledAt) + days * 86_400_000;
+
 /** Sessions settled `days` days ago or more, to delete for good; 0 days deletes none, a snoozed one stays. */
 export function agentExpiredSettledIds(
   sessions: readonly AgentSession[],
@@ -292,7 +295,7 @@ export function agentExpiredSettledIds(
   return sessions.flatMap((session) => {
     const record = records[session.id];
     return record?.settledAt &&
-      now - inboxTime(record.settledAt) >= days * 86_400_000 &&
+      now >= agentSettledDeadline(record.settledAt, days) &&
       !agentSnoozed(record, now) &&
       !kept(session)
       ? [session.id]
@@ -380,6 +383,16 @@ const largestUnit = (
       ? { count: round(minutes / 60), unit: "hour" }
       : { count: round(minutes / (24 * 60)), unit: "day" };
 
+export const agentTimeLeft = (
+  until: number,
+  now: number,
+  minimumMinutes = 0,
+): AgentInboxSpan =>
+  largestUnit(
+    Math.max(minimumMinutes, Math.ceil((until - now) / 60_000)),
+    Math.ceil,
+  );
+
 /** Time left before waking, rounded up; null for an indefinite snooze. */
 export function agentSnoozeLeft(
   until: string,
@@ -387,7 +400,7 @@ export function agentSnoozeLeft(
 ): AgentInboxSpan | null {
   const wake = inboxTime(until);
   if (wake >= inboxTime(INDEFINITE_SNOOZE_UNTIL)) return null;
-  return largestUnit(Math.max(1, Math.ceil((wake - now) / 60_000)), Math.ceil);
+  return agentTimeLeft(wake, now, 1);
 }
 
 /** Time since `at`, rounded down; null under a minute. */

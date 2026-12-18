@@ -30,6 +30,7 @@ import {
 import { localTestProject as project } from "./testProject";
 import * as api from "../../data/agentSessionsApi";
 import * as attentionApi from "../../data/agentAttentionApi";
+import { mediumDateTimeFormat } from "../../domain/dateTime";
 import { getNotifications } from "../../notifications";
 import { deferred } from "../../testing/deferred";
 import { agentInboxKey, pinnedTabsKey } from "./agentWorkspaceStorage";
@@ -351,6 +352,68 @@ it("marks a session woken from its snooze until it is opened or dismissed", asyn
   expect(woken()).toEqual(["s2"]);
   await click("Effacer « Réveillée »");
   expect(woken()).toEqual([]);
+});
+
+it("counts down from settlement, not activity, and reflects changes in retention and protection", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-03-10T12:00:00Z"));
+  runtime.settings.settledSessionRetentionDays = 3;
+  data.sessions.push({ ...session, id: "s3", name: "Stopped" });
+  data.statuses.push({ sessionId: "s3", state: "idle", exitCode: null });
+  localStorage.setItem(
+    agentInboxKey,
+    JSON.stringify({
+      // Under a week ago, so the inactivity rule settles nothing on load.
+      since: "2026-03-06T00:00:00Z",
+      records: { s2: { settledAt: "2026-03-07T19:30:00Z" } },
+    }),
+  );
+  await render();
+  await toggleShelf("Terminées");
+  const row = () => prioritySession("s2")!.closest("li")!.textContent;
+  expect(row()).toContain("8 h");
+  const description = () =>
+    prioritySession("s2")!.getAttribute("aria-description");
+  const dates = mediumDateTimeFormat("fr-FR");
+  const deadline = dates.format(Date.parse("2026-03-10T19:30:00Z"));
+  expect(description()).toContain(
+    dates.format(Date.parse("2026-03-07T19:30:00Z")),
+  );
+  expect(description()).toContain(deadline);
+  // The focused button shows the same dates and reason in its tooltip.
+  const tooltip = async () => {
+    await act(async () => {
+      prioritySession("s2")!.blur();
+      prioritySession("s2")!.focus();
+    });
+    return document.body.querySelector('[role="tooltip"]')?.textContent ?? "";
+  };
+  const shown = await tooltip();
+  expect(shown).toContain(dates.format(Date.parse("2026-03-07T19:30:00Z")));
+  expect(shown).toContain(deadline);
+  expect(shown).toContain(description()!);
+
+  // Settled between two clock ticks, a session counts down from that very instant.
+  vi.setSystemTime(new Date("2026-03-10T12:00:20Z"));
+  await click("Terminer · Stopped");
+  expect(prioritySession("s3")!.closest("li")!.textContent).toContain("3 j");
+  expect(prioritySession("s3")!.getAttribute("aria-description")).toContain(
+    dates.format(Date.parse("2026-03-13T12:00:20Z")),
+  );
+
+  runtime.settings.settledSessionRetentionDays = 0;
+  await render();
+  expect(row()).toContain("∞");
+  const disabled = description();
+  expect(disabled).not.toContain(deadline);
+  const disabledShown = await tooltip();
+  expect(disabledShown).not.toContain(deadline);
+  expect(disabledShown).toContain(disabled!);
+  runtime.settings.settledSessionRetentionDays = 3;
+  await act(async () => prioritySession("s2")!.click());
+  expect(row()).toContain("∞");
+  expect(description()).not.toContain(deadline);
+  expect(description()).not.toBe(disabled);
 });
 
 it("deletes sessions settled past the retention, sparing favorites and busy ones, past a failure", async () => {

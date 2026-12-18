@@ -1309,17 +1309,23 @@ export function AgentWorkspace({
     settledRetentionDays: settingsLoaded
       ? settings.settledSessionRetentionDays
       : 0,
-    // Kept like a closed tab, or busy, on screen, on an unreachable SSH host, or a live shell.
-    keepSettled: (session) =>
-      !!session.favorite ||
-      pinnedSessionIds.has(session.id) ||
-      session.id === selectedSession?.id ||
-      !!workspace.automationSessionIds?.includes(session.id) ||
-      kanbanIssueSessions.some((link) => link.sessionId === session.id) ||
-      inboxBlocked(session.id) ||
-      !!workspace.disconnectedProjectIds?.includes(session.projectId) ||
-      (agentProviderOf(session.executable) === null &&
-        statusOf(session.id)?.state === "running"),
+    settledProtection: ({ id, favorite, projectId, executable }) => {
+      if (favorite) return "favorite";
+      if (pinnedSessionIds.has(id)) return "pinned";
+      if (workspace.automationSessionIds?.includes(id)) return "automation";
+      if (kanbanIssueSessions.some((link) => link.sessionId === id))
+        return "issue";
+      if (id === selectedSession?.id) return "selected";
+      if (inboxBlocked(id)) return "busy";
+      if (workspace.disconnectedProjectIds?.includes(projectId))
+        return "disconnected";
+      if (
+        agentProviderOf(executable) === null &&
+        statusOf(id)?.state === "running"
+      )
+        return "terminal";
+      return null;
+    },
     deleteSettled: (ids) => void deleteSettledSessions(ids),
   });
   const parkedInInbox = (id: string) => {

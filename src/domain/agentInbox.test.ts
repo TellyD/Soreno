@@ -3,7 +3,9 @@ import {
   agentAutoSettleIds,
   agentExpiredSettledIds,
   agentInboxAge,
+  agentSettledDeadline,
   agentSnoozeLeft,
+  agentTimeLeft,
   agentWokeAt,
   agentSnoozePresets,
   emptyAgentInboxTracking,
@@ -493,6 +495,17 @@ describe("agentExpiredSettledIds", () => {
       days,
       ({ id }) => id === "kept",
     );
+
+  it("rounds up until deletion is due and never shows a negative countdown", () => {
+    const deadline = agentSettledDeadline(daysAgo(1), 3);
+    expect(agentTimeLeft(deadline, now)).toEqual({ count: 2, unit: "day" });
+    expect(agentTimeLeft(deadline, deadline - 1)).toEqual({
+      count: 1,
+      unit: "minute",
+    });
+    expect(agentTimeLeft(deadline, deadline).count).toBe(0);
+    expect(agentTimeLeft(deadline, deadline + 60_000).count).toBe(0);
+  });
 
   it("deletes sessions settled for the whole retention, never a snoozed or kept one", () => {
     expect(expired(14)).toEqual(["old"]);

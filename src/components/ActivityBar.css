@@ -92,38 +92,8 @@
   user-select: none;
 }
 
-.activity-bar-tooltip-positioner {
-  z-index: 100;
-}
-
-.activity-bar-tooltip {
-  border-radius: 8px;
-  padding: 6px 11px;
-  color: var(--surface);
-  background: var(--text-strong);
-  font-size: 13px;
-  font-weight: 560;
-  line-height: 1.3;
-  white-space: nowrap;
-  pointer-events: none;
-  transform-origin: var(--transform-origin);
-  transition:
-    opacity 120ms ease,
-    transform 120ms ease;
-}
-
-.activity-bar-tooltip:is([data-starting-style], [data-ending-style]) {
-  opacity: 0;
-  transform: translateX(-4px) scale(0.96);
-}
-
-.activity-bar-tooltip[data-instant] {
-  transition: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .activity-bar[data-auto-hide],
-  .activity-bar-tooltip {
+  .activity-bar[data-auto-hide] {
     transition: none;
   }
 }

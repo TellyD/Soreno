@@ -20,6 +20,7 @@ import type { ForgeRequestSummary } from "../../domain/forge";
 import { isMacOS } from "../../domain/keyboard";
 import { dismissNotification, notifyInfo } from "../../notifications";
 import { writeStoredJson } from "../../data/localStoragePreference";
+import type { AgentStrings } from "./agentStrings";
 import { agentInboxKey, readAgentInbox } from "./agentWorkspaceStorage";
 
 const autoSettleIntervalMs = 15 * 60_000;
@@ -46,13 +47,16 @@ type AgentInboxOptions = {
   displayed: ReadonlySet<string>;
   /** Days before a settled session is deleted; 0 keeps them. */
   settledRetentionDays: number;
-  /** Settled sessions to spare whatever their age. */
-  keepSettled: (session: AgentSession) => boolean;
+  settledProtection: (
+    session: AgentSession,
+  ) => keyof AgentStrings["settledProtection"] | null;
   deleteSettled: (ids: string[]) => void;
 };
 
 export type AgentInboxControls = {
   records: AgentInboxRecords;
+  settledRetentionDays: number | null;
+  settledProtection: AgentInboxOptions["settledProtection"];
   now: number;
   /** Start of the turn under way, when the app saw it begin. */
   turnStartedAt: (id: string) => number | undefined;
@@ -224,7 +228,7 @@ export function useAgentInbox(options: AgentInboxOptions): AgentInboxControls {
         inboxRef.current.records,
         Date.now(),
         latest.current.settledRetentionDays,
-        latest.current.keepSettled,
+        (session) => latest.current.settledProtection(session) !== null,
       );
       if (expired.length > 0) latest.current.deleteSettled(expired);
       // shortcut: the exclusion reads the raw status, so a working session caught on an unknown-activity poll during a check can be settled; also test the tracked activity if that shows up.
@@ -274,7 +278,10 @@ export function useAgentInbox(options: AgentInboxOptions): AgentInboxControls {
             : [];
         },
       );
-      if (ids.length > 0) update(ids, settled(new Date(at).toISOString()));
+      if (ids.length > 0) {
+        update(ids, settled(new Date(at).toISOString()));
+        setNow(at);
+      }
     }
     void autoSettle();
     const timer = window.setInterval(
@@ -317,16 +324,24 @@ export function useAgentInbox(options: AgentInboxOptions): AgentInboxControls {
 
   return {
     records: inbox.records,
+    settledRetentionDays: options.autoSettleReady
+      ? options.settledRetentionDays
+      : null,
+    settledProtection: options.settledProtection,
     now,
     turnStartedAt: (id: string) => tracking.current.turnStarts.get(id),
     offerUndo,
-    settle: (ids: readonly string[], message: string) =>
+    // The countdown reads `now`: it starts from the settlement instant, not the last tick.
+    settle: (ids: readonly string[], message: string) => {
+      const at = Date.now();
       undoable(
         ids,
         message,
         ["settledAt", "snoozedAt", "snoozedUntil", "wokeAt"],
-        settled(new Date().toISOString()),
-      ),
+        settled(new Date(at).toISOString()),
+      );
+      setNow(at);
+    },
     unsettle: (ids: readonly string[]) =>
       update(ids, ({ settledAt: _settledAt, ...record }) => ({
         ...record,

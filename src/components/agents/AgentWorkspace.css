@@ -791,8 +791,8 @@
 .agent-priority-title > .agent-priority-reason:has(> .lucide-pin) {
   order: 1;
 }
-/* An 11px icon centered in an even line lands on a half pixel and reads low; this puts the clock face on the text's center. */
-.agent-priority-reason > .lucide-alarm-clock {
+/* An 11px icon centered in an even line lands on a half pixel and reads low. */
+.agent-priority-reason > :is(.lucide-alarm-clock, .lucide-trash-2) {
   margin-top: -1px;
 }
 .agent-priority-reason:is([data-pill="approval"], [data-pill="input"]) {
