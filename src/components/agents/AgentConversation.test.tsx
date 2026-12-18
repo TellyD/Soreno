@@ -25,7 +25,7 @@ vi.mock("../../data/agentConversationApi", () => ({
   ompModelPresets: vi.fn(),
   setAgentConversationLaunchModel: vi.fn(),
 }));
-// The searchable Select's popup never opens under jsdom: a native select stands in.
+// The searchable Select's popup never opens under jsdom: a native select stands in, opened by a press.
 vi.mock("../ui/Select", () => ({
   Select: (props: {
     "aria-label"?: string;
@@ -34,12 +34,15 @@ vi.mock("../ui/Select", () => ({
     valueLabel?: ReactNode;
     options: readonly { value: string; label: string }[];
     onValueChange: (value: string) => void;
+    onOpenChange?: (open: boolean) => void;
   }) => (
     <select
       aria-label={props["aria-label"]}
       disabled={props.disabled}
       value={props.value}
       onChange={(event) => props.onValueChange(event.target.value)}
+      onMouseDown={() => props.onOpenChange?.(true)}
+      onKeyDown={() => props.onOpenChange?.(true)}
     >
       <option value="">{props.valueLabel}</option>
       {props.options.map((option) => (
@@ -167,11 +170,33 @@ const choose = async (files: File[]) => {
   });
 };
 
-it("stays starting until OMP answers once its plugins are loaded", async () => {
-  const { emit, sent } = await openConversation();
+it("keeps a startup draft and lets it send before model, command and stats replies", async () => {
+  const { emit, sent, render } = await openConversation({
+    state: "idle",
+    focusRequest: 1,
+  });
   const composer = container.querySelector("textarea")!;
+  expect(document.activeElement).not.toBe(composer);
+  // The focus asked while idle lands once the run starts.
+  await render({ starting: true });
+  const send = container.querySelector<HTMLButtonElement>(
+    `button[aria-label="${s.send}"]`,
+  )!;
   const status = () => container.querySelector('[role="status"]')?.textContent;
-  expect(composer.disabled).toBe(true);
+  expect(document.activeElement).toBe(composer);
+  await act(async () => setInputValue(composer, "bonjour"));
+  // Files wait for OMP; the text of a mixed paste still goes in natively.
+  const paste = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(paste, "clipboardData", {
+    value: {
+      files: [new File(["abc"], "notes.txt", { type: "text/plain" })],
+      types: ["Files", "text/plain"],
+    },
+  });
+  await act(async () => composer.dispatchEvent(paste));
+  expect(paste.defaultPrevented).toBe(false);
+  expect(container.querySelector(`[aria-label="${s.attachments}"]`)).toBeNull();
+  await render({ state: "running", starting: false });
   expect(status()).toBe(s.starting);
   expect(container.textContent).not.toContain(s.emptyTitle);
 
@@ -184,18 +209,74 @@ it("stays starting until OMP answers once its plugins are loaded", async () => {
       message: "Ponytail loaded",
     }),
   );
-  expect(composer.disabled).toBe(true);
+  const answer = (command: string, data: unknown = {}) =>
+    act(async () =>
+      respond(
+        emit,
+        sent().filter(({ type }) => type === command),
+        () => data,
+      ),
+    );
+  const sentTypes = () => sent().map(({ type }) => type);
+  const model = { provider: "p", id: "m" };
+  await answer("get_state", { model });
+  await keydown(composer, "Enter");
+  expect(send.disabled).toBe(true);
+  expect(sentTypes()).not.toContain("prompt");
+  expect(composer.value).toBe("bonjour");
+  // Side requests wait for both replies the view needs.
+  expect(sentTypes()).not.toContain("get_available_commands");
+  expect(sentTypes()).not.toContain("get_session_stats");
 
   // An OMP older than 18.5 leaves `get_btw_history` unanswered.
-  await act(async () =>
-    respond(
-      emit,
-      sent().filter(({ type }) => type !== "get_btw_history"),
-    ),
-  );
-  expect(composer.disabled).toBe(false);
+  await answer("get_messages");
   expect(status()).toBeUndefined();
   expect(container.textContent).toContain(s.emptyTitle);
+  expect(send.disabled).toBe(false);
+  expect(composer.value).toBe("bonjour");
+  await keydown(composer, "Enter");
+  expect(sent().pop()).toMatchObject({ type: "prompt", message: "bonjour" });
+  // Untouched, the picker never asks OMP for its models: the prompt is not queued behind them.
+  expect(sentTypes()).not.toContain("get_available_models");
+
+  await answer("get_available_commands", {
+    commands: [{ name: "compact", source: "builtin" }],
+  });
+  await answer("get_session_stats", { contextUsage: { percent: 42 } });
+  expect(readChatCommandCatalog().map(({ name }) => name)).toContain("compact");
+  expect(container.textContent).toContain(s.context(42));
+
+  // A new run: its picker, opened before any prompt, lists and switches the models.
+  await render({ state: "running", starting: false, runRevision: 2 });
+  await answer("get_state", { model });
+  await answer("get_messages");
+  const picker = () =>
+    container.querySelector<HTMLSelectElement>(`[aria-label="${s.model}"]`)!;
+  const prompts = sentTypes().filter((type) => type === "prompt").length;
+  expect(picker().disabled).toBe(false);
+  expect(picker().textContent).not.toContain("other");
+  await act(async () => {
+    picker().dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    picker().dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  });
+  await keydown(picker(), "ArrowDown");
+  expect(
+    sentTypes().filter((type) => type === "get_available_models"),
+  ).toHaveLength(1);
+  await answer("get_available_models", {
+    models: [model, { provider: "p", id: "other" }],
+  });
+  expect(picker().textContent).toContain("other");
+  await act(async () => {
+    picker().value = "p/other";
+    picker().dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(sent().pop()).toMatchObject({
+    type: "set_model",
+    provider: "p",
+    modelId: "other",
+  });
+  expect(sentTypes().filter((type) => type === "prompt")).toHaveLength(prompts);
 });
 
 it("sends other files by path, showing each until done and dropping a cancelled one", async () => {
@@ -530,9 +611,7 @@ it("keeps typing out of the composer when OMP withdraws a secret before or after
   };
 
   await withdrawSecret("before");
-  expect(composer.disabled).toBe(true);
   await act(async () => respond(emit, sent()));
-  expect(composer.disabled).toBe(false);
   expect(document.activeElement).not.toBe(composer);
 
   await act(async () => composer.focus());
@@ -561,13 +640,18 @@ it("focuses approvals without arming them, preserving text and file drafts", asy
   };
 
   await requestApproval("replayed");
-  expect(document.activeElement?.getAttribute("role")).toBe("group");
+  const replayed = document.activeElement as HTMLElement;
+  expect(replayed.getAttribute("role")).toBe("group");
+  // The user returns to the empty draft before the history: loading it keeps that focus.
+  const draft = container.querySelector("textarea")!;
+  await act(async () => draft.focus());
   await act(async () =>
     respond(emit, sent(), (type) =>
       type === "get_state" ? { isStreaming: true } : {},
     ),
   );
-  expect(document.activeElement?.getAttribute("role")).toBe("group");
+  expect(document.activeElement).toBe(draft);
+  await act(async () => replayed.focus());
   await press("Escape");
   expect(sent()).toContainEqual({
     type: "extension_ui_response",
@@ -575,15 +659,24 @@ it("focuses approvals without arming them, preserving text and file drafts", asy
     value: "Deny",
   });
   await requestApproval("no-goal");
-  expect(document.activeElement?.getAttribute("role")).toBe("group");
+  const approval = document.activeElement as HTMLElement;
+  expect(approval.getAttribute("role")).toBe("group");
+  // A goal appearing keeps the user on the empty draft they returned to.
+  await act(async () => draft.focus());
   await act(async () => {
     emit({
       type: "goal_updated",
       goal: { objective: "Vérifie le projet", status: "active" },
     });
   });
-  expect(document.activeElement?.getAttribute("role")).toBe("group");
+  expect(document.activeElement).toBe(draft);
+  await act(async () => approval.focus());
   await press("Escape");
+  expect(sent()).toContainEqual({
+    type: "extension_ui_response",
+    id: "no-goal",
+    value: "Deny",
+  });
   await render(false);
   await requestApproval("hidden");
   await reopen();
@@ -795,7 +888,6 @@ it("asks a side question during a turn, streams it apart, stops it and follows i
 
 it("answers permission requests and ask questions in the dock", async () => {
   const { emit, sent } = await openConversation();
-  await act(async () => respond(emit, sent()));
   const title = "Publish the report?";
   await act(async () =>
     emit({
@@ -809,8 +901,20 @@ it("answers permission requests and ask questions in the dock", async () => {
     }),
   );
   expect(container.textContent).toContain(s.permissionRequest(title));
-  expect(document.activeElement?.textContent).toBe("Deny");
-  await act(async () => (document.activeElement as HTMLElement).click());
+  const deny = document.activeElement as HTMLElement;
+  expect(deny.textContent).toBe("Deny");
+  // Replayed before get_state: its goal keeps the user on the empty draft they returned to.
+  const draft = container.querySelector("textarea")!;
+  await act(async () => draft.focus());
+  await act(async () =>
+    respond(emit, sent(), (type) =>
+      type === "get_state"
+        ? { goal: { goal: { objective: "Publie", status: "active" } } }
+        : {},
+    ),
+  );
+  expect(document.activeElement).toBe(draft);
+  await act(async () => deny.click());
   expect(sent().pop()).toEqual({
     type: "extension_ui_response",
     id: "ui-permission",

@@ -185,6 +185,7 @@ export function AgentConversation({
   const submission = useRef(0);
   const { state } = conversation;
   const { entries, dialogs, busy, compacting, commands } = state;
+  const canDraft = starting || running;
   const ready = running && conversation.loaded;
   const loading = starting || (running && !conversation.loaded);
   const idle = ready && !busy && !compacting && !switching;
@@ -214,13 +215,13 @@ export function AgentConversation({
 
   useEffect(() => {
     const from = deferredFocus.current;
-    if (!ready || from === undefined) return;
+    if (!canDraft || from === undefined) return;
     deferredFocus.current = undefined;
     // The user moved the focus while the run started: it stays there.
     const active = document.activeElement;
     if (visible && (active === from || active === document.body))
       composer.current?.focus();
-  }, [ready, visible]);
+  }, [canDraft, visible]);
 
   useEffect(() => {
     const element = history.current;
@@ -674,12 +675,10 @@ export function AgentConversation({
   }, [dialog, visible]);
   useEffect(() => {
     if (!handOffToDialog) return;
-    const panel = dock.current;
-    const chat = panel?.parentElement;
-    const request = panel?.querySelector<HTMLElement>(
+    const request = dock.current?.querySelector<HTMLElement>(
       ".agent-conversation-dialog",
     );
-    if (!panel || !chat || !request) return;
+    if (!request) return;
 
     // On arrival or return, Escape should refuse, but Enter must not approve.
     const active = document.activeElement;
@@ -693,8 +692,16 @@ export function AgentConversation({
       approval && active === document.body && focusRequest !== null;
     if ((emptyComposer || takeApproval) && !isModalOpen())
       request.focus({ preventScroll: true });
-
-    if (!hasGoal) return;
+    // Only arrival, return or a focus request trigger it: a goal appearing or the history loading must not take the focus back.
+  }, [visible, dialog?.id, focusRequest]);
+  useEffect(() => {
+    if (!handOffToDialog || !hasGoal) return;
+    const panel = dock.current;
+    const chat = panel?.parentElement;
+    const request = panel?.querySelector<HTMLElement>(
+      ".agent-conversation-dialog",
+    );
+    if (!panel || !chat || !request) return;
     const reveal = () => {
       const active = document.activeElement;
       if (!request.contains(active) || isModalOpen()) return;
@@ -709,7 +716,7 @@ export function AgentConversation({
     observer.observe(panel);
     observer.observe(request);
     return () => observer.disconnect();
-  }, [handOffToDialog, approval, hasGoal, dialog?.id, focusRequest, ready]);
+  }, [handOffToDialog, hasGoal, dialog?.id, focusRequest]);
   const dialogView = dialog ? (
     <AgentConversationDialog
       key={dialog.id}
@@ -952,7 +959,8 @@ export function AgentConversation({
             setPending(pendingNow.current.filter((item) => item.id !== id))
           }
           conversation={state}
-          running={ready}
+          canDraft={canDraft}
+          ready={ready}
           idle={idle}
           locked={switching}
           onSubmit={submit}
@@ -966,6 +974,8 @@ export function AgentConversation({
             );
             if (model) void conversation.setModel(model);
           }}
+          onModelsOpen={conversation.loadModels}
+          modelsLoading={conversation.modelsLoading}
           onThinkingLevelChange={(level) =>
             void conversation.setThinkingLevel(level)
           }

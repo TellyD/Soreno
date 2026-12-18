@@ -199,6 +199,40 @@ it.each([false, true])(
   },
 );
 
+it("ignores closed-trigger letters when options change after focus", async () => {
+  const render = (loaded: boolean) =>
+    act(async () =>
+      root.render(
+        <Select
+          value="astra"
+          options={loaded ? [options[0], options[2]] : [options[0]]}
+          search={{
+            ...search,
+            loading: loaded ? undefined : "Loading models",
+            dynamic: true,
+          }}
+          onValueChange={onChange}
+        />,
+      ),
+    );
+  vi.useFakeTimers();
+  try {
+    await render(false);
+    // Base UI freezes the typeahead labels on a timeout after focus.
+    await act(async () => {
+      trigger().focus();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await render(true);
+    // "l" matches the frozen loading row, whose index now holds GPT-5.6-Sol.
+    await key(trigger(), "l");
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(onChange).not.toHaveBeenCalled();
+  expect(trigger().getAttribute("aria-expanded")).toBe("false");
+});
+
 it("does not open a disabled select", async () => {
   await act(async () => root.render(<Harness disabled />));
   await act(async () => trigger().click());

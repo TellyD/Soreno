@@ -17,6 +17,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ClipboardEvent,
@@ -105,7 +106,8 @@ type AgentConversationComposerProps = {
     | "modelPreset"
     | "stats"
   >;
-  running: boolean;
+  canDraft: boolean;
+  ready: boolean;
   /** Running, with no step, compaction or conversation switch in progress. */
   idle: boolean;
   /** A conversation switch is pending: the draft can be neither edited nor sent. */
@@ -114,6 +116,8 @@ type AgentConversationComposerProps = {
   onAbort: () => void;
   presets: readonly string[];
   onModelChange: (modelKey: string) => void;
+  onModelsOpen: () => void;
+  modelsLoading: boolean;
   onPresetChange: (name: string | null) => void;
   onThinkingLevelChange: (level: string) => void;
   onNewConversation: () => void;
@@ -183,13 +187,16 @@ export function AgentConversationComposer({
   pending,
   onCancelPending,
   conversation,
-  running,
+  canDraft,
+  ready,
   idle,
   locked,
   onSubmit,
   onAbort,
   presets,
   onModelChange,
+  onModelsOpen,
+  modelsLoading,
   onPresetChange,
   onThinkingLevelChange,
   onNewConversation,
@@ -517,26 +524,31 @@ export function AgentConversationComposer({
   function onPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
     if (locked) return event.preventDefault();
     const files = Array.from(event.clipboardData.files);
-    if (files.length > 0) {
+    const text = event.clipboardData.types.includes("text/plain");
+    // Files wait for OMP; until then a paste that carries text keeps it.
+    if (files.length > 0 && (ready || !text)) {
       event.preventDefault();
       onAttach(files);
-    } else if (!event.clipboardData.types.includes("text/plain"))
-      onPasteWithoutFiles();
+    } else if (!text) onPasteWithoutFiles();
   }
 
   const models = conversation.models;
   const currentModel = conversation.model;
-  const modelOptions = modelSelectOptions(models);
-  // The running model may not be in the list (credentials removed since): keep it shown.
-  if (
-    currentModel &&
-    !models.some((model) => modelKey(model) === modelKey(currentModel))
-  )
-    modelOptions.unshift({
-      value: modelKey(currentModel),
-      label: currentModel.name,
-      description: currentModel.provider,
-    });
+  const modelOptions = useMemo(() => {
+    const options = modelSelectOptions(models);
+    if (!currentModel) return options;
+    const key = modelKey(currentModel);
+    const index = options.findIndex((option) => option.value === key);
+    // First so the keyboard highlight keeps it on arrival; kept even if dropped from the list (credentials removed).
+    if (index < 0)
+      options.unshift({
+        value: key,
+        label: currentModel.name,
+        description: currentModel.provider,
+      });
+    else if (index > 0) options.unshift(options.splice(index, 1)[0]);
+    return options;
+  }, [models, currentModel]);
 
   return (
     <div className="agent-conversation-composer">
@@ -712,7 +724,7 @@ export function AgentConversationComposer({
             aria-activedescendant={
               suggestions > 0 ? `${mentionListId}-${mentionIndex}` : undefined
             }
-            disabled={!running}
+            disabled={!canDraft}
             // Stays focusable during a switch, so the draft is kept in view.
             readOnly={locked}
             onChange={(event) => {
@@ -741,7 +753,7 @@ export function AgentConversationComposer({
           <IconButton
             aria-label={s.attach}
             title={s.attach}
-            disabled={!running || locked}
+            disabled={!ready || locked}
             onClick={() => picker.current?.click()}
           >
             <Paperclip />
@@ -788,12 +800,18 @@ export function AgentConversationComposer({
               size="small"
               popupClassName="agent-conversation-select-popup"
               aria-label={s.model}
-              disabled={!idle || modelOptions.length < 2}
+              disabled={!idle}
               value={modelKey(currentModel)}
               valueLabel={currentModel.name}
               options={modelOptions}
               onValueChange={onModelChange}
-              search={{ placeholder: s.modelSearch, empty: s.noModel }}
+              onOpenChange={(open) => open && onModelsOpen()}
+              search={{
+                placeholder: s.modelSearch,
+                empty: s.noModel,
+                loading: modelsLoading ? s.modelsLoading : undefined,
+                dynamic: true,
+              }}
             />
           ) : null}
           {conversation.thinkingLevels.length > 1 &&
@@ -904,7 +922,7 @@ export function AgentConversationComposer({
                 aria-label={s.send}
                 title={s.send}
                 disabled={
-                  !running ||
+                  !ready ||
                   conversation.compacting ||
                   locked ||
                   pending.length > 0 ||
