@@ -96,6 +96,7 @@ export function agentConversationDialog(
             text(record.parentToolCallId) ||
             text(record.toolCallId) ||
             waitingToolCall(state, approval[1]),
+          nested: Boolean(text(record.parentToolCallId)),
         };
       const details = Array.isArray(record.optionDetails)
         ? record.optionDetails

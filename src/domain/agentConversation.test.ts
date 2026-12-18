@@ -218,6 +218,7 @@ describe("OMP conversation transcript", () => {
         detail: "Command: npm test",
         options: ["Approve", "Deny"],
         toolCallId: "call-1",
+        nested: false,
       },
       { kind: "confirm", id: "ui-2", title: "Continue?", message: "Really?" },
     ]);
@@ -278,6 +279,7 @@ describe("OMP conversation transcript", () => {
       ...["call-1", "call-2", "eval-1"].map((toolCallId) => ({
         type: "tool_execution_start",
         toolCallId,
+        receivedAt: 1_000,
       })),
       {
         type: "extension_ui_request",
@@ -302,6 +304,25 @@ describe("OMP conversation transcript", () => {
         (dialog) => dialog.kind === "approval" && dialog.toolCallId,
       ),
     ).toEqual(["call-1", "eval-1"]);
+
+    // Answering a nested approval keeps the enclosing call's elapsed time.
+    const ended = apply(
+      [
+        { type: "soreno_dialog_answered", id: "ui-2", receivedAt: 12_000 },
+        {
+          type: "tool_execution_end",
+          toolCallId: "eval-1",
+          result: { content: [] },
+          receivedAt: 13_000,
+        },
+      ],
+      state,
+    );
+    const entry = ended.entries[0];
+    expect(entry.role === "assistant" && entry.blocks[2]).toMatchObject({
+      id: "eval-1",
+      durationMs: 12_000,
+    });
   });
 
   it("reads every question of an ask request", () => {

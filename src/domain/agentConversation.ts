@@ -103,6 +103,8 @@ export type AgentConversationDialog =
       options: string[];
       /** The running tool call waiting for this answer. */
       toolCallId: string | null;
+      /** True when `toolCallId` encloses the gated call, so it already ran before the wait. */
+      nested: boolean;
     }
   | {
       kind: "select";
@@ -1034,6 +1036,7 @@ export function applyAgentConversationRecord(
       // An approved call runs from the answer: the wait is not its duration.
       return answered?.kind === "approval" &&
         answered.toolCallId &&
+        !answered.nested &&
         typeof record.receivedAt === "number"
         ? updateTool(next, answered.toolCallId, (tool) => ({
             ...tool,
