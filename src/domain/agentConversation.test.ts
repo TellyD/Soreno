@@ -218,6 +218,7 @@ describe("OMP conversation transcript", () => {
         detail: "Command: npm test",
         options: ["Approve", "Deny"],
         toolCallId: "call-1",
+        nested: false,
       },
       { kind: "confirm", id: "ui-2", title: "Continue?", message: "Really?" },
     ]);
@@ -254,6 +255,74 @@ describe("OMP conversation transcript", () => {
       answered,
     );
     expect(settled).toMatchObject({ busy: false, dialogs: [] });
+  });
+
+  it("links an approval to the call OMP names, or to the enclosing call of a nested one", () => {
+    const call = (id: string, name: string) => ({
+      type: "toolCall",
+      id,
+      name,
+      arguments: {},
+    });
+    const state = apply([
+      {
+        type: "message_start",
+        message: {
+          role: "assistant",
+          content: [
+            call("call-1", "bash"),
+            call("call-2", "bash"),
+            call("eval-1", "eval"),
+          ],
+        },
+      },
+      ...["call-1", "call-2", "eval-1"].map((toolCallId) => ({
+        type: "tool_execution_start",
+        toolCallId,
+        receivedAt: 1_000,
+      })),
+      {
+        type: "extension_ui_request",
+        id: "ui-1",
+        method: "select",
+        title: "Allow tool: bash\nCommand: a",
+        options: ["Approve"],
+        toolCallId: "call-1",
+      },
+      {
+        type: "extension_ui_request",
+        id: "ui-2",
+        method: "select",
+        title: "Allow tool: bash\nCommand: b",
+        options: ["Approve"],
+        toolCallId: "inner-1",
+        parentToolCallId: "eval-1",
+      },
+    ]);
+    expect(
+      state.dialogs.map(
+        (dialog) => dialog.kind === "approval" && dialog.toolCallId,
+      ),
+    ).toEqual(["call-1", "eval-1"]);
+
+    // Answering a nested approval keeps the enclosing call's elapsed time.
+    const ended = apply(
+      [
+        { type: "soreno_dialog_answered", id: "ui-2", receivedAt: 12_000 },
+        {
+          type: "tool_execution_end",
+          toolCallId: "eval-1",
+          result: { content: [] },
+          receivedAt: 13_000,
+        },
+      ],
+      state,
+    );
+    const entry = ended.entries[0];
+    expect(entry.role === "assistant" && entry.blocks[2]).toMatchObject({
+      id: "eval-1",
+      durationMs: 12_000,
+    });
   });
 
   it("reads every question of an ask request", () => {
