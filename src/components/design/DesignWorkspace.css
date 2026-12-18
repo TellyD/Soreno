@@ -26,7 +26,19 @@
 /* Docked to the top edge like the board toolbar. */
 .design-workspace .design-canvas:not(.is-presenting) > .design-canvas-toolbar {
   border-top-width: 0;
-  border-radius: 0 0 var(--control-radius) var(--control-radius);
+}
+
+/* Joined to the board toolbar, whose right border separates them. */
+.design-workspace
+  .design-canvas:not(.is-presenting)
+  > .design-canvas-selection {
+  border-left-width: 0;
+  border-radius: 0 0 var(--control-radius) 0;
+}
+
+.design-workspace:has(> .design-canvas > .design-canvas-selection)
+  > .design-toolbar {
+  border-bottom-right-radius: 0;
 }
 
 .design-workspace
@@ -148,6 +160,11 @@
     max-width: calc(100% - 12px);
   }
 
+  .design-workspace:has(> .design-canvas > .design-canvas-selection)
+    > .design-toolbar {
+    border-bottom-right-radius: var(--control-radius);
+  }
+
   /* The second row keeps its top border; selection and zoom stay docked to the side edges. */
   .design-workspace
     .design-canvas:not(.is-presenting)
@@ -157,13 +174,11 @@
 
   .design-workspace .design-canvas-selection {
     grid-area: 2 / 1 / 3 / 3;
-    margin-left: 0;
   }
 
   .design-workspace
     .design-canvas:not(.is-presenting)
     > .design-canvas-selection {
-    border-left-width: 0;
     border-radius: 0 var(--control-radius) var(--control-radius) 0;
   }
 
@@ -200,6 +215,7 @@
     grid-column: 1 / -1;
     justify-self: start;
     max-width: calc(100% - 12px);
+    border-bottom-right-radius: var(--control-radius);
   }
 
   .design-workspace:has(> .design-toolbar > :nth-child(11))
@@ -212,13 +228,11 @@
   .design-workspace:has(> .design-toolbar > :nth-child(11))
     .design-canvas-selection {
     grid-area: 2 / 1 / 3 / 3;
-    margin-left: 0;
   }
 
   .design-workspace:has(> .design-toolbar > :nth-child(11))
     .design-canvas:not(.is-presenting)
     > .design-canvas-selection {
-    border-left-width: 0;
     border-radius: 0 var(--control-radius) var(--control-radius) 0;
   }
 

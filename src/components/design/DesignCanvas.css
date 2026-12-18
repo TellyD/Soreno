@@ -188,7 +188,6 @@
   inset: auto;
   grid-area: 1 / 2;
   justify-self: start;
-  margin-left: 8px;
   color: var(--text-muted);
   font-size: var(--control-font-size);
 }
