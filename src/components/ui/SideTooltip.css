@@ -1,0 +1,40 @@
+.side-tooltip-positioner {
+  z-index: 100;
+}
+
+.side-tooltip-positioner[data-anchor-hidden] {
+  visibility: hidden;
+}
+
+.side-tooltip {
+  max-width: min(360px, var(--available-width));
+  border-radius: 8px;
+  padding: 6px 11px;
+  color: var(--surface);
+  background: var(--text-strong);
+  font-size: 13px;
+  font-weight: 560;
+  line-height: 1.3;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity 120ms ease,
+    transform 120ms ease;
+}
+
+.side-tooltip:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+  transform: translateX(-4px) scale(0.96);
+}
+
+.side-tooltip[data-instant] {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-tooltip {
+    transition: none;
+  }
+}

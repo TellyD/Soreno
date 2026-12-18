@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type Dispatch,
@@ -60,7 +61,9 @@ import {
 import {
   agentInboxAge,
   agentReturnAt,
+  agentSettledDeadline,
   agentSnoozed,
+  agentTimeLeft,
   agentWokeAt,
   agentSnoozeLeft,
   SETTLED_INITIAL_COUNT,
@@ -70,10 +73,13 @@ import {
   agentPrioritySections,
   inboxScopeProjectIds,
 } from "../../domain/agentWorkspaceView";
+import { mediumDateTimeFormat } from "../../domain/dateTime";
 import { projectNameWithoutBranch } from "../../domain/projectGit";
+import { useI18n } from "../../i18n";
 import { NavItem } from "../SidebarNav";
 import { IconButton } from "../ui/IconButton";
 import { MenuItem, MenuSurface } from "../ui/Menu";
+import { SideTooltip } from "../ui/SideTooltip";
 import type { AgentProjectGroup } from "./AgentForms";
 import { AgentSnoozeItems } from "./AgentSessionActions";
 import {
@@ -300,6 +306,8 @@ export function AgentProjectRail({
 }: AgentProjectRailProps) {
   const s = useAgentStrings();
   const gitStrings = useGitStrings();
+  const { locale } = useI18n();
+  const dateTime = useMemo(() => mediumDateTimeFormat(locale), [locale]);
   const sessionTriggers = useRef(
     new Map<string, { current: HTMLButtonElement | null }>(),
   );
@@ -1188,6 +1196,32 @@ export function AgentProjectRail({
       </div>
     ) : null;
   };
+  function settledDetails(session: AgentSession, settledAt: string) {
+    const days = inbox.settledRetentionDays;
+    const since = s.settledOn(dateTime.format(Date.parse(settledAt)));
+    if (days === null) return { label: since, indicator: null };
+    if (days === 0)
+      return { label: `${since}\n${s.deletionDisabled}`, indicator: "∞" };
+    const reason = inbox.settledProtection(session);
+    if (reason)
+      return {
+        label: `${since}\n${s.settledProtection[reason]}`,
+        indicator: "∞",
+      };
+    const deadline = agentSettledDeadline(settledAt, days);
+    const left = agentTimeLeft(deadline, inbox.now);
+    return {
+      label: `${since}\n${s.deleteFrom(dateTime.format(deadline))}${
+        left.count === 0 ? `\n${s.deletionPending}` : ""
+      }`,
+      indicator: (
+        <>
+          <Trash2 size={11} aria-hidden="true" />
+          {s.shortSpan(left.count, left.unit)}
+        </>
+      ),
+    };
+  }
   const prioritySession =
     (section: PrioritySection, ids: readonly string[]) =>
     (session: AgentSession, index: number) => {
@@ -1255,7 +1289,13 @@ export function AgentProjectRail({
         section === "snoozed" && record?.snoozedUntil
           ? agentSnoozeLeft(record.snoozedUntil, inbox.now)
           : undefined;
-      const age = agentInboxAge(agentReturnAt(session, record), inbox.now);
+      const settled =
+        section === "settled" && record?.settledAt
+          ? settledDetails(session, record.settledAt)
+          : null;
+      const age = slim
+        ? null
+        : agentInboxAge(agentReturnAt(session, record), inbox.now);
       const inRange =
         range?.section === section && rangeSet?.has(session.id) === true;
       const action =
@@ -1405,7 +1445,7 @@ export function AgentProjectRail({
                 <WorkingDuration since={turnStart} />
               ) : null}
             </span>
-          ) : (
+          ) : settled ? null : (
             <span
               className="agent-priority-reason agent-priority-age"
               aria-hidden="true"
@@ -1425,7 +1465,71 @@ export function AgentProjectRail({
               )}
             </span>
           )}
+          {settled?.indicator ? (
+            <span className="agent-priority-reason" aria-hidden="true">
+              {settled.indicator}
+            </span>
+          ) : null}
         </>
+      );
+      const provider = [
+        agentProviderLabel(session.executable),
+        taskRepositories,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const select = (
+        <button
+          type="button"
+          className="agent-priority-session"
+          title={settled ? undefined : provider}
+          aria-description={settled?.label}
+          aria-current={activeSessionId === session.id ? "page" : undefined}
+          disabled={navigationDisabled}
+          draggable={!navigationDisabled}
+          onDragStart={(event) => {
+            event.dataTransfer.setData(sessionDragType, session.id);
+            event.dataTransfer.effectAllowed = "move";
+            // The button only covers the card: drag the card it lies under.
+            event.dataTransfer.setDragImage(
+              event.currentTarget.parentElement ?? event.currentTarget,
+              event.nativeEvent.offsetX,
+              event.nativeEvent.offsetY,
+            );
+            draggedRef.current = session.id;
+            // Revealing the drop targets within dragstart would move the row and abort the drag.
+            window.setTimeout(() => {
+              if (draggedRef.current === session.id) setDragged(session.id);
+            });
+          }}
+          onDragEnd={() => {
+            draggedRef.current = null;
+            setDragged(null);
+            setDropTarget(null);
+          }}
+          onClick={() => selectSession(session)}
+        >
+          <span className="sr-only">
+            {[
+              sessionName(session),
+              projectName,
+              context,
+              branch,
+              startingSessionId === session.id
+                ? s.startingShort
+                : pill
+                  ? s.statusPills[pill]
+                  : statusLabel(session.id),
+              snoozeLeft === undefined
+                ? null
+                : snoozeLeft
+                  ? s.shortSpan(snoozeLeft.count, snoozeLeft.unit)
+                  : s.snoozePresets.indefinitely,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+        </button>
       );
       return (
         <li
@@ -1449,59 +1553,13 @@ export function AgentProjectRail({
               </>
             )}
           >
-            <button
-              type="button"
-              className="agent-priority-session"
-              // Card spans let hover through, so the button carries the group worktree's repositories.
-              title={[agentProviderLabel(session.executable), taskRepositories]
-                .filter(Boolean)
-                .join(" · ")}
-              aria-current={activeSessionId === session.id ? "page" : undefined}
-              disabled={navigationDisabled}
-              draggable={!navigationDisabled}
-              onDragStart={(event) => {
-                event.dataTransfer.setData(sessionDragType, session.id);
-                event.dataTransfer.effectAllowed = "move";
-                // The button only covers the card: drag the card it lies under.
-                event.dataTransfer.setDragImage(
-                  event.currentTarget.parentElement ?? event.currentTarget,
-                  event.nativeEvent.offsetX,
-                  event.nativeEvent.offsetY,
-                );
-                draggedRef.current = session.id;
-                // Revealing the drop targets within dragstart would move the row and abort the drag.
-                window.setTimeout(() => {
-                  if (draggedRef.current === session.id) setDragged(session.id);
-                });
-              }}
-              onDragEnd={() => {
-                draggedRef.current = null;
-                setDragged(null);
-                setDropTarget(null);
-              }}
-              onClick={() => selectSession(session)}
-            >
-              <span className="sr-only">
-                {[
-                  sessionName(session),
-                  projectName,
-                  context,
-                  branch,
-                  startingSessionId === session.id
-                    ? s.startingShort
-                    : pill
-                      ? s.statusPills[pill]
-                      : statusLabel(session.id),
-                  snoozeLeft === undefined
-                    ? null
-                    : snoozeLeft
-                      ? s.shortSpan(snoozeLeft.count, snoozeLeft.unit)
-                      : s.snoozePresets.indefinitely,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </span>
-            </button>
+            {settled ? (
+              <SideTooltip label={`${provider}\n${settled.label}`}>
+                {select}
+              </SideTooltip>
+            ) : (
+              select
+            )}
             {/* Like T3 Code, Snoozed and Settled rows take one slim line. */}
             {slim ? (
               <span className="agent-priority-slim">

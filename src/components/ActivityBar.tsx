@@ -3,6 +3,7 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { useAgentTabReorder } from "../hooks/useAgentTabReorder";
 import { CountBadge } from "./ui/CountBadge";
 import { IconButton } from "./ui/IconButton";
+import { SideTooltip } from "./ui/SideTooltip";
 import "./ActivityBar.css";
 
 type ActivityBarProps = {
@@ -51,41 +52,25 @@ export function ActivityBarItem({
   ...props
 }: ActivityBarItemProps) {
   return (
-    <Tooltip.Root>
-      <Tooltip.Trigger
-        render={
-          <IconButton
-            size="large"
-            className="activity-bar-item"
-            selected={selected}
-            aria-current={selected ? "page" : undefined}
-            aria-label={label}
-            {...props}
-          >
-            {icon}
-            {badge > 0 ? (
-              <CountBadge
-                className="activity-bar-badge"
-                count={badge}
-                aria-hidden="true"
-              />
-            ) : null}
-          </IconButton>
-        }
-      />
-      <Tooltip.Portal>
-        <Tooltip.Positioner
-          className="activity-bar-tooltip-positioner"
-          side="right"
-          sideOffset={8}
-          collisionPadding={8}
-        >
-          <Tooltip.Popup className="activity-bar-tooltip">
-            {label}
-          </Tooltip.Popup>
-        </Tooltip.Positioner>
-      </Tooltip.Portal>
-    </Tooltip.Root>
+    <SideTooltip label={label}>
+      <IconButton
+        size="large"
+        className="activity-bar-item"
+        selected={selected}
+        aria-current={selected ? "page" : undefined}
+        aria-label={label}
+        {...props}
+      >
+        {icon}
+        {badge > 0 ? (
+          <CountBadge
+            className="activity-bar-badge"
+            count={badge}
+            aria-hidden="true"
+          />
+        ) : null}
+      </IconButton>
+    </SideTooltip>
   );
 }
 

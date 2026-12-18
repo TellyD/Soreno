@@ -47,6 +47,20 @@ export const agentInboxStringsEn = {
   autoSettleNever: "Never",
   sessionsSettled: (count: number) =>
     count === 1 ? "Session settled" : `${count} sessions settled`,
+  settledOn: (date: string) => `Settled: ${date}`,
+  deleteFrom: (date: string) => `Auto-delete after ${date}`,
+  deletionPending: "Pending automatic cleanup",
+  deletionDisabled: "Automatic deletion is off",
+  settledProtection: {
+    favorite: "Kept as a favorite",
+    pinned: "Kept while pinned",
+    automation: "Kept while linked to an automation",
+    issue: "Kept while linked to an issue",
+    selected: "Kept while selected",
+    busy: "Kept while active or awaiting your attention",
+    disconnected: "Kept while the SSH project is not connected",
+    terminal: "Kept while the terminal is running",
+  },
   settledSessionsDeleted: (count: number) =>
     count === 1
       ? "Old settled session deleted"
@@ -120,6 +134,20 @@ export const agentInboxStringsFr: typeof agentInboxStringsEn = {
   autoSettleNever: "Jamais",
   sessionsSettled: (count: number) =>
     count === 1 ? "Session terminée" : `${count} sessions terminées`,
+  settledOn: (date: string) => `Terminée le ${date}`,
+  deleteFrom: (date: string) => `Suppression à partir du ${date}`,
+  deletionPending: "En attente du nettoyage automatique",
+  deletionDisabled: "Suppression automatique désactivée",
+  settledProtection: {
+    favorite: "Conservée car en favori",
+    pinned: "Conservée tant qu’elle est épinglée",
+    automation: "Conservée tant qu’elle est liée à une automatisation",
+    issue: "Conservée tant qu’elle est liée à une issue",
+    selected: "Conservée tant qu’elle est sélectionnée",
+    busy: "Conservée tant qu’elle est active ou requiert votre attention",
+    disconnected: "Conservée tant que le projet SSH n’est pas connecté",
+    terminal: "Conservée tant que le terminal est en cours d’exécution",
+  },
   settledSessionsDeleted: (count: number) =>
     count === 1
       ? "Ancienne session terminée supprimée"

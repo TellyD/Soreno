@@ -26,8 +26,15 @@ type SelectProps = Omit<
   valueLabel?: ReactNode;
   options: readonly SelectOption[];
   onValueChange: (value: string) => void;
-  // A filter field at the top of the list, for long lists.
-  search?: { placeholder: string; empty: string };
+  onOpenChange?: (open: boolean) => void;
+  // A filter field at the top of the list; `loading` keeps a row through filtering so the highlight stays anchored.
+  // `dynamic`: options change while the trigger has focus.
+  search?: {
+    placeholder: string;
+    empty: string;
+    loading?: string;
+    dynamic?: boolean;
+  };
 };
 
 type SelectOption = {
@@ -95,13 +102,18 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
       valueLabel,
       options,
       onValueChange,
+      onOpenChange,
       search,
       onKeyDown,
       ...props
     },
     ref,
   ) {
-    const [open, setOpen] = useState(false);
+    const [open, setOpenState] = useState(false);
+    const setOpen = (next: boolean) => {
+      setOpenState(next);
+      onOpenChange?.(next);
+    };
     const triggerRef = useRef<HTMLButtonElement>(null);
     useImperativeHandle(ref, () => triggerRef.current!);
     const { contains } = Combobox.useFilter();
@@ -127,12 +139,22 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
       }
     }
 
-    if (search)
+    if (search) {
+      // Last, so the selection keeps its index when the options arrive.
+      const loading: SelectOption | null = search.loading
+        ? {
+            value: "\0app-select-loading",
+            label: search.loading,
+            disabled: true,
+          }
+        : null;
       return (
         <Combobox.Root
-          items={options}
+          items={loading ? [...options, loading] : options}
           value={selected ?? null}
           onValueChange={(option) => {
+            // Closed-trigger typeahead matches labels frozen at focus but selects by index, so changed options pick the wrong one.
+            if (!open && search.dynamic) return;
             // Closed-trigger typeahead in Base UI Combobox can match disabled items.
             if (option && !option.disabled) onValueChange(option.value);
           }}
@@ -140,6 +162,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
           itemToStringValue={(option) => option.value}
           isItemEqualToValue={(option, other) => option.value === other.value}
           filter={(option, query) =>
+            option === loading ||
             [option.label, option.hint, option.description, option.value].some(
               (text) => !!text && contains(text, query),
             )
@@ -219,6 +242,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
           </Combobox.Portal>
         </Combobox.Root>
       );
+    }
 
     return (
       <SelectPrimitive.Root

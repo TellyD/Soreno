@@ -23,12 +23,6 @@ type Request = (
   record: AgentConversationRecord,
 ) => Promise<AgentConversationRecord | null>;
 
-/** State that a conversation switch may change, besides its messages; a model brings its levels. */
-const CONVERSATION_STATE = [
-  "get_state",
-  "get_session_stats",
-  "get_available_thinking_levels",
-];
 /** Tool durations are measured on Soreno's clock: OMP's records carry no time. */
 const TIMED: Record<string, true> = {
   tool_execution_start: true,
@@ -46,12 +40,13 @@ function reducer(
 
 /** Asks OMP for the conversation it holds; false when a request went unanswered. */
 async function loadConversation(request: Request) {
+  const answers = Promise.all([
+    request({ type: "get_state" }),
+    request({ type: "get_messages" }),
+  ]);
   // Not awaited: an OMP older than 18.5 refuses a command it does not know without its id.
   void request({ type: "get_btw_history" });
-  const answers = await Promise.all(
-    [...CONVERSATION_STATE, "get_messages"].map((type) => request({ type })),
-  );
-  return answers.every((answer) => answer);
+  return (await answers).every((answer) => answer);
 }
 
 /** Pending requests get `null` once no response can come anymore. */
@@ -85,6 +80,9 @@ export function useAgentConversation(
   const nextRequest = useRef(1);
   // A command sent before the subscription would lose its response: requests await it.
   const subscribed = useRef(Promise.resolve(false));
+  // The run's model list, fetched once per run; cleared on failure so a reopening retries.
+  const models = useRef<Promise<unknown> | null>(null);
+  const [modelsLoading, setModelsLoading] = useState(false);
 
   const fail = useCallback((reason: unknown) => {
     dispatch({
@@ -129,9 +127,21 @@ export function useAgentConversation(
     [fail, sessionId],
   );
 
+  // Thinking levels and the context window depend on the model.
+  const loadModelDetails = useCallback(
+    () =>
+      Promise.all([
+        request({ type: "get_available_thinking_levels" }),
+        request({ type: "get_session_stats" }),
+      ]),
+    [request],
+  );
+
   useEffect(() => {
     dispatch({ type: "soreno_reset" });
     setLoaded(false);
+    models.current = null;
+    setModelsLoading(false);
     let ready = (_subscribed: boolean) => {};
     subscribed.current = new Promise((resolve) => (ready = resolve));
     if (!hasRun) {
@@ -231,11 +241,14 @@ export function useAgentConversation(
           close = unsubscribe;
           ready(!exited);
           if (exited) return setLoaded(true);
-          void request({ type: "get_available_models" });
-          void request({ type: "get_available_commands" });
-          void request({ type: "get_subagents" });
           void loadConversation(request).then(() => {
-            if (!closed) setLoaded(true);
+            if (closed) return;
+            setLoaded(true);
+            if (exited) return;
+            void loadModelDetails();
+            // No `get_available_models`: OMP queues prompts behind its model refresh.
+            void send({ type: "get_available_commands" });
+            void send({ type: "get_subagents" });
           });
         },
         (reason: unknown) => {
@@ -253,7 +266,7 @@ export function useAgentConversation(
       close();
       settle(waiting);
     };
-  }, [fail, hasRun, request, runRevision, send, sessionId]);
+  }, [fail, hasRun, loadModelDetails, request, runRevision, send, sessionId]);
 
   const busy = state.busy;
   /** Resolves to whether OMP accepted the message; a refusal is shown as an error notice. */
@@ -345,16 +358,6 @@ export function useAgentConversation(
     [send],
   );
 
-  // Thinking levels and the context window depend on the model.
-  const modelChanged = useCallback(
-    () =>
-      Promise.all([
-        request({ type: "get_available_thinking_levels" }),
-        request({ type: "get_session_stats" }),
-      ]),
-    [request],
-  );
-
   const setModel = useCallback(
     async ({ provider, id }: AgentConversationModel) => {
       const response = await request({
@@ -362,10 +365,22 @@ export function useAgentConversation(
         provider,
         modelId: id,
       });
-      if (response?.success === true) await modelChanged();
+      if (response?.success === true) await loadModelDetails();
     },
-    [modelChanged, request],
+    [loadModelDetails, request],
   );
+
+  const loadModels = useCallback(() => {
+    if (models.current) return;
+    setModelsLoading(true);
+    const loading = request({ type: "get_available_models" }).then((answer) => {
+      // A run replaced meanwhile has reset both.
+      if (models.current !== loading) return;
+      setModelsLoading(false);
+      if (answer?.success !== true) models.current = null;
+    });
+    models.current = loading;
+  }, [request]);
 
   /** `null` leaves the preset for the configured role models. OMP has no RPC command for presets. */
   const setModelPreset = useCallback(
@@ -374,9 +389,9 @@ export function useAgentConversation(
         type: "prompt",
         message: name ? `/modelpreset switch ${name}` : "/modelpreset clear",
       });
-      if (response?.success === true) await modelChanged();
+      if (response?.success === true) await loadModelDetails();
     },
-    [modelChanged, request],
+    [loadModelDetails, request],
   );
 
   const setThinkingLevel = useCallback(
@@ -394,9 +409,13 @@ export function useAgentConversation(
           : {};
       if (response?.success !== true) return false;
       if (data.cancelled === true) return "cancelled";
-      return loadConversation(request);
+      const [loaded, details] = await Promise.all([
+        loadConversation(request),
+        loadModelDetails(),
+      ]);
+      return loaded && details.every((answer) => answer);
     },
-    [request],
+    [loadModelDetails, request],
   );
 
   const newConversation = useCallback(
@@ -423,6 +442,8 @@ export function useAgentConversation(
     removeQueued,
     answer,
     setModel,
+    loadModels,
+    modelsLoading,
     setModelPreset,
     setThinkingLevel,
     newConversation,
