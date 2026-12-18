@@ -85,6 +85,8 @@ codegen-units = 1
 # Full debug info overflows the MSVC PDB limits (LNK1140, exit code 1140).
 [profile.dev]
 debug = "line-tables-only"
+# Incremental cache grew ~3 GB/day on the shared server.
+incremental = false
 
 [profile.dev.package."*"]
 debug = false
