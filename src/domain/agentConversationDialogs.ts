@@ -91,7 +91,11 @@ export function agentConversationDialog(
           tool: approval[1],
           detail: approval[2].trim(),
           options: labels,
-          toolCallId: waitingToolCall(state, approval[1]),
+          // OMP 19.7.1 names the gated call; a nested call has no block of its own.
+          toolCallId:
+            text(record.parentToolCallId) ||
+            text(record.toolCallId) ||
+            waitingToolCall(state, approval[1]),
         };
       const details = Array.isArray(record.optionDetails)
         ? record.optionDetails

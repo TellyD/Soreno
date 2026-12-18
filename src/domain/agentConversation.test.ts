@@ -256,6 +256,54 @@ describe("OMP conversation transcript", () => {
     expect(settled).toMatchObject({ busy: false, dialogs: [] });
   });
 
+  it("links an approval to the call OMP names, or to the enclosing call of a nested one", () => {
+    const call = (id: string, name: string) => ({
+      type: "toolCall",
+      id,
+      name,
+      arguments: {},
+    });
+    const state = apply([
+      {
+        type: "message_start",
+        message: {
+          role: "assistant",
+          content: [
+            call("call-1", "bash"),
+            call("call-2", "bash"),
+            call("eval-1", "eval"),
+          ],
+        },
+      },
+      ...["call-1", "call-2", "eval-1"].map((toolCallId) => ({
+        type: "tool_execution_start",
+        toolCallId,
+      })),
+      {
+        type: "extension_ui_request",
+        id: "ui-1",
+        method: "select",
+        title: "Allow tool: bash\nCommand: a",
+        options: ["Approve"],
+        toolCallId: "call-1",
+      },
+      {
+        type: "extension_ui_request",
+        id: "ui-2",
+        method: "select",
+        title: "Allow tool: bash\nCommand: b",
+        options: ["Approve"],
+        toolCallId: "inner-1",
+        parentToolCallId: "eval-1",
+      },
+    ]);
+    expect(
+      state.dialogs.map(
+        (dialog) => dialog.kind === "approval" && dialog.toolCallId,
+      ),
+    ).toEqual(["call-1", "eval-1"]);
+  });
+
   it("reads every question of an ask request", () => {
     const state = apply([
       {
