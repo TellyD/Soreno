@@ -418,8 +418,12 @@ pub(crate) async fn agent_save_automation(
 pub(crate) async fn agent_delete_automation(
     app: AppHandle,
     session_id: String,
+    forget_locally: bool,
 ) -> Result<(), String> {
-    blocking(app, move |state| state.delete_automation(&session_id)).await
+    blocking(app, move |state| {
+        state.delete_automation(&session_id, forget_locally)
+    })
+    .await
 }
 #[tauri::command]
 pub(crate) async fn agent_run_automation(

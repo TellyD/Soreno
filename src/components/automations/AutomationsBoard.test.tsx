@@ -98,6 +98,7 @@ function Board(
 async function render(
   sessions = [session],
   disconnectedProjectIds: string[] = [],
+  blockedProjectIds: string[] = [],
 ) {
   await act(async () =>
     root.render(
@@ -106,7 +107,7 @@ async function render(
           projects={[project]}
           sessions={sessions}
           disconnectedProjectIds={disconnectedProjectIds}
-          blockedProjectIds={[]}
+          blockedProjectIds={blockedProjectIds}
           onCreateSession={onCreateSession}
           onDeleteSession={onDeleteSession}
           onRenameSession={onRenameSession}
@@ -121,8 +122,8 @@ async function render(
   );
 }
 
-const button = (label: string) =>
-  [...host.querySelectorAll("button")].find(
+const button = (label: string, scope: Element = host) =>
+  [...scope.querySelectorAll("button")].find(
     (item) => item.textContent === label,
   )!;
 
@@ -322,6 +323,53 @@ it("pauses at once from the saved schedule, leaving a pending edit unsaved", asy
   expect(active.getAttribute("aria-checked")).toBe("false");
   expect(host.querySelector("textarea")!.value).toBe("/autre");
   expect(button("Enregistrer").disabled).toBe(false);
+});
+
+it("requires a fresh confirmation to forget an automation after disconnecting", async () => {
+  vi.mocked(api.saveAgentAutomation).mockImplementation(async (input) => ({
+    ...input,
+    runs: [],
+    lastRun: null,
+    seenRunAt: null,
+  }));
+  await render();
+  await createAutomation();
+  const dialog = () => host.querySelector('[role="alertdialog"]');
+  // A dormant project can still remove the remote timer.
+  await render([session], [project.id]);
+  await act(async () => button("Supprimer l’automatisation").click());
+  expect(dialog()).not.toBeNull();
+
+  await render([session], [project.id], [project.id]);
+  expect(dialog()).toBeNull();
+  expect(button("Supprimer l’automatisation")).toBeUndefined();
+  await act(async () => button("Oublier localement").click());
+  expect(dialog()?.textContent).toMatch(/minuteur restera sur le serveur/i);
+  await act(async () => button("Annuler", dialog()!).click());
+  expect(api.deleteAgentAutomation).not.toHaveBeenCalled();
+
+  await act(async () => button("Oublier localement").click());
+  await render();
+  expect(dialog()).toBeNull();
+  expect(button("Oublier localement")).toBeUndefined();
+
+  vi.mocked(api.deleteAgentAutomation).mockImplementation(
+    async (_, forgetLocally) => {
+      if (!forgetLocally) throw new Error("SSH timeout");
+    },
+  );
+  await act(async () => button("Supprimer l’automatisation").click());
+  await act(async () =>
+    button("Supprimer l’automatisation", dialog()!).click(),
+  );
+  expect(notifyError).toHaveBeenCalledWith("SSH timeout");
+  expect(host.querySelector("textarea")!.value).toBe("/revue-du-matin");
+
+  await render([session], [project.id], [project.id]);
+  await act(async () => button("Oublier localement").click());
+  await act(async () => button("Oublier localement", dialog()!).click());
+  expect(dialog()).toBeNull();
+  expect(host.textContent).not.toContain(session.name);
 });
 
 it("renames an automation without reaching its server", async () => {

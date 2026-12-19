@@ -8,8 +8,10 @@ export const loadAgentAutomations = () =>
   invoke<AgentAutomation[]>("agent_automations");
 export const saveAgentAutomation = (automation: AgentAutomationInput) =>
   invoke<AgentAutomation>("agent_save_automation", { automation });
-export const deleteAgentAutomation = (sessionId: string) =>
-  invoke<void>("agent_delete_automation", { sessionId });
+export const deleteAgentAutomation = (
+  sessionId: string,
+  forgetLocally: boolean,
+) => invoke<void>("agent_delete_automation", { sessionId, forgetLocally });
 export const runAgentAutomation = (sessionId: string) =>
   invoke<AgentAutomation>("agent_run_automation", { sessionId });
 export const refreshAgentAutomations = (projectId: string) =>

@@ -443,6 +443,8 @@ export const en = {
     "Timers can’t keep running after logout: ask an administrator to run `sudo loginctl enable-linger $USER` on the server.",
   "backendError.Automation.missingOnServer":
     "This automation is missing from the server: save it again.",
+  "backendError.Automation.projectConnected":
+    "The project is connected. Delete the automation to remove its timer from the server.",
   "backendError.Automation.systemdUnavailable":
     "User systemd is unavailable for this account: automations need a Linux server running systemd as init, with a working `systemctl --user`.",
   "backendError.Automation.timerRejected":
@@ -1393,6 +1395,12 @@ export const en = {
   "automations.deleteTitle": "Delete “{name}”?",
   "automations.deleteDescription":
     "The timer is removed from the server. The session and its history are kept; a run still open continues.",
+  "automations.reconnectToDelete":
+    "Reconnect the project to delete the automation and remove its timer from the server.",
+  "automations.forget": "Forget locally",
+  "automations.forgetTitle": "Forget “{name}” on this computer?",
+  "automations.forgetDescription":
+    "Soreno will remove the automation from this computer only. The timer will stay on the server and may keep launching the agent. The session and its history will be kept.",
   "automations.serverHint":
     "Runs on the server through a systemd user timer, even with Soreno closed. At the scheduled time, a run is skipped while the session is still open.",
   "design.boards": "Switch board",

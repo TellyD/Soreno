@@ -633,17 +633,20 @@ impl AgentSessions {
         Ok(())
     }
 
-    /// A disconnected project only forgets it here, as deleting its sessions does.
-    pub fn delete_automation(&self, session_id: &str) -> Result<()> {
+    pub fn delete_automation(&self, session_id: &str, forget_locally: bool) -> Result<()> {
         id(session_id)?;
         let _connection_change = lock(&self.connection_changes)?;
-        let disconnected = {
+        {
             let store = lock(&self.store)?;
             require(&store.db, session_id)?;
-            let session = require_session(&store, session_id)?;
-            project_disconnected(&store.db, &session.project_id)?
-        };
-        if !disconnected {
+            if forget_locally {
+                let session = require_session(&store, session_id)?;
+                if !project_disconnected(&store.db, &session.project_id)? {
+                    return Err("[Automation/projectConnected] The project is connected. Delete the automation to remove its timer from the server.".into());
+                }
+            }
+        }
+        if !forget_locally {
             let target = self.automation_target(session_id)?;
             run(&target.connection, &remove_script(session_id))?;
         }

@@ -174,16 +174,24 @@ fn a_scheduled_session_cannot_be_deleted_before_its_automation() {
     assert_eq!(state.delete_session("session").unwrap_err(), HAS_AUTOMATION);
     assert_eq!(state.delete_project("project").unwrap_err(), HAS_AUTOMATION);
 
-    // Disconnected, the automation is only forgotten here, without reaching the server.
+    assert!(state
+        .delete_automation("session", true)
+        .unwrap_err()
+        .contains("[Automation/projectConnected]"));
     state
         .set_project_connected_with("project", false, |_, _| Ok(None))
         .unwrap();
+    assert!(state
+        .delete_automation("session", false)
+        .unwrap_err()
+        .contains("[SSH/projectDisconnected]"));
+    assert_eq!(state.delete_session("session").unwrap_err(), HAS_AUTOMATION);
     // The automation keeps a session no favorite holds closed, until it is deleted.
     state.set_session_closed("session", true).unwrap();
     let workspace = state.workspace().unwrap();
     assert_eq!(workspace.closed_session_ids, ["session"]);
     assert_eq!(workspace.automation_session_ids, ["session"]);
-    state.delete_automation("session").unwrap();
+    state.delete_automation("session", true).unwrap();
     assert!(state.automations().unwrap().is_empty());
     assert!(state.workspace().unwrap().closed_session_ids.is_empty());
     state.delete_session("session").unwrap();

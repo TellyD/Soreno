@@ -446,6 +446,8 @@ export const fr = {
     "Impossible de maintenir les minuteurs après déconnexion : faites lancer `sudo loginctl enable-linger $USER` sur le serveur par un administrateur.",
   "backendError.Automation.missingOnServer":
     "Cette automatisation est absente du serveur : enregistrez-la de nouveau.",
+  "backendError.Automation.projectConnected":
+    "Le projet est connecté. Supprimez l’automatisation pour retirer son minuteur du serveur.",
   "backendError.Automation.systemdUnavailable":
     "systemd utilisateur est indisponible pour ce compte : les automatisations exigent un serveur Linux dont systemd est l’init, avec `systemctl --user` fonctionnel.",
   "backendError.Automation.timerRejected":
@@ -1414,6 +1416,12 @@ export const fr = {
   "automations.deleteTitle": "Supprimer « {name} » ?",
   "automations.deleteDescription":
     "Le minuteur est retiré du serveur. La session et son historique sont conservés ; une exécution encore ouverte continue.",
+  "automations.reconnectToDelete":
+    "Reconnectez le projet pour supprimer l’automatisation et retirer son minuteur du serveur.",
+  "automations.forget": "Oublier localement",
+  "automations.forgetTitle": "Oublier « {name} » sur ce poste ?",
+  "automations.forgetDescription":
+    "Soreno retirera l’automatisation de ce poste uniquement. Le minuteur restera sur le serveur et pourra continuer à lancer l’agent. La session et son historique seront conservés.",
   "automations.serverHint":
     "Tourne sur le serveur via un minuteur systemd utilisateur, même Soreno fermé. À l’heure prévue, une exécution est sautée si la session est encore ouverte.",
   "design.boards": "Changer de tableau",

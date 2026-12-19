@@ -324,6 +324,9 @@ export function AutomationsBoard({
             automation={selected?.automation}
             session={selected?.session}
             project={selected?.project}
+            projectBlocked={
+              !!selected && blockedProjectIds.includes(selected.project.id)
+            }
             sshProjects={sshProjects.filter(
               (project) => !blockedProjectIds.includes(project.id),
             )}
@@ -406,9 +409,9 @@ export function AutomationsBoard({
               await run(selected.session.id);
               onServerReached();
             }}
-            onDelete={async () => {
+            onDelete={async (forgetLocally) => {
               if (!selected) return;
-              await remove(selected.session.id);
+              await remove(selected.session.id, forgetLocally);
               onAutomationDeleted(selected.session.id);
               setSelection(null);
             }}
@@ -423,6 +426,7 @@ type AutomationDetailProps = {
   automation?: AgentAutomation;
   session?: AgentSession;
   project?: AgentProject;
+  projectBlocked: boolean;
   sshProjects: AgentProject[];
   /** Their server is not reached to list skills until connected. */
   disconnectedProjectIds: readonly string[];
@@ -435,13 +439,14 @@ type AutomationDetailProps = {
   onSave: (draft: Draft) => Promise<void>;
   onOpenSession: () => void;
   onRun: () => Promise<void>;
-  onDelete: () => Promise<void>;
+  onDelete: (forgetLocally: boolean) => Promise<void>;
 };
 
 function AutomationDetail({
   automation,
   session,
   project,
+  projectBlocked,
   sshProjects,
   disconnectedProjectIds,
   onConnectProject,
@@ -476,7 +481,10 @@ function AutomationDetail({
   const [pending, setPending] = useState<"save" | "run" | "delete" | null>(
     null,
   );
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const removal = projectBlocked ? "forget" : "delete";
+  const [confirmation, setConfirmation] = useState<typeof removal | null>(null);
+  if (confirmation && confirmation !== removal) setConfirmation(null);
+  const removalLabel = t(`automations.${removal}`);
   const editing = !!automation;
   const changed = JSON.stringify(draft) !== JSON.stringify(initial);
   const valid =
@@ -809,35 +817,48 @@ function AutomationDetail({
               {t("automations.runNow")}
             </Button>
           </div>
-          <div className="automations-danger">
-            <Button
-              size="small"
-              variant="secondary"
-              className="automations-delete"
-              startIcon={<Trash2 />}
-              disabled={busy}
-              onClick={() => setConfirmingDelete(true)}
-            >
-              {t("automations.delete")}
-            </Button>
+          <div className="automations-danger automations-section">
+            {projectBlocked ? (
+              <span className="automations-hint">
+                {t("automations.reconnectToDelete")}
+              </span>
+            ) : null}
+            <div className="automations-run-actions">
+              {projectBlocked ? (
+                <Button
+                  size="small"
+                  disabled={busy}
+                  onClick={() => onConnectProject(draft.projectId)}
+                >
+                  {t("automations.connect")}
+                </Button>
+              ) : null}
+              <Button
+                size="small"
+                className="automations-delete"
+                startIcon={<Trash2 />}
+                disabled={busy}
+                onClick={() => setConfirmation(removal)}
+              >
+                {removalLabel}
+              </Button>
+            </div>
           </div>
         </>
       ) : null}
-      {confirmingDelete ? (
+      {confirmation ? (
         <ConfirmationDialog
-          title={t("automations.deleteTitle", { name: draft.name })}
-          description={t("automations.deleteDescription")}
+          title={t(`automations.${confirmation}Title`, { name: initial.name })}
+          description={t(`automations.${confirmation}Description`)}
           cancelLabel={t("automations.cancel")}
           closeLabel={t("automations.close")}
-          confirmLabel={t("automations.delete")}
-          confirmVariant="danger"
+          confirmLabel={removalLabel}
+          confirmDisabled={busy}
+          cancelDisabled={busy}
           confirmPending={pending === "delete"}
-          onCancel={() => setConfirmingDelete(false)}
+          onCancel={() => setConfirmation(null)}
           onConfirm={() =>
-            void perform("delete", async () => {
-              await onDelete();
-              setConfirmingDelete(false);
-            })
+            void perform("delete", () => onDelete(confirmation === "forget"))
           }
         />
       ) : null}

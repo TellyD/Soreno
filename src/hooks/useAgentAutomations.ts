@@ -20,7 +20,7 @@ export type AgentAutomationsState = {
   automations: AgentAutomation[];
   loaded: boolean;
   save: (input: AgentAutomationInput) => Promise<AgentAutomation>;
-  remove: (sessionId: string) => Promise<void>;
+  remove: (sessionId: string, forgetLocally: boolean) => Promise<void>;
   run: (sessionId: string) => Promise<void>;
   markSeen: (sessionId: string) => Promise<void>;
 };
@@ -103,12 +103,15 @@ export function useAgentAutomations(
     setAutomations((list) => replaced(list, saved));
     return saved;
   }, []);
-  const remove = useCallback(async (sessionId: string) => {
-    await api.deleteAgentAutomation(sessionId);
-    setAutomations((list) =>
-      list.filter((item) => item.sessionId !== sessionId),
-    );
-  }, []);
+  const remove = useCallback(
+    async (sessionId: string, forgetLocally: boolean) => {
+      await api.deleteAgentAutomation(sessionId, forgetLocally);
+      setAutomations((list) =>
+        list.filter((item) => item.sessionId !== sessionId),
+      );
+    },
+    [],
+  );
   const run = useCallback(async (sessionId: string) => {
     const updated = await api.runAgentAutomation(sessionId);
     setAutomations((list) => replaced(list, updated));
