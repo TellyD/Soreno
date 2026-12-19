@@ -67,17 +67,13 @@ import {
 } from "./KanbanIssueFieldControls";
 import { KanbanIssueView } from "./KanbanIssueView";
 import { KanbanLinearConnectDialog } from "./KanbanLinearConnectDialog";
+import { KanbanSourceFilter } from "./KanbanSourceFilter";
 import "./KanbanBoard.css";
 
 const tabLabelKeys: Record<KanbanBoardTab, TranslationKey> = {
   active: "kanban.tabs.active",
   all: "kanban.tabs.all",
   backlog: "kanban.tabs.backlog",
-};
-
-const sourceLabelKeys: Record<KanbanSource, TranslationKey> = {
-  linear: "kanban.source.linear",
-  local: "kanban.source.local",
 };
 
 const sortLabelKeys: Record<KanbanSortField, TranslationKey> = {
@@ -424,20 +420,10 @@ function KanbanBoardContent({
           </SegmentedControl>
 
           {linearConnected ? (
-            <SegmentedControl
-              aria-label={t("kanban.source.label")}
-              className="kanban-board-tabs"
-            >
-              {kanbanSourceFilters.map((filter) => (
-                <SegmentedControlItem
-                  key={filter}
-                  onClick={() => selectSourceFilter(filter)}
-                  selected={sourceFilter === filter}
-                >
-                  {t(sourceLabelKeys[filter])}
-                </SegmentedControlItem>
-              ))}
-            </SegmentedControl>
+            <KanbanSourceFilter
+              value={sourceFilter}
+              onChange={selectSourceFilter}
+            />
           ) : null}
 
           {linearConnected && linear && sourceFilter !== "local" ? (

@@ -1776,6 +1776,56 @@ function issuePanel() {
   return container.querySelector<HTMLElement>('[data-testid="issue-panel"]')!;
 }
 
+it("filters linkable issues independently of the board and keeps the search across sources", async () => {
+  vi.mocked(api.listLinearWorkspaces).mockResolvedValue([acme]);
+  vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue(
+    linearBoard({ issues: [transferred] }),
+  );
+  await remountBoard({ panelIssue: null });
+  const panel = issuePanel();
+  expect(panel.textContent).toContain("ACM-1");
+  expect(panel.textContent).not.toContain("ENG-7");
+
+  await chooseSource("Linear", panel);
+  expect(panel.textContent).toContain("ENG-7");
+  expect(panel.textContent).not.toContain("ACM-1");
+  expect(cardButton()).not.toBeNull();
+
+  const search = panel.querySelector<HTMLInputElement>('input[type="search"]')!;
+  await act(async () => setInputValue(search, "acm"));
+  expect(panel.textContent).not.toContain("ENG-7");
+  await chooseSource("Local", panel);
+  expect(search.value).toBe("acm");
+  expect(panel.textContent).toContain("ACM-1");
+});
+
+it("keeps the Linear list it opened on while a reload adds local issues", async () => {
+  vi.mocked(api.listLinearWorkspaces).mockResolvedValue([acme]);
+  vi.mocked(api.loadKanbanBoard).mockResolvedValue({
+    ...structuredClone(board),
+    issues: [],
+  });
+  vi.mocked(api.loadLinearKanbanBoard).mockResolvedValue(
+    linearBoard({ issues: [transferred] }),
+  );
+  await remountBoard({ panelIssue: null });
+  const panel = issuePanel();
+  await vi.waitFor(() => expect(panel.textContent).toContain("ENG-7"));
+  const search = panel.querySelector<HTMLInputElement>('input[type="search"]')!;
+  await act(async () => setInputValue(search, "eng"));
+
+  vi.mocked(api.loadKanbanBoard).mockResolvedValue(structuredClone(board));
+  await emitIssueRequest(
+    { id: "i1", identifier: "ACM-1", source: "local" },
+    false,
+    "Ship the detail view",
+  );
+
+  expect(container.querySelector('[data-kanban-issue="i1"]')).not.toBeNull();
+  expect(search.value).toBe("eng");
+  expect(panel.textContent).toContain("ENG-7");
+});
+
 it("links an existing issue to a session from the panel, starts it and tells its agent", async () => {
   const onLinkSessionIssue = vi.fn(async () => {});
   vi.mocked(api.updateKanbanIssue).mockResolvedValue(
@@ -3092,8 +3142,8 @@ it("restores the chosen project filter after a remount", async () => {
   expect(projectSelect().textContent).toBe("Soreno app");
 });
 
-async function chooseSource(label: string) {
-  const sources = container.querySelector('[aria-label="Issue source"]')!;
+async function chooseSource(label: string, scope: HTMLElement = container) {
+  const sources = scope.querySelector('[aria-label="Issue source"]')!;
   const button = [...sources.querySelectorAll("button")].find(
     (candidate) => candidate.textContent === label,
   )!;

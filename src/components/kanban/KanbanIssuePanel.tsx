@@ -2,10 +2,12 @@ import { Search, SquareKanban, SquarePen, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   defaultCreateSource,
+  filterIssuesBySource,
   groupIssuesByProject,
   isClosedStateType,
   type KanbanIssue,
   type KanbanIssueSelection,
+  type KanbanSource,
 } from "../../domain/kanban";
 import {
   useKanbanControllerContext,
@@ -24,6 +26,7 @@ import {
   type KanbanIssueCreateDefaults,
 } from "./KanbanIssueCreateDialog";
 import { KanbanIssueView } from "./KanbanIssueView";
+import { KanbanSourceFilter } from "./KanbanSourceFilter";
 
 type KanbanIssuePanelProps = {
   sessionId: string;
@@ -178,8 +181,10 @@ function KanbanIssueAttach({
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
+  const [selectedSource, setSelectedSource] = useState<KanbanSource>();
   const [attaching, setAttaching] = useState(false);
-  const { board, issueAgents, issues, knownProjects, linear } = kanban;
+  const { board, issueAgents, issues, knownProjects, linear, linearAvailable } =
+    kanban;
   const states = useMemo(
     () =>
       new Map(
@@ -202,15 +207,21 @@ function KanbanIssueAttach({
       }),
     [issueAgents, issues, states],
   );
+  const source = selectedSource ?? available[0]?.source ?? "local";
+  const sourceIssues = useMemo(
+    () =>
+      linearAvailable ? filterIssuesBySource(available, source) : available,
+    [available, linearAvailable, source],
+  );
   const groups = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
     const matching = needle
-      ? available.filter((issue) =>
+      ? sourceIssues.filter((issue) =>
           `${issue.identifier} ${issue.title}`
             .toLocaleLowerCase()
             .includes(needle),
         )
-      : available;
+      : sourceIssues;
     // Issue projects come from the last board load; known projects carry renames.
     const current = matching.map((issue) => {
       const known = issue.project && knownProjects.get(issue.project.id);
@@ -219,7 +230,7 @@ function KanbanIssueAttach({
         : issue;
     });
     return groupIssuesByProject(current, states, projectId);
-  }, [available, knownProjects, projectId, query, states]);
+  }, [knownProjects, projectId, query, sourceIssues, states]);
 
   async function choose(issue: KanbanIssue) {
     setAttaching(true);
@@ -277,10 +288,22 @@ function KanbanIssueAttach({
             />
           ) : (
             <>
-              {createButton}
+              <div className="kanban-issue-attach-actions">
+                {createButton}
+                {linearAvailable ? (
+                  <KanbanSourceFilter
+                    value={source}
+                    onChange={setSelectedSource}
+                  />
+                ) : null}
+              </div>
               <Input
                 aria-label={t("kanban.attach.search")}
-                onChange={(event) => setQuery(event.currentTarget.value)}
+                onChange={(event) => {
+                  // Searching pins the shown source so reloads keep its results.
+                  if (!selectedSource) setSelectedSource(source);
+                  setQuery(event.currentTarget.value);
+                }}
                 placeholder={t("kanban.attach.search")}
                 size="small"
                 startIcon={<Search />}

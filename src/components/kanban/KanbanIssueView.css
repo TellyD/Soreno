@@ -48,9 +48,21 @@
   padding: 12px 10px;
 }
 
+.kanban-issue-attach-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-self: stretch;
+  gap: 8px;
+}
+
 .kanban-issue-attach-body > .app-input {
   align-self: stretch;
   margin-top: 8px;
+}
+
+.kanban-issue-attach-actions + .app-input {
+  margin-top: 0;
 }
 
 .kanban-issue-attach-body > .kanban-issue-children {
