@@ -2,6 +2,7 @@ import {
   CalendarClock,
   ChevronDown,
   ChevronRight,
+  Clock,
   ExternalLink,
   LoaderCircle,
   Play,
@@ -532,17 +533,12 @@ function HistoryRun({
   const { t, locale } = useI18n();
   const [expanded, setExpanded] = useState<boolean | null>(null);
   const open = expanded ?? latest;
+  const Icon = !run.summary ? Clock : open ? ChevronDown : ChevronRight;
   const state = automationRunState(run);
   const timestamp = new Date(run.at * 1000).toISOString();
   const line = (
     <>
-      {run.summary ? (
-        open ? (
-          <ChevronDown size={14} />
-        ) : (
-          <ChevronRight size={14} />
-        )
-      ) : null}
+      <Icon size={14} aria-hidden="true" />
       <time dateTime={timestamp}>{formatShortDateTime(timestamp, locale)}</time>
       <span className={`automations-last is-${state}`}>
         {t(`automations.history.${state}`, {
