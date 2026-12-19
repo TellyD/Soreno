@@ -248,6 +248,7 @@ fn validate_hook_args(
     args: &[String],
     provider: Provider,
     resuming: bool,
+    automation: bool,
 ) -> Result<Option<usize>> {
     let mut index = 0;
     while index < args.len() {
@@ -301,6 +302,14 @@ fn validate_hook_args(
         if conflicting_option(provider, option) {
             return Err("[Session/managedSessionArgs] Session/resume options are managed by Soreno and cannot be overridden.".into());
         }
+        // Claude's `--bare` and `--safe-mode` skip even `--settings` hooks, which report scheduled runs.
+        if automation && provider == Provider::Claude && matches!(option, "--bare" | "--safe-mode")
+        {
+            return Err(
+                "[Session/managedHookConfig] Conversation hook configuration is managed by Soreno."
+                    .into(),
+            );
+        }
         if provider == Provider::Claude && claude_variadic_option(option) {
             let mut next = index + 1;
             while next < args.len() && !args[next].starts_with('-') {
@@ -340,7 +349,7 @@ pub(super) fn validate_args(
     resuming: bool,
 ) -> Result<Option<usize>> {
     if provider.uses_hooks() {
-        return validate_hook_args(args, provider, resuming);
+        return validate_hook_args(args, provider, resuming, false);
     }
     let mut index = 0;
     while index < args.len() {
@@ -383,6 +392,18 @@ pub(super) fn validate_args(
         return Err(format!("[Session/unsupportedArg] {arg}"));
     }
     Ok(None)
+}
+
+pub(in crate::agent_sessions) fn validate_automation_args(
+    args: &[String],
+    provider: Provider,
+) -> Result<()> {
+    if provider.uses_hooks() {
+        validate_hook_args(args, provider, false, true)
+    } else {
+        validate_args(args, provider, false)
+    }
+    .map(drop)
 }
 
 pub(in crate::agent_sessions) fn validate_group_args(args: &[String]) -> Result<()> {

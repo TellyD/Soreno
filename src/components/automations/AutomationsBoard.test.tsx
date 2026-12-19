@@ -71,6 +71,8 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   // jsdom lacks PointerEvent, which the Base UI switch dispatches on click.
   vi.stubGlobal("PointerEvent", MouseEvent);
+  // jsdom's window never holds the focus; the board reads reports only in a focused window.
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
   vi.mocked(api.loadAgentAutomations).mockResolvedValue([]);
   vi.mocked(api.refreshAgentAutomations).mockResolvedValue([]);
   vi.mocked(listSkills).mockResolvedValue({ skills: [] });
@@ -91,7 +93,9 @@ afterEach(async () => {
 function Board(
   props: Omit<ComponentProps<typeof AutomationsBoard>, "automationState">,
 ) {
-  const automationState = useAgentAutomations(true, true, [project.id]);
+  const automationState = useAgentAutomations(true, props.visible, [
+    project.id,
+  ]);
   return <AutomationsBoard automationState={automationState} {...props} />;
 }
 
@@ -99,15 +103,19 @@ async function render(
   sessions = [session],
   disconnectedProjectIds: string[] = [],
   blockedProjectIds: string[] = [],
+  connectingProjectId?: string,
+  visible = true,
 ) {
   await act(async () =>
     root.render(
       <I18nProvider>
         <Board
+          visible={visible}
           projects={[project]}
           sessions={sessions}
           disconnectedProjectIds={disconnectedProjectIds}
           blockedProjectIds={blockedProjectIds}
+          connectingProjectId={connectingProjectId}
           onCreateSession={onCreateSession}
           onDeleteSession={onDeleteSession}
           onRenameSession={onRenameSession}
@@ -277,6 +285,75 @@ it.each([
     expect(api.markAgentAutomationSeen).toHaveBeenCalledTimes(calls);
   },
 );
+
+it("leaves a report that arrives out of sight unread until it is shown", async () => {
+  const run = {
+    at: 100,
+    outcome: "started" as const,
+    exitCode: null,
+    running: false,
+    reason: null,
+    trigger: "timer" as const,
+    summary: "Premier bilan",
+  };
+  const read = {
+    sessionId: session.id,
+    prompt: "/revue-du-matin",
+    weekdays: [1, 2, 3, 4, 5, 6, 7],
+    time: "08:00",
+    timeZone: "Europe/Paris",
+    enabled: true,
+    runs: [run],
+    lastRun: run,
+    seenRunAt: 100,
+  };
+  vi.mocked(api.loadAgentAutomations).mockResolvedValue([read]);
+  vi.mocked(api.refreshAgentAutomations).mockResolvedValue([read]);
+  vi.mocked(api.markAgentAutomationSeen).mockReturnValue(
+    new Promise(() => undefined),
+  );
+  await render();
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>(".automations-list li button")!
+      .click(),
+  );
+  expect(host.textContent).toContain("Premier bilan");
+
+  const answered = { ...run, at: 200, summary: "Second bilan" };
+  const arrived = { ...read, runs: [answered, run], lastRun: answered };
+  vi.mocked(api.loadAgentAutomations).mockResolvedValue([arrived]);
+  vi.mocked(api.refreshAgentAutomations).mockResolvedValue([arrived]);
+  // Another view: the board stays mounted, its history open.
+  await render([session], [], [], undefined, false);
+  expect(host.textContent).toContain("Second bilan");
+  // Back on the board, in a window hidden while it still holds the focus.
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  await render();
+  expect(api.markAgentAutomationSeen).not.toHaveBeenCalled();
+
+  // The hidden window then loses the focus.
+  focused.mockReturnValue(false);
+  await act(async () => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  expect(api.markAgentAutomationSeen).not.toHaveBeenCalled();
+
+  // Shown again, while the user still works in another window.
+  hidden.mockReturnValue(false);
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(api.markAgentAutomationSeen).not.toHaveBeenCalled();
+
+  focused.mockReturnValue(true);
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(api.markAgentAutomationSeen).toHaveBeenCalledTimes(1);
+  expect(api.markAgentAutomationSeen).toHaveBeenCalledWith(session.id);
+});
 
 it("pauses at once from the saved schedule, leaving a pending edit unsaved", async () => {
   const automation = {
@@ -467,9 +544,19 @@ it("completes `/` with the project's and server's skills in the agent's syntax, 
   const prompt = host.querySelector("textarea")!;
   await act(async () => setInputValue(prompt, "/rev"));
   expect(listSkills).not.toHaveBeenCalled();
-  await act(async () => button("Connecter").click());
+  const connect = button("Connecter");
+  await act(async () => connect.click());
   expect(onConnectProject).toHaveBeenCalledWith(project.id);
+  await render([session], [project.id], [], project.id);
+  expect(connect.getAttribute("aria-busy")).toBe("true");
+  expect(button("Connecter")).toBe(connect);
+  expect(connect.disabled).toBe(true);
+  await act(async () => connect.click());
+  expect(onConnectProject).toHaveBeenCalledTimes(1);
 
+  await render([session], [project.id]);
+  expect(connect.disabled).toBe(false);
+  expect(connect.hasAttribute("aria-busy")).toBe(false);
   await render();
   await act(async () => setInputValue(prompt, ""));
   await act(async () => setInputValue(prompt, "/rev"));
@@ -639,13 +726,81 @@ it("shows a run the server starts while the view stays open, with its history", 
         .querySelector<HTMLButtonElement>(".automations-list li button")!
         .click(),
     );
-    const history = host.querySelector('[aria-labelledby$="-history"]')!;
-    expect(
-      [...history.querySelectorAll("li")].map((entry) => entry.textContent),
-    ).toEqual([
-      expect.stringMatching(/Session ouverte.*Planifiée$/),
-      expect.stringMatching(/Sautée · agent encore au travail.*Manuelle$/),
-    ]);
+    const list = host.querySelector(".automations-list")!;
+    const runs = [...list.querySelectorAll('[aria-label="Historique"] li')].map(
+      (item) => item.textContent!,
+    );
+    const runWith = (state: string) => runs.find((run) => run.includes(state));
+    expect(runWith("Session ouverte")).toContain("Planifiée");
+    expect(runWith("Session ouverte")).not.toContain("Manuelle");
+    expect(runWith("agent encore au travail")).toContain("Manuelle");
+    expect(runWith("agent encore au travail")).not.toContain("Planifiée");
+    expect(list.querySelector("ol button")).toBeNull();
+    expect(api.markAgentAutomationSeen).not.toHaveBeenCalled();
+
+    const answered = {
+      ...started,
+      summary: "**OMP compatible.**\n\nAucune modification.",
+    };
+    const reported = {
+      ...automation,
+      lastRun: answered,
+      runs: [
+        answered,
+        {
+          ...started,
+          at: 100,
+          running: false,
+          summary: "**Adaptateur corrigé.**\n\nDeux fichiers modifiés.",
+        },
+        ...Array.from({ length: 6 }, (_, index) => ({
+          ...started,
+          at: 99 - index,
+          running: false,
+          summary: index === 5 ? "Premier bilan" : null,
+        })),
+      ],
+    };
+    vi.mocked(api.refreshAgentAutomations).mockResolvedValue([reported]);
+    vi.mocked(api.markAgentAutomationSeen).mockResolvedValue({
+      ...reported,
+      seenRunAt: answered.at,
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+
+    expect(list.textContent).toContain("Aucune modification.");
+    expect(host.querySelector("aside")!.textContent).not.toContain(
+      "Aucune modification.",
+    );
+    const toggle = list.querySelector<HTMLButtonElement>(
+      "button[aria-expanded]",
+    )!;
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(host.textContent).not.toContain("Aucune modification.");
+    await act(async () => toggle.click());
+    expect(list.textContent).toContain("Aucune modification.");
+    const earlier = [...list.querySelectorAll("button")].find((item) =>
+      item.textContent?.includes("Adaptateur corrigé."),
+    )!;
+    expect(earlier.getAttribute("aria-expanded")).toBe("false");
+    expect(list.textContent).not.toContain("Deux fichiers modifiés.");
+    await act(async () => earlier.click());
+    expect(list.textContent).toContain("Deux fichiers modifiés.");
+    expect(list.textContent).toContain("Aucune modification.");
+    expect(host.querySelector("aside")!.textContent).not.toContain(
+      "Deux fichiers modifiés.",
+    );
+    await act(async () => earlier.click());
+    expect(list.textContent).not.toContain("Deux fichiers modifiés.");
+    expect(list.textContent).not.toContain("Premier bilan");
+    const more = button("Voir les 8 exécutions", list);
+    await act(async () => more.click());
+    expect(list.textContent).toContain("Premier bilan");
+    await act(async () => more.click());
+    expect(list.textContent).not.toContain("Premier bilan");
+    expect(unread()).toBeNull();
+    expect(onOpenSession).not.toHaveBeenCalled();
   } finally {
     vi.useRealTimers();
   }

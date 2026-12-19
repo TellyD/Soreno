@@ -35,6 +35,14 @@ fn project(path: &str) -> AgentProject {
     }
 }
 
+fn scheduled(
+    db: &Connection,
+    project: &AgentProject,
+    session: &AgentSession,
+) -> Result<(AgentSession, bool)> {
+    scheduled_session(session, "", automation_args(db, project, session)??)
+}
+
 fn session(id: &str, executable: &str, args: &[&str]) -> AgentSession {
     AgentSession {
         id: id.into(),
@@ -244,16 +252,206 @@ fn a_group_overview_agent_is_scheduled_with_the_group_repositories() {
     let agent = session("session", "claude", &["--model", "opus"]);
     let db = &lock(&state.store).unwrap().db;
 
-    let launch = scheduled_session(db, &overview, &agent).unwrap().unwrap();
+    let (launch, group) = scheduled(db, &overview, &agent).unwrap();
+    assert!(group);
     let command = launch_command(&overview, &launch, "/revue", &[]).unwrap();
     assert!(
-        command
-            .contains(r#"'--settings' '{"permissions":{"additionalDirectories":["/srv/api"]}}'"#),
+        command.contains(r#""additionalDirectories":["/srv/api"]"#),
         "{command}"
     );
     assert!(!command.contains("--add-dir"), "{command}");
     assert!(command.contains("'--model' 'opus'"), "{command}");
-    assert!(scheduled_session(db, &member, &agent).unwrap().is_none());
+    assert!(!scheduled(db, &member, &agent).unwrap().1);
+}
+
+#[test]
+fn a_scheduled_agent_keeps_its_report_hook_and_the_users_arguments() {
+    let state = memory_state();
+    let project = project("/tmp");
+    insert_project(&state, &project);
+    let db = &lock(&state.store).unwrap().db;
+    for (executable, args) in [
+        ("codex", &["-c", "features.hooks=false"][..]),
+        ("codex", &["--disable", "hooks"]),
+        ("claude", &["--settings", "{}"]),
+        ("claude", &["--bare"]),
+        ("claude", &["--model", "opus", "--safe-mode"]),
+    ] {
+        assert!(
+            scheduled(db, &project, &session("session", executable, args)).is_err(),
+            "{executable} {args:?}"
+        );
+    }
+    // As values or prompts, they do not reach Claude's options.
+    assert!(scheduled(
+        db,
+        &project,
+        &session(
+            "session",
+            "claude",
+            &["--append-system-prompt", "--bare", "--", "--safe-mode"]
+        ),
+    )
+    .is_ok());
+
+    let (codex, _) = scheduled(
+        db,
+        &project,
+        &session("session", "codex", &["--model", "gpt-5", "--", "extra"]),
+    )
+    .unwrap();
+    // Codex trusts the exact definition: the interactive hooks' approval covers these, and no other is added.
+    for hook in [
+        r#"hooks.Stop=[{hooks=[{type="command",command="sh \"$SORENO_CONVERSATION_HOOK\" idle",timeout=5}]}]"#,
+        r#"hooks.UserPromptSubmit=[{hooks=[{type="command",command="sh \"$SORENO_CONVERSATION_HOOK\" working",timeout=5}]}]"#,
+    ] {
+        assert!(codex.args.contains(&hook.to_owned()), "{:?}", codex.args);
+    }
+    assert_eq!(
+        codex
+            .args
+            .iter()
+            .filter(|arg| arg.starts_with("hooks."))
+            .count(),
+        2
+    );
+    assert!(codex
+        .args
+        .ends_with(&["--model", "gpt-5", "--", "extra"].map(String::from)));
+
+    let (claude, _) = scheduled(db, &project, &session("session", "claude", &[])).unwrap();
+    let settings: serde_json::Value = serde_json::from_str(&claude.args[1]).unwrap();
+    for (event, argument) in [
+        ("Stop", "idle"),
+        ("StopFailure", "interrupt"),
+        ("Interrupt", "interrupt"),
+    ] {
+        assert_eq!(
+            settings["hooks"][event][0]["hooks"][0]["command"],
+            format!(r#"sh "$SORENO_CONVERSATION_HOOK" {argument}"#)
+        );
+    }
+}
+
+#[test]
+fn a_timer_with_refused_arguments_is_left_as_is_and_cannot_be_run() {
+    let state = memory_state();
+    insert_project(&state, &project("/tmp"));
+    for (id, args) in [("old", &["--settings", "{}"][..]), ("valid", &[])] {
+        state.save_session(session(id, "claude", args)).unwrap();
+    }
+    let input = |id: &str| AgentAutomationInput {
+        session_id: id.into(),
+        ..input()
+    };
+    let installed = std::cell::RefCell::new(Vec::new());
+    state
+        .migrate(vec![input("old"), input("valid")], |target, _, _| {
+            installed.borrow_mut().push(target.session.id.clone());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(installed.into_inner(), ["valid"]);
+    assert_eq!(
+        state.migrate(vec![input("old"), input("valid")], |_, _, _| Err(
+            "unreachable".into()
+        )),
+        Err("unreachable".into())
+    );
+
+    put(
+        &lock(&state.store).unwrap().db,
+        &AgentAutomation {
+            input: input("old"),
+            runs: Vec::new(),
+            last_run: None,
+            seen_run_at: None,
+        },
+    )
+    .unwrap();
+    assert!(state
+        .run_automation("old")
+        .unwrap_err()
+        .contains("[Session/managedSessionArgs]"));
+
+    // Only refused arguments are skipped: an unknown agent or a broken group stops the migration.
+    state
+        .save_session(session("shell", "/bin/sh", &[]))
+        .unwrap();
+    assert_eq!(
+        state.migrate(vec![input("shell")], |_, _, _| Ok(())),
+        Err("Unsupported automation agent.".into())
+    );
+    state
+        .save_group(super::super::AgentProjectGroupInput {
+            id: "g1".into(),
+            name: "Suite".into(),
+            project_ids: vec!["project".into()],
+            color: None,
+        })
+        .unwrap();
+    let overview = state
+        .prepare_group_project_with("g1", |_, id| Ok(format!("/srv/groups/{id}")))
+        .unwrap();
+    state
+        .save_session(AgentSession {
+            project_id: overview.id.clone(),
+            ..session("grouped", "claude", &[])
+        })
+        .unwrap();
+    lock(&state.store)
+        .unwrap()
+        .db
+        .execute("UPDATE agent_project_groups SET data='{'", [])
+        .unwrap();
+    assert!(state
+        .migrate(vec![input("grouped")], |_, _, _| Ok(()))
+        .is_err());
+}
+
+#[test]
+fn a_failed_report_read_is_retried_but_a_closed_run_is_not() {
+    let run = |id: &str| AgentAutomationRun {
+        at: 1,
+        outcome: "started".into(),
+        exit_code: None,
+        running: false,
+        reason: None,
+        trigger: "timer".into(),
+        summary: None,
+        report_id: Some(id.into()),
+    };
+    let listed = || vec![run("1-1"), run("1-2"), run("1-3"), run("1-4")];
+    let mut runs = listed();
+    // `head` failed on the first; the output stops before the last.
+    let output = format!(
+        "\n{}\n{}\n",
+        STANDARD.encode("{}"),
+        STANDARD.encode(r#"{"last_assistant_message":"Done."}"#)
+    );
+    read_reports("key", &mut runs, &[], |_| Ok(output.into_bytes())).unwrap();
+    assert_eq!(
+        runs.iter()
+            .map(|run| (run.report_id.as_deref(), run.summary.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            (None, None),
+            (Some("1-2"), None),
+            (Some("1-3"), Some("Done.")),
+            (None, None)
+        ]
+    );
+
+    let mut next = listed();
+    read_reports("key", &mut next, &runs, |script| {
+        assert_eq!(script.lines().count(), 2, "{script}");
+        assert!(script.contains("/runs/1-1/") && script.contains("/runs/1-4/"));
+        let late = STANDARD.encode(r#"{"last_assistant_message":"Late."}"#);
+        Ok(format!("\n{late}\n").into_bytes())
+    })
+    .unwrap();
+    assert_eq!(next[2].summary.as_deref(), Some("Done."));
+    assert_eq!(next[3].summary.as_deref(), Some("Late."));
 }
 
 #[test]
@@ -295,6 +493,8 @@ fn states_report_the_run_history_newest_first_with_the_code_from_soreno_host() {
             running,
             reason: reason.map(Into::into),
             trigger: trigger.into(),
+            summary: None,
+            report_id: None,
         }
     };
     assert_eq!(
@@ -371,13 +571,16 @@ mod server {
         }
         /// Writes the run script as installation does, then runs it as the timer would.
         fn fire(&self, session: &AgentSession) {
+            self.fire_with(session, "/revue");
+        }
+        fn fire_with(&self, session: &AgentSession, prompt: &str) {
             let directory = self
                 .home
                 .join(".config/soreno/automations")
                 .join(remote_host::key(&session.id));
             std::fs::create_dir_all(&directory).unwrap();
             let token = [("SORENO_SESSION_TOKEN".to_owned(), "token".to_owned())];
-            let script = run_script(&project("/tmp"), session, "/revue", &token).unwrap();
+            let script = run_script(&project("/tmp"), session, prompt, &token).unwrap();
             std::fs::write(directory.join("run"), script).unwrap();
             self.sh(&format!("/bin/sh {}", directory.join("run").display()));
         }
@@ -440,6 +643,256 @@ mod server {
                 .status();
             let _ = std::fs::remove_dir_all(self.home.parent().unwrap());
         }
+    }
+
+    #[test]
+    fn a_detached_runs_first_reply_survives_attachment_and_a_skipped_run() {
+        let server = Server::new("reports");
+        let key = remote_host::key("report");
+        let agent = session(
+            "report",
+            "/bin/sh",
+            &[
+                "-c",
+                r#"
+            printf '%s' '{"agent_id":"child","last_assistant_message":"draft"}' | sh "$SORENO_CONVERSATION_HOOK" idle
+            printf '%s' '{"last_assistant_message":"OMP compatible.\nAucun changement."}' | sh "$SORENO_CONVERSATION_HOOK" idle
+            printf '%s' '{"last_assistant_message":"follow-up"}' | sh "$SORENO_CONVERSATION_HOOK" idle
+            printf '\033]7501;state=working\033\\'
+            sleep 30
+        "#,
+            ],
+        );
+        server.sh(&format!(
+            "a=\"$HOME/.config/soreno/automations/{key}\"\nmkdir -p \"$a\"\n{}",
+            install_reporter(&agent),
+        ));
+        server.fire(&agent);
+        server.wait_activity("report", "working");
+        server.fire(&agent);
+        let mut runs = server.runs("report");
+        read_reports(&key, &mut runs, &[], |script| Ok(server.sh(script))).unwrap();
+        assert_eq!(runs[0].outcome, "skipped");
+        assert_eq!(runs[0].summary, None);
+        assert!(runs[1].running);
+        assert_eq!(
+            runs[1].summary.as_deref(),
+            Some("OMP compatible.\nAucun changement.")
+        );
+
+        let mut refreshed = server.runs("report");
+        read_reports(&key, &mut refreshed, &runs, |_| panic!("already cached")).unwrap();
+        assert_eq!(refreshed, runs);
+    }
+
+    #[test]
+    fn an_interrupted_or_rotated_run_never_reports_a_later_reply() {
+        let server = Server::new("closed");
+        let failed = session(
+            "failed",
+            "/bin/sh",
+            &[
+                "-c",
+                r#"
+            printf '%s' '{"hook_event_name":"StopFailure","last_assistant_message":"API Error: Rate limit reached"}' | sh "$SORENO_CONVERSATION_HOOK" interrupt
+            printf '%s' '{"last_assistant_message":"follow-up"}' | sh "$SORENO_CONVERSATION_HOOK" idle
+            printf '\033]7501;state=working\033\\'
+            sleep 30
+        "#,
+            ],
+        );
+        let key = remote_host::key("failed");
+        let automations = server.home.join(".config/soreno/automations");
+        server.sh(&format!(
+            "a=\"$HOME/.config/soreno/automations/{key}\"\nmkdir -p \"$a\"\n{}",
+            install_reporter(&failed),
+        ));
+        server.fire(&failed);
+        server.wait_activity("failed", "working");
+        let mut runs = server.runs("failed");
+        read_reports(&key, &mut runs, &[], |script| Ok(server.sh(script))).unwrap();
+        assert_eq!(runs[0].summary, None);
+        assert!(runs[0].report_id.is_some());
+        let mut refreshed = server.runs("failed");
+        read_reports(&key, &mut refreshed, &runs, |_| panic!("already closed")).unwrap();
+
+        // A reply after its record rotated out, 30 runs later, finds no directory to publish to.
+        let go = server.home.join("go");
+        let done = server.home.join("done");
+        let rotated = session(
+            "rotated",
+            "/bin/sh",
+            &[
+                "-c",
+                &format!(
+                    r#"while [ ! -e {go} ]; do sleep 0.05; done
+            printf '%s' '{{"last_assistant_message":"late"}}' | sh "$SORENO_CONVERSATION_HOOK" idle
+            : > {done}
+            sleep 30"#,
+                    go = go.display(),
+                    done = done.display()
+                ),
+            ],
+        );
+        let directory = automations.join(remote_host::key("rotated"));
+        std::fs::create_dir_all(&directory).unwrap();
+        server.sh(&format!(
+            "a={}\n{}",
+            quote(&directory.to_string_lossy()),
+            install_reporter(&rotated),
+        ));
+        server.fire(&rotated);
+        server.wait_for("rotated", |run| run.running);
+        let mut history = std::fs::OpenOptions::new()
+            .append(true)
+            .open(directory.join("history"))
+            .unwrap();
+        let skipped = "1 skipped unknown timer\n".repeat(HISTORY_LIMIT - 1);
+        std::io::Write::write_all(&mut history, skipped.as_bytes()).unwrap();
+        // Skipped: the silent run lives on.
+        server.fire(&rotated);
+        std::fs::write(&go, "").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done.exists() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(
+            std::fs::read_dir(directory.join("runs")).unwrap().count(),
+            0
+        );
+    }
+
+    #[test]
+    fn a_codex_run_reports_only_its_first_turn() {
+        const PROMPT: &str = "Revue \"matin\"\nligne 2 \\ fin";
+        let server = Server::new("turns");
+        // As Codex's compact UserPromptSubmit payload.
+        let submit = |turn: &str, prompt: &str| {
+            let payload = serde_json::json!({"session_id": "s", "turn_id": turn, "hook_event_name": "UserPromptSubmit", "prompt": prompt, "model": "gpt-5"});
+            format!(
+                "printf '%s' {} | sh \"$SORENO_CONVERSATION_HOOK\" working\n",
+                quote(&payload.to_string())
+            )
+        };
+        let start = |id: &str, turns: String| {
+            let agent = session(
+                id,
+                "/bin/sh",
+                &[
+                    "-c",
+                    &format!("{turns}printf '\\033]7501;state=working\\033\\\\'\nsleep 30\n"),
+                ],
+            );
+            let directory = server
+                .home
+                .join(".config/soreno/automations")
+                .join(remote_host::key(id));
+            server.sh(&format!(
+                "a={}\nmkdir -p \"$a\"\n{}",
+                quote(&directory.to_string_lossy()),
+                install_reporter(&agent),
+            ));
+            server.fire_with(&agent, PROMPT);
+            server.wait_activity(id, "working");
+            assert_eq!(server.state(id).report_id, None);
+            let run = std::fs::read_dir(directory.join("runs"))
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+            (directory, run)
+        };
+
+        // Hooks approved after the launch turn first see a follow-up: no later turn reports,
+        // even one repeating the request.
+        let (_, late) = start(
+            "late",
+            format!(
+                "{}{}{}{}",
+                submit("t2", "suivi privé"),
+                r#"printf '%s' '{"turn_id":"t2","last_assistant_message":"texte privé du suivi"}' | sh "$SORENO_CONVERSATION_HOOK" idle
+"#,
+                submit("t3", PROMPT),
+                r#"printf '%s' '{"turn_id":"t3","last_assistant_message":"second suivi"}' | sh "$SORENO_CONVERSATION_HOOK" idle
+"#,
+            ),
+        );
+        assert_eq!(
+            std::fs::read_to_string(late.join("report.turn")).unwrap(),
+            "-"
+        );
+        assert!(!late.join("report").exists());
+
+        // Codex ends a failed API turn without Stop: the user's next turns must not report.
+        let key = remote_host::key("codex");
+        let (directory, run) = start(
+            "codex",
+            format!(
+                "{}{}{}",
+                submit("t1", PROMPT),
+                submit("t2", "retry"),
+                r#"printf '%s' '{"turn_id":"t2","last_assistant_message":"later turn"}' | sh "$SORENO_CONVERSATION_HOOK" idle
+printf '%s' '{"last_assistant_message":"uncorrelated"}' | sh "$SORENO_CONVERSATION_HOOK" idle
+"#,
+            ),
+        );
+        // The turn alone is kept, never the prompt.
+        assert_eq!(
+            std::fs::read_to_string(run.join("report.turn")).unwrap(),
+            "t1"
+        );
+        for file in std::fs::read_dir(&directory)
+            .unwrap()
+            .chain(std::fs::read_dir(&run).unwrap())
+        {
+            let path = file.unwrap().path();
+            if path.is_file() && !path.ends_with("run") {
+                assert!(
+                    !std::fs::read_to_string(&path).unwrap().contains("matin"),
+                    "{path:?}"
+                );
+            }
+        }
+
+        server.sh(&format!(
+            "printf '%s' '{{\"turn_id\":\"t1\",\"last_assistant_message\":\"first\"}}' | SORENO_AUTOMATION_REPORT={} sh {} idle",
+            quote(&run.join("report").to_string_lossy()),
+            quote(&directory.join("report.sh").to_string_lossy()),
+        ));
+        let mut runs = server.runs("codex");
+        read_reports(&key, &mut runs, &[], |script| Ok(server.sh(script))).unwrap();
+        assert_eq!(runs[0].summary.as_deref(), Some("first"));
+    }
+
+    #[test]
+    fn a_batch_of_full_histories_fits_the_state_output_limit() {
+        let server = Server::new("batch");
+        let ids = (0..STATE_BATCH)
+            .map(|index| format!("s{index}"))
+            .collect::<Vec<_>>();
+        let id = "1798761600-4194304";
+        for session_id in &ids {
+            let directory = server
+                .home
+                .join(".config/soreno/automations")
+                .join(remote_host::key(session_id));
+            std::fs::create_dir_all(directory.join("runs").join(id)).unwrap();
+            std::fs::write(directory.join("runs").join(id).join("report"), "{}").unwrap();
+            let pair =
+                format!("1798761600 skipped attached manual\n1798761600 started 255 manual {id}\n");
+            std::fs::write(directory.join("history"), pair.repeat(HISTORY_LIMIT / 2)).unwrap();
+        }
+        let ids = ids.iter().map(String::as_str).collect::<Vec<_>>();
+        let output = server.sh(&state_script(&ids));
+        assert_eq!(parse_state(&output).len(), STATE_BATCH);
+        // Leaves room for a live probe, at most 256 bytes per session.
+        assert!(
+            output.len() + STATE_BATCH * 256 <= OUTPUT_LIMIT,
+            "{}",
+            output.len()
+        );
     }
 
     #[test]
@@ -549,6 +1002,7 @@ mod server {
             ("old", Some("100 started\n"), pre_host),
             ("unrun", None, pre_host),
             ("no-cli", None, pre_cli),
+            ("pre-report", None, "tail -n 30 \"$a/history\"\n"),
         ] {
             let old = server
                 .home
@@ -560,13 +1014,19 @@ mod server {
                 std::fs::write(old.join("last"), last).unwrap();
             }
         }
-        let states = parse_state(&server.sh(&state_script(&["old", "unrun", "no-cli", "agent"])));
+        let states = parse_state(&server.sh(&state_script(&[
+            "old",
+            "unrun",
+            "no-cli",
+            "pre-report",
+            "agent",
+        ])));
         assert_eq!(
             states
                 .iter()
                 .map(|(_, _, stale)| *stale)
                 .collect::<Vec<_>>(),
-            [true, true, true, false]
+            [true, true, true, true, false]
         );
         assert_eq!(states[0].1.len(), 1);
         // The rewritten timer's first run keeps the older run's record.

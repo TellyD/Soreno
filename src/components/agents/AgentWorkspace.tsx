@@ -372,9 +372,10 @@ export function AgentWorkspace({
   const [kanbanOpened, setKanbanOpened] = useState(kanbanSelected);
   const [automationsOpened, setAutomationsOpened] = useState(false);
   // Read here, not in the lazily mounted board, so the activity bar count stays current from any view.
+  const automationsVisible = !hidden && board === "automations";
   const automationState = useAgentAutomations(
     desktop,
-    !hidden && board === "automations",
+    automationsVisible,
     workspace.projects
       .filter(
         (project) =>
@@ -3938,6 +3939,7 @@ export function AgentWorkspace({
                       leave the server's schedule newer than the list's; guard them if users report it. */}
                   <AutomationsBoard
                     automationState={automationState}
+                    visible={automationsVisible}
                     projects={[
                       ...listedProjects.filter(
                         (project) => !missingProjectIds.includes(project.id),
@@ -3967,6 +3969,11 @@ export function AgentWorkspace({
                       );
                     }}
                     onOpenSession={openAutomationSession}
+                    connectingProjectId={
+                      sshTransition?.connected
+                        ? sshTransition.projectId
+                        : undefined
+                    }
                     onConnectProject={(projectId) =>
                       void connectProject(projectId)
                     }

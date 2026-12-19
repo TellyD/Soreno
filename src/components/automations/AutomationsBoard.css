@@ -17,20 +17,29 @@
   min-height: 0;
 }
 
+/* Its columns follow its own width, which the detail panel narrows. */
 .automations-list {
+  container: automations-list / inline-size;
   flex: 1;
   min-width: 0;
   overflow: auto;
 }
 
-.automations-list ul {
+.automations-list > ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.automations-list li {
+.automations-entry {
   position: relative;
+}
+
+.automations-report-toggle {
+  position: absolute;
+  top: 50%;
+  left: 8px;
+  transform: translateY(-50%);
 }
 
 .automations-row {
@@ -44,7 +53,7 @@
   min-height: 44px;
   border: 0;
   border-bottom: 1px solid var(--border-subtle);
-  padding: 0 16px;
+  padding: 0 16px 0 38px;
   color: var(--text-soft);
   background: transparent;
   font: inherit;
@@ -148,11 +157,21 @@
   color: var(--text-faint);
 }
 
-/* Over the end of its row, which is a button of its own. */
+/* Leaves room for the connect button laid over it. */
+.automations-row .automations-last.is-disconnected {
+  padding-right: calc(7.5em + 8px);
+}
+
+/* Over the end of its row, which is a button of its own; as wide with its spinner as without. */
 .automations-connect {
   position: absolute;
   top: 50%;
   right: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 7.5em;
   border: 0;
   border-radius: 5px;
   padding: 2px 6px;
@@ -167,6 +186,10 @@
 
 .automations-connect:hover {
   background: var(--surface-hover);
+}
+
+.automations-connect:disabled {
+  cursor: default;
 }
 
 .automations-connect:focus-visible {
@@ -401,24 +424,92 @@
 }
 
 .automations-history {
-  display: grid;
-  gap: 4px;
+  container-type: inline-size;
+  padding: 0 16px 0 38px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.automations-history > ol {
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: 12px;
 }
 
-.automations-history li {
+.automations-history > ol > li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.automations-history-line {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 8px;
+  grid-template-columns: 14px auto 110px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: left;
 }
 
-.automations-history-empty {
-  margin: 0;
-  color: var(--text-faint);
-  font-size: 12px;
+button.automations-history-line:hover {
+  background: var(--surface-hover);
+}
+
+.automations-history-line:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.automations-history-line time {
+  grid-column: 2;
+  color: var(--text-strong);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+div.automations-history-line .automations-last {
+  grid-column: 3 / 5;
+}
+
+.automations-preview {
+  color: var(--text-soft);
+  white-space: nowrap;
+}
+
+.automations-trigger {
+  grid-column: 5;
+}
+
+.automations-report {
+  max-width: 100ch;
+  margin: 4px 8px 20px 34px;
+  user-select: text;
+}
+
+.automations-history > .app-button {
+  margin: 6px 0 12px 34px;
+}
+
+@container (max-width: 640px) {
+  .automations-history-line {
+    grid-template-columns: 14px auto minmax(0, 1fr) auto;
+    column-gap: 8px;
+  }
+
+  .automations-trigger {
+    grid-column: 4;
+    grid-row: 1;
+  }
+
+  div.automations-history-line .automations-last {
+    grid-column: 3;
+  }
+
+  .automations-preview {
+    grid-column: 2 / -1;
+    grid-row: 2;
+  }
 }
 
 .automations-danger {
@@ -432,14 +523,29 @@
   --app-button-bg-hover: var(--surface-hover);
 }
 
-@media (max-width: 1100px) {
+/* Below the five columns' minimum: 700px of tracks, 48px of gaps, 54px of padding. */
+@container automations-list (max-width: 801px) {
   .automations-row {
     grid-template-columns:
       minmax(150px, 1.4fr) minmax(110px, 1fr) minmax(110px, 1fr)
-      minmax(160px, 1.4fr);
+      minmax(180px, 1.5fr);
   }
 
   .automations-column-next {
+    display: none;
+  }
+}
+
+/* Below four columns' 640px; the project stays in the detail panel. */
+@container automations-list (max-width: 639px) {
+  .automations-row {
+    grid-template-columns: minmax(130px, 1.3fr) minmax(100px, 1fr) minmax(
+        180px,
+        1.6fr
+      );
+  }
+
+  .automations-column-project {
     display: none;
   }
 }

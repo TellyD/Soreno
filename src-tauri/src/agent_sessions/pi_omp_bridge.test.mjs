@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { EventEmitter } from "node:events";
 import { basename, join } from "node:path";
-import { confineDesigner, installBridge } from "./pi_omp_bridge.mjs";
+import { confineDesigner, installAutomationReport, installBridge } from "./pi_omp_bridge.mjs";
 
 const firstId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const nextId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -76,6 +76,146 @@ it("does not break Pi conversation identity if the optional subagent manager fai
   run.emit("session_start");
   expect(run.read()).toMatchObject({ sessionId: firstId, working: false, error: null });
   expect(run.context.ui.notify).not.toHaveBeenCalled();
+});
+
+describe("automation report", () => {
+  const user = (text) => ({ role: "user", content: text });
+  const assistant = (text, stopReason) => ({ role: "assistant", stopReason, content: [{ type: "thinking", thinking: "private" }, { type: "text", text }] });
+  const tool = assistant("Reading", "toolUse");
+  const result = { role: "toolResult", content: [{ type: "text", text: "file" }] };
+  const skill = { role: "custom", customType: "skill-prompt", attribution: "user", display: true, content: "<skill name=\"omp\">…</skill>", details: { name: "omp" } };
+  const reminder = { role: "user", attribution: "agent", content: "<system-reminder>Background job done.</system-reminder>" };
+  const collab = { role: "custom", customType: "collab-prompt", attribution: "user", display: true, content: "Peer question" };
+  const install = (provider, main) => {
+    const path = join(directory, "report");
+    const handlers = new Map();
+    installAutomationReport({ on: (name, handler) => handlers.set(name, handler) }, path, provider);
+    const emit = (name, event = {}, context = main) => handlers.get(name)(event, context);
+    return {
+      emit,
+      // Pi ends each assistant message's turn with its persisted version.
+      say: (...messages) => {
+        for (const message of messages) {
+          emit("message_end", { message });
+          if (provider === "pi" && message.role === "assistant") emit("turn_end", { message });
+        }
+      },
+      read: () => existsSync(path) && JSON.parse(readFileSync(path, "utf8")),
+    };
+  };
+
+  describe("omp", () => {
+    const tui = { mode: "tui" };
+    const end = (run, flags = {}) => run.emit("agent_end", { messages: [user("Old"), assistant("Old answer")], ...flags });
+    it("keeps the scheduled skill's answer, not a resumed history, reminders, a subagent, a pause or the next interactive reply", () => {
+      const run = install("omp", tui);
+      // autoResume replays the previous exchange before the scheduled request.
+      end(run);
+      run.say(skill);
+      run.emit("message_end", { message: assistant("Child") }, { mode: "rpc" });
+      run.say(assistant("Checking"));
+      end(run, { willContinue: true, awaitingAsyncWork: true });
+      run.say(reminder, assistant("Draft"));
+      end(run, { isTerminal: false });
+      expect(run.read()).toBe(false);
+      run.say(tool, result, assistant("OMP compatible.\nAucun changement."));
+      end(run);
+      expect(run.read()).toEqual({ last_assistant_message: "OMP compatible.\nAucun changement." });
+      run.say(user("Next"), assistant("Interactive"));
+      end(run);
+      expect(run.read()).toEqual({ last_assistant_message: "OMP compatible.\nAucun changement." });
+    });
+
+    it("reports a retry instead of its error, as soon as a queued follow-up arrives", () => {
+      const run = install("omp", tui);
+      run.say(user("Go"), assistant("Overloaded", "error"));
+      end(run);
+      expect(run.read()).toBe(false);
+      run.say(tool, result, assistant("Done", "stop"), user("And?"));
+      expect(run.read()).toEqual({ last_assistant_message: "Done" });
+    });
+
+    it("closes the request when a collab peer prompts", () => {
+      const run = install("omp", tui);
+      run.say(user("Go"), assistant("Done"), collab, assistant("Peer answer"));
+      expect(run.read()).toEqual({ last_assistant_message: "Done" });
+    });
+
+    it("closes an interrupted request without publishing the reply to a later message", () => {
+      const run = install("omp", tui);
+      run.say(user("Go"), assistant("Partial", "aborted"), user("Again"), assistant("Follow-up"));
+      end(run);
+      expect(run.read()).toEqual({});
+    });
+
+    it("closes a failed request on a new session, never reporting its exchange", () => {
+      const run = install("omp", tui);
+      run.say(user("Go"), assistant("Overloaded", "error"));
+      end(run);
+      run.emit("session_switch", { reason: "new" });
+      expect(run.read()).toEqual({});
+      run.say(user("Hello"), assistant("Hi"));
+      end(run);
+      expect(run.read()).toEqual({});
+    });
+  });
+
+  describe("pi", () => {
+    const tui = { hasUI: true };
+    it("waits for Pi to settle, publishing a retried success instead of the first error", () => {
+      const run = install("pi", tui);
+      run.say(user("Go"), assistant("Overloaded", "error"));
+      run.emit("message_end", { message: assistant("Child") }, { hasUI: false });
+      run.emit("turn_end", { message: assistant("Child") }, { hasUI: false });
+      run.say(tool, result, assistant("Done", "stop"));
+      expect(run.read()).toBe(false);
+      run.emit("agent_settled", { aborted: false }, { hasUI: false });
+      expect(run.read()).toBe(false);
+      run.emit("agent_settled", { aborted: false });
+      expect(run.read()).toEqual({ last_assistant_message: "Done" });
+      run.say(user("Next"), assistant("Interactive"));
+      run.emit("agent_settled", { aborted: false });
+      expect(run.read()).toEqual({ last_assistant_message: "Done" });
+    });
+
+    it("reports the reply as persisted at turn_end, not as first emitted", () => {
+      const run = install("pi", tui);
+      run.say(user("Go"));
+      run.emit("message_end", { message: assistant("Token sk-secret", "stop") });
+      run.emit("turn_end", { message: assistant("Token [REDACTED]", "stop") });
+      run.emit("agent_settled", { aborted: false });
+      expect(run.read()).toEqual({ last_assistant_message: "Token [REDACTED]" });
+    });
+
+    it("keeps an answer finished before a queued follow-up, even when that follow-up is cancelled", () => {
+      const run = install("pi", tui);
+      run.say(user("Go"), tool, result, assistant("Done", "stop"), user("And?"), assistant("Follow-up", "aborted"));
+      run.emit("agent_settled", { aborted: true });
+      expect(run.read()).toEqual({ last_assistant_message: "Done" });
+    });
+
+    it.each([
+      ["a definitive error", [user("Go"), assistant("Overloaded", "error"), assistant("Overloaded", "error")]],
+      ["an interruption followed by another message", [user("Go"), assistant("Partial", "aborted"), user("Again"), assistant("Follow-up", "stop")]],
+      ["steering after a tool call", [user("Go"), tool, result, user("Instead"), assistant("Steered", "stop")]],
+      ["a cancellation while settling", [user("Go"), assistant("Done", "stop")], true],
+    ])("closes the request without an answer after %s", (_name, messages, aborted = false) => {
+      const run = install("pi", tui);
+      run.say(...messages);
+      run.emit("agent_settled", { aborted });
+      expect(run.read()).toEqual({});
+    });
+
+    it("closes the request from the instance Pi recreates for /new", () => {
+      install("pi", tui).say(user("Go"), assistant("Overloaded", "error"));
+      const next = install("pi", tui);
+      next.emit("session_start", { reason: "new" });
+      expect(next.read()).toEqual({});
+      next.say(user("Hello"), assistant("Hi"));
+      next.emit("agent_settled", { aborted: false });
+      expect(next.read()).toEqual({});
+    });
+  });
 });
 
 it("publishes the final assistant message of each terminal loop as a finished turn", () => {

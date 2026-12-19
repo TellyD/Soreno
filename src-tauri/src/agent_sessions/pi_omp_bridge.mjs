@@ -6,7 +6,10 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 export default function (api) {
   // A Chat conversation (`omp --mode rpc-ui`) has no `runId` and reports through RPC: it only takes the instruction.
   if (soreno.runId) installBridge(api, soreno);
-  else appendSystemPrompt(api, soreno.systemAppend);
+  else {
+    if (soreno.automation) installAutomationReport(api, process.env.SORENO_AUTOMATION_REPORT, soreno.provider);
+    appendSystemPrompt(api, soreno.systemAppend);
+  }
   if (soreno.designDirectory) confineDesigner(api, soreno.designDirectory, soreno.provider);
 }
 
@@ -107,6 +110,87 @@ export function confineDesigner(api, directory, provider) {
       block: true,
       reason: `Soreno design board: use only file reading and search tools, write only in ${directory} and run only soreno design frame commands, without chaining or expansions; redirect output only to an absolute path in that folder.`,
     };
+  });
+}
+
+function isMainSession(ctx) {
+  // OMP reuses explicit extension paths for its SDK subagents, even with forwarded UI.
+  return ctx.mode === undefined ? ctx.hasUI === true : ctx.mode === "tui";
+}
+
+function assistantText({ content }) {
+  return typeof content === "string" ? content
+    : Array.isArray(content) ? content.filter((part) => part?.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n")
+    : "";
+}
+
+/** A user-attributed turn start, as OMP's isUserTurnInitiator: reminders and agent handoffs are not requests. */
+function isRequest(message) {
+  if (message?.role === "user") return (message.attribution ?? "user") === "user";
+  return message?.role === "custom" && message.attribution === "user"
+    && ["skill-prompt", "collab-prompt", "btw-inject"].includes(message.customType);
+}
+
+export function installAutomationReport(api, path, provider) {
+  // Only the initial request's reply is reported; `{}` closes it without one. Later exchanges are never reported.
+  // Live message_end events, unlike agent_end's messages, never replay a resumed history.
+  let requested = false;
+  let closed = false;
+  // The initial request's latest reply: its text once finished; steering after a tool call ends it on `toolUse`.
+  let reply;
+  const answer = (message) => {
+    reply = {
+      error: message.stopReason === "error",
+      text: ["error", "aborted", "toolUse"].includes(message.stopReason) ? undefined : assistantText(message),
+    };
+  };
+  const close = (text) => {
+    if (closed) return;
+    closed = true;
+    reply = undefined;
+    if (existsSync(path)) return;
+    const json = text === undefined ? "{}" : JSON.stringify({ last_assistant_message: text });
+    try {
+      writeFileSync(`${path}.tmp`, Buffer.byteLength(json) <= 65536 ? json : "{}", { mode: 0o600 });
+      renameSync(`${path}.tmp`, path);
+    } catch { /* Removing the automation must not interrupt its live session. */ }
+  };
+  api.on("message_end", (event, context) => {
+    if (closed || !isMainSession(context)) return;
+    const message = event?.message;
+    if (isRequest(message)) {
+      if (requested) close(reply?.text);
+      else requested = true;
+    } else if (requested && provider === "omp" && message?.role === "assistant") {
+      answer(message);
+    }
+  });
+  // Pi recreates extensions for /new, /resume, /fork and /reload: the request belonged to an earlier instance.
+  api.on("session_start", (event, context) => {
+    if (!closed && isMainSession(context) && event?.reason !== undefined && event.reason !== "startup") close();
+  });
+  for (const name of ["session_switch", "session_branch", "session_fork"]) {
+    api.on(name, (_event, context) => {
+      if (!closed && requested && isMainSession(context)) close(reply?.text);
+    });
+  }
+  if (provider === "omp") {
+    api.on("agent_end", (event, context) => {
+      if (closed || !requested || !isMainSession(context) || event.willContinue || event.isTerminal === false || event.awaitingAsyncWork) return;
+      // An error may still be retried: wait for its replacement, a follow-up, or the run's exit.
+      if (!reply?.error) close(reply?.text);
+    });
+    return;
+  }
+  // Pi's turn_end carries the persisted reply, after later-loaded extensions transformed (e.g. redacted) it at message_end.
+  api.on("turn_end", (event, context) => {
+    if (!closed && requested && isMainSession(context) && event?.message?.role === "assistant") answer(event.message);
+  });
+  // shortcut: Pi <0.80.4 lacks agent_settled and <1.1 cannot flag a late abort; revisit if older Pi releases need full reports.
+  api.on("agent_settled", (event, context) => {
+    if (closed || !requested || !isMainSession(context)) return;
+    // Pi has retried and run queued follow-ups by now; a cancellation leaves no answer.
+    close(event?.aborted === true ? undefined : reply?.text);
   });
 }
 
@@ -214,12 +298,6 @@ export function installBridge(api, config) {
     if (rejected) { clearInterval(timer); stopObservingSubagents(); context.shutdown(); }
   }
 
-  function isMainSession(ctx) {
-    // OMP reuses explicit extension paths for its SDK subagents. Their metadata
-    // belongs to a different conversation, even if they can forward UI requests.
-    return ctx.mode === undefined ? ctx.hasUI === true : ctx.mode === "tui";
-  }
-
   // Bounded: Soreno reads at most 64 KiB of sidecar.
   function finishedTurn(messages) {
     // Only the loop's final reply counts; a trailing user/tool message means none.
@@ -227,10 +305,7 @@ export function installBridge(api, config) {
     if (last?.role !== "assistant") return null;
     // OMP closes a paused run by replaying its reply: keep the turn Soreno may not have read yet.
     if (last === summarizedReply) return turn;
-    const content = last.content;
-    const message = typeof content === "string" ? content
-      : Array.isArray(content) ? content.filter((part) => part?.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n")
-      : "";
+    const message = assistantText(last);
     if (Buffer.byteLength(JSON.stringify(message)) > 32 * 1024) return null;
     summarizedReply = last;
     return { id: randomUUID(), message };

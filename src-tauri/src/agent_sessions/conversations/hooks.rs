@@ -3,6 +3,12 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use std::path::Path;
 
 const POSIX_HOOK_COMMAND: &str = r#"sh "$SORENO_CONVERSATION_HOOK""#;
+pub(in crate::agent_sessions) const HOOK_TIMEOUT: u8 = 5;
+
+/// Codex trusts a hook by its exact definition: automations reuse this one to keep its approval.
+pub(in crate::agent_sessions) fn posix_hook_command(event: &str) -> String {
+    format!("{POSIX_HOOK_COMMAND} {event}")
+}
 // Claude and Codex treat exit 2 as a block (prompt refused, Stop resumed): sidecar failures must not stop the agent.
 // `( ... ) || exit 0` would disable `set -e` inside the subshell, so the exit is unconditional.
 pub(super) const POSIX_HOOK_SCRIPT: &str = r#"#!/bin/sh
@@ -141,14 +147,13 @@ pub(super) fn hook_commands(windows_local: bool) -> [String; 5] {
         if windows_local {
             windows_hook_command(event)
         } else {
-            format!("{POSIX_HOOK_COMMAND} {event}")
+            posix_hook_command(event)
         }
     })
 }
 
 pub(super) fn hook_settings(commands: &[String; 5]) -> serde_json::Value {
-    let hook =
-        |command: &String| serde_json::json!({"type": "command", "command": command, "timeout": 5});
+    let hook = |command: &String| serde_json::json!({"type": "command", "command": command, "timeout": HOOK_TIMEOUT});
     serde_json::json!({
         "hooks": {
             "SessionStart": [{"hooks": [hook(&commands[0])]}],
@@ -171,6 +176,22 @@ pub(super) fn write_claude_settings(path: &Path, settings: &serde_json::Value) -
 }
 
 pub(super) fn codex_hook_args(commands: &[String; 5], windows_local: bool) -> Vec<String> {
+    codex_hooks(
+        [
+            ("SessionStart", commands[0].as_str(), HOOK_TIMEOUT),
+            ("SessionEnd", commands[1].as_str(), 3),
+            ("UserPromptSubmit", commands[2].as_str(), HOOK_TIMEOUT),
+            ("Stop", commands[3].as_str(), HOOK_TIMEOUT),
+            ("PermissionRequest", commands[4].as_str(), HOOK_TIMEOUT),
+        ],
+        windows_local,
+    )
+}
+
+pub(in crate::agent_sessions) fn codex_hooks<'a>(
+    hooks: impl IntoIterator<Item = (&'a str, &'a str, u8)>,
+    windows_local: bool,
+) -> Vec<String> {
     // The `-c` hooks already force embedded mode; this silences Codex's daemon fallback warning.
     let mut args = vec![
         "-c".into(),
@@ -178,13 +199,7 @@ pub(super) fn codex_hook_args(commands: &[String; 5], windows_local: bool) -> Ve
         "-c".into(),
         "features.daemon_auto_start=false".into(),
     ];
-    for (event, command, timeout) in [
-        ("SessionStart", &commands[0], 5),
-        ("SessionEnd", &commands[1], 3),
-        ("UserPromptSubmit", &commands[2], 5),
-        ("Stop", &commands[3], 5),
-        ("PermissionRequest", &commands[4], 5),
-    ] {
+    for (event, command, timeout) in hooks {
         let hook = if windows_local {
             format!(
                 "hooks.{event}=[{{hooks=[{{type='command',command='{command}',timeout={timeout}}}]}}]"

@@ -1,12 +1,15 @@
 import {
   CalendarClock,
+  ChevronDown,
+  ChevronRight,
   ExternalLink,
+  LoaderCircle,
   Play,
   Plus,
   Trash2,
   X,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import {
   compareByName,
   agentLaunchPresets,
@@ -24,12 +27,15 @@ import {
   type AgentAutomationRun,
 } from "../../domain/automations";
 import { formatShortDateTime } from "../../domain/dateTime";
+import { deriveNoteTitle } from "../../domain/notes";
 import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
 import type { AgentAutomationsState } from "../../hooks/useAgentAutomations";
 import { useI18n } from "../../i18n";
 import { notifyError } from "../../notifications";
 import { AgentProjectIcon } from "../agents/AgentProjectIcon";
 import { AgentProviderIcon } from "../agents/AgentProviderIcon";
+import "../agents/AgentConversationTranscript.css";
+import { MarkdownContent } from "../MarkdownContent";
 import { Button } from "../ui/Button";
 import { ConfirmationDialog } from "../ui/ConfirmationDialog";
 import { CountBadge } from "../ui/CountBadge";
@@ -52,6 +58,8 @@ const presets = agentLaunchPresets.filter(
 
 type AutomationsBoardProps = {
   automationState: AgentAutomationsState;
+  /** The board is the workspace's shown view; it stays mounted, hidden, otherwise. */
+  visible: boolean;
   projects: AgentProject[];
   sessions: AgentSession[];
   /** Projects without automatic SSH access, dormant ones included. */
@@ -70,6 +78,7 @@ type AutomationsBoardProps = {
   /** Resolves true when the session is shown and its project may launch. */
   onOpenSession: (sessionId: string) => Promise<boolean>;
   onConnectProject: (projectId: string) => void;
+  connectingProjectId?: string;
   /** Opens the project form with SSH preselected. */
   onAddSshProject: () => void;
   /** Saving reaches a dormant server, which the workspace then shows connected. */
@@ -100,8 +109,22 @@ const scheduleTimeZone = (
 const sessionName = (session: AgentSession | undefined) =>
   session?.customName ?? session?.name ?? "";
 
+// A visible but inactive window is not being read either: the user works elsewhere.
+const onAttentionChange = (listener: () => void) => {
+  document.addEventListener("visibilitychange", listener);
+  window.addEventListener("focus", listener);
+  window.addEventListener("blur", listener);
+  return () => {
+    document.removeEventListener("visibilitychange", listener);
+    window.removeEventListener("focus", listener);
+    window.removeEventListener("blur", listener);
+  };
+};
+const windowAttended = () => !document.hidden && document.hasFocus();
+
 export function AutomationsBoard({
   automationState,
+  visible,
   projects,
   sessions,
   disconnectedProjectIds,
@@ -111,6 +134,7 @@ export function AutomationsBoard({
   onRenameSession,
   onOpenSession,
   onConnectProject,
+  connectingProjectId,
   onAddSshProject,
   onServerReached,
   onAutomationDeleted,
@@ -122,6 +146,9 @@ export function AutomationsBoard({
   const sessionById = new Map(sessions.map((session) => [session.id, session]));
   const projectById = new Map(projects.map((project) => [project.id, project]));
   const { automations, loaded, save, remove, run, markSeen } = automationState;
+  // A report counts as read only once someone can see it.
+  const reading =
+    useSyncExternalStore(onAttentionChange, windowAttended) && visible;
   const rows = automations.flatMap((automation) => {
     const session = sessionById.get(automation.sessionId);
     const project = session && projectById.get(session.projectId);
@@ -132,6 +159,7 @@ export function AutomationsBoard({
     selection?.kind === "edit"
       ? rows.find((row) => row.session.id === selection.sessionId)
       : undefined;
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const now = new Date();
   // 1 January 2024 is a Monday.
   const weekdayLabel = (weekday: number, width: "long" | "short") =>
@@ -157,17 +185,6 @@ export function AutomationsBoard({
     return {
       state,
       label: t(`automations.run.${state}`, { date, reason }),
-    };
-  };
-  const historyEntry = (run: AgentAutomationRun) => {
-    const state = automationRunState(run);
-    return {
-      state,
-      date: dateLabel(new Date(run.at * 1000)),
-      trigger: t(`automations.trigger.${run.trigger}`),
-      label: t(`automations.history.${state}`, {
-        reason: t(`automations.skip.${run.reason ?? "unknown"}`),
-      }),
     };
   };
 
@@ -247,70 +264,116 @@ export function AutomationsBoard({
                 const disconnected = disconnectedProjectIds.includes(
                   project.id,
                 );
+                const connecting = connectingProjectId === project.id;
                 const next = nextAutomationRun(automation, now);
                 const last = runLabel(automation.lastRun);
                 const unread = automationUnread(automation);
+                const hasHistory = !!automation.lastRun;
+                const expanded = expandedId === session.id && hasHistory;
+                const toggleLabel = t(
+                  expanded
+                    ? "automations.hideHistory"
+                    : "automations.showHistory",
+                  { name: sessionName(session) },
+                );
                 return (
                   <li key={session.id}>
-                    <button
-                      type="button"
-                      className={`automations-row${automation.enabled ? "" : " is-paused"}`}
-                      aria-current={
-                        selected?.session.id === session.id ? "true" : undefined
-                      }
-                      onClick={() =>
-                        setSelection({ kind: "edit", sessionId: session.id })
-                      }
-                    >
-                      <span className="automations-name">
-                        {unread ? (
-                          <span
-                            className="agent-status-dot is-unread"
-                            role="img"
-                            aria-label={t("automations.unread")}
-                          />
-                        ) : null}
-                        <AgentProviderIcon
-                          executable={session.executable}
-                          size={14}
-                        />
-                        <span className="automations-ellipsis">
-                          {sessionName(session)}
-                        </span>
-                        {automation.enabled ? null : (
-                          <span className="automations-paused">
-                            {t("automations.paused")}
-                          </span>
-                        )}
-                      </span>
-                      <span className="automations-where automations-column-project">
-                        <AgentProjectIcon project={project} size={13} />
-                        <span className="automations-ellipsis">
-                          {project.name}
-                        </span>
-                      </span>
-                      <span className="automations-column-schedule">
-                        {scheduleLabel(automation)}
-                      </span>
-                      <span className="automations-column-next automations-muted">
-                        {next ? dateLabel(next) : "—"}
-                      </span>
-                      <span
-                        className={`automations-last is-${disconnected ? "disconnected" : last.state}`}
-                      >
-                        {disconnected && !automation.lastRun
-                          ? t("automations.notConnected")
-                          : last.label}
-                      </span>
-                    </button>
-                    {disconnected ? (
+                    <div className="automations-entry">
                       <button
                         type="button"
-                        className="automations-connect"
-                        onClick={() => onConnectProject(project.id)}
+                        className={`automations-row${automation.enabled ? "" : " is-paused"}`}
+                        aria-current={
+                          selected?.session.id === session.id
+                            ? "true"
+                            : undefined
+                        }
+                        onClick={() => {
+                          setSelection({ kind: "edit", sessionId: session.id });
+                          setExpandedId(session.id);
+                        }}
                       >
-                        {t("automations.connect")}
+                        <span className="automations-name">
+                          {unread ? (
+                            <span
+                              className="agent-status-dot is-unread"
+                              role="img"
+                              aria-label={t("automations.unread")}
+                            />
+                          ) : null}
+                          <AgentProviderIcon
+                            executable={session.executable}
+                            size={14}
+                          />
+                          <span className="automations-ellipsis">
+                            {sessionName(session)}
+                          </span>
+                          {automation.enabled ? null : (
+                            <span className="automations-paused">
+                              {t("automations.paused")}
+                            </span>
+                          )}
+                        </span>
+                        <span className="automations-where automations-column-project">
+                          <AgentProjectIcon project={project} size={13} />
+                          <span className="automations-ellipsis">
+                            {project.name}
+                          </span>
+                        </span>
+                        <span className="automations-column-schedule">
+                          {scheduleLabel(automation)}
+                        </span>
+                        <span className="automations-column-next automations-muted">
+                          {next ? dateLabel(next) : "—"}
+                        </span>
+                        <span
+                          className={`automations-last is-${disconnected ? "disconnected" : last.state}`}
+                          title={automation.lastRun ? last.label : undefined}
+                        >
+                          {disconnected && !automation.lastRun
+                            ? t("automations.notConnected")
+                            : last.label}
+                        </span>
                       </button>
+                      {hasHistory ? (
+                        <IconButton
+                          size="small"
+                          className="automations-report-toggle"
+                          aria-expanded={expanded}
+                          aria-label={toggleLabel}
+                          title={toggleLabel}
+                          onClick={() =>
+                            setExpandedId(expanded ? null : session.id)
+                          }
+                        >
+                          {expanded ? <ChevronDown /> : <ChevronRight />}
+                        </IconButton>
+                      ) : null}
+                      {disconnected ? (
+                        // Keeps its label and size while connecting: a second click must not reach the row below.
+                        <button
+                          type="button"
+                          className="automations-connect"
+                          aria-busy={connecting || undefined}
+                          disabled={!!connectingProjectId}
+                          onClick={() => onConnectProject(project.id)}
+                        >
+                          {connecting ? (
+                            <LoaderCircle
+                              className="app-loading-spinner"
+                              size={13}
+                              aria-hidden="true"
+                            />
+                          ) : null}
+                          {t("automations.connect")}
+                        </button>
+                      ) : null}
+                    </div>
+                    {expanded ? (
+                      <AutomationHistory
+                        automation={automation}
+                        reading={reading}
+                        markSeen={markSeen}
+                      />
                     ) : null}
                   </li>
                 );
@@ -332,18 +395,12 @@ export function AutomationsBoard({
             )}
             disconnectedProjectIds={disconnectedProjectIds}
             onConnectProject={onConnectProject}
+            connectingProjectId={connectingProjectId}
             scheduleNext={(automation) => {
               const next = nextAutomationRun(automation, now);
               if (next) return dateLabel(next);
               return automation.enabled ? "—" : t("automations.paused");
             }}
-            history={
-              selected
-                ? automationRecentRuns(selected.automation, HISTORY_SHOWN).map(
-                    historyEntry,
-                  )
-                : []
-            }
             weekdayLabel={weekdayLabel}
             onClose={() => setSelection(null)}
             onSave={async (draft) => {
@@ -422,6 +479,111 @@ export function AutomationsBoard({
   );
 }
 
+function AutomationHistory({
+  automation,
+  reading,
+  markSeen,
+}: {
+  automation: AgentAutomation;
+  /** Shown on screen: a report arriving behind the user waits for their return. */
+  reading: boolean;
+  markSeen: AgentAutomationsState["markSeen"];
+}) {
+  const { t } = useI18n();
+  const [all, setAll] = useState(false);
+  const runs = all
+    ? automation.runs
+    : automationRecentRuns(automation, HISTORY_SHOWN);
+  const unread = automation.lastRun?.summary && automationUnread(automation);
+  useEffect(() => {
+    if (reading && unread)
+      void markSeen(automation.sessionId).catch(() => undefined);
+  }, [reading, unread, automation.sessionId, automation.lastRun?.at, markSeen]);
+
+  return (
+    <div className="automations-history">
+      <ol aria-label={t("automations.historyTitle")}>
+        {runs.map((run, index) => (
+          <HistoryRun
+            key={run.reportId ?? `${run.at}-${index}`}
+            run={run}
+            latest={index === 0}
+          />
+        ))}
+      </ol>
+      {automation.runs.length > HISTORY_SHOWN ? (
+        <Button size="small" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all
+            ? t("automations.recentRuns", { count: HISTORY_SHOWN })
+            : t("automations.allRuns", { count: automation.runs.length })}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function HistoryRun({
+  run,
+  latest,
+}: {
+  run: AgentAutomationRun;
+  latest: boolean;
+}) {
+  const { t, locale } = useI18n();
+  const [expanded, setExpanded] = useState<boolean | null>(null);
+  const open = expanded ?? latest;
+  const state = automationRunState(run);
+  const timestamp = new Date(run.at * 1000).toISOString();
+  const line = (
+    <>
+      {run.summary ? (
+        open ? (
+          <ChevronDown size={14} />
+        ) : (
+          <ChevronRight size={14} />
+        )
+      ) : null}
+      <time dateTime={timestamp}>{formatShortDateTime(timestamp, locale)}</time>
+      <span className={`automations-last is-${state}`}>
+        {t(`automations.history.${state}`, {
+          reason: t(`automations.skip.${run.reason ?? "unknown"}`),
+        })}
+      </span>
+      {run.summary && !open ? (
+        <span className="automations-preview automations-ellipsis">
+          {deriveNoteTitle(run.summary.slice(0, 256), "")}
+        </span>
+      ) : null}
+      <span className="automations-trigger">
+        {t(`automations.trigger.${run.trigger}`)}
+      </span>
+    </>
+  );
+
+  return (
+    <li>
+      {run.summary ? (
+        <button
+          type="button"
+          className="automations-history-line"
+          aria-expanded={open}
+          onClick={() => setExpanded(!open)}
+        >
+          {line}
+        </button>
+      ) : (
+        <div className="automations-history-line">{line}</div>
+      )}
+      {open && run.summary ? (
+        <MarkdownContent
+          className="agent-conversation-prose automations-report"
+          content={run.summary}
+        />
+      ) : null}
+    </li>
+  );
+}
+
 type AutomationDetailProps = {
   automation?: AgentAutomation;
   session?: AgentSession;
@@ -431,9 +593,8 @@ type AutomationDetailProps = {
   /** Their server is not reached to list skills until connected. */
   disconnectedProjectIds: readonly string[];
   onConnectProject: (projectId: string) => void;
+  connectingProjectId?: string;
   scheduleNext: (automation: AgentAutomationInput) => string;
-  /** The latest runs, newest first. */
-  history: { state: string; date: string; trigger: string; label: string }[];
   weekdayLabel: (weekday: number, width: "long" | "short") => string;
   onClose: () => void;
   onSave: (draft: Draft) => Promise<void>;
@@ -450,8 +611,8 @@ function AutomationDetail({
   sshProjects,
   disconnectedProjectIds,
   onConnectProject,
+  connectingProjectId,
   scheduleNext,
-  history,
   weekdayLabel,
   onClose,
   onSave,
@@ -511,6 +672,22 @@ function AutomationDetail({
   const busy = pending !== null;
   const connected =
     draft.projectId !== "" && !disconnectedProjectIds.includes(draft.projectId);
+  const connecting = connectingProjectId === draft.projectId;
+  const connectButton = (
+    <Button
+      size="small"
+      disabled={busy || !!connectingProjectId}
+      aria-busy={connecting || undefined}
+      startIcon={
+        connecting ? (
+          <LoaderCircle className="app-loading-spinner" />
+        ) : undefined
+      }
+      onClick={() => onConnectProject(draft.projectId)}
+    >
+      {t("automations.connect")}
+    </Button>
+  );
 
   return (
     <aside className="automations-detail" aria-labelledby={`${id}-title`}>
@@ -657,12 +834,7 @@ function AutomationDetail({
                 <span className="automations-hint">
                   {t("automations.skillsConnect")}
                 </span>
-                <Button
-                  size="small"
-                  onClick={() => onConnectProject(draft.projectId)}
-                >
-                  {t("automations.connect")}
-                </Button>
+                {connectButton}
               </div>
             ) : null}
           </div>
@@ -772,31 +944,6 @@ function AutomationDetail({
               <dd>{scheduleNext(automation)}</dd>
             </dl>
           </div>
-          <div className="automations-section">
-            <p className="automations-label" id={`${id}-history`}>
-              {t("automations.historyTitle")}
-            </p>
-            {history.length > 0 ? (
-              <ol
-                className="automations-history"
-                aria-labelledby={`${id}-history`}
-              >
-                {history.map((entry, index) => (
-                  <li key={index}>
-                    <span className="automations-muted">{entry.date}</span>
-                    <span className={`automations-last is-${entry.state}`}>
-                      {entry.label}
-                    </span>
-                    <span className="automations-muted">{entry.trigger}</span>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p className="automations-history-empty">
-                {t("automations.run.never")}
-              </p>
-            )}
-          </div>
           <div className="automations-run-actions">
             <Button
               size="small"
@@ -824,15 +971,7 @@ function AutomationDetail({
               </span>
             ) : null}
             <div className="automations-run-actions">
-              {projectBlocked ? (
-                <Button
-                  size="small"
-                  disabled={busy}
-                  onClick={() => onConnectProject(draft.projectId)}
-                >
-                  {t("automations.connect")}
-                </Button>
-              ) : null}
+              {projectBlocked ? connectButton : null}
               <Button
                 size="small"
                 className="automations-delete"

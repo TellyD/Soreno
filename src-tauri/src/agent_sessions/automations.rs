@@ -6,14 +6,55 @@ use super::{
     Result, Store,
 };
 use crate::ssh::{quote, SshConnection};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use conversations::Provider;
 use rusqlite::Connection;
 use serde::{Deserialize, Deserializer, Serialize};
+use sha2::{Digest, Sha256};
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 const OUTPUT_LIMIT: usize = 64 * 1024;
 const PROMPT_LIMIT: usize = 16 * 1024;
 const HISTORY_LIMIT: usize = 30;
+const REPORT_LIMIT: usize = 64 * 1024;
+const REPORT_INSTRUCTION: &str = "Soreno displays your final reply to the initial automation request as its report. Unless the request or skill specifies a different format, begin with a brief outcome in the user's language: what you checked or did, what changed (if anything), and any problems or action needed. Distinguish unchecked items from successful checks.";
+/// Called as `working` on Codex's UserPromptSubmit, `idle` on Stop, `interrupt` on Claude's Interrupt
+/// and StopFailure. Never creates the run's directory, which rotation removes: a later interactive
+/// reply of a rotated run publishes nothing.
+/// Codex ends a failed API turn without Stop: only a Stop of the first prompt's `turn_id` publishes,
+/// if that prompt is the launch request. Hooks approved after the launch turn first see a follow-up:
+/// `-` then disarms the run. Claude sends no `turn_id` nor `working`, so both sides stay empty.
+const STOP_SCRIPT: &str = r#"umask 077
+exec 2>/dev/null
+r=$SORENO_AUTOMATION_REPORT
+[ -n "$r" ] && [ ! -e "$r" ] && [ -z "${CLAUDE_JOB_DIR-}" ] || exit 0
+p=$(head -c 65536) || exit 0
+if printf '%s' "$p" | grep -Eq '"agent_id"[[:space:]]*:[[:space:]]*"[^"]+"'; then exit 0; fi
+turn=$(printf '%s' "$p" | sed -n 's/.*"turn_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+case ${1-} in
+working)
+  # Codex's compact JSON string of the prompt, matched by its SHA-256 so the prompt is never kept.
+  v=$(printf '%s' "$p" | sed -nE 's/.*"prompt":("([^"\\]|\\.)*").*/\1/p' | head -n 1)
+  h=$(printf '%s' "$v" | sha256sum); h=${h%% *}
+  [ -n "$turn" ] && [ "$h" = "${SORENO_AUTOMATION_PROMPT-}" ] || turn=-
+  # `set -C` keeps the first observed prompt's decision.
+  (set -C; printf '%s' "$turn" > "$r.turn"); exit 0 ;;
+idle)
+  if printf '%s' "$p" | grep -Eq '"type"[[:space:]]*:[[:space:]]*"(subagent|workflow|cloud session)"'; then exit 0; fi
+  [ "$turn" = "$(cat -- "$r.turn" 2>/dev/null)" ] || exit 0 ;;
+*)
+  # Closes the capture without a reply: the text of a failed turn is an error, not a report.
+  p='{}' ;;
+esac
+tmp="$r.tmp.$$"
+trap 'rm -f -- "$tmp"' EXIT
+printf '%s' "$p" > "$tmp" || exit 0
+ln -- "$tmp" "$r"
+exit 0
+"#;
+/// Bounds the state output: a session line holds at most `HISTORY_LIMIT` short records.
+const STATE_BATCH: usize = 16;
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 pub(crate) const HAS_AUTOMATION: &str =
     "[Session/hasAutomation]\nDelete this session's automation first.";
@@ -48,6 +89,10 @@ pub struct AgentAutomationRun {
     /// `timer` or `manual`.
     #[serde(default = "timer")]
     pub trigger: String,
+    /// The detached agent's first final reply, not later interactive turns.
+    pub summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    report_id: Option<String>,
 }
 
 fn timer() -> String {
@@ -219,42 +264,114 @@ fn launch_command(
     ))
 }
 
-// shortcut: members are read at save, so a later group change reaches the timer once the automation is saved again.
-// shortcut: the 256-argument launch limit counts OMP's `--add-dir` per member, so an OMP group of 127+ repositories cannot be scheduled; validate the user's args alone if such groups appear.
-fn scheduled_session(
+type AutomationArgs = (Provider, Option<groups::Overview>);
+
+/// The inner error refuses the arguments: a user's `-c features.hooks=false`, `--settings` or `--bare`
+/// would silence the report hook. The outer one is a real failure.
+fn automation_args(
     db: &Connection,
     project: &AgentProject,
     session: &AgentSession,
-) -> Result<Option<AgentSession>> {
-    let (Some((name, members, task)), Some(provider)) = (
-        groups::overview(db, &project.id)?,
-        conversations::provider(&session.executable),
-    ) else {
-        return Ok(None);
-    };
-    conversations::validate_group_args(&session.args)?;
+) -> Result<Result<AutomationArgs>> {
+    let provider =
+        conversations::provider(&session.executable).ok_or("Unsupported automation agent.")?;
+    let group = groups::overview(db, &project.id)?;
+    Ok(
+        conversations::validate_automation_args(&session.args, provider)
+            .and_then(|()| match group {
+                Some(_) => conversations::validate_group_args(&session.args),
+                None => Ok(()),
+            })
+            .map(|()| (provider, group)),
+    )
+}
+
+// shortcut: members are read at save, so a later group change reaches the timer once the automation is saved again.
+fn scheduled_session(
+    session: &AgentSession,
+    host: &str,
+    (provider, group): AutomationArgs,
+) -> Result<(AgentSession, bool)> {
     let mut launch = session.clone();
-    groups::add_launch_args(
-        &mut launch.args,
-        provider,
-        &name,
-        &members,
-        task.as_ref(),
-        false,
-    );
-    // shortcut: Claude keeps only the last `--settings`, so one in the session's args drops these directories; merge or refuse it if overview automations set their own.
-    if provider == conversations::Provider::Claude {
-        let directories = members
-            .into_iter()
-            .map(|(_, path)| path)
-            .collect::<Vec<_>>();
-        let settings =
-            serde_json::json!({ "permissions": { "additionalDirectories": directories } });
-        launch
-            .args
-            .splice(0..0, ["--settings".to_owned(), settings.to_string()]);
+    if let Some((name, members, task)) = &group {
+        groups::add_launch_args(
+            &mut launch.args,
+            provider,
+            name,
+            members,
+            task.as_ref(),
+            false,
+        );
     }
-    Ok(Some(launch))
+    let stop = conversations::posix_hook_command("idle");
+    let interrupt = conversations::posix_hook_command("interrupt");
+    let args = match provider {
+        Provider::Claude => {
+            super::issue_requests::add_claude_instruction(
+                &mut launch.args,
+                REPORT_INSTRUCTION.into(),
+            );
+            let hook = |command: &str| serde_json::json!([{"hooks": [{"type": "command", "command": command, "timeout": conversations::HOOK_TIMEOUT}]}]);
+            let mut settings = serde_json::json!({
+                "hooks": {"Stop": hook(&stop), "StopFailure": hook(&interrupt), "Interrupt": hook(&interrupt)}
+            });
+            if let Some((_, members, _)) = &group {
+                let directories = members.iter().map(|(_, path)| path).collect::<Vec<_>>();
+                settings["permissions"]["additionalDirectories"] = serde_json::json!(directories);
+            }
+            vec!["--settings".into(), settings.to_string()]
+        }
+        Provider::Codex => {
+            super::codex_overrides::add_developer_instructions(
+                &mut launch.args,
+                REPORT_INSTRUCTION,
+                false,
+            );
+            // The interactive hooks keep their approval; the turn they share closes an interrupted run.
+            let working = conversations::posix_hook_command("working");
+            conversations::codex_hooks(
+                [
+                    (
+                        "UserPromptSubmit",
+                        working.as_str(),
+                        conversations::HOOK_TIMEOUT,
+                    ),
+                    ("Stop", stop.as_str(), conversations::HOOK_TIMEOUT),
+                ],
+                false,
+            )
+        }
+        Provider::Pi | Provider::Omp => {
+            let (home, _) = host
+                .rsplit_once("/.cache/soreno/host/")
+                .ok_or("Invalid host path.")?;
+            let key = remote_host::key(&session.id);
+            vec![
+                "-e".into(),
+                format!("{home}/.config/soreno/automations/{key}/report.ts"),
+            ]
+        }
+    };
+    launch.args.splice(0..0, args);
+    Ok((launch, group.is_some()))
+}
+
+fn install_reporter(session: &AgentSession) -> String {
+    let (name, body) = match conversations::provider(&session.executable) {
+        Some(provider @ (Provider::Pi | Provider::Omp)) => (
+            "report.ts",
+            format!(
+                "const soreno = {};\n{}",
+                serde_json::json!({"automation": true, "provider": provider.as_str(), "systemAppend": REPORT_INSTRUCTION}),
+                conversations::BRIDGE,
+            ),
+        ),
+        _ => ("report.sh", STOP_SCRIPT.into()),
+    };
+    format!(
+        "printf '%s' {} > \"$a/{name}.tmp\" && mv -f -- \"$a/{name}.tmp\" \"$a/{name}\" || exit 32\n",
+        quote(&body)
+    )
 }
 
 fn label(project: &AgentProject, session: &AgentSession) -> String {
@@ -290,14 +407,20 @@ fn run_script(
 ) -> Result<String> {
     let (_, key) = names(&session.id);
     let inner = launch_command(project, session, prompt, environment)?;
+    // As the JSON string Codex's UserPromptSubmit holds.
+    let prompt_hash = format!(
+        "{:x}",
+        Sha256::digest(serde_json::json!(prompt).to_string())
+    );
     let skips: String = remote_host::SKIPS
         .iter()
         .map(|(code, reason)| format!("  {code}) record skipped {reason} ;;\n"))
         .collect();
     // The TUI gets a terminal type as over SSH; the login shell of the wrapper sets PATH.
-    // `history`: one `<at> <outcome> <code|reason|-> <trigger>` line per run, oldest first; it
+    // `history`: one `<at> <outcome> <code|reason|-> <trigger> [report]` line per run, oldest first; it
     // starts from the `last` line older run scripts wrote. The next run writes the exit code of
     // a `started` run before its spawn removes the session directory.
+    // `runs/<report>`: the private directory of a started run, holding its `report`, removed with its record.
     // shortcut: a `started` line copied from an older `last` has no detail field, so the code of that
     // run is not written and it shows as finished; match `NF == 2` too if such failures go unnoticed.
     Ok(format!(
@@ -308,8 +431,10 @@ t=timer
 if [ -e "$a/manual" ]; then rm -f -- "$a/manual"; t=manual; fi
 [ -f "$a/history" ] || [ ! -f "$a/last" ] || cp -- "$a/last" "$a/history"
 record() {{
-  printf '%s %s %s %s\n' "$now" "$1" "$2" "$t" >> "$a/history"
+  printf '%s %s %s %s%s\n' "$now" "$1" "$2" "$t" "${{3-}}" >> "$a/history"
+  old=$(awk 'NR == 1 {{ r=$5 }} END {{ if (NR > {HISTORY_LIMIT}) print r }}' "$a/history")
   tail -n {HISTORY_LIMIT} -- "$a/history" > "$a/history.tmp" && mv -f -- "$a/history.tmp" "$a/history"
+  case $old in *[!0-9-]*) ;; [0-9]*-[0-9]*) rm -rf -- "$a/runs/$old" ;; esac
 }}
 h=
 IFS= read -r h 2>/dev/null < "$HOME/.config/soreno/automations/host"
@@ -321,10 +446,14 @@ case $s in *'"state":"exited"'*)
     awk -v c="$c" 'NR == FNR {{ if ($2 == "started" && $3 == "-") n = FNR; next }} FNR == n {{ $3 = c }} 1' "$a/history" "$a/history" > "$a/history.tmp" && mv -f -- "$a/history.tmp" "$a/history" ;;
   esac ;;
 esac
+report="$now-$$"
+mkdir -p -m 700 -- "$a/runs/$report"
+export SORENO_AUTOMATION_REPORT="$a/runs/$report/report" SORENO_CONVERSATION_HOOK="$a/report.sh" SORENO_AUTOMATION_PROMPT={prompt_hash}
 ( {} )
 code=$?
+[ "$code" = 0 ] || rm -rf -- "$a/runs/$report"
 case "$code" in
-  0) record started - ;;
+  0) record started - " $report" ;;
 {skips}  *) record failed "$code" ;;
 esac
 exit 0
@@ -358,7 +487,7 @@ fn install_script(
         r#"set -u
 {SYSTEMD}a="$base/{key}"
 (umask 077 && mkdir -p -- "$a") || exit 32
-{}printf '%s' {} > "$a/run.tmp" && chmod 700 "$a/run.tmp" && mv -f -- "$a/run.tmp" "$a/run" || exit 32
+{}{}printf '%s' {} > "$a/run.tmp" && chmod 700 "$a/run.tmp" && mv -f -- "$a/run.tmp" "$a/run" || exit 32
 grep -l 'automations/dtach' "$base"/*/run >/dev/null 2>&1 || rm -f -- "$base/dtach"
 printf '%s' {} > "$units/{unit}.service" || exit 32
 printf '%s' {} > "$units/{unit}.timer" || exit 32
@@ -369,6 +498,7 @@ systemctl --user daemon-reload >/dev/null 2>&1 || exit 34
 {activation}
 "#,
         host_line(host),
+        install_reporter(session),
         quote(&run_script(
             project,
             session,
@@ -411,7 +541,7 @@ rm -f -- "$base/{key}/manual"
     )
 }
 
-/// One line per session: key, probe, `stale` while its `run` script predates the run history,
+/// One line per session: key, probe, `stale` while its `run` script predates reports,
 /// then its runs, oldest first: `history`, else the `last` line of older run scripts.
 fn state_script(session_ids: &[&str]) -> String {
     let mut script = String::new();
@@ -419,10 +549,13 @@ fn state_script(session_ids: &[&str]) -> String {
         let key = remote_host::key(session_id);
         script.push_str(&format!(
             r#"a="$HOME/.config/soreno/automations/{key}"
-m=; [ -f "$a/run" ] && ! grep -q '/history"' "$a/run" 2>/dev/null && m=stale
+m=; [ -f "$a/run" ] && ! grep -qF 'export SORENO_AUTOMATION_REPORT="$a/runs/' "$a/run" 2>/dev/null && m=stale
 printf '%s\t%s\t%s' {key} "$( ( {} ) )" "$m"
 f="$a/history"; [ -f "$f" ] || f="$a/last"
-[ ! -f "$f" ] || tail -n {HISTORY_LIMIT} -- "$f" 2>/dev/null | while IFS= read -r l; do printf '\t%s' "$l"; done
+[ ! -f "$f" ] || tail -n {HISTORY_LIMIT} -- "$f" 2>/dev/null | while read -r at outcome detail trigger report; do
+  printf '\t%s %s %s %s' "$at" "$outcome" "$detail" "$trigger"
+  case $report in ''|*[!0-9-]*) ;; *) [ ! -s "$a/runs/$report/report" ] || printf ' %s' "$report" ;; esac
+done
 printf '\n'
 "#,
             remote_host::probe_body(remote_host::TERMINALS, session_id)
@@ -456,7 +589,7 @@ fn parse_state(output: &[u8]) -> Vec<(String, Vec<AgentAutomationRun>, bool)> {
         .collect()
 }
 
-/// `<at> <outcome> [<code|reason|->] [<trigger>]`; older run scripts wrote no reason nor trigger.
+/// Older scripts wrote no report, reason or trigger.
 fn parse_run(record: &str) -> Option<AgentAutomationRun> {
     let mut fields = record.split_whitespace();
     let at = fields.next()?.parse::<u64>().ok()?;
@@ -485,7 +618,63 @@ fn parse_run(record: &str) -> Option<AgentAutomationRun> {
             "timer"
         }
         .into(),
+        summary: None,
+        report_id: fields
+            .next()
+            .filter(|id| {
+                outcome == "started" && id.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+            })
+            .map(str::to_owned),
     })
+}
+
+/// Fetch only newly published replies. No SSH call while a turn is pending or already cached;
+/// a failed read is retried at the next refresh.
+fn read_reports(
+    key: &str,
+    runs: &mut [AgentAutomationRun],
+    previous: &[AgentAutomationRun],
+    fetch: impl FnOnce(&str) -> Result<Vec<u8>>,
+) -> Result<()> {
+    let mut pending = Vec::new();
+    let mut script = String::new();
+    for run in runs {
+        let Some(id) = &run.report_id else { continue };
+        if let Some(saved) = previous
+            .iter()
+            .find(|saved| saved.report_id == run.report_id)
+        {
+            run.summary.clone_from(&saved.summary);
+            continue;
+        }
+        script.push_str(&format!(
+            "head -c {REPORT_LIMIT} -- \"$HOME/.config/soreno/automations/{key}/runs/{id}/report\" 2>/dev/null | base64 -w0; printf '\\n'\n"
+        ));
+        pending.push(run);
+    }
+    if !pending.is_empty() {
+        #[derive(Deserialize)]
+        struct Report {
+            last_assistant_message: String,
+        }
+        let output = fetch(&script)?;
+        let mut lines = output.split(|byte| *byte == b'\n');
+        for run in pending {
+            // Only published, so non-empty, reports are listed: an empty line is a failed read.
+            let Some(line) = lines.next().filter(|line| !line.is_empty()) else {
+                run.report_id = None;
+                continue;
+            };
+            // `{}` closes a run without a reply.
+            run.summary = STANDARD
+                .decode(line)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Report>(&bytes).ok())
+                .map(|report| report.last_assistant_message)
+                .filter(|text| !text.trim().is_empty());
+        }
+    }
+    Ok(())
 }
 
 /// The automated sessions of the projects `include` accepts.
@@ -568,7 +757,8 @@ impl AgentSessions {
         {
             return Err("An automation runs a built-in agent (Claude Code, Codex, Pi or OMP) in a terminal.".into());
         }
-        let script = self.install_script(&target, &input)?;
+        let args = automation_args(&lock(&self.store)?.db, &target.project, &target.session)??;
+        let script = self.install_script(&target, &input, args)?;
         let (automation, created) = {
             let store = lock(&self.store)?;
             let previous =
@@ -608,15 +798,18 @@ impl AgentSessions {
         Ok(automation)
     }
 
-    fn install_script(&self, target: &Target, input: &AgentAutomationInput) -> Result<String> {
+    fn install_script(
+        &self,
+        target: &Target,
+        input: &AgentAutomationInput,
+        args: AutomationArgs,
+    ) -> Result<String> {
         let host = host_install::ensure(&target.connection)?;
-        let group_session =
-            scheduled_session(&lock(&self.store)?.db, &target.project, &target.session)?;
-        if group_session.is_some() {
+        let (launch, group) = scheduled_session(&target.session, &host, args)?;
+        if group {
             groups::create_group_directory(&target.project.environment, &target.project.path)?;
         }
-        let launch = group_session.as_ref().unwrap_or(&target.session);
-        install_script(&target.project, launch, input, &host)
+        install_script(&target.project, &launch, input, &host)
     }
 
     /// Keeps the row, so the timer stays deletable from Soreno, unless its removal succeeded.
@@ -663,7 +856,9 @@ impl AgentSessions {
         let _connection_change = lock(&self.connection_changes)?;
         require(&lock(&self.store)?.db, session_id)?;
         let target = self.automation_target(session_id)?;
-        // A timer still launching dtach or without the CLI environment is rewritten before it fires.
+        // Its timer may predate the refusal of its arguments.
+        automation_args(&lock(&self.store)?.db, &target.project, &target.session)??;
+        // Upgrade older timers before firing them manually.
         self.read_states(&target.connection, &[session_id])?;
         let host = host_install::ensure(&target.connection)?;
         run(&target.connection, &run_now_script(session_id, &host))?;
@@ -698,41 +893,65 @@ impl AgentSessions {
         self.automations()
     }
 
-    /// Also rewrites the timers that still launch dtach or lack the `soreno` CLI environment.
+    /// Also upgrades timers installed before run reports.
     pub(super) fn read_states(
         &self,
         connection: &SshConnection,
         session_ids: &[&str],
     ) -> Result<()> {
-        let states = parse_state(&run(connection, &state_script(session_ids))?);
+        let mut states = Vec::new();
+        for batch in session_ids.chunks(STATE_BATCH) {
+            states.extend(parse_state(&run(connection, &state_script(batch))?));
+        }
         let mut migrations = Vec::new();
-        {
-            let store = lock(&self.store)?;
-            for session_id in session_ids {
-                let key = remote_host::key(session_id);
-                let Some((_, runs, stale)) = states.iter().find(|(found, _, _)| *found == key)
-                else {
-                    continue;
-                };
-                let Some(mut automation) =
-                    get::<AgentAutomation>(&store.db, "agent_automations", session_id)?
-                else {
-                    continue;
-                };
-                // The server's list replaces the copy: nothing to merge or deduplicate.
-                if automation.runs != *runs {
-                    automation.last_run = runs.first().cloned();
-                    automation.runs = runs.clone();
-                    put(&store.db, &automation)?;
-                }
-                if *stale {
-                    migrations.push(automation.input);
-                }
+        for session_id in session_ids {
+            let key = remote_host::key(session_id);
+            let Some(index) = states.iter().position(|(found, _, _)| *found == key) else {
+                continue;
+            };
+            let (_, mut runs, stale) = states.swap_remove(index);
+            let Some(automation) =
+                get::<AgentAutomation>(&lock(&self.store)?.db, "agent_automations", session_id)?
+            else {
+                continue;
+            };
+            read_reports(&key, &mut runs, &automation.runs, |script| {
+                crate::ssh::run(connection, script, None, HISTORY_LIMIT * REPORT_LIMIT * 2)
+            })?;
+            if automation.runs != runs {
+                // A reply may have been marked seen during the SSH read.
+                let store = lock(&self.store)?;
+                let mut current = require(&store.db, session_id)?;
+                current.last_run = runs.first().cloned();
+                current.runs = runs;
+                put(&store.db, &current)?;
+            }
+            if stale {
+                migrations.push(automation.input);
             }
         }
-        for input in migrations {
+        self.migrate(migrations, |target, input, args| {
+            run(
+                &target.connection,
+                &self.install_script(target, input, args)?,
+            )
+            .map(drop)
+        })
+    }
+
+    /// A timer whose arguments are refused since its install keeps its script and history:
+    /// saving or running it reports the refusal.
+    fn migrate(
+        &self,
+        inputs: Vec<AgentAutomationInput>,
+        install: impl Fn(&Target, &AgentAutomationInput, AutomationArgs) -> Result<()>,
+    ) -> Result<()> {
+        for input in inputs {
             let target = self.automation_target(&input.session_id)?;
-            run(&target.connection, &self.install_script(&target, &input)?)?;
+            let args = automation_args(&lock(&self.store)?.db, &target.project, &target.session)?;
+            if let Ok(args) = args {
+                install(&target, &input, args)?;
+            }
         }
         Ok(())
     }
@@ -758,12 +977,15 @@ impl AgentSessions {
         let target = self.automation_target(&input.session_id)?;
         let host = host_install::ensure(&target.connection)?;
         let (_, key) = names(&input.session_id);
+        let args = automation_args(&lock(&self.store)?.db, &target.project, &target.session)??;
+        let (launch, _) = scheduled_session(&target.session, &host, args)?;
         let script = format!(
-            "set -u\nbase=\"$HOME/.config/soreno/automations\"\na=\"$base/{key}\"\n(umask 077 && mkdir -p -- \"$a\") || exit 32\n{}printf '%s' {} > \"$a/run\" || exit 32",
+            "set -u\nbase=\"$HOME/.config/soreno/automations\"\na=\"$base/{key}\"\n(umask 077 && mkdir -p -- \"$a\") || exit 32\n{}{}printf '%s' {} > \"$a/run\" || exit 32",
             host_line(&host),
+            install_reporter(&launch),
             quote(&run_script(
                 &target.project,
-                &target.session,
+                &launch,
                 &input.prompt,
                 &cli_install::environment(&target.project, &target.session.id, Some(&host))?,
             )?)

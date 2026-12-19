@@ -7,7 +7,7 @@ mod reconciliation;
 mod remote_metadata;
 mod retention;
 mod sidecar;
-pub(super) use arguments::validate_group_args;
+pub(super) use arguments::{validate_automation_args, validate_group_args};
 pub(super) use codex_restart::{codex_requested_restart, forget_codex_update_run};
 pub(super) use history::{delete_history, history_files, HistoryFile};
 #[cfg(all(test, unix))]
@@ -15,6 +15,7 @@ use history::{delete_history_script, history_files_script, parse_history_files};
 use history::{history_exists, verify_history};
 #[cfg(test)]
 use history::{HISTORY_HEAD, HISTORY_PAGE_LIMIT};
+pub(super) use hooks::{codex_hooks, posix_hook_command, HOOK_TIMEOUT};
 pub(super) use remote_metadata::RemoteMetadataParser;
 pub(super) use retention::{
     purge_local as purge_local_launch_directories, referenced_runs, remove_launch_directories,
@@ -59,7 +60,7 @@ const MISSING_HISTORY: &str = "The linked Pi/OMP history no longer exists.";
 const SIDECAR_TOO_LARGE: &str = "Conversation metadata is too large.";
 pub(super) const INITIAL_PROMPT_MESSAGE: &str =
     "An initial prompt can only start a new agent conversation.";
-const BRIDGE: &str = include_str!("pi_omp_bridge.mjs");
+pub(super) const BRIDGE: &str = include_str!("pi_omp_bridge.mjs");
 
 /// The bridge for `omp --mode rpc-ui`: it only appends `text` to the system prompt.
 pub(super) fn system_append_extension(text: &str) -> String {

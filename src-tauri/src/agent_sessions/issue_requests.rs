@@ -42,12 +42,8 @@ pub(super) fn add_instruction(
         Provider::Codex if design && windows_local => design::instruction_file(directory)?,
         _ => agent_instruction(design, directory),
     };
-    let options = args
-        .iter()
-        .position(|arg| arg == "--")
-        .unwrap_or(args.len());
     match provider {
-        Provider::Claude => add_claude_instruction(args, options, text),
+        Provider::Claude => add_claude_instruction(args, text),
         Provider::Codex => {
             if add_developer_instructions(args, &text, windows_local) {
                 add_writable_roots(args, [directory.to_owned()], windows_local);
@@ -68,7 +64,11 @@ pub(super) fn add_instruction(
 }
 
 /// Claude keeps only the last `--append-system-prompt`: the instruction joins that one.
-fn add_claude_instruction(args: &mut Vec<String>, options: usize, text: String) {
+pub(super) fn add_claude_instruction(args: &mut Vec<String>, text: String) {
+    let options = args
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(args.len());
     let existing = args[..options].iter().rposition(|arg| {
         arg == APPEND_SYSTEM_PROMPT
             || arg
