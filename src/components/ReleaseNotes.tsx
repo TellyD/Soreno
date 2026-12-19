@@ -1,4 +1,5 @@
-import { LoaderCircle, X } from "lucide-react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { LoaderCircle, Star, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -10,6 +11,7 @@ import {
 import { hasTauriRuntime } from "../data/tauriRuntime";
 import { pendingReleaseNotes } from "../domain/releaseNotes";
 import { useI18n } from "../i18n";
+import { notifyError } from "../notifications";
 import { MarkdownContent } from "./MarkdownContent";
 import { Button } from "./ui/Button";
 import { DialogOverlay, DialogSurface } from "./ui/Dialog";
@@ -165,6 +167,27 @@ function ReleaseNotesDialog({
           )}
         </div>
         <footer className="release-notes-footer">
+          {Array.isArray(changelogs) && (
+            <a
+              className="release-notes-support"
+              href="https://github.com/TellyD/Soreno"
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(event) => {
+                if (!hasTauriRuntime()) return;
+                event.preventDefault();
+                void openUrl(event.currentTarget.href).catch(() =>
+                  notifyError(t("editor.linkError")),
+                );
+              }}
+            >
+              <Star size={24} fill="currentColor" aria-hidden="true" />
+              <span>
+                <strong>{t("releaseNotes.support")}</strong>
+                {t("releaseNotes.supportHint")}
+              </span>
+            </a>
+          )}
           <Button autoFocus onClick={close} variant="primary">
             {t("releaseNotes.dismiss")}
           </Button>

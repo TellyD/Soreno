@@ -1289,6 +1289,9 @@ export const fr = {
   "releaseNotes.loadError": "Impossible de charger les nouveautés.",
   "releaseNotes.loading": "Chargement des nouveautés…",
   "releaseNotes.open": "Voir les nouveautés de Soreno {version}",
+  "releaseNotes.support": "Soutenir Soreno sur GitHub",
+  "releaseNotes.supportHint":
+    "Pas de télémétrie ici. Une étoile me dit que Soreno vous est utile.",
   "tasks.add": "Ajouter une tâche",
   "tasks.addToColumn": "Ajouter une tâche dans {status}",
   "tasks.ariaLabel": "Tâches",

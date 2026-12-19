@@ -1268,6 +1268,9 @@ export const en = {
   "releaseNotes.loadError": "Couldn’t load what’s new.",
   "releaseNotes.loading": "Loading what’s new…",
   "releaseNotes.open": "See what’s new in Soreno {version}",
+  "releaseNotes.support": "Star Soreno on GitHub",
+  "releaseNotes.supportHint":
+    "No telemetry here. A star lets me know you find Soreno useful.",
   "tasks.add": "Add task",
   "tasks.addToColumn": "Add task to {status}",
   "tasks.ariaLabel": "Tasks",
