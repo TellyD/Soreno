@@ -75,6 +75,7 @@ type AgentConversationNotice =
 
 export type AgentConversationEntry =
   | { id: number; role: "user"; text: string; images: AgentConversationImage[] }
+  | { id: number; role: "btw"; text: string; images: AgentConversationImage[] }
   | {
       id: number;
       role: "assistant";
@@ -472,12 +473,16 @@ function appendMessage(
         images: contentImages(message.content),
       });
     case "custom": {
+      if (message.attribution !== "user") return state;
+      // OMP 19.8.2 attributes a side answer's instruction to the user, but it isn't their prompt.
+      if (message.customType === "btw-inject" && message.display === true)
+        return withEntry(state, {
+          role: "btw",
+          text: contentText(message.content),
+          images: contentImages(message.content),
+        });
       // A `/skill:` command is stored expanded; its details keep what the user typed.
-      if (
-        message.customType !== "skill-prompt" ||
-        message.attribution !== "user"
-      )
-        return state;
+      if (message.customType !== "skill-prompt") return state;
       const details = isObject(message.details) ? message.details : {};
       const name = text(details.name);
       const args = text(details.args).trim();

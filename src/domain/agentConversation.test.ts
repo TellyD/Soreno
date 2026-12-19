@@ -495,6 +495,44 @@ describe("OMP conversation transcript", () => {
     expect(new Set(state.entries.map(({ id }) => id)).size).toBe(2);
   });
 
+  it("distinguishes /btw instructions from user prompts live and in history", () => {
+    const message = {
+      role: "custom",
+      customType: "btw-inject",
+      attribution: "user",
+      display: true,
+      content: "Check the totals",
+    };
+    const image = { type: "image", data: "aGk=", mimeType: "image/png" };
+    const live = apply([
+      {
+        type: "message_start",
+        message: {
+          ...message,
+          content: [{ type: "text", text: message.content }, image],
+        },
+      },
+    ]);
+    expect(live.entries).toMatchObject([
+      {
+        role: "btw",
+        text: message.content,
+        images: [{ data: image.data, mimeType: image.mimeType }],
+      },
+    ]);
+    const history = apply([
+      {
+        type: "response",
+        command: "get_messages",
+        success: true,
+        data: { messages: [message, { ...message, display: false }] },
+      },
+    ]);
+    expect(history.entries).toMatchObject([
+      { role: "btw", text: message.content },
+    ]);
+  });
+
   it("shows a skill command as the user typed it, live and from history", () => {
     const image = { type: "image", data: "aGk=", mimeType: "image/png" };
     const skill = (details: Record<string, unknown>) => ({

@@ -99,8 +99,31 @@ export const ConversationEntry = memo(function ConversationEntry({
     );
   }
 
-  if (entry.role === "user") {
-    const notices = entry.images.length ? null : sorenoNotices(entry.text);
+  if (entry.role === "user" || entry.role === "btw") {
+    const images =
+      entry.images.length > 0 ? (
+        <div className="agent-conversation-images">
+          {entry.images.map((image, index) => (
+            <AgentImagePreview
+              key={index}
+              src={`data:${image.mimeType};base64,${image.data}`}
+              name={s.image(index + 1)}
+              label={s.previewAttachment(s.image(index + 1))}
+            />
+          ))}
+        </div>
+      ) : null;
+    if (entry.role === "btw")
+      return (
+        <article className="agent-conversation-message">
+          <p className="agent-conversation-notice">{s.btwForwarded}</p>
+          {images}
+          <div className="agent-conversation-prose whitespace-pre-wrap">
+            {entry.text}
+          </div>
+        </article>
+      );
+    const notices = images ? null : sorenoNotices(entry.text);
     if (notices)
       return (
         <article className="agent-conversation-message">
@@ -139,18 +162,7 @@ export const ConversationEntry = memo(function ConversationEntry({
     const { text, files } = splitAgentConversationPrompt(entry.text);
     return (
       <article className="agent-conversation-message">
-        {entry.images.length > 0 ? (
-          <div className="agent-conversation-images">
-            {entry.images.map((image, index) => (
-              <AgentImagePreview
-                key={index}
-                src={`data:${image.mimeType};base64,${image.data}`}
-                name={s.image(index + 1)}
-                label={s.previewAttachment(s.image(index + 1))}
-              />
-            ))}
-          </div>
-        ) : null}
+        {images}
         {text
           ? userRow(
               text,
