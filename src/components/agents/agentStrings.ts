@@ -502,6 +502,10 @@ const en = {
   operationGitMergeConflict:
     "The merge has conflicts, left in progress in the source worktree. Hand them to an agent, or resolve them in Changes and commit the merge, then try again.",
   resolveConflictsWithAgent: "Resolve with an agent",
+  mergeConflictDescription: (branch: string, base: string) =>
+    `The agent will resolve the conflicts and commit the merge of ${base} into ${branch}.`,
+  chooseAgent: "Choose an agent",
+  startAgent: "Start agent",
   mergeConflictSessionName: (agent: string) => `Conflicts · ${agent}`,
   operationGitSourceMergePending:
     "A merge is still in progress in the source worktree. Commit it in Changes for that worktree, then try again.",
@@ -1160,6 +1164,10 @@ const fr: typeof en = {
   operationGitMergeConflict:
     "La fusion comporte des conflits, laissés en cours dans le worktree source. Confiez-les à un agent, ou résolvez-les dans Changements et commitez la fusion, puis réessayez.",
   resolveConflictsWithAgent: "Résoudre avec un agent",
+  mergeConflictDescription: (branch: string, base: string) =>
+    `L’agent résoudra les conflits et créera le commit de fusion de ${base} dans ${branch}.`,
+  chooseAgent: "Choisir un agent",
+  startAgent: "Démarrer l’agent",
   mergeConflictSessionName: (agent: string) => `Conflits · ${agent}`,
   operationGitSourceMergePending:
     "Une fusion est encore en cours dans le worktree source. Commitez-la dans Changements pour ce worktree, puis réessayez.",

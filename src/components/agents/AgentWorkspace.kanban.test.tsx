@@ -5,6 +5,7 @@ import {
   container,
   data,
   linkedWorktreeGroups,
+  action,
   dialog,
   enableTaskGroup,
   field,
@@ -16,6 +17,8 @@ import {
   setGitPanelContainer,
   button,
   click,
+  rememberSelection,
+  setStatus,
   tabNames,
   type AgentProjectWorktreeGroup,
 } from "./AgentWorkspaceTestHarness";
@@ -32,7 +35,7 @@ import {
   kanbanIssueLaunch,
   type KanbanIssueAgentRequest,
 } from "../../domain/kanbanAgent";
-import { getNotifications } from "../../notifications";
+import { dismissNotification, getNotifications } from "../../notifications";
 
 type ControllerProps = {
   enabled: boolean;
@@ -400,6 +403,67 @@ it("starts and links a background agent on a Linear issue without leaving the Ka
     container.querySelector<HTMLElement>(`[data-terminal="${saved.id}"]`)
       ?.hidden,
   ).toBe(true);
+});
+
+it("preselects the agent last started or explicitly selected for a merge conflict", async () => {
+  rememberSelection("s2");
+  const linked = {
+    ...project,
+    id: "p2",
+    name: "Feature",
+    path: "/worktrees/feature",
+  };
+  data.projects.push(linked);
+  vi.mocked(api.listAgentWorktrees).mockResolvedValue({
+    groups: linkedWorktreeGroups(linked.path, "feature"),
+    complete: true,
+    missingProjectIds: [],
+  });
+  const mergeConflict = { code: "mergeConflict", message: "conflits" };
+  vi.mocked(gitApi.mergeGitWorktree)
+    .mockRejectedValueOnce(mergeConflict)
+    .mockRejectedValueOnce(mergeConflict)
+    .mockRejectedValueOnce(mergeConflict);
+  // Each merge raises its own notification, dismissed on click as NotificationCenter does.
+  const conflictAgent = async () => {
+    await action("feature", "Fusionner dans main et supprimer");
+    await click("Fusionner dans main et supprimer", dialog());
+    const conflict = await vi.waitFor(() => {
+      const notification = getNotifications().find(
+        ({ action }) => action?.label === "Résoudre avec un agent",
+      );
+      expect(notification).toBeDefined();
+      return notification!;
+    });
+    await act(async () => {
+      dismissNotification(conflict.key);
+      conflict.action!.onAction();
+    });
+    const agent = button("Agent", dialog()).textContent;
+    await click("Annuler", dialog());
+    return agent;
+  };
+  // Running, so reselecting it cannot start it and hide a missed selection.
+  setStatus("s2", "running");
+  await renderBoard();
+  await startIssueAgent(request({ open: false }));
+  await requestKanban(false);
+
+  await vi.waitFor(() => expect(container.textContent).toContain("feature"));
+  expect(await conflictAgent()).toBe("Claude Code");
+
+  // Reopening the tab already selected counts as choosing it again.
+  await click("Codex tests");
+  expect(await conflictAgent()).toBe("Codex");
+
+  // Restarting a tab that stays unselected counts too.
+  await action("Pi notes", "Redémarrer");
+  await click("Redémarrer", dialog());
+  await vi.waitFor(() =>
+    expect(api.startAgentSession).toHaveBeenCalledWith("s1"),
+  );
+  expect(button("Codex tests").getAttribute("aria-current")).toBe("page");
+  expect(await conflictAgent()).toBe("Pi");
 });
 
 it("creates a new branch worktree from HEAD when the issue branch does not exist", async () => {

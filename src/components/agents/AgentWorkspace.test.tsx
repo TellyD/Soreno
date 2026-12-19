@@ -8,6 +8,8 @@ import {
   root,
   data,
   linkedWorktreeGroups,
+  rememberSelection,
+  nextAnimationFrame,
   worktreeCacheKey,
   cacheWorktrees,
   session,
@@ -50,7 +52,7 @@ import {
 import { setInputValue } from "../ui/testInput";
 import * as gitApi from "../../data/projectGitApi";
 import * as forgeApi from "../../data/forgeApi";
-import { getNotifications } from "../../notifications";
+import { dismissNotification, getNotifications } from "../../notifications";
 import { deferred } from "../../testing/deferred";
 import { agentStringsForLocale } from "./agentStrings";
 
@@ -1301,7 +1303,8 @@ it("stops the worktree sessions, then merges its current commit from the project
   expect(gitApi.mergeGitWorktree).toHaveBeenCalledWith("p1", committed, "main");
 });
 
-it("hands a worktree merge conflict to the worktree's agent from the error notification", async () => {
+it("confirms the chosen conflict agent before launch and lets the user retry with another agent", async () => {
+  rememberSelection("s2");
   const linked = {
     ...project,
     id: "p2",
@@ -1314,7 +1317,8 @@ it("hands a worktree merge conflict to the worktree's agent from the error notif
     id: "s3",
     projectId: "p2",
     name: "Agent",
-    executable: "codex",
+    executable: "claude",
+    createdAt: "2026-02-01T00:00:00Z",
   });
   data.statuses.push({ sessionId: "s3", state: "exited", exitCode: 0 });
   vi.mocked(api.listAgentWorktrees).mockResolvedValue({
@@ -1322,38 +1326,65 @@ it("hands a worktree merge conflict to the worktree's agent from the error notif
     complete: true,
     missingProjectIds: [],
   });
-  vi.mocked(gitApi.mergeGitWorktree).mockRejectedValueOnce({
-    code: "mergeConflict",
-    message: "conflits",
-  });
+  const mergeConflict = { code: "mergeConflict", message: "conflits" };
+  vi.mocked(gitApi.mergeGitWorktree)
+    .mockRejectedValueOnce(mergeConflict)
+    .mockRejectedValueOnce(mergeConflict);
   vi.mocked(api.startAgentSession).mockRejectedValueOnce(
     new Error("préparation SSH impossible"),
   );
-  const resolveAction = () =>
-    vi.waitFor(() => {
-      const notification = getNotifications().find(
+  // As NotificationCenter does: the clicked notification goes away before its action runs.
+  const resolveWithAgent = async () => {
+    const notification = await vi.waitFor(() => {
+      const found = getNotifications().find(
         ({ action }) => action?.label === "Résoudre avec un agent",
       );
-      expect(notification).toBeDefined();
-      return notification!;
+      expect(found).toBeDefined();
+      return found!;
     });
+    // The agent must not open behind a modal confirmation.
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    await act(async () => {
+      dismissNotification(notification.key);
+      notification.action!.onAction();
+    });
+  };
+  const merge = async () => {
+    await action("feature", "Fusionner dans main et supprimer");
+    await click("Fusionner dans main et supprimer", dialog());
+  };
 
   await render();
   await vi.waitFor(() => expect(container.textContent).toContain("feature"));
-  await action("feature", "Fusionner dans main et supprimer");
-  await click("Fusionner dans main et supprimer", dialog());
-  const conflict = await resolveAction();
+  await merge();
+  await resolveWithAgent();
   expect(container.textContent).toContain("feature");
-  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(button("Agent", dialog()).textContent).toBe("Codex");
+  await click("Annuler", dialog());
+  expect(dialog()).toBeNull();
+  await nextAnimationFrame();
+  await nextAnimationFrame();
+  const repository = container.querySelector(
+    '.agent-project[data-project-id="p1"] .agent-project-select',
+  );
+  expect(repository).not.toBeNull();
+  expect(document.activeElement).toBe(repository);
+  expect(api.saveAgentSession).not.toHaveBeenCalled();
+  expect(api.startAgentSession).not.toHaveBeenCalled();
 
-  await act(async () => conflict.action!.onAction());
-
-  const failed = await resolveAction();
+  await merge();
+  await resolveWithAgent();
+  await click("Démarrer l’agent", dialog());
+  await vi.waitFor(() => expect(api.deleteAgentSession).toHaveBeenCalledOnce());
   const [failedId] = vi.mocked(api.startAgentSession).mock.calls[0];
   expect(api.deleteAgentSession).toHaveBeenCalledWith(failedId);
   expect(data.sessions.some(({ id }) => id === failedId)).toBe(false);
 
-  await act(async () => failed.action!.onAction());
+  await resolveWithAgent();
+  await click("Agent", dialog());
+  await chooseOption("Chat (OMP)");
+  expect(api.startAgentSession).toHaveBeenCalledTimes(1);
+  await click("Démarrer l’agent", dialog());
 
   await vi.waitFor(() =>
     expect(api.startAgentSession).toHaveBeenCalledWith(
@@ -1370,8 +1401,9 @@ it("hands a worktree merge conflict to the worktree's agent from the error notif
     expect.objectContaining({
       id: sessionId,
       projectId: "p2",
-      executable: "codex",
-      name: "Conflits · Codex",
+      executable: "omp-conversation",
+      kind: "conversation",
+      name: "Conflits · Chat (OMP)",
     }),
   );
   expect(

@@ -1,7 +1,9 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import * as api from "../../data/agentSessionsApi";
 import {
+  agentProviderOf,
   sessionLaunchBlocked,
+  type AgentProvider,
   type AgentSession,
   type AgentSessionStatus,
   type AgentWorkspace,
@@ -17,7 +19,7 @@ export type AgentLaunch = {
   designFrames?: DesignLaunchFrames | null;
 };
 export type StartAgentSession = (
-  id: string,
+  session: AgentSession,
   known?: AgentSessionStatus,
   launch?: AgentLaunch | null,
 ) => Promise<AgentSessionStatus | undefined>;
@@ -26,6 +28,7 @@ export type StartAgentSession = (
 export function useAgentSessionLifecycle({
   current,
   closing,
+  lastAgent,
   isBusy,
   execute,
   fullWorkspace,
@@ -35,11 +38,9 @@ export function useAgentSessionLifecycle({
   setFocusRequest,
   setLaunchFailed,
 }: {
-  current: RefObject<{
-    workspace: AgentWorkspace;
-    fullWorkspace: AgentWorkspace;
-  }>;
+  current: RefObject<{ workspace: AgentWorkspace }>;
   closing: RefObject<boolean>;
+  lastAgent: RefObject<AgentProvider | null>;
   isBusy: () => boolean;
   execute: Execute;
   fullWorkspace: AgentWorkspace;
@@ -52,19 +53,14 @@ export function useAgentSessionLifecycle({
   const s = useAgentStrings();
 
   async function start(
-    id: string,
+    session: AgentSession,
     known = current.current.workspace.statuses.find(
-      (status) => status.sessionId === id,
+      (status) => status.sessionId === session.id,
     ),
     launch: AgentLaunch | null = null,
   ) {
-    const session = current.current.fullWorkspace.sessions.find(
-      (item) => item.id === id,
-    );
-    if (
-      session &&
-      sessionLaunchBlocked(current.current.workspace, session.projectId)
-    )
+    const { id } = session;
+    if (sessionLaunchBlocked(current.current.workspace, session.projectId))
       return;
     await (launch
       ? api.startAgentSession(
@@ -90,6 +86,9 @@ export function useAgentSessionLifecycle({
       runningStatus,
     ]);
     bumpRevision(id);
+    // Terminals and Forge logins have no provider: only agents count as last used.
+    const provider = agentProviderOf(session.executable);
+    if (provider) lastAgent.current = provider;
     return runningStatus;
   }
 
@@ -110,7 +109,7 @@ export function useAgentSessionLifecycle({
             const status = statuses.find(
               (status) => status.sessionId === session.id,
             );
-            if (status?.state !== "running") await start(session.id, status);
+            if (status?.state !== "running") await start(session, status);
           })
         ).ok
       ) {

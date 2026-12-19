@@ -1,6 +1,6 @@
 import {
-  agentLaunchPresets,
   agentProviderOf,
+  type AgentLaunchPreset,
   type AgentProvider,
   type AgentSession,
 } from "./agentSessions";
@@ -33,31 +33,23 @@ export function mergeConflictPrompt({
   ].join("\n\n");
 }
 
-// Picks the worktree's latest visible agent (it knows these changes best), launched by its preset name.
 export function mergeConflictAgent(
   sessions: readonly AgentSession[],
-  projectIds: readonly string[],
-  hidden: readonly AgentProvider[],
-): { name: string; executable: string } {
-  const visible = agentLaunchPresets.filter(
-    ({ executable }) => !hidden.includes(executable),
-  );
-  const presets = visible.length > 0 ? visible : agentLaunchPresets;
-  let latest: { name: string; executable: string; createdAt: string } | null =
-    null;
+  presets: readonly AgentLaunchPreset[],
+  lastAgent: AgentProvider | null,
+): AgentProvider | null {
+  if (presets.some(({ executable }) => executable === lastAgent))
+    return lastAgent;
+
+  let latest: AgentProvider | null = null;
+  let createdAt = "";
   for (const session of sessions) {
-    if (!projectIds.includes(session.projectId)) continue;
-    if (latest && session.createdAt <= latest.createdAt) continue;
+    if (session.kind === "service" || session.createdAt <= createdAt) continue;
     const provider = agentProviderOf(session.executable);
-    const preset = presets.find(({ executable }) => executable === provider);
-    if (preset)
-      latest = {
-        name: preset.name,
-        executable: preset.executable,
-        createdAt: session.createdAt,
-      };
+    if (presets.some(({ executable }) => executable === provider)) {
+      latest = provider;
+      createdAt = session.createdAt;
+    }
   }
-  return latest
-    ? { name: latest.name, executable: latest.executable }
-    : { name: presets[0].name, executable: presets[0].executable };
+  return latest;
 }

@@ -181,7 +181,7 @@ export function useLinkedAgentLaunch({
       await link(session.id);
     });
     await runIssueAgentStep(async () => {
-      await start(session.id, undefined, launch);
+      await start(session, undefined, launch);
     });
     if (open) await selectSession(session);
   }

@@ -52,6 +52,11 @@
   user-select: none;
 }
 
+.confirmation-dialog-option:has(> .app-select) {
+  display: flex;
+  cursor: default;
+}
+
 .confirmation-dialog-footer {
   display: flex;
   align-items: center;

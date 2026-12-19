@@ -44,6 +44,7 @@ import {
   type AgentEnvironment,
   type AgentProject,
   type AgentProjectWorktree,
+  type AgentProvider,
   type AgentSession,
   type AgentSessionStatus,
   type AgentTask,
@@ -131,6 +132,7 @@ import { AgentSessionTabs } from "./AgentSessionTabs";
 import { AgentServiceTrustDialog } from "./AgentServiceTrustDialog";
 import { AgentConversation } from "./AgentConversation";
 import { AgentTerminal } from "./AgentTerminal";
+import { MergeConflictDialog } from "./MergeConflictDialog";
 import { MissingAgentNotice } from "./MissingAgentNotice";
 import { GitPanel } from "./GitPanel";
 import { GitWorktreeDialog } from "./GitWorktreeDialog";
@@ -416,6 +418,7 @@ export function AgentWorkspace({
   };
   const returnFocusRef = useRef<HTMLElement>(null);
   const addProjectRef = useRef<HTMLButtonElement>(null);
+  const workspaceRef = useRef<HTMLElement>(null);
   const addSessionRef = useRef<HTMLButtonElement>(null);
   const sshControlRef = useRef<HTMLButtonElement>(null);
   const sessionTabRefs = useRef(new Map<string, HTMLButtonElement>());
@@ -529,18 +532,21 @@ export function AgentWorkspace({
     },
     [],
   );
-  const current = useRef({ workspace, fullWorkspace, loading });
-  current.current = { workspace, fullWorkspace, loading };
+  const current = useRef({ workspace, loading });
+  current.current = { workspace, loading };
   async function execute<T>(work: () => Promise<T>) {
     setFailedConnectProjectId(null);
     setLaunchFailed(null);
     setFailedDeletion(null);
     return executeWorkspace(work);
   }
+  // The agent last selected or started: the merge conflict dialog preselects it.
+  const lastAgent = useRef<AgentProvider | null>(null);
   const { start, launch, waitForExit, stopProjectSessions } =
     useAgentSessionLifecycle({
       current,
       closing,
+      lastAgent,
       isBusy,
       execute,
       fullWorkspace,
@@ -738,6 +744,12 @@ export function AgentWorkspace({
   const selectedSession = visibleSessions.find(
     (session) => session.id === selection.sessionId,
   );
+  // Every explicit selection, even of the tab already shown, makes its agent the last used.
+  useEffect(() => {
+    const provider =
+      selectedSession && agentProviderOf(selectedSession.executable);
+    if (provider) lastAgent.current = provider;
+  }, [selection, selectedSession?.executable]);
   const selectedProject =
     orderedProjects.find(
       (project) =>
@@ -1785,8 +1797,7 @@ export function AgentWorkspace({
             failedMerge && failedMerge.error === error && !busy
               ? {
                   label: s.resolveConflictsWithAgent,
-                  onAction: () =>
-                    void resolveMergeConflict(failedMerge.conflict),
+                  onAction: () => requestMergeResolution(failedMerge.conflict),
                 }
               : {
                   label: remoteStopDeletion ? s.disconnectAndDelete : s.retry,
@@ -2219,21 +2230,26 @@ export function AgentWorkspace({
     else if (!closing.current) closeBoard();
   }, [boardRequest]);
 
-  const { resolveMergeConflict, startForgeLogin, forgeLoginRevision } =
-    useRecoveryAgentLaunch({
-      closing,
-      current,
-      busy,
-      loading,
-      isBusy,
-      execute,
-      start,
-      selectSession,
-      statusById,
-      setFailedMerge,
-      gitPanelExpanded,
-      onGitPanelExpandedChange,
-    });
+  const {
+    requestMergeResolution,
+    mergeRequest,
+    cancelMergeResolution,
+    resolveMergeConflict,
+    startForgeLogin,
+    forgeLoginRevision,
+  } = useRecoveryAgentLaunch({
+    closing,
+    current,
+    lastAgent,
+    isBusy,
+    execute,
+    start,
+    selectSession,
+    statusById,
+    setFailedMerge,
+    gitPanelExpanded,
+    onGitPanelExpandedChange,
+  });
   function startSelectedForgeLogin(kind: ForgeKind) {
     if (selectedProject) void startForgeLogin(selectedProject.id, kind);
   }
@@ -2635,7 +2651,31 @@ export function AgentWorkspace({
               .find((item) => item.dataset.projectId === projectId)
               ?.querySelector<HTMLButtonElement>(".agent-project-select")
           : null;
-        (groupTarget ?? projectTarget ?? addProjectRef.current)?.focus();
+        // A dialog still open keeps focus, or gets it back when it fell to body.
+        if (document.activeElement?.closest('[aria-modal="true"]')) return;
+        const dialogs = document.querySelectorAll<HTMLElement>(
+          '[aria-modal="true"]',
+        );
+        if (dialogs.length) {
+          dialogs[dialogs.length - 1].focus();
+          return;
+        }
+        for (const target of [
+          groupTarget,
+          projectTarget,
+          addProjectRef.current,
+        ]) {
+          target?.focus();
+          if (target && document.activeElement === target) return;
+        }
+        // The rail is inert (collapsed sidebar) or hidden: keep focus in the workspace.
+        workspaceRef.current?.focus({ focusVisible: false });
+        if (workspaceRef.current?.contains(document.activeElement)) return;
+        // shortcut: with the rail hidden, expanded group views can target a hidden Git toggle; scope to the visible panel if focus loss recurs.
+        (
+          gitPanelContainer?.querySelector<HTMLElement>("[data-git-expand]") ??
+          gitPanelContainer?.querySelector<HTMLElement>("button")
+        )?.focus();
       }),
     );
   }
@@ -3477,7 +3517,7 @@ export function AgentWorkspace({
           await api.stopAgentSession(action.session.id);
         if (action.kind === "restart")
           await start(
-            action.session.id,
+            action.session,
             status?.state === "running"
               ? await waitForExit(action.session.id)
               : status,
@@ -3791,6 +3831,8 @@ export function AgentWorkspace({
           )
         : null}
       <section
+        ref={workspaceRef}
+        tabIndex={-1}
         className="agent-workspace"
         data-launching={startingSessionId !== null || undefined}
         data-closing={closingSessionId !== null || undefined}
@@ -4341,9 +4383,7 @@ export function AgentWorkspace({
                 worktreeProjectIds={(worktree) =>
                   selectedWorktreeProjectIds(worktree.path)
                 }
-                onResolveMergeConflict={(conflict) =>
-                  void resolveMergeConflict(conflict)
-                }
+                onResolveMergeConflict={requestMergeResolution}
                 onPrepareWorktreeRemoval={(worktree) =>
                   handOverGroupMembership(
                     selectedWorktreeProjectIds(worktree.path),
@@ -4627,6 +4667,27 @@ export function AgentWorkspace({
                 }
               }}
               onCreate={() => void quickWorktree.create()}
+            />,
+            document.body,
+          )
+        : null}
+      {!hidden && mergeRequest
+        ? createPortal(
+            <MergeConflictDialog
+              {...mergeRequest}
+              sessions={workspace.sessions}
+              disabled={disabled}
+              onCancel={() => {
+                const [projectId] = mergeRequest.conflict.projectIds;
+                cancelMergeResolution();
+                // Opened from a notification that is gone by now: the dialog has no opener to restore.
+                restoreProjectRailFocus({
+                  projectId:
+                    groupByProjectId.get(projectId)?.repositoryProjectId ??
+                    projectId,
+                });
+              }}
+              onConfirm={resolveMergeConflict}
             />,
             document.body,
           )

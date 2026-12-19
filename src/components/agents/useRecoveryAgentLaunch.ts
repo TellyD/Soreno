@@ -4,6 +4,8 @@ import {
   defaultAgentArgs,
   ompConversationExecutable,
   sessionLaunchBlocked,
+  type AgentLaunchPreset,
+  type AgentProvider,
   type AgentSession,
   type AgentSessionStatus,
   type AgentWorkspace,
@@ -12,7 +14,6 @@ import { uniqueAgentSessionName } from "../../domain/agentWorkspaceView";
 import { asError } from "../../domain/errors";
 import { forgeLoginSession, type ForgeKind } from "../../domain/forge";
 import {
-  mergeConflictAgent,
   mergeConflictPrompt,
   type GitMergeConflict,
 } from "../../domain/mergeConflictAgent";
@@ -27,8 +28,7 @@ import type { StartAgentSession } from "./useAgentSessionLifecycle";
 export function useRecoveryAgentLaunch({
   closing,
   current,
-  busy,
-  loading,
+  lastAgent,
   isBusy,
   execute,
   start,
@@ -40,8 +40,7 @@ export function useRecoveryAgentLaunch({
 }: {
   closing: RefObject<boolean>;
   current: RefObject<{ workspace: AgentWorkspace }>;
-  busy: boolean;
-  loading: boolean;
+  lastAgent: RefObject<AgentProvider | null>;
   isBusy: () => boolean;
   execute: Execute;
   start: StartAgentSession;
@@ -59,6 +58,12 @@ export function useRecoveryAgentLaunch({
   const [queuedMergeConflicts, setQueuedMergeConflicts] = useState<
     GitMergeConflict[]
   >([]);
+  const [mergeRequest, setMergeRequest] = useState<{
+    conflict: GitMergeConflict;
+    lastAgent: AgentProvider | null;
+  } | null>(null);
+  // The next request waits for the launch so its dialog offers the agent just chosen.
+  const [launchingMerge, setLaunchingMerge] = useState(false);
   const [forgeLoginSessionIds, setForgeLoginSessionIds] = useState<
     ReadonlySet<string>
   >(() => new Set());
@@ -80,31 +85,27 @@ export function useRecoveryAgentLaunch({
       setForgeLoginRevision((value) => value + 1);
   }, [forgeLoginSessionIds, statusById]);
 
-  // Conflicts requested during a workspace operation start in order once it ends.
-  useEffect(() => {
-    if (queuedMergeConflicts.length === 0 || busy || loading || isBusy())
-      return;
-    const [next, ...rest] = queuedMergeConflicts;
-    setQueuedMergeConflicts(rest);
-    void resolveMergeConflict(next);
-  }, [queuedMergeConflicts, busy, loading, isBusy]);
+  function requestMergeResolution(conflict: GitMergeConflict) {
+    setQueuedMergeConflicts((queued) => [...queued, conflict]);
+  }
 
-  async function resolveMergeConflict(conflict: GitMergeConflict) {
-    if (closing.current) return;
-    if (isBusy()) {
-      setQueuedMergeConflicts((queued) => [...queued, conflict]);
-      return;
-    }
+  useEffect(() => {
+    if (mergeRequest || launchingMerge || !queuedMergeConflicts.length) return;
+    const [conflict, ...rest] = queuedMergeConflicts;
+    setQueuedMergeConflicts(rest);
+    setMergeRequest({ conflict, lastAgent: lastAgent.current });
+  }, [mergeRequest, launchingMerge, queuedMergeConflicts]);
+
+  async function resolveMergeConflict(agent: AgentLaunchPreset) {
+    // shortcut: orphan cleanup can briefly refuse a click without disabling Start; expose its lock if users hit this.
+    if (!mergeRequest || closing.current || isBusy()) return;
+    const { conflict } = mergeRequest;
+    setMergeRequest(null);
     const { workspace: latest } = current.current;
     const project = latest.projects.find((project) =>
       conflict.projectIds.includes(project.id),
     );
     if (!project) return;
-    const agent = mergeConflictAgent(
-      latest.sessions,
-      conflict.projectIds,
-      settings.hiddenAgentPresets,
-    );
     const session: AgentSession = {
       id: crypto.randomUUID(),
       projectId: project.id,
@@ -120,23 +121,28 @@ export function useRecoveryAgentLaunch({
       }),
       createdAt: new Date().toISOString(),
     };
-    const { ok: started } = await execute(async () => {
-      if (sessionLaunchBlocked(current.current.workspace, project.id))
-        throw new LocalizedOperationError(s.issueAgentProjectDisconnected);
-      await api.saveAgentSession(session);
-      try {
-        await start(session.id, undefined, {
-          prompt: mergeConflictPrompt(conflict),
-        });
-      } catch (reason) {
-        // Its prompt is never persisted: reopening it would start a bare agent.
-        await api.deleteAgentSession(session.id).catch(() => {});
-        const failure = asError(reason);
-        setFailedMerge({ error: failure, conflict });
-        throw failure;
-      }
-    });
-    if (started) await selectSession(session);
+    setLaunchingMerge(true);
+    try {
+      const { ok: started } = await execute(async () => {
+        if (sessionLaunchBlocked(current.current.workspace, project.id))
+          throw new LocalizedOperationError(s.issueAgentProjectDisconnected);
+        await api.saveAgentSession(session);
+        try {
+          await start(session, undefined, {
+            prompt: mergeConflictPrompt(conflict),
+          });
+        } catch (reason) {
+          // Its prompt is never persisted: reopening it would start a bare agent.
+          await api.deleteAgentSession(session.id).catch(() => {});
+          const failure = asError(reason);
+          setFailedMerge({ error: failure, conflict });
+          throw failure;
+        }
+      });
+      if (started) await selectSession(session);
+    } finally {
+      setLaunchingMerge(false);
+    }
   }
 
   async function startForgeLogin(projectId: string, kind: ForgeKind) {
@@ -159,7 +165,7 @@ export function useRecoveryAgentLaunch({
         throw new LocalizedOperationError(s.issueAgentProjectDisconnected);
       await api.saveAgentSession(session);
       try {
-        await start(session.id);
+        await start(session);
       } catch (reason) {
         await api.deleteAgentSession(session.id).catch(() => {});
         throw reason;
@@ -171,5 +177,12 @@ export function useRecoveryAgentLaunch({
       onGitPanelExpandedChange?.(false);
   }
 
-  return { resolveMergeConflict, startForgeLogin, forgeLoginRevision };
+  return {
+    requestMergeResolution,
+    mergeRequest,
+    cancelMergeResolution: () => setMergeRequest(null),
+    resolveMergeConflict,
+    startForgeLogin,
+    forgeLoginRevision,
+  };
 }

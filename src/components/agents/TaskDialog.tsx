@@ -20,12 +20,11 @@ import { Checkbox } from "../ui/Checkbox";
 import { DialogOverlay, DialogSurface } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
-import { Select } from "../ui/Select";
 import { Switch } from "../ui/Switch";
 import { useDismissibleLayer } from "../ui/useDismissibleLayer";
 import type { AgentProjectGroup } from "./AgentForms";
 import { AgentProjectIcon } from "./AgentProjectIcon";
-import { AgentProviderIcon } from "./AgentProviderIcon";
+import { AgentPresetSelect } from "./AgentPresetSelect";
 import { useAgentStrings } from "./agentStrings";
 import { branchFolderName, splitRoot } from "./GitWorktreeDialog";
 import "./TaskDialog.css";
@@ -299,20 +298,10 @@ export function TaskDialog({
               ))}
             </div>
             <span className="task-dialog-label-row">{s.taskAgent}</span>
-            <Select
-              aria-label={s.taskAgent}
-              value={preset?.executable ?? ""}
-              startIcon={
-                preset ? (
-                  <AgentProviderIcon executable={preset.executable} />
-                ) : undefined
-              }
-              options={presets.map((item) => ({
-                value: item.executable,
-                label: item.name,
-                icon: <AgentProviderIcon executable={item.executable} />,
-              }))}
-              onValueChange={setExecutable}
+            <AgentPresetSelect
+              presets={presets}
+              preset={preset}
+              onChange={setExecutable}
             />
             {manifests.length > 0 || unreadable.length > 0 ? (
               <>
