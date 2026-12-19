@@ -76,7 +76,7 @@ export const agentConversationStringsEn = {
   commandAttachments: (command: string) =>
     `${command} takes no attachments: remove them or send them in another message.`,
   btw: "Side question",
-  btwSteer: "btw → main",
+  btwSteer: "Sent to the main agent by /btw",
   btwHistory: "Side questions",
   btwEmpty: "No side questions yet. Type /btw and a question to ask one.",
   btwOpenHistory: "All side questions",
@@ -340,7 +340,7 @@ export const agentConversationStringsFr: typeof agentConversationStringsEn = {
   commandAttachments: (command: string) =>
     `${command} ne prend pas de pièce jointe : retirez-les ou envoyez-les dans un autre message.`,
   btw: "Question annexe",
-  btwSteer: "btw → main",
+  btwSteer: "Transmis à l’agent principal par /btw",
   btwHistory: "Questions annexes",
   btwEmpty:
     "Aucune question annexe pour l’instant. Tapez /btw suivi d’une question pour en poser une.",

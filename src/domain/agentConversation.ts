@@ -476,7 +476,7 @@ function appendMessage(
     case "custom": {
       if (message.attribution !== "user") return state;
       // OMP 19.8.2 sends a steer drafted by `/btw` as this custom message, no longer as a user one.
-      if (message.customType === "btw-inject")
+      if (message.customType === "btw-inject" && message.display === true)
         return withEntry(state, {
           role: "btw",
           text: contentText(message.content),

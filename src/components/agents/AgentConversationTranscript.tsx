@@ -139,8 +139,10 @@ export const ConversationEntry = memo(function ConversationEntry({
           </div>
         </article>
       );
-    // shortcut: a literal Soreno file block in a /btw steer shows only its filename; revisit if steers quote raw prompts.
-    const { text, files } = splitAgentConversationPrompt(entry.text);
+    const { text, files } =
+      entry.role === "btw"
+        ? { text: entry.text, files: [] }
+        : splitAgentConversationPrompt(entry.text);
     return (
       <article className="agent-conversation-message">
         {entry.role === "btw" ? (
@@ -163,16 +165,18 @@ export const ConversationEntry = memo(function ConversationEntry({
         {text
           ? userRow(
               text,
-              // Split keeps [text, blank, skill name] triples.
-              text.split(/(^|\s)\/skill:(\S+)/).map((part, index) =>
-                index % 3 === 2 ? (
-                  <span key={index} className="agent-conversation-skill">
-                    {part}
-                  </span>
-                ) : (
-                  part
-                ),
-              ),
+              entry.role === "btw"
+                ? text
+                : // Split keeps [text, blank, skill name] triples.
+                  text.split(/(^|\s)\/skill:(\S+)/).map((part, index) =>
+                    index % 3 === 2 ? (
+                      <span key={index} className="agent-conversation-skill">
+                        {part}
+                      </span>
+                    ) : (
+                      part
+                    ),
+                  ),
             )
           : null}
         {files.length > 0 ? (

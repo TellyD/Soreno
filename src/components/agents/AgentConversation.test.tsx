@@ -1075,6 +1075,9 @@ it("answers permission requests and ask questions in the dock", async () => {
 
 it("recalls sent messages with ↑ and ↓ from the edge lines, then the draft", async () => {
   const { emit, sent } = await openConversation();
+  const steer = agentConversationPrompt("Exemple /skill:review", [
+    { name: "notes.txt", content: "Corrige le build" },
+  ]);
   await act(async () => {
     respond(emit, sent());
     for (const content of ["Un", "Deux"])
@@ -1085,7 +1088,7 @@ it("recalls sent messages with ↑ and ↓ from the edge lines, then the draft",
       message: {
         role: "custom",
         customType: "btw-inject",
-        content: "Corrige le build",
+        content: steer,
         display: true,
         attribution: "user",
       },
@@ -1094,7 +1097,7 @@ it("recalls sent messages with ↑ and ↓ from the edge lines, then the draft",
   const shown = container.querySelector(
     ".agent-conversation-history",
   )!.textContent;
-  expect(shown).toContain("Corrige le build");
+  expect(shown).toContain(steer);
   expect(shown).toContain(s.btwSteer);
   const composer = container.querySelector("textarea")!;
   const press = (key: string) => keydown(composer, key, { cancelable: true });

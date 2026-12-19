@@ -497,6 +497,13 @@ describe("OMP conversation transcript", () => {
 
   it("shows a skill command as the user typed it and a side question's steer as its own, live and from history", () => {
     const image = { type: "image", data: "aGk=", mimeType: "image/png" };
+    const steer = {
+      role: "custom",
+      customType: "btw-inject",
+      content: "Fix the build first.",
+      display: true,
+      attribution: "user",
+    };
     const skill = (details: Record<string, unknown>) => ({
       role: "custom",
       customType: "skill-prompt",
@@ -514,12 +521,24 @@ describe("OMP conversation transcript", () => {
           prompt: "/skill:review src",
         }),
       },
+      {
+        type: "message_start",
+        message: {
+          ...steer,
+          content: [{ type: "text", text: steer.content }, image],
+        },
+      },
     ]);
     expect(live.entries).toMatchObject([
       {
         role: "user",
         text: "/skill:review src",
         images: [{ data: "aGk=", mimeType: "image/png" }],
+      },
+      {
+        role: "btw",
+        text: steer.content,
+        images: [{ data: image.data, mimeType: image.mimeType }],
       },
     ]);
     const history = apply([
@@ -532,14 +551,8 @@ describe("OMP conversation transcript", () => {
             skill({ name: "review", args: "src" }),
             { ...skill({ name: "review" }), attribution: "agent" },
             { ...skill({}), customType: "custom-message" },
-            // OMP 19.8.2: a steer drafted by `/btw`.
-            {
-              role: "custom",
-              customType: "btw-inject",
-              content: "Fix the build first.",
-              display: true,
-              attribution: "user",
-            },
+            steer,
+            { ...steer, display: false },
           ],
         },
       },
