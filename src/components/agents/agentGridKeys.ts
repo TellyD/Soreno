@@ -89,6 +89,7 @@ export function encodeGridKey(
   event: GridKeyEvent,
   modes: number,
   platform: string,
+  distinguishCtrlShift = false,
 ): string | null {
   const { key, ctrlKey: ctrl, shiftKey: shift, metaKey: meta } = event;
   // macOS Option composes characters; it is never Meta here.
@@ -136,15 +137,24 @@ export function encodeGridKey(
   if ([...key].length !== 1) return null;
 
   if (ctrl) {
-    const lower = key.toLowerCase();
-    if (lower >= "a" && lower <= "z")
-      return `${escape}${String.fromCharCode(lower.charCodeAt(0) - 96)}`;
-    // Ctrl+Alt on anything else is AltGr on Windows/Linux layouts: let it type.
-    if (alt) return null;
-    // Non-Latin layouts: fall back to the physical key.
-    if (event.code.startsWith("Key") && key > "\x7e")
-      return String.fromCharCode(event.code.charCodeAt(3) - 64);
-    return CTRL_SYMBOLS[key] ?? null;
+    // The logical letter wins (Turkish İ is Ctrl+I, not its physical KeyD);
+    // non-Latin layouts fall back to the physical key, except for AltGr text.
+    let lower = key.toLowerCase();
+    if (
+      !(lower >= "a" && lower <= "z") &&
+      !alt &&
+      key > "\x7e" &&
+      event.code.startsWith("Key")
+    )
+      lower = event.code.slice(3).toLowerCase();
+    if (lower >= "a" && lower <= "z") {
+      const code = lower.charCodeAt(0);
+      // C0 loses Shift. Only send CSI u to clients that understand it.
+      if (distinguishCtrlShift && shift && !event.altKey)
+        return `\x1b[${code};${modifier}u`;
+      return `${escape}${String.fromCharCode(code - 96)}`;
+    }
+    return alt ? null : (CTRL_SYMBOLS[key] ?? null);
   }
   return alt ? `\x1b${key}` : null;
 }

@@ -4040,6 +4040,9 @@ export function AgentWorkspace({
                           runRevision={revisions[session.id] ?? 0}
                           focusRequest={null}
                           remote={environment?.kind === "ssh"}
+                          distinguishCtrlShift={
+                            agentProviderOf(session.executable) === "omp"
+                          }
                           imagePasteSequence={
                             environment &&
                             agentImagePasteSequence(
@@ -4194,6 +4197,9 @@ export function AgentWorkspace({
                           : null
                       }
                       remote={environment.kind === "ssh"}
+                      distinguishCtrlShift={
+                        agentProviderOf(session.executable) === "omp"
+                      }
                       imagePasteSequence={agentImagePasteSequence(
                         session.executable,
                         environment,

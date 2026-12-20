@@ -285,6 +285,37 @@ it("uploads clipboard images over SSH and pastes their remote path while preserv
   expect(getNotifications()).toEqual([]);
 });
 
+it("sends OMP's Ctrl+Shift+O distinctly from Ctrl+O and follows the option on the same session", async () => {
+  const press = (key: string, shiftKey: boolean) =>
+    act(async () =>
+      container.querySelector("textarea")!.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key,
+          code: "KeyO",
+          ctrlKey: true,
+          shiftKey,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+  await render("running", { distinguishCtrlShift: true });
+  await paint();
+  await press("O", true);
+  await press("o", false);
+  expect(vi.mocked(api.writeAgentTerminal).mock.calls).toEqual([
+    ["s1", "\x1b[111;6u"],
+    ["s1", "\x0f"],
+  ]);
+
+  vi.mocked(api.writeAgentTerminal).mockClear();
+  await render("running", { distinguishCtrlShift: false });
+  await paint();
+  await press("O", true);
+  // A listener left over from the OMP mode would also send ESC[111;6u.
+  expect(api.writeAgentTerminal).toHaveBeenCalledExactlyOnceWith("s1", "\x0f");
+});
+
 it.each<Transition | "modal">([
   "hidden",
   "hidden-return",

@@ -11,7 +11,7 @@ import {
 function key(
   value: string,
   modifiers: Partial<Omit<GridKeyEvent, "key">> = {},
-  { modes = 0, platform = "linux" } = {},
+  { modes = 0, platform = "linux", distinguishCtrlShift = false } = {},
 ) {
   return encodeGridKey(
     {
@@ -25,6 +25,7 @@ function key(
     },
     modes,
     platform,
+    distinguishCtrlShift,
   );
 }
 
@@ -87,8 +88,24 @@ it("maps Ctrl combinations to C0 controls and leaves AltGr text to the input eve
   expect(key("_", { ctrlKey: true, shiftKey: true })).toBe("\x1f");
   // Cyrillic layout: the physical key decides.
   expect(key("с", { ctrlKey: true, code: "KeyC" })).toBe("\x03");
+  // Turkish E (KeyD) and F (KeyS) İ: the logical letter wins, like before.
+  const shifted = { ctrlKey: true, shiftKey: true };
+  expect(key("İ", { ...shifted, code: "KeyD" })).toBe("\x09");
+  expect(key("İ", { ...shifted, code: "KeyS" })).toBe("\x09");
   expect(key("x", { ctrlKey: true, altKey: true })).toBe("\x1b\x18");
   expect(key("@", { ctrlKey: true, altKey: true })).toBeNull();
+});
+
+it("distinguishes OMP's tool visibility shortcut from expanding tool output", () => {
+  const omp = { distinguishCtrlShift: true };
+  const chord = { ctrlKey: true, shiftKey: true };
+  expect(key("o", { ctrlKey: true }, omp)).toBe("\x0f");
+  expect(key("O", chord, omp)).toBe("\x1b[111;6u");
+  expect(key("Щ", { ...chord, code: "KeyO" }, omp)).toBe("\x1b[111;6u");
+  expect(key("z", chord, omp)).toBe("\x1b[122;6u");
+  expect(key("İ", { ...chord, code: "KeyD" }, omp)).toBe("\x1b[105;6u");
+  expect(key("O", chord)).toBe("\x0f");
+  expect(key("€", { ...chord, altKey: true, code: "KeyE" }, omp)).toBeNull();
 });
 
 it("prefixes Alt with ESC except for macOS Option, which composes text", () => {
