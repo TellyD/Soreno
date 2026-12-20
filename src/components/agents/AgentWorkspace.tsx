@@ -103,12 +103,7 @@ import { usePersistedValue } from "../../hooks/usePersistedValue";
 import { KanbanControllerProvider } from "../../hooks/useKanbanController";
 import { useRemoteSessionLabels } from "../../hooks/useRemoteSessionLabels";
 import { useI18n } from "../../i18n";
-import {
-  notifyError,
-  notifyInfo,
-  notifyWarning,
-  useNotification,
-} from "../../notifications";
+import { notifyError, notifyWarning, useNotification } from "../../notifications";
 import { useAppSettings } from "../../settings";
 import { AutomationsBoard } from "../automations/AutomationsBoard";
 import type { PaletteCommand } from "../CommandPalette";
@@ -1292,9 +1287,7 @@ export function AgentWorkspace({
       }
       if (failure !== undefined) throw failure;
     });
-    if (deleted.length === 0) return;
-    forgetTerminalTitles(deleted);
-    notifyInfo(s.settledSessionsDeleted(deleted.length));
+    if (deleted.length > 0) forgetTerminalTitles(deleted);
   }
   const inbox = useAgentInbox({
     ready: desktop && hasLoaded,
@@ -4047,6 +4040,7 @@ export function AgentWorkspace({
                           runRevision={revisions[session.id] ?? 0}
                           focusRequest={null}
                           remote={environment?.kind === "ssh"}
+                          executable={session.executable}
                           imagePasteSequence={
                             environment &&
                             agentImagePasteSequence(
@@ -4201,6 +4195,7 @@ export function AgentWorkspace({
                           : null
                       }
                       remote={environment.kind === "ssh"}
+                      executable={session.executable}
                       imagePasteSequence={agentImagePasteSequence(
                         session.executable,
                         environment,

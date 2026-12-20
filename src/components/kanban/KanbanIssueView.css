@@ -61,10 +61,6 @@
   margin-top: 8px;
 }
 
-.kanban-issue-attach-actions + .app-input {
-  margin-top: 0;
-}
-
 .kanban-issue-attach-body > .kanban-issue-children {
   align-self: stretch;
   min-height: 0;

@@ -285,6 +285,42 @@ it("uploads clipboard images over SSH and pastes their remote path while preserv
   expect(getNotifications()).toEqual([]);
 });
 
+it("distinguishes Ctrl+Shift+O from Ctrl+O only for recognized agent CLIs", async () => {
+  const press = (key: string, shiftKey: boolean) =>
+    act(async () =>
+      container.querySelector("textarea")!.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key,
+          code: "KeyO",
+          ctrlKey: true,
+          shiftKey,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+  const write = vi.mocked(api.writeAgentTerminal);
+  for (const [executable, shifted] of [
+    ["omp", "\x1b[111;6u"],
+    ["claude", "\x1b[111;6u"],
+    ["codex.exe", "\x1b[111;6u"],
+    ["/opt/bin/pi", "\x1b[111;6u"],
+    ["", "\x0f"],
+    ["custom-agent", "\x0f"],
+    ["/opt/bin/omp-conversation", "\x0f"],
+    ["omp-conversation.exe", "\x0f"],
+  ]) {
+    await render("running", { executable });
+    await press("O", true);
+    await press("o", false);
+    expect(write.mock.calls, executable).toEqual([
+      ["s1", shifted],
+      ["s1", "\x0f"],
+    ]);
+    write.mockClear();
+  }
+});
+
 it.each<Transition | "modal">([
   "hidden",
   "hidden-return",

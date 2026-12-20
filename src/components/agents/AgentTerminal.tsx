@@ -24,11 +24,13 @@ import {
   writeClipboardText,
   type TerminalClipboard,
 } from "../../data/clipboard";
-import type {
-  AgentGridConfig,
-  AgentGridScroll,
-  AgentGridSelect,
-  AgentSessionStatus,
+import {
+  agentProviderOf,
+  ompConversationExecutable,
+  type AgentGridConfig,
+  type AgentGridScroll,
+  type AgentGridSelect,
+  type AgentSessionStatus,
 } from "../../domain/agentSessions";
 import { isModalOpen } from "../../domain/keyboard";
 import {
@@ -96,6 +98,7 @@ export type AgentTerminalProps = {
   runRevision: number;
   focusRequest: number | null;
   imagePasteSequence?: string;
+  executable?: string;
   remote?: boolean;
   onTitleChange?: (sessionId: string, title: string) => void;
   /** Covers the terminal output, e.g. when its executable is missing. */
@@ -110,6 +113,7 @@ export const AgentTerminal = memo(function AgentTerminal({
   runRevision,
   focusRequest,
   imagePasteSequence = "\x16",
+  executable = "",
   remote = false,
   onTitleChange,
   notice,
@@ -505,6 +509,9 @@ export const AgentTerminal = memo(function AgentTerminal({
     const renderer = rendererRef.current;
     if (!host || !textarea || !renderer) return;
     let disposed = false;
+    const provider = agentProviderOf(executable);
+    const distinguishCtrlShift =
+      provider !== null && provider !== ompConversationExecutable;
     let inputQueue = Promise.resolve();
     const screen = renderer.element;
     const canCopy = () => view.current.selected;
@@ -694,7 +701,7 @@ export const AgentTerminal = memo(function AgentTerminal({
         return;
       }
       if (!canInput()) return;
-      const data = encodeGridKey(event, modes, platform);
+      const data = encodeGridKey(event, modes, platform, distinguishCtrlShift);
       if (data === null) {
         // Focus moved during keydown still receives this key's text.
         if (event.target !== textarea && !event.ctrlKey && !event.metaKey)
@@ -971,7 +978,7 @@ export const AgentTerminal = memo(function AgentTerminal({
       document.removeEventListener("mouseup", dragEnd, true);
       stopSelecting();
     };
-  }, [sessionId, runRevision, imagePasteSequence, remote]);
+  }, [sessionId, runRevision, imagePasteSequence, executable, remote]);
 
   useEffect(() => {
     const palette = agentGridPalette(agentTerminalThemes[terminalTheme]);
