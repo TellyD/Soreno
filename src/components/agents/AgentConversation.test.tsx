@@ -779,6 +779,103 @@ it("focuses approvals without arming them, preserving text and file drafts", asy
   );
 });
 
+it("shows the plan and its file without arming execution, then refreshes the mode after the decision", async () => {
+  const { emit, sent } = await openDialogConversation();
+  await act(async () =>
+    respond(emit, sent(), (type) =>
+      type === "get_state" ? { planModeEnabled: true } : {},
+    ),
+  );
+  expect(container.textContent).toContain(s.planMode);
+  const title = 'Approve plan "demo" and start implementation?';
+  const path = "/work/plan.md";
+  const requestPlan = () =>
+    act(async () =>
+      emit({
+        type: "extension_ui_request",
+        method: "select",
+        id: "plan",
+        approval: true,
+        planFilePath: path,
+        title: `${title}\n\n# Demo\nCheck the result.`,
+        options: ["Approve and execute", "Refine plan"],
+      }),
+    );
+  await requestPlan();
+  // OMP can withdraw the plan while it is read from the keyboard.
+  const detail = container.querySelector<HTMLElement>(
+    ".agent-conversation-dialog-detail",
+  )!;
+  await act(async () => detail.focus());
+  expect(document.activeElement).toBe(detail);
+  await act(async () =>
+    emit({ type: "extension_ui_request", method: "cancel", targetId: "plan" }),
+  );
+  expect(document.activeElement).toBe(container.querySelector("textarea"));
+  expect(sent().some(({ id }) => id === "plan")).toBe(false);
+
+  await requestPlan();
+  const approval = document.activeElement as HTMLElement;
+  expect(approval.getAttribute("role")).toBe("group");
+  expect(
+    document.getElementById(approval.getAttribute("aria-labelledby")!)
+      ?.textContent,
+  ).toBe(title);
+  expect(approval.textContent).toContain(path);
+  expect(approval.textContent).toContain("Check the result.");
+  await keydown(approval, "Escape");
+  expect(sent().pop()).toMatchObject({
+    type: "extension_ui_response",
+    id: "plan",
+    cancelled: true,
+  });
+  await act(async () => emit({ type: "turn_end" }));
+  expect(sent().pop()).toMatchObject({ type: "get_state" });
+});
+
+it("follows Fast and advisors changed without events, then drops the modes when OMP exits", async () => {
+  const { emit, sent } = await openConversation();
+  const advisor = { name: "a", model: { provider: "p", id: "m" } };
+  const modes = (status: string, fastModeActive: boolean) =>
+    act(async () =>
+      respond(
+        emit,
+        sent().filter(({ type }) => type === "get_state"),
+        (type) =>
+          type === "get_state"
+            ? {
+                planModeEnabled: true,
+                computerActive: true,
+                fastModeActive,
+                advisorEnabled: true,
+                advisors: [{ ...advisor, status }],
+              }
+            : {},
+      ),
+    );
+  await modes("running", true);
+  expect(container.textContent).toContain("Fast");
+  expect(container.textContent).toContain(s.advisors(1));
+
+  // The provider can drop Fast during the run without any event.
+  vi.mocked(api.sendAgentConversationCommand).mockClear();
+  await act(async () => emit({ type: "session_settled" }));
+  await modes("running", false);
+  expect(container.textContent).not.toContain("Fast");
+
+  // An advisor can run out of quota once the session has settled.
+  vi.mocked(api.sendAgentConversationCommand).mockClear();
+  await act(async () => emit({ type: "advisor_yielded" }));
+  await modes("quota_exhausted", false);
+  expect(container.textContent).toContain(s.advisors(0));
+
+  await act(async () => emit({ type: "soreno_exited", exitCode: 0 }));
+  expect(container.querySelector("textarea")).not.toBeNull();
+  expect(container.textContent).not.toContain(s.planMode);
+  expect(container.textContent).not.toContain(s.computerActive);
+  expect(container.textContent).not.toContain(s.advisors(0));
+});
+
 it("asks a side question during a turn, streams it apart, stops it and follows it up", async () => {
   const { emit, sent } = await openConversation();
   await act(async () => {
@@ -830,6 +927,40 @@ it("asks a side question during a turn, streams it apart, stops it and follows i
     question: "Et ensuite ?",
     recordId: "b1",
   });
+
+  const beforeDraft = sent().length;
+  await act(async () => {
+    setInputValue(composer, "Brouillon");
+    emit({
+      type: "btw_record",
+      inject: "Vérifie le résultat.",
+      record: {
+        ...record,
+        status: "cancelled",
+        followUps: [
+          {
+            question: "Et ensuite ?",
+            answer: "<inject>Vérifie le résultat.</inject>",
+            status: "complete",
+          },
+        ],
+      },
+    });
+  });
+  expect(panel.textContent).toContain("Vérifie le résultat.");
+  expect(panel.textContent).not.toContain("<inject>");
+  expect(composer.value).toBe("Brouillon");
+  await act(async () =>
+    [...panel.querySelectorAll("button")]
+      .find((item) => item.textContent === s.btwDraft)!
+      .click(),
+  );
+  expect(composer.value).toBe("Brouillon\n\nVérifie le résultat.");
+  // Enter held on the button repeats into the composer once it takes focus.
+  await keydown(composer, "Enter", { repeat: true });
+  expect(composer.value).toBe("Brouillon\n\nVérifie le résultat.");
+  expect(sent()).toHaveLength(beforeDraft);
+  await act(async () => setInputValue(composer, ""));
 
   // A new conversation brings back its own side questions, listed from the panel.
   vi.stubGlobal("PointerEvent", MouseEvent);

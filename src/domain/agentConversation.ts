@@ -98,6 +98,13 @@ export type AgentConversationAskQuestion = {
 
 export type AgentConversationDialog =
   | {
+      kind: "plan";
+      id: string;
+      title: string;
+      detail: string;
+      options: string[];
+    }
+  | {
       kind: "approval";
       id: string;
       tool: string;
@@ -228,6 +235,17 @@ export type AgentConversationState = {
   thinkingAuto: boolean;
   /** The preset `/modelpreset` reported: null once left, undefined until a switch, as OMP reports no other way. */
   modelPreset: string | null | undefined;
+  planMode: boolean;
+  extendedContext: boolean;
+  computerActive: boolean;
+  fastMode: "active" | "always" | null;
+  advisors:
+    | {
+        name: string;
+        status: string;
+        model: AgentConversationModel | null;
+      }[]
+    | null;
   exit: {
     exitCode: number | null;
     stderr: string;
@@ -293,6 +311,11 @@ export const initialAgentConversationState: AgentConversationState = {
   thinkingLevels: [],
   thinkingAuto: false,
   modelPreset: undefined,
+  planMode: false,
+  extendedContext: false,
+  computerActive: false,
+  fastMode: null,
+  advisors: null,
   exit: null,
   aborting: false,
   historyLoaded: false,
@@ -670,7 +693,7 @@ function stats(data: Json): AgentConversationStats {
 function response(
   state: AgentConversationState,
   record: AgentConversationRecord,
-) {
+): AgentConversationState {
   // An older OMP without subagent snapshots, a command list or side questions simply has none to show.
   if (
     record.success !== true &&
@@ -694,6 +717,24 @@ function response(
       return {
         ...state,
         model: model(data.model),
+        // OMP 19.8.3 reports session modes separately from model capabilities.
+        planMode: data.planModeEnabled === true,
+        extendedContext: data.extendedContextEnabled === true,
+        computerActive: data.computerActive === true,
+        fastMode:
+          data.fastModeActive !== true
+            ? null
+            : data.fastModeSupported === false
+              ? "always"
+              : "active",
+        advisors:
+          data.advisorEnabled === true && Array.isArray(data.advisors)
+            ? data.advisors.filter(isObject).map((advisor) => ({
+                name: text(advisor.name),
+                status: text(advisor.status),
+                model: model(advisor.model),
+              }))
+            : null,
         thinkingLevel:
           text(data.configuredThinkingLevel) ||
           text(data.thinkingLevel) ||
@@ -756,8 +797,9 @@ function response(
         : state;
     }
     case "get_btw_history": {
+      const known = new Map(state.btw.map((topic) => [topic.id, topic]));
       const btw = (Array.isArray(data.records) ? data.records : [])
-        .map(btwTopic)
+        .map((record) => btwTopic(record, (id) => known.get(id)))
         .filter((topic) => topic !== null);
       // A reattached view finds the question still running.
       const running = btw.find(agentConversationBtwRunning);
@@ -790,6 +832,7 @@ function response(
         : {
             ...state,
             subagents: [],
+            planMode: false,
             btw: [],
             btwView: null,
             // A new session starts on the preset last switched to, a resumed one on its own.
@@ -901,7 +944,12 @@ export function applyAgentConversationRecord(
     case "goal_updated":
       return { ...state, goal: pursued(goalOf(record.goal)) };
     case "btw_record": {
-      const topic = btwTopic(record.record);
+      // OMP 19.8.3 follows btw.inject by default. A suggestion is not permission to send it.
+      const topic = btwTopic(
+        record.record,
+        (id) => state.btw.find((known) => known.id === id),
+        text(record.inject).trim(),
+      );
       // A topic is known from its start: a late end belongs to a conversation left since.
       return topic &&
         (agentConversationBtwRunning(topic) ||
@@ -1055,7 +1103,12 @@ export function applyAgentConversationRecord(
       return {
         ...settled,
         compacting: false,
-        // The process held its tools and subagents: none of them runs anymore.
+        // The process held its modes, tools and subagents: none of them runs anymore.
+        planMode: false,
+        extendedContext: false,
+        computerActive: false,
+        fastMode: null,
+        advisors: null,
         entries: settled.entries.map((entry) =>
           entry.role === "assistant"
             ? {

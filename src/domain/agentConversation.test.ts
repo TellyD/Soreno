@@ -668,6 +668,7 @@ describe("OMP conversation transcript", () => {
         commands: [
           { name: "switch", source: "builtin" },
           { name: "compact", source: "builtin" },
+          { name: "plan", source: "builtin" },
           { name: "skill:review", source: "skill" },
           { name: "ponytail", source: "extension" },
           { name: "green", source: "custom" },
@@ -679,11 +680,84 @@ describe("OMP conversation transcript", () => {
       "goal",
       "btw",
       "compact",
+      "plan",
       "skill:review",
       "ponytail",
       "green",
       "init",
     ]);
+  });
+  it("distinguishes forced Fast and attached advisors from settings, and clears plan mode on switch", () => {
+    const active = apply([
+      {
+        type: "response",
+        command: "get_state",
+        success: true,
+        data: {
+          planModeEnabled: true,
+          computerActive: true,
+          extendedContextEnabled: true,
+          fastModeActive: true,
+          fastModeSupported: false,
+          advisorEnabled: true,
+          advisors: [
+            {
+              name: "a",
+              status: "quota_exhausted",
+              model: { provider: "p", id: "m" },
+            },
+            { name: "b", status: "paused" },
+          ],
+        },
+      },
+    ]);
+    expect(active).toMatchObject({
+      planMode: true,
+      computerActive: true,
+      extendedContext: true,
+      fastMode: "always",
+      advisors: [
+        {
+          name: "a",
+          status: "quota_exhausted",
+          model: { provider: "p", id: "m" },
+        },
+        { name: "b", status: "paused", model: null },
+      ],
+    });
+    // The composer outlives the process, but none of its modes does.
+    expect(
+      apply([{ type: "soreno_exited", exitCode: 0 }], active),
+    ).toMatchObject({
+      planMode: false,
+      computerActive: false,
+      extendedContext: false,
+      fastMode: null,
+      advisors: null,
+    });
+    const switched = apply(
+      [{ type: "response", command: "switch_session", success: true }],
+      active,
+    );
+    expect(switched.planMode).toBe(false);
+    expect(
+      apply(
+        [
+          {
+            type: "response",
+            command: "get_state",
+            success: true,
+            data: { fastModeEnabled: true, fastModeActive: false },
+          },
+        ],
+        switched,
+      ),
+    ).toMatchObject({
+      fastMode: null,
+      advisors: null,
+      extendedContext: false,
+      computerActive: false,
+    });
   });
   it("follows OMP's goal until it is completed or dropped", () => {
     const goal = { objective: "Ship v2", status: "active" };
@@ -803,6 +877,70 @@ describe("OMP conversation transcript", () => {
       ["Paris", "cancelled"],
       ["Non.", "interrupted"],
     ]);
+    // OMP names a draft only in the record that ends its turn, then resends the raw answer.
+    const drafted = {
+      ...asked,
+      answer: "Oui.\n<inject>Corrige le build.</inject>",
+      status: "complete",
+    };
+    const suggested = apply(
+      [{ type: "btw_record", record: drafted, inject: "Corrige le build." }],
+      apply([{ type: "btw_record", record: asked }]),
+    );
+    const kept = { answer: "Oui.\n", inject: "Corrige le build." };
+    expect(suggested.btw[0].turns[0]).toMatchObject(kept);
+    const next = { question: "Et Lyon ?", answer: "", status: "running" };
+    const continued = apply(
+      [{ type: "btw_record", record: { ...drafted, followUps: [next] } }],
+      suggested,
+    );
+    expect(continued.btw[0].turns[0]).toMatchObject(kept);
+    expect(continued.btw[0].turns[1].inject).toBeUndefined();
+    const history = (record: object) =>
+      apply(
+        [
+          {
+            type: "response",
+            command: "get_btw_history",
+            success: true,
+            data: { records: [record] },
+          },
+        ],
+        continued,
+      ).btw[0].turns[0];
+    expect(history(drafted)).toMatchObject(kept);
+    // A changed answer, block or status, or a draft OMP never confirmed, keeps its raw text.
+    for (const changed of [
+      { ...drafted, answer: "Non.\n<inject>x</inject>" },
+      { ...drafted, answer: "Oui.\n<inject>Autre chose.</inject>" },
+      { ...drafted, answer: "Oui.\n" },
+      { ...drafted, status: "running" },
+      { ...drafted, status: "error" },
+    ])
+      expect(history(changed)).toEqual({
+        question: "Capitale ?",
+        answer: changed.answer,
+        status: changed.status,
+        error: null,
+      });
+    expect(
+      apply([{ type: "btw_record", record: drafted }], cancelled).btw[0]
+        .turns[0].answer,
+    ).toBe(drafted.answer);
+    // Another conversation's history does not inherit it.
+    const switched = apply(
+      [
+        { type: "response", command: "new_session", success: true, data: {} },
+        {
+          type: "response",
+          command: "get_btw_history",
+          success: true,
+          data: { records: [drafted] },
+        },
+      ],
+      continued,
+    );
+    expect(switched.btw[0].turns[0].answer).toBe(drafted.answer);
   });
   it("finds a running side question in OMP's history, and forgets them with the conversation", () => {
     const record = (id: string, status: string, createdAt: number) => ({

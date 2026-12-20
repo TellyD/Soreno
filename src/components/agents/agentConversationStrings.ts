@@ -72,6 +72,18 @@ export const agentConversationStringsEn = {
     dropped: "Dropped",
   } as Record<string, string>,
   goal: "Goal",
+  planMode: "Plan mode",
+  extendedContext: "Extended context",
+  computerActive: "Computer use",
+  alwaysFast: "Fast (always on)",
+  advisors: (active: number) => `Active advisors: ${active}`,
+  advisorStatuses: {
+    running: "Running",
+    paused: "Paused",
+    quota_exhausted: "Quota exhausted",
+    error: "Error",
+    no_model: "No model",
+  },
   noGoal: "No goal for this session.",
   commandAttachments: (command: string) =>
     `${command} takes no attachments: remove them or send them in another message.`,
@@ -84,6 +96,7 @@ export const agentConversationStringsEn = {
   btwStop: "Stop the side question",
   btwClose: "Close the side questions",
   btwFollowUp: "Follow up…",
+  btwDraft: "Add suggestion to draft",
   btwWaiting: "Thinking…",
   btwStatus: {
     cancelled: "Stopped.",
@@ -336,6 +349,18 @@ export const agentConversationStringsFr: typeof agentConversationStringsEn = {
     dropped: "Abandonné",
   } as Record<string, string>,
   goal: "Objectif",
+  planMode: "Mode plan",
+  extendedContext: "Contexte étendu",
+  computerActive: "Contrôle de l’ordinateur",
+  alwaysFast: "Fast (toujours actif)",
+  advisors: (active: number) => `Conseillers actifs : ${active}`,
+  advisorStatuses: {
+    running: "En cours",
+    paused: "En pause",
+    quota_exhausted: "Quota épuisé",
+    error: "Erreur",
+    no_model: "Aucun modèle",
+  },
   noGoal: "Aucun objectif pour cette session.",
   commandAttachments: (command: string) =>
     `${command} ne prend pas de pièce jointe : retirez-les ou envoyez-les dans un autre message.`,
@@ -349,6 +374,7 @@ export const agentConversationStringsFr: typeof agentConversationStringsEn = {
   btwStop: "Arrêter la question annexe",
   btwClose: "Fermer les questions annexes",
   btwFollowUp: "Poser une suite…",
+  btwDraft: "Ajouter la suggestion au brouillon",
   btwWaiting: "Réflexion…",
   btwStatus: {
     cancelled: "Arrêtée.",

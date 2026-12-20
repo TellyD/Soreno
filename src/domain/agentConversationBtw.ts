@@ -7,6 +7,10 @@ type AgentConversationBtwTurn = {
   answer: string;
   status: string;
   error: string | null;
+  /** The steer OMP drafted in this turn's `<inject>` block, cut from its answer. */
+  inject?: string;
+  /** The answer as OMP sent it, block included, on a turn with `inject`. */
+  raw?: string;
 };
 
 /** A side-question topic: its first question, then its follow-ups. */
@@ -16,18 +20,58 @@ export type AgentConversationBtwTopic = {
   turns: AgentConversationBtwTurn[];
 };
 
-export function btwTopic(value: unknown): AgentConversationBtwTopic | null {
+/**
+ * Reads a side-question record, whose latest turn drafted `inject`. OMP
+ * resends a topic whole and names a draft only once, so a turn `known` holds
+ * with a draft is kept while OMP resends it unchanged.
+ */
+export function btwTopic(
+  value: unknown,
+  known?: (id: string) => AgentConversationBtwTopic | undefined,
+  inject = "",
+): AgentConversationBtwTopic | null {
   if (!isObject(value) || !text(value.id)) return null;
+  const id = text(value.id);
+  const previous = known?.(id)?.turns;
   const followUps = Array.isArray(value.followUps) ? value.followUps : [];
+  const records = [value, ...followUps.filter(isObject)];
   return {
-    id: text(value.id),
+    id,
     createdAt: count(value.createdAt) ?? 0,
-    turns: [value, ...followUps.filter(isObject)].map((turn) => ({
-      question: text(turn.question),
-      answer: text(turn.answer),
-      status: text(turn.status),
-      error: text(turn.error) || null,
-    })),
+    turns: records.map((record, index) => {
+      const turn = {
+        question: text(record.question),
+        answer: text(record.answer),
+        status: text(record.status),
+        error: text(record.error) || null,
+      };
+      if (index === records.length - 1 && inject)
+        return withBtwInject(turn, inject);
+      const before = previous?.[index];
+      return before?.raw === turn.answer &&
+        before.question === turn.question &&
+        before.status === turn.status
+        ? before
+        : turn;
+    }),
+  };
+}
+
+function withBtwInject(
+  turn: AgentConversationBtwTurn,
+  inject: string,
+): AgentConversationBtwTurn {
+  // Only the last closed block is the draft; other tags may be quoted in the answer.
+  const close = turn.answer.lastIndexOf("</inject>");
+  const start = close < 0 ? -1 : turn.answer.lastIndexOf("<inject>", close);
+  if (start < 0) return { ...turn, inject, raw: turn.answer };
+  const end = turn.answer.indexOf("</inject>", start);
+  return {
+    ...turn,
+    inject,
+    raw: turn.answer,
+    answer:
+      turn.answer.slice(0, start) + turn.answer.slice(end + "</inject>".length),
   };
 }
 

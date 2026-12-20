@@ -8,6 +8,7 @@ export type AgentConversationCommandToken = { start: number; query: string };
 // OMP's other builtins duplicate Soreno's controls, move the session or need its terminal.
 const CHAT_BUILTINS: Record<string, true> = {
   compact: true,
+  plan: true,
   context: true,
   usage: true,
   changelog: true,

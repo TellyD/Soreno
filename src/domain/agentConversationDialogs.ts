@@ -83,6 +83,18 @@ export function agentConversationDialog(
             (option): option is string => typeof option === "string",
           )
         : [];
+      // OMP 19.8.3 puts a plan preview after the question, unlike an ask field.
+      const path = text(record.planFilePath);
+      if (record.approval === true && path) {
+        const [question, ...preview] = title.split("\n");
+        return {
+          kind: "plan",
+          id,
+          title: question,
+          detail: `${path}\n\n${preview.join("\n").trim()}`,
+          options: labels,
+        };
+      }
       const approval = APPROVAL.exec(title);
       if (approval)
         return {
