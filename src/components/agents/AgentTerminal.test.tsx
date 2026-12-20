@@ -285,7 +285,7 @@ it("uploads clipboard images over SSH and pastes their remote path while preserv
   expect(getNotifications()).toEqual([]);
 });
 
-it("sends OMP's Ctrl+Shift+O distinctly from Ctrl+O and follows the option on the same session", async () => {
+it("distinguishes Ctrl+Shift+O from Ctrl+O only for recognized agent CLIs", async () => {
   const press = (key: string, shiftKey: boolean) =>
     act(async () =>
       container.querySelector("textarea")!.dispatchEvent(
@@ -299,21 +299,26 @@ it("sends OMP's Ctrl+Shift+O distinctly from Ctrl+O and follows the option on th
         }),
       ),
     );
-  await render("running", { distinguishCtrlShift: true });
-  await paint();
-  await press("O", true);
-  await press("o", false);
-  expect(vi.mocked(api.writeAgentTerminal).mock.calls).toEqual([
-    ["s1", "\x1b[111;6u"],
-    ["s1", "\x0f"],
-  ]);
-
-  vi.mocked(api.writeAgentTerminal).mockClear();
-  await render("running", { distinguishCtrlShift: false });
-  await paint();
-  await press("O", true);
-  // A listener left over from the OMP mode would also send ESC[111;6u.
-  expect(api.writeAgentTerminal).toHaveBeenCalledExactlyOnceWith("s1", "\x0f");
+  const write = vi.mocked(api.writeAgentTerminal);
+  for (const [executable, shifted] of [
+    ["omp", "\x1b[111;6u"],
+    ["claude", "\x1b[111;6u"],
+    ["codex.exe", "\x1b[111;6u"],
+    ["/opt/bin/pi", "\x1b[111;6u"],
+    ["", "\x0f"],
+    ["custom-agent", "\x0f"],
+    ["/opt/bin/omp-conversation", "\x0f"],
+    ["omp-conversation.exe", "\x0f"],
+  ]) {
+    await render("running", { executable });
+    await press("O", true);
+    await press("o", false);
+    expect(write.mock.calls, executable).toEqual([
+      ["s1", shifted],
+      ["s1", "\x0f"],
+    ]);
+    write.mockClear();
+  }
 });
 
 it.each<Transition | "modal">([
