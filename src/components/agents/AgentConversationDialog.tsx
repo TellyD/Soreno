@@ -100,10 +100,13 @@ export function AgentConversationDialog({
   let body: ReactNode;
   let actions: ReactNode;
   switch (dialog.kind) {
+    case "plan":
     case "approval": {
-      title = s.approvalTitle(dialog.tool);
+      title =
+        dialog.kind === "plan" ? dialog.title : s.approvalTitle(dialog.tool);
       body = dialog.detail ? (
-        <pre className="agent-conversation-dialog-detail">
+        // Scrolls past 180px: WebKit only tabs into it when focusable.
+        <pre className="agent-conversation-dialog-detail" tabIndex={0}>
           {/* OMP 18.20.3 lists compound bash segments indented below a bare `Command:`. */}
           {dialog.detail.replace(/^Command:[^\S\n]*\n?/, "")}
         </pre>
@@ -198,7 +201,7 @@ export function AgentConversationDialog({
   }
   return (
     <DialogFrame
-      kind={dialog.kind}
+      kind={dialog.kind === "plan" ? "approval" : dialog.kind}
       title={title}
       titleId={titleId}
       waiting={waiting}

@@ -155,6 +155,7 @@ export function useAgentConversation(
     const waiting = pending.current;
     // OMP before 18.13.3 reports a manual compaction only through its state.
     let compacting = false;
+    let reviewingPlan = false;
     // OMP 18.10 may still report a compaction just after it ends, then stays silent.
     let poll: number | undefined;
     const stopPolling = () => {
@@ -226,13 +227,30 @@ export function useAgentConversation(
             void send({ type: "get_state" });
             void send({ type: "get_session_stats" });
             break;
+          case "extension_ui_request":
+            if (record.planFilePath) reviewingPlan = true;
+            break;
+          case "turn_end":
+            // OMP reads the approved file and exits plan mode before the tool turn ends.
+            if (reviewingPlan) {
+              reviewingPlan = false;
+              void send({ type: "get_state" });
+            }
+            break;
           case "session_settled":
+            // The provider can drop or restore Fast, and the plan may end, with no event.
+            reviewingPlan = false;
+            void send({ type: "get_state" });
             void send({ type: "get_session_stats" });
             break;
           case "model_changed":
             void send({ type: "get_state" });
             void send({ type: "get_available_thinking_levels" });
             break;
+          default:
+            // An advisor can run out of quota or fail after the session settled.
+            if (String(record.type).startsWith("advisor_"))
+              void send({ type: "get_state" });
         }
       })
       .then(

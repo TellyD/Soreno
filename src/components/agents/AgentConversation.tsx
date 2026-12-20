@@ -645,7 +645,7 @@ export function AgentConversation({
   const dialog = running ? dialogs[0] : undefined;
   const hasGoal = !!state.goal;
   // OMP can replay an approval before get_state tells us about the goal.
-  const approval = dialog?.kind === "approval";
+  const approval = dialog?.kind === "approval" || dialog?.kind === "plan";
   const handOffToDialog = visible && !!dialog && (approval || hasGoal);
   // OMP can withdraw a request without an answer. Remember its focus before React removes it.
   const restoreDraftFocus = useRef(false);
@@ -658,7 +658,11 @@ export function AgentConversation({
     )
       return;
     // Never redirect typing from a withdrawn field into the draft, even once OMP loads.
-    if (active.matches(".agent-conversation-dialog, button"))
+    if (
+      active.matches(
+        ".agent-conversation-dialog, .agent-conversation-dialog-detail, button",
+      )
+    )
       restoreDraftFocus.current = true;
     else deferredFocus.current = undefined;
   }, []);
@@ -900,6 +904,10 @@ export function AgentConversation({
           onShow={conversation.showBtw}
           onCancel={(id) => void conversation.cancelBtw(id)}
           onFollowUp={conversation.askBtw}
+          onDraft={(text) => {
+            setDraft([draftNow.current, text].filter(Boolean).join("\n\n"));
+            composer.current?.focus();
+          }}
           s={s}
         />
         <AgentConversationTodos phases={state.todos} s={s} />

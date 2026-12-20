@@ -104,6 +104,11 @@ type AgentConversationComposerProps = {
     | "thinkingLevels"
     | "thinkingAuto"
     | "modelPreset"
+    | "planMode"
+    | "extendedContext"
+    | "computerActive"
+    | "fastMode"
+    | "advisors"
     | "stats"
   >;
   canDraft: boolean;
@@ -450,6 +455,9 @@ export function AgentConversationComposer({
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (isImeComposing(event.nativeEvent) || locked) return;
+    // An Enter held on a button that hands focus here must not choose or send.
+    if (event.key === "Enter" && event.repeat && !event.shiftKey)
+      return event.preventDefault();
     if ((activeMention || activeCommand) && event.key === "Escape") {
       event.preventDefault();
       mentionDone.current = {
@@ -839,6 +847,41 @@ export function AgentConversationComposer({
               }))}
               onValueChange={onThinkingLevelChange}
             />
+          ) : null}
+          {conversation.planMode ? (
+            <span className="agent-conversation-context">{s.planMode}</span>
+          ) : null}
+          {conversation.extendedContext ? (
+            <span className="agent-conversation-context">
+              {s.extendedContext}
+            </span>
+          ) : null}
+          {conversation.computerActive ? (
+            <span className="agent-conversation-context">
+              {s.computerActive}
+            </span>
+          ) : null}
+          {conversation.fastMode ? (
+            <span className="agent-conversation-context">
+              {conversation.fastMode === "always" ? s.alwaysFast : "Fast"}
+            </span>
+          ) : null}
+          {conversation.advisors ? (
+            <span
+              className="agent-conversation-context"
+              title={conversation.advisors
+                .map(
+                  ({ name, status, model }) =>
+                    `${name} : ${label(s.advisorStatuses, status)}${model ? ` (${modelKey(model)})` : ""}`,
+                )
+                .join("\n")}
+            >
+              {s.advisors(
+                conversation.advisors.filter(
+                  (advisor) => advisor.status === "running" && advisor.model,
+                ).length,
+              )}
+            </span>
           ) : null}
           <div className="agent-conversation-controls-end">
             {stats?.contextPercent != null ? (

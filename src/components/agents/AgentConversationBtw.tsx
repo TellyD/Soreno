@@ -6,6 +6,7 @@ import {
   type AgentConversationBtwTopic,
 } from "../../domain/agentConversationBtw";
 import { MarkdownContent } from "../MarkdownContent";
+import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import type { AgentStrings } from "./agentStrings";
@@ -21,6 +22,7 @@ export function AgentConversationBtw({
   onShow,
   onCancel,
   onFollowUp,
+  onDraft,
   s,
 }: {
   topics: readonly AgentConversationBtwTopic[];
@@ -31,6 +33,7 @@ export function AgentConversationBtw({
   onCancel: (id: string) => void;
   /** Resolves to whether OMP took the question. */
   onFollowUp: (question: string, id: string) => Promise<boolean>;
+  onDraft: (text: string) => void;
   s: AgentStrings["conversation"];
 }) {
   const [draft, setDraft] = useState("");
@@ -109,6 +112,23 @@ export function AgentConversationBtw({
                   className="agent-conversation-prose"
                   content={turn.answer}
                 />
+              ) : null}
+              {turn.inject ? (
+                <>
+                  <pre
+                    className="agent-conversation-dialog-detail"
+                    tabIndex={0}
+                  >
+                    {turn.inject}
+                  </pre>
+                  <Button
+                    size="small"
+                    disabled={disabled}
+                    onClick={() => onDraft(turn.inject!)}
+                  >
+                    {s.btwDraft}
+                  </Button>
+                </>
               ) : null}
               {turn.status === "running" && !turn.answer ? (
                 <p className="agent-conversation-btw-status">{s.btwWaiting}</p>

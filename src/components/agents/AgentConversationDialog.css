@@ -26,6 +26,7 @@
 
 .agent-conversation-dialog h3 {
   min-width: 0;
+  overflow-wrap: anywhere;
   margin: 0;
   color: var(--text-heading);
   font-size: calc(13px * var(--agent-text-scale));
