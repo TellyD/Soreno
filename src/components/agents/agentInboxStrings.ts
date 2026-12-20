@@ -61,10 +61,6 @@ export const agentInboxStringsEn = {
     disconnected: "Kept while the SSH project is not connected",
     terminal: "Kept while the terminal is running",
   },
-  settledSessionsDeleted: (count: number) =>
-    count === 1
-      ? "Old settled session deleted"
-      : `${count} old settled sessions deleted`,
   sessionSnoozed: "Session snoozed",
   sessionUnpinned: "Session unpinned",
   undo: "Undo",
@@ -148,10 +144,6 @@ export const agentInboxStringsFr: typeof agentInboxStringsEn = {
     disconnected: "Conservée tant que le projet SSH n’est pas connecté",
     terminal: "Conservée tant que le terminal est en cours d’exécution",
   },
-  settledSessionsDeleted: (count: number) =>
-    count === 1
-      ? "Ancienne session terminée supprimée"
-      : `${count} anciennes sessions terminées supprimées`,
   sessionSnoozed: "Session mise en pause",
   sessionUnpinned: "Session désépinglée",
   undo: "Annuler",

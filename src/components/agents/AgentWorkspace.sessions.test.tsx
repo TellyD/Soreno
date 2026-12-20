@@ -467,9 +467,7 @@ it("deletes sessions settled past the retention, sparing favorites and busy ones
   );
   expect(deleteSession.mock.calls).toEqual([["s5"], ["s3"]]);
   expect(api.stopAgentSession).not.toHaveBeenCalled();
-  expect(notificationMessages()).toContain(
-    "Ancienne session terminée supprimée",
-  );
+  expect(getNotifications()).toMatchObject([{ tone: "error" }]);
 });
 
 it("snoozes a pinned session from its row button, hiding its tab until it wakes", async () => {
