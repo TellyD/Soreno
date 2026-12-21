@@ -103,7 +103,11 @@ import { usePersistedValue } from "../../hooks/usePersistedValue";
 import { KanbanControllerProvider } from "../../hooks/useKanbanController";
 import { useRemoteSessionLabels } from "../../hooks/useRemoteSessionLabels";
 import { useI18n } from "../../i18n";
-import { notifyError, notifyWarning, useNotification } from "../../notifications";
+import {
+  notifyError,
+  notifyWarning,
+  useNotification,
+} from "../../notifications";
 import { useAppSettings } from "../../settings";
 import { AutomationsBoard } from "../automations/AutomationsBoard";
 import type { PaletteCommand } from "../CommandPalette";
