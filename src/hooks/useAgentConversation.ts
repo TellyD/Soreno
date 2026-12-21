@@ -232,6 +232,8 @@ export function useAgentConversation(
           case "model_changed":
             void send({ type: "get_state" });
             void send({ type: "get_available_thinking_levels" });
+            // The context window, and since OMP 19.8.5 the token count, follow the model.
+            void send({ type: "get_session_stats" });
             break;
         }
       })
