@@ -1636,6 +1636,15 @@ it("switches the model preset with OMP's command, which RPC lacks", async () => 
       expect.objectContaining({ type: "prompt", message }),
     );
   }
+  // The context meter follows the new model.
+  const before = sent().length;
+  await act(async () => emit({ type: "model_changed" }));
+  await act(async () =>
+    respond(emit, sent().slice(before), (type) =>
+      type === "get_session_stats" ? { contextUsage: { percent: 7 } } : {},
+    ),
+  );
+  expect(container.textContent).toContain(s.context(7));
 });
 
 it("asks nothing of a run that exited before the view subscribed", async () => {
