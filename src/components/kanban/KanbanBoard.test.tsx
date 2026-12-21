@@ -1851,6 +1851,38 @@ it("links an existing issue to a session from the panel and starts it without pr
   expect(agentApi.sendAgentSessionMessage).not.toHaveBeenCalled();
 });
 
+it("moves an issue linked to another session to this one after confirmation", async () => {
+  const calls: string[] = [];
+  const onUnlinkSessionIssue = vi.fn(async (sessionId: string) => {
+    calls.push(`unlink ${sessionId}`);
+  });
+  const onLinkSessionIssue = vi.fn(async (sessionId: string) => {
+    calls.push(`link ${sessionId}`);
+  });
+  const props = {
+    panelIssue: null,
+    panelSessionId: "s2",
+    issueSessions: [issueLink()],
+    sessions: [linkedSession],
+    onLinkSessionIssue,
+    onUnlinkSessionIssue,
+  };
+  await renderBoard(props);
+
+  const choice = [...issuePanel().querySelectorAll("button")].find((button) =>
+    button.textContent?.includes("ACM-1"),
+  )!;
+  await act(async () => choice.click());
+  expect(calls).toEqual([]);
+  // The confirmation names the session losing the issue.
+  expect(deleteDialog()!.textContent).toContain("ACM-1 · Agent issue");
+  // Switching sessions keeps the move bound to the session it was opened for.
+  await renderBoard({ ...props, panelSessionId: "s3" });
+  await act(async () => deleteDialogButton("Link").click());
+  expect(calls).toEqual(["unlink s1", "link s2"]);
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+});
+
 it("creates the session's issue in its project from the panel, then links it", async () => {
   const onLinkSessionIssue = vi.fn(async () => {});
   vi.mocked(api.createKanbanIssue).mockResolvedValue(createdIssue);

@@ -416,8 +416,12 @@ export const en = {
   "kanban.assignee.label": "Filter by assignee",
   "kanban.attach.close": "Close panel",
   "kanban.attach.create": "Create an issue",
-  "kanban.attach.empty": "Open issues without an agent show up here.",
+  "kanban.attach.empty": "Open issues show up here.",
   "kanban.attach.emptyTitle": "No issue to link",
+  "kanban.attach.moveDialog.confirm": "Link",
+  "kanban.attach.moveDialog.description":
+    "{identifier} will be unlinked from {session} and linked to this session.",
+  "kanban.attach.moveDialog.title": "Link {identifier}?",
   "kanban.attach.noMatch": "No matching issue.",
   "kanban.attach.search": "Search issues",
   "kanban.attach.title": "Link an issue",

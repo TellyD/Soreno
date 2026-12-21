@@ -1,4 +1,4 @@
-import { Search, SquareKanban, SquarePen, X } from "lucide-react";
+import { Bot, Search, SquareKanban, SquarePen, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   defaultCreateSource,
@@ -16,11 +16,12 @@ import {
 import { useI18n } from "../../i18n";
 import { notifyError } from "../../notifications";
 import { Button } from "../ui/Button";
+import { ConfirmationDialog } from "../ui/ConfirmationDialog";
 import { EmptyState } from "../ui/EmptyState";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { LoadingState } from "../ui/LoadingState";
-import { KanbanStateIcon } from "./KanbanIssueCard";
+import { kanbanAgentStateLabelKey, KanbanStateIcon } from "./KanbanIssueCard";
 import {
   KanbanIssueCreateDialog,
   type KanbanIssueCreateDefaults,
@@ -117,7 +118,8 @@ export function KanbanIssuePanel({
         <KanbanIssueAttach
           kanban={kanban}
           projectId={projectId}
-          onAttach={(issue) => attach(issue)}
+          sessionId={sessionId}
+          onAttach={(issue, target) => attach(issue, target)}
           onClose={onClose}
           createButtonRef={createButtonRef}
           onCreate={() => {
@@ -167,6 +169,7 @@ export function KanbanIssuePanel({
 function KanbanIssueAttach({
   kanban,
   projectId,
+  sessionId,
   onAttach,
   onClose,
   onCreate,
@@ -174,7 +177,8 @@ function KanbanIssueAttach({
 }: {
   kanban: KanbanController;
   projectId: string | undefined;
-  onAttach: (issue: KanbanIssue) => Promise<void>;
+  sessionId: string;
+  onAttach: (issue: KanbanIssue, target?: string) => Promise<void>;
   onClose: () => void;
   onCreate: () => void;
   createButtonRef: RefObject<HTMLButtonElement | null>;
@@ -183,6 +187,13 @@ function KanbanIssueAttach({
   const [query, setQuery] = useState("");
   const [selectedSource, setSelectedSource] = useState<KanbanSource>();
   const [attaching, setAttaching] = useState(false);
+  // An issue another session works on, awaiting confirmation to move it here.
+  const [moving, setMoving] = useState<{
+    issue: KanbanIssue;
+    session: string;
+    // The session the confirmation was opened for, which survives a session switch.
+    target: string;
+  } | null>(null);
   const { board, issueAgents, issues, knownProjects, linear, linearAvailable } =
     kanban;
   const states = useMemo(
@@ -195,17 +206,13 @@ function KanbanIssueAttach({
       ),
     [board, linear],
   );
-  // Open issues without an agent.
   const available = useMemo(
     () =>
       issues.filter((issue) => {
         const state = states.get(issue.stateId);
-        return (
-          !issueAgents.live.has(issue.id) &&
-          !(state && isClosedStateType(state.type))
-        );
+        return !(state && isClosedStateType(state.type));
       }),
-    [issueAgents, issues, states],
+    [issues, states],
   );
   const source = selectedSource ?? available[0]?.source ?? "local";
   const sourceIssues = useMemo(
@@ -232,14 +239,17 @@ function KanbanIssueAttach({
     return groupIssuesByProject(current, states, projectId);
   }, [knownProjects, projectId, query, sourceIssues, states]);
 
-  async function choose(issue: KanbanIssue) {
+  async function choose(issue: KanbanIssue, target?: string) {
     setAttaching(true);
     try {
-      await onAttach(issue);
+      const previous = issueAgents.live.get(issue.id)?.session.id;
+      if (previous) await kanban.detachSessionIssue(previous);
+      await onAttach(issue, target);
     } catch (error) {
       notifyError(kanban.formatError(error));
     } finally {
       setAttaching(false);
+      setMoving(null);
     }
   }
   const createButton = (
@@ -325,12 +335,27 @@ function KanbanIssueAttach({
                         <ul className="kanban-issue-children">
                           {group.map((issue) => {
                             const state = states.get(issue.stateId);
+                            const agent = issueAgents.live.get(issue.id);
+                            const agentLabel =
+                              agent &&
+                              t("kanban.agent.session", {
+                                activity: t(kanbanAgentStateLabelKey(agent)),
+                                name: agent.name,
+                              });
                             return (
                               <li key={`${issue.source}:${issue.id}`}>
                                 <button
                                   className="kanban-issue-child"
                                   disabled={attaching}
-                                  onClick={() => void choose(issue)}
+                                  onClick={() =>
+                                    agent
+                                      ? setMoving({
+                                          issue,
+                                          session: agent.name,
+                                          target: sessionId,
+                                        })
+                                      : void choose(issue)
+                                  }
                                   type="button"
                                 >
                                   {state ? (
@@ -341,8 +366,20 @@ function KanbanIssueAttach({
                                   <span className="kanban-card-identifier">
                                     {issue.identifier}
                                   </span>
-                                  <span className="kanban-issue-child-title">
-                                    {issue.title}
+                                  <span className="kanban-issue-attach-title">
+                                    <span className="kanban-issue-child-title">
+                                      {issue.title}
+                                    </span>
+                                    {agentLabel ? (
+                                      <span
+                                        aria-label={agentLabel}
+                                        className="kanban-issue-attach-agent"
+                                        role="img"
+                                        title={agentLabel}
+                                      >
+                                        <Bot size={14} />
+                                      </span>
+                                    ) : null}
                                   </span>
                                 </button>
                               </li>
@@ -370,6 +407,26 @@ function KanbanIssueAttach({
           {t("kanban.loading")}
         </LoadingState>
       )}
+      {moving ? (
+        <ConfirmationDialog
+          cancelDisabled={attaching}
+          cancelLabel={t("kanban.issue.deleteDialog.cancel")}
+          closeLabel={t("confirmationDialog.close")}
+          confirmDisabled={attaching}
+          confirmLabel={t("kanban.attach.moveDialog.confirm")}
+          confirmPending={attaching}
+          confirmVariant="primary"
+          description={t("kanban.attach.moveDialog.description", {
+            identifier: moving.issue.identifier,
+            session: moving.session,
+          })}
+          onCancel={() => setMoving(null)}
+          onConfirm={() => void choose(moving.issue, moving.target)}
+          title={t("kanban.attach.moveDialog.title", {
+            identifier: moving.issue.identifier,
+          })}
+        />
+      ) : null}
     </section>
   );
 }

@@ -417,8 +417,12 @@ export const fr = {
   "kanban.assignee.label": "Filtrer par responsable",
   "kanban.attach.close": "Fermer le panneau",
   "kanban.attach.create": "Créer une issue",
-  "kanban.attach.empty": "Les issues ouvertes sans agent s’affichent ici.",
+  "kanban.attach.empty": "Les issues ouvertes s’affichent ici.",
   "kanban.attach.emptyTitle": "Aucune issue à lier",
+  "kanban.attach.moveDialog.confirm": "Lier",
+  "kanban.attach.moveDialog.description":
+    "{identifier} sera déliée de {session} et liée à cette session.",
+  "kanban.attach.moveDialog.title": "Lier {identifier} ?",
   "kanban.attach.noMatch": "Aucune issue ne correspond.",
   "kanban.attach.search": "Rechercher une issue",
   "kanban.attach.title": "Lier une issue",
