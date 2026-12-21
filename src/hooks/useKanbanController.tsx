@@ -10,7 +10,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { sendAgentSessionMessage } from "../data/agentSessionsApi";
 import { loadKanbanIssue } from "../data/kanbanApi";
 import {
   readPreference,
@@ -41,7 +40,6 @@ import {
 } from "../domain/kanban";
 import {
   kanbanIssueAgents,
-  kanbanIssueAssignment,
   type KanbanIssueAgentRequest,
   type KanbanIssueAgentTarget,
 } from "../domain/kanbanAgent";
@@ -572,7 +570,8 @@ export function useKanbanController({
     [createIssue, onPrepareProject, startBoardIssueAgent],
   );
 
-  // Takes a session started without an issue onto it, as if the agent had been started from it.
+  // Takes a session started without an issue onto it, as if the agent had been started from it;
+  // the agent reads it through the CLI, which defaults to the linked issue.
   const attachSessionIssue = useCallback(
     async (sessionId: string, issue: KanbanIssue) => {
       await onLinkSessionIssue(sessionId, {
@@ -585,22 +584,8 @@ export function useKanbanController({
       const shown = latest.issues.find(({ id }) => id === issue.id) ?? issue;
       const moved = startedMove(shown, latest);
       if (moved) updateBoardIssue(shown, { stateId: moved.to });
-      try {
-        await sendAgentSessionMessage(
-          sessionId,
-          crypto.randomUUID(),
-          kanbanIssueAssignment(shown),
-        );
-      } catch (error) {
-        notifyError(
-          t("kanban.error.agentAssign", {
-            identifier: issue.identifier,
-            detail: formatError(error),
-          }),
-        );
-      }
     },
-    [formatError, onLinkSessionIssue, t, updateBoardIssue],
+    [onLinkSessionIssue, updateBoardIssue],
   );
 
   const issueContentSaved = useCallback(

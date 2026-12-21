@@ -1826,7 +1826,7 @@ it("keeps the Linear list it opened on while a reload adds local issues", async 
   expect(panel.textContent).toContain("ENG-7");
 });
 
-it("links an existing issue to a session from the panel, starts it and tells its agent", async () => {
+it("links an existing issue to a session from the panel and starts it without prompting its agent", async () => {
   const onLinkSessionIssue = vi.fn(async () => {});
   vi.mocked(api.updateKanbanIssue).mockResolvedValue(
     issueUpdate({ stateId: "doing" }),
@@ -1847,15 +1847,8 @@ it("links an existing issue to a session from the panel, starts it and tells its
   expect(api.updateKanbanIssue).toHaveBeenCalledWith("local", "i1", {
     stateId: "doing",
   });
-  await vi.waitFor(() =>
-    expect(agentApi.sendAgentSessionMessage).toHaveBeenCalledOnce(),
-  );
-  const [sessionId, , message] = vi.mocked(agentApi.sendAgentSessionMessage)
-    .mock.calls[0];
-  expect(sessionId).toBe("s1");
-  expect(message).toContain("ACM-1");
-  expect(message).toContain("soreno issue show ACM-1");
-  expect(message).not.toContain("Rendered **markdown**");
+  // A notice with nothing to answer made agents invent a request.
+  expect(agentApi.sendAgentSessionMessage).not.toHaveBeenCalled();
 });
 
 it("creates the session's issue in its project from the panel, then links it", async () => {

@@ -6,9 +6,9 @@ mod frame_layout;
 pub(super) mod launch_policy;
 
 use super::{
-    conversation, conversations, conversations::Provider, get, id, lock, messages::queue_message,
-    new_id, put, require_project, require_session, text, validate_project, AgentEnvironment,
-    AgentProject, AgentSession, AgentSessionMessage, AgentSessions, PromptAttachment, Result,
+    conversation, conversations, conversations::Provider, get, id, lock, new_id, put,
+    require_project, require_session, text, validate_project, AgentEnvironment, AgentProject,
+    AgentSession, AgentSessions, PromptAttachment, Result,
 };
 use crate::sqlite::table_column_exists;
 use frame_file::{meta_after, meta_size, parse_frame};
@@ -184,14 +184,6 @@ pub(super) fn initialize(db: &Connection) -> Result<()> {
         )
         .map_err(|error| error.to_string())?;
     }
-    // The link also disappears by cascade when its board is deleted.
-    db.execute_batch(&format!(
-        "CREATE TRIGGER IF NOT EXISTS design_link_notifications AFTER DELETE ON design_board_sessions BEGIN
-            UPDATE agent_session_messages SET status='failed', error='{BOARD_CHANGED}'
-            WHERE session_id=OLD.session_id AND design_board_id=OLD.board_id AND status='queued';
-        END;"
-    ))
-    .map_err(|error| error.to_string())?;
     assets::initialize(db)
 }
 
@@ -1029,12 +1021,7 @@ impl AgentSessions {
     }
 }
 
-// shortcut: a dropped SSH client can look stopped while the remote agent runs; revisit if disconnects during linking recur.
-pub(super) const NOT_RUNNING: &str =
-    "[Design/notRunning] The board is linked, but the agent wasn’t notified because it isn’t running.";
-
-/// Links and notifications type into the session's prompt: only a recognized agent CLI or an
-/// OMP chat reads them, a plain shell would run them.
+/// Only a recognized agent CLI or an OMP chat gets the soreno CLI that reads the linked board.
 fn require_coding_agent(session: &AgentSession) -> Result<()> {
     if session.design
         || session.kind == "service"
@@ -1128,33 +1115,5 @@ impl AgentSessions {
             filename: INSTRUCTIONS_FILENAME.into(),
             bytes: text.into_bytes(),
         }])
-    }
-
-    /// Tells the agent about the board it is linked to; the notification fails if that link goes
-    /// away before delivery. `true` asks the caller to start the session's delivery worker.
-    pub fn send_design_to_session(
-        &self,
-        session_id: &str,
-        board_id: &str,
-    ) -> Result<(AgentSessionMessage, bool)> {
-        id(session_id)?;
-        id(board_id)?;
-        let mut store = lock(&self.store)?;
-        let session = require_session(&store, session_id)?;
-        require_coding_agent(&session)?;
-        require_session_board(&store.db, session_id, board_id)?;
-        let name = board_title(&store.db, board_id)?;
-        let message_id = new_id(&store.db)?;
-        let body = format!(
-            "Soreno: this session is now linked to design board \"{name}\", context for your current work: do not implement it until the user asks; read its screens with `soreno design frame list` and `soreno design frame show -- <id>` when you need them."
-        );
-        queue_message(
-            &mut store,
-            &session,
-            &message_id,
-            &body,
-            None,
-            Some(board_id),
-        )
     }
 }

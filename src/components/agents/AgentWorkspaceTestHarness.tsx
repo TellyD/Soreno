@@ -147,7 +147,6 @@ vi.mock("../../data/designApi", () => ({
   listenDesignFramesChanged: vi.fn(),
   linkDesignSession: vi.fn(),
   unlinkDesignSession: vi.fn(),
-  sendDesignToSession: vi.fn(),
   restoreDesignFrame: vi.fn(),
 }));
 vi.mock("./AgentTerminal", () => ({

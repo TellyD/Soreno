@@ -1,7 +1,7 @@
-use super::agents::{blocking, notify_reply};
+use super::agents::blocking;
 use crate::agent_sessions::{
-    AgentSessionMessage, AgentSessions, DesignBoard, DesignConversationEntry, DesignFrame,
-    DesignFrameEdit, DesignFrameGeometry, DesignFrameHtmlChange, DesignLaunch, DesignPasteSource,
+    AgentSessions, DesignBoard, DesignConversationEntry, DesignFrame, DesignFrameEdit,
+    DesignFrameGeometry, DesignFrameHtmlChange, DesignLaunch, DesignPasteSource,
 };
 use std::sync::mpsc::TrySendError;
 use tauri::{
@@ -242,22 +242,6 @@ pub(crate) async fn design_unlink_session(
     session_id: String,
 ) -> Result<(), String> {
     blocking(app, move |state| state.unlink_design_session(&session_id)).await
-}
-
-#[tauri::command]
-pub(crate) async fn design_send_to_session(
-    app: AppHandle,
-    session_id: String,
-    board_id: String,
-) -> Result<AgentSessionMessage, String> {
-    let worker_app = app.clone();
-    let worker_session = session_id.clone();
-    let (message, start_worker) = blocking(app, move |state| {
-        state.send_design_to_session(&session_id, &board_id)
-    })
-    .await?;
-    notify_reply(&worker_app, &worker_session, true, start_worker);
-    Ok(message)
 }
 
 #[tauri::command]

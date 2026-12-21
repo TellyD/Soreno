@@ -440,8 +440,6 @@ export const fr = {
   "kanban.create.title": "Nouvelle issue",
   "kanban.create.titlePlaceholder": "Titre de l’issue",
   "kanban.created": "Créée le {date}",
-  "kanban.error.agentAssign":
-    "{identifier} est liée, mais son agent n’a pas pu être prévenu : {detail}",
   "backendError.Automation.lingerRequired":
     "Impossible de maintenir les minuteurs après déconnexion : faites lancer `sudo loginctl enable-linger $USER` sur le serveur par un administrateur.",
   "backendError.Automation.missingOnServer":
@@ -456,8 +454,6 @@ export const fr = {
     "Impossible d’écrire les fichiers de l’automatisation sur le serveur (`~/.config/soreno/automations`, `~/.config/systemd/user`).",
   "backendError.Design.frameChanged":
     "Le cadre a été modifié ou supprimé entre-temps. Votre modification n’a pas été enregistrée.",
-  "backendError.Design.notRunning":
-    "Le tableau est lié, mais l’agent est arrêté et n’a pas pu être prévenu.",
   "backendError.Env.commandLineTooLong":
     "La commande de lancement dépasse la limite de Windows (32 767 caractères). Raccourcissez les arguments de la session.",
   "backendError.Env.folderMissing": "Le dossier sélectionné n’existe plus.",
@@ -1566,10 +1562,6 @@ export const fr = {
   "design.panel.frames": "{count} cadre(s)",
   "design.panel.edit": "Modifier dans Design",
   "design.panel.unlink": "Délier",
-  "design.panel.delivered": "Design transmis à l’agent.",
-  "design.panel.sendFailed": "Le design n’a pas été remis à l’agent.",
-  "design.panel.sendFailedReason":
-    "Le design n’a pas été remis à l’agent : {reason}",
   "workspace.hideNotes": "Masquer la liste des notes",
   "workspace.showNotes": "Afficher la liste des notes",
   "workspace.resizeNavigation": "Redimensionner la navigation",

@@ -169,18 +169,6 @@ export function kanbanCommentRequest(
     : `${head} ${tail}`;
 }
 
-/**
- * Agent-facing line sent when a running session is linked to an issue afterwards, usually to track
- * the work under way: it learns where to read the issue.
- */
-export function kanbanIssueAssignment(issue: {
-  identifier: string;
-  title: string;
-}): string {
-  // Sent as a user turn: without an expected reply, agents improvise a task and answer it.
-  return `Soreno: this session is now linked to issue ${issue.identifier} (${issue.title}), context for your current work. This is a notice, not a request: do not start on the issue unless the user asks, and reply only "Linked to ${issue.identifier}." Read it with \`soreno issue show ${issue.identifier}\` when you need it.`;
-}
-
 // Comments have no author, so the posting agent is named in the body itself.
 const AGENT_SIGNATURE_PATTERN = /\n\s*— ([^\n]+) via Soreno\s*$/;
 

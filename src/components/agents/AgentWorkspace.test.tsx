@@ -2760,7 +2760,7 @@ it("hosts a task session's new Design board in its group's saved overview", asyn
   );
 });
 
-it("creates a Design board in the session's project from its side panel, links the session and sends it the board", async () => {
+it("creates a Design board in the session's project from its side panel and links the session", async () => {
   designBoardSetup();
   vi.mocked(designApi.listDesignOmpSkills).mockResolvedValue([
     { name: "frontend-design", description: null },
@@ -2778,15 +2778,6 @@ it("creates a Design board in the session's project from its side panel, links t
     autoNamed: false,
   });
   vi.mocked(designApi.linkDesignSession).mockResolvedValue();
-  vi.mocked(designApi.sendDesignToSession).mockResolvedValue({
-    id: "m1",
-    sessionId: "s1",
-    body: "",
-    status: "queued",
-    error: null,
-    createdAt: "",
-    deliveredAt: null,
-  });
   const gitPanel = document.createElement("div");
   setGitPanelContainer(gitPanel);
   document.body.append(gitPanel);
@@ -2815,10 +2806,6 @@ it("creates a Design board in the session's project from its side panel, links t
     { effort: null, model: null, skills: ["frontend-design"] },
   );
   expect(designApi.linkDesignSession).toHaveBeenCalledExactlyOnceWith(
-    "s1",
-    "board-2",
-  );
-  expect(designApi.sendDesignToSession).toHaveBeenCalledExactlyOnceWith(
     "s1",
     "board-2",
   );

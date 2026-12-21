@@ -8,13 +8,9 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as designApi from "../../data/designApi";
-import type {
-  AgentProject,
-  AgentSessionMessage,
-} from "../../domain/agentSessions";
+import type { AgentProject } from "../../domain/agentSessions";
 import type { DesignBoard } from "../../domain/design";
 import { useBackendErrorFormatter } from "../../hooks/useBackendErrorFormatter";
-import { useAgentSessionMessage } from "../../hooks/useAgentSessionMessage";
 import { useDesignFrames } from "../../hooks/useDesignFrames";
 import { useI18n } from "../../i18n";
 import { notifyError } from "../../notifications";
@@ -34,7 +30,6 @@ type DesignSessionPanelProps = {
   /** The session's project, whose boards are listed first. */
   projectId: string;
   boardId: string | null;
-  running: boolean;
   projects: readonly AgentProject[];
   /** The session's project when it can host a new board; undefined when missing or disconnected. */
   hostProject: AgentProject | undefined;
@@ -56,7 +51,6 @@ export function DesignSessionPanel({
   sessionId,
   projectId,
   boardId,
-  running,
   projects,
   hostProject,
   visible,
@@ -75,8 +69,6 @@ export function DesignSessionPanel({
   const focusEditFor = useRef<string | null>(null);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState<AgentSessionMessage | null>(null);
-  const delivery = useAgentSessionMessage(sent);
   const board = boards?.find((item) => item.id === boardId);
   const projectName = (id: string | null) =>
     id === null
@@ -118,17 +110,6 @@ export function DesignSessionPanel({
   // Read again when shown: edits made in the Design view meanwhile send no event.
   const frames = useDesignFrames(boardId, false, !hidden);
 
-  useEffect(() => {
-    if (delivery?.status !== "failed") return;
-    notifyError(
-      delivery.error
-        ? t("design.panel.sendFailedReason", {
-            reason: formatError(delivery.error),
-          })
-        : t("design.panel.sendFailed"),
-    );
-  }, [delivery?.id, delivery?.status]);
-
   const candidates = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
     const found = (boards ?? []).filter(
@@ -154,12 +135,10 @@ export function DesignSessionPanel({
     run(async () => {
       await designApi.linkDesignSession(sessionId, id);
       onLinkChange();
-      if (running) setSent(await designApi.sendDesignToSession(sessionId, id));
     });
   const unlink = () =>
     run(async () => {
       await designApi.unlinkDesignSession(sessionId);
-      setSent(null);
       onLinkChange();
     });
   const create = (values: DesignBoardFormValues) =>
@@ -178,8 +157,6 @@ export function DesignSessionPanel({
       try {
         await designApi.linkDesignSession(sessionId, created.id);
         focusEditFor.current = created.id;
-        if (running)
-          setSent(await designApi.sendDesignToSession(sessionId, created.id));
       } finally {
         // Also brings the board's hidden designer session into the workspace.
         onLinkChange();
@@ -221,15 +198,6 @@ export function DesignSessionPanel({
     );
 
   if (boardId) {
-    const status = !delivery
-      ? null
-      : delivery.status === "queued"
-        ? delivery.error
-          ? t("design.queuedReason", { reason: formatError(delivery.error) })
-          : t("design.queued")
-        : delivery.status === "delivered"
-          ? t("design.panel.delivered")
-          : t("design.panel.sendFailed");
     return (
       <div className="kanban-issue-panel" hidden={hidden}>
         <section
@@ -270,11 +238,6 @@ export function DesignSessionPanel({
                     {t("design.panel.unlink")}
                   </Button>
                 </div>
-                {status ? (
-                  <p className="kanban-issue-muted" role="status">
-                    {status}
-                  </p>
-                ) : null}
               </div>
               <div className="design-session-panel-preview">
                 {frames ? (

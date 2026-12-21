@@ -437,8 +437,6 @@ export const en = {
   "kanban.create.title": "New issue",
   "kanban.create.titlePlaceholder": "Issue title",
   "kanban.created": "Created {date}",
-  "kanban.error.agentAssign":
-    "{identifier} is linked, but its agent could not be told: {detail}",
   "backendError.Automation.lingerRequired":
     "Timers can’t keep running after logout: ask an administrator to run `sudo loginctl enable-linger $USER` on the server.",
   "backendError.Automation.missingOnServer":
@@ -453,8 +451,6 @@ export const en = {
     "Could not write the automation files on the server (`~/.config/soreno/automations`, `~/.config/systemd/user`).",
   "backendError.Design.frameChanged":
     "The frame was changed or deleted in the meantime. Your change was not saved.",
-  "backendError.Design.notRunning":
-    "The board is linked, but the agent wasn’t notified because it isn’t running.",
   "backendError.Env.commandLineTooLong":
     "The launch command exceeds the Windows limit of 32,767 characters. Shorten the session’s arguments.",
   "backendError.Env.folderMissing": "The selected folder no longer exists.",
@@ -1544,10 +1540,6 @@ export const en = {
   "design.panel.frames": "{count} frame(s)",
   "design.panel.edit": "Edit in Design",
   "design.panel.unlink": "Unlink",
-  "design.panel.delivered": "Design delivered to the agent.",
-  "design.panel.sendFailed": "The design was not delivered to the agent.",
-  "design.panel.sendFailedReason":
-    "The design was not delivered to the agent: {reason}",
   "workspace.hideNotes": "Hide note list",
   "workspace.showNotes": "Show note list",
   "workspace.resizeNavigation": "Resize navigation",

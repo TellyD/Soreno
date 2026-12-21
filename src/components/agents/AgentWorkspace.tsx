@@ -4510,7 +4510,6 @@ export function AgentWorkspace({
                         ?.repositoryProjectId ?? session.projectId
                     }
                     boardId={designBoardIds.get(session.id) ?? null}
-                    running={statusOf(session.id)?.state === "running"}
                     projects={workspace.projects}
                     hostProject={designHostProject(session.projectId)}
                     visible={shown && !hidden && projectToolsAvailable}

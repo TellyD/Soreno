@@ -478,16 +478,6 @@ pub(crate) async fn agent_start(
     }
     Ok(())
 }
-pub(super) fn notify_reply(app: &AppHandle, session_id: &str, queued: bool, start_worker: bool) {
-    if queued {
-        let _ = app.emit(MESSAGES_EVENT, session_id);
-    }
-    if start_worker {
-        let worker_app = app.clone();
-        let worker_session = session_id.to_owned();
-        thread::spawn(move || deliver_messages(worker_app, worker_session));
-    }
-}
 #[tauri::command]
 pub(crate) async fn agent_stop(app: AppHandle, session_id: String) -> Result<(), String> {
     blocking(app, move |state| state.stop(&session_id)).await

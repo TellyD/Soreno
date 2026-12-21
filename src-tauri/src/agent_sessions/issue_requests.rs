@@ -17,7 +17,7 @@ const APPEND_SYSTEM_PROMPT: &str = "--append-system-prompt";
 
 /// Launch-time pointer to the CLI; no quote: a native Windows Codex launch passes it as a TOML
 /// literal string.
-pub(super) const INSTRUCTION: &str = "Soreno: the soreno CLI reads and edits the Kanban issues and design boards of the Soreno app (run soreno --help). Change issues only when the user explicitly asks.";
+pub(super) const INSTRUCTION: &str = "Soreno: the soreno CLI reads and edits the Kanban issues and design boards of the Soreno app (run soreno --help). Without an ID, its issue commands use the issue linked to this session and its design frame commands the linked board, if any. Change issues only when the user explicitly asks.";
 
 pub(super) fn agent_instruction(design: bool, directory: &str) -> String {
     if design {

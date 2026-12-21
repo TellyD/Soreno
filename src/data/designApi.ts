@@ -1,6 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { AgentSessionMessage } from "../domain/agentSessions";
 import type { SkillSummary } from "../domain/skills";
 import type {
   DesignBoard,
@@ -82,5 +81,3 @@ export const linkDesignSession = (sessionId: string, boardId: string) =>
   invoke<void>("design_link_session", { sessionId, boardId });
 export const unlinkDesignSession = (sessionId: string) =>
   invoke<void>("design_unlink_session", { sessionId });
-export const sendDesignToSession = (sessionId: string, boardId: string) =>
-  invoke<AgentSessionMessage>("design_send_to_session", { sessionId, boardId });

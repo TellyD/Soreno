@@ -392,7 +392,6 @@ pub fn run() {
             commands::design::design_restore_frame,
             commands::design::design_link_session,
             commands::design::design_unlink_session,
-            commands::design::design_send_to_session,
             commands::kanban::load_kanban_board,
             commands::kanban::load_kanban_issue,
             commands::kanban::create_kanban_issue,
