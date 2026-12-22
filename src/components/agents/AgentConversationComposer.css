@@ -240,6 +240,12 @@
   white-space: nowrap;
 }
 
+/* Base UI scrolls to the nearest edge; leave room for skills on both sides. */
+.agent-conversation-skill-popup
+  .app-select-list:has(> [data-selected][data-highlighted]) {
+  scroll-padding-block: max(5px, 50% - 24px);
+}
+
 .agent-conversation-model-popup {
   min-width: min(320px, var(--available-width));
 }

@@ -931,7 +931,7 @@ export function AgentConversationComposer({
               ) : null}
               <Select
                 size="small"
-                popupClassName="agent-conversation-select-popup"
+                popupClassName="agent-conversation-select-popup agent-conversation-skill-popup"
                 aria-label={s.pinSkill}
                 title={s.pinSkill}
                 startIcon={pinnedSkill ? undefined : <Sparkle />}
