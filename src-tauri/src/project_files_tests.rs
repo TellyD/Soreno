@@ -755,6 +755,14 @@ fn reads_text_and_images_and_rejects_invalid_binary_large_and_symlink_files() {
         .unwrap()
         .set_len(FILE_LIMIT + 1)
         .unwrap();
+    let mut large_image = b"\x89PNG\r\n\x1a\n".to_vec();
+    large_image.resize(FILE_LIMIT as usize + 1, 0);
+    fs::write(temp.0.join("large.png"), large_image).unwrap();
+    fs::write(temp.0.join("text.png"), vec![b'a'; FILE_LIMIT as usize + 1]).unwrap();
+    File::create(temp.0.join("huge.png"))
+        .unwrap()
+        .set_len(IMAGE_LIMIT + 1)
+        .unwrap();
     let project = temp.project();
     let env = read(&project, ".env").unwrap();
     assert_eq!(env.content, "TOKEN=value");
@@ -766,6 +774,15 @@ fn reads_text_and_images_and_rejects_invalid_binary_large_and_symlink_files() {
     assert!(image.content.starts_with("data:image/webp;base64,"));
     assert_eq!(read(&project, "binary.png").unwrap_err().code, "binary");
     assert_eq!(read(&project, "large.txt").unwrap_err().code, "tooLarge");
+    assert_eq!(
+        read(&project, "large.png").unwrap().media_type.as_deref(),
+        Some("image/png")
+    );
+    assert_eq!(read(&project, "text.png").unwrap_err().code, "tooLarge");
+    assert_eq!(
+        read(&project, "huge.png").unwrap_err().code,
+        "imageTooLarge"
+    );
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(temp.0.join("binary.png"), temp.0.join("link.txt")).unwrap();
@@ -946,6 +963,38 @@ fn remote_read_script_distinguishes_a_missing_file() {
 
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("SORENO_FILE_NOT_FOUND"));
+}
+
+#[cfg(unix)]
+#[test]
+fn remote_image_chunks_reassemble_the_file_up_to_8_mib() {
+    let temp = TempProject::new();
+    let root = temp.0.to_str().unwrap();
+    let limit = 8 * 1024 * 1024;
+    let read_image = |size: usize| {
+        // The 251-byte period does not divide 1 MiB, so swapped or repeated chunks differ.
+        let bytes: Vec<u8> = (0..size).map(|index| (index % 251) as u8).collect();
+        fs::write(temp.0.join("image.png"), &bytes).unwrap();
+        let read = read_image_chunks(|index| {
+            let script = remote_image_chunk_script(root, "image.png", index);
+            let output = std::process::Command::new("sh")
+                .args(["-c", &script])
+                .output()
+                .unwrap();
+            if output.status.success() {
+                Ok(output.stdout)
+            } else {
+                Err(remote_error(1, &output.stderr))
+            }
+        });
+        (bytes, read)
+    };
+
+    for size in [2 * 1024 * 1024 + 12_345, limit] {
+        let (bytes, read) = read_image(size);
+        assert!(read.unwrap() == bytes, "{size} bytes must come back intact");
+    }
+    assert_eq!(read_image(limit + 1).1.unwrap_err().code, "tooLarge");
 }
 
 #[cfg(unix)]

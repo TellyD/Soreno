@@ -184,6 +184,45 @@
   background: var(--surface-hover);
 }
 
+.agent-conversation-controls > .app-button {
+  --app-button-min-width: 0;
+  --app-button-bg: transparent;
+  --app-button-bg-hover: var(--surface-hover);
+  --app-button-bg-active: var(--surface-hover);
+  --app-button-border: transparent;
+  --app-button-border-hover: transparent;
+  --app-button-text: var(--text-muted);
+
+  max-width: 15rem;
+  font-weight: 500;
+}
+
+.agent-conversation-controls > .app-button:hover:not(:disabled) {
+  color: var(--text-heading);
+}
+
+/* Fades like the disabled selects beside it. */
+.agent-conversation-controls > .app-button:disabled {
+  border-color: transparent;
+  color: var(--text-muted);
+  background: transparent;
+  opacity: 0.42;
+}
+
+/* The skill picker beside its button is only a chevron. */
+.agent-conversation-controls > .app-button + .app-select {
+  --app-select-gap: 0px;
+  --app-select-padding-x: 5px;
+
+  margin-left: -4px;
+}
+
+.agent-conversation-skill-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .agent-conversation-controls-end {
   display: flex;
   align-items: center;

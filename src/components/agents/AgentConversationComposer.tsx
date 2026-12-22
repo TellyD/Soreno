@@ -57,8 +57,10 @@ import { isImeComposing, listNavigation } from "../../domain/keyboard";
 import { projectFileName, projectFileParent } from "../../domain/projectFiles";
 import { readRecentProjectFiles } from "../../domain/recentProjectFiles";
 import { useContentStableValue } from "../../hooks/useContentStableValue";
+import { useStoredPreference } from "../../hooks/useStoredPreference";
 import { useAppSettings } from "../../settings";
 import { FileIcon } from "../FileIcon";
+import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { MenuItem, MenuSurface } from "../ui/Menu";
 import { Select } from "../ui/Select";
@@ -119,6 +121,8 @@ type AgentConversationComposerProps = {
   /** A conversation switch is pending: the draft can be neither edited nor sent. */
   locked: boolean;
   onSubmit: () => void;
+  /** Sends a command beside the draft; settles once OMP took or refused it. */
+  onRunCommand: (name: string) => Promise<void>;
   onAbort: () => void;
   presets: readonly string[];
   onModelChange: (modelKey: string) => void;
@@ -132,6 +136,9 @@ type AgentConversationComposerProps = {
   onToolsHiddenChange: (hidden: boolean) => void;
   s: Strings;
 };
+
+const SKILL_PREFIX = "skill:";
+const parsePinnedSkill = (stored: string | null) => stored ?? "";
 
 // OMP preset names hold no parentheses.
 const NO_PRESET = "(none)";
@@ -198,6 +205,7 @@ export function AgentConversationComposer({
   idle,
   locked,
   onSubmit,
+  onRunCommand,
   onAbort,
   presets,
   onModelChange,
@@ -256,6 +264,28 @@ export function AgentConversationComposer({
       ? command
       : null;
   const { hiddenChatCommands } = useAppSettings().settings;
+  // The pinned skill's command name, shared by every conversation; empty without one.
+  const [pinnedSkill, setPinnedSkill] = useStoredPreference(
+    "soreno.agents.pinned-skill.v1",
+    "soreno:agents-pinned-skill-change",
+    parsePinnedSkill,
+  );
+  const [runningSkill, setRunningSkill] = useState(false);
+  const pinnedSkillName = pinnedSkill.slice(SKILL_PREFIX.length);
+  // OMP would send a skill it does not know to the model as plain text.
+  const skillAvailable = conversation.commands.some(
+    ({ name }) => name === pinnedSkill,
+  );
+  const skillOptions = conversation.commands
+    .filter(
+      ({ name }) =>
+        name.startsWith(SKILL_PREFIX) && !hiddenChatCommands.includes(name),
+    )
+    .map(({ name, description }) => ({
+      value: name,
+      label: name.slice(SKILL_PREFIX.length),
+      description,
+    }));
   const commandMatches = activeCommand
     ? agentConversationCommandMatches(
         conversation.commands.filter(
@@ -452,6 +482,16 @@ export function AgentConversationComposer({
     mentionDone.current = next;
     setCommand(null);
     onDraftChange(next.text);
+  }
+
+  async function runPinnedSkill() {
+    // OMP only turns busy once it took the command: a double click must not run it twice.
+    setRunningSkill(true);
+    try {
+      await onRunCommand(pinnedSkill);
+    } finally {
+      setRunningSkill(false);
+    }
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -785,6 +825,49 @@ export function AgentConversationComposer({
               event.target.value = "";
             }}
           />
+          {pinnedSkill ? (
+            <Button
+              size="small"
+              startIcon={<Sparkle />}
+              aria-label={s.runSkill(pinnedSkillName)}
+              title={
+                idle && !skillAvailable
+                  ? s.skillUnavailable(pinnedSkillName)
+                  : s.runSkill(pinnedSkillName)
+              }
+              disabled={!idle || !skillAvailable || runningSkill}
+              onClick={() => void runPinnedSkill()}
+            >
+              <span className="agent-conversation-skill-name">
+                {pinnedSkillName}
+              </span>
+            </Button>
+          ) : null}
+          {pinnedSkill || skillOptions.length > 0 ? (
+            <Select
+              size="small"
+              popupClassName="agent-conversation-select-popup"
+              aria-label={s.pinSkill}
+              title={s.pinSkill}
+              startIcon={pinnedSkill ? undefined : <Sparkle />}
+              value={pinnedSkill}
+              valueLabel={pinnedSkill ? "" : s.skill}
+              options={
+                pinnedSkill
+                  ? [
+                      ...skillOptions,
+                      { value: "", label: s.unpinSkill, separated: true },
+                    ]
+                  : skillOptions
+              }
+              onValueChange={setPinnedSkill}
+              search={{
+                placeholder: s.skillSearch,
+                empty: s.noSkillMatch,
+                dynamic: true,
+              }}
+            />
+          ) : null}
           {presets.length > 0 ? (
             <Select
               size="small"

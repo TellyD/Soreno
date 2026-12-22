@@ -60,6 +60,7 @@ const fileCodeMessages = {
   conflict: "operationFileConflict",
   invalidPath: "operationFileInvalidPath",
   tooLarge: "operationFileTooLarge",
+  imageTooLarge: "operationFileImageTooLarge",
   symlink: "operationFileSymlink",
   notDirectory: "operationFileNotDirectory",
   notFile: "operationFileNotFile",

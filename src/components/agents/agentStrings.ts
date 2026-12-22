@@ -564,6 +564,8 @@ const en = {
     "This file changed since it was opened. Reload it before saving.",
   operationFileInvalidPath: "The path must stay inside the project folder.",
   operationFileTooLarge: "This file exceeds the 1 MiB limit.",
+  operationFileImageTooLarge:
+    "Images are limited to 32 MiB, or 8 MiB in an SSH project.",
   operationFileSymlink:
     "Symbolic links and junctions can’t be opened from the explorer.",
   operationFileNotDirectory: "The requested path isn’t a folder.",
@@ -1226,6 +1228,8 @@ const fr: typeof en = {
   operationFileInvalidPath:
     "Le chemin doit rester relatif au dossier du projet.",
   operationFileTooLarge: "Ce fichier dépasse la limite de 1 Mio.",
+  operationFileImageTooLarge:
+    "Les images sont limitées à 32 Mio, ou à 8 Mio dans un projet SSH.",
   operationFileSymlink:
     "Les liens symboliques et jonctions ne sont pas accessibles depuis l’explorateur.",
   operationFileNotDirectory: "Le chemin demandé n’est pas un dossier.",

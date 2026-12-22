@@ -1672,6 +1672,57 @@ it("switches the model preset with OMP's command, which RPC lacks", async () => 
   expect(container.textContent).toContain(s.context(7));
 });
 
+it("remembers a skill and runs it in one click, only when OMP is idle and has it", async () => {
+  const { emit, sent } = await openConversation();
+  const commands = (...names: string[]) =>
+    act(async () =>
+      emit({
+        type: "available_commands_update",
+        commands: names.map((name) => ({ name, source: "skill" })),
+      }),
+    );
+  await act(async () => respond(emit, sent()));
+  await commands("skill:review", "skill:release-notes");
+  const picker = container.querySelector<HTMLSelectElement>(
+    `select[aria-label="${s.pinSkill}"]`,
+  )!;
+  // Hidden in the settings, so not offered.
+  expect([...picker.options].map((option) => option.value)).not.toContain(
+    "skill:release-notes",
+  );
+  await act(async () => {
+    picker.value = "skill:review";
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(localStorage.getItem("soreno.agents.pinned-skill.v1")).toBe(
+    "skill:review",
+  );
+
+  const run = container.querySelector<HTMLButtonElement>(
+    `button[aria-label="${s.runSkill("review")}"]`,
+  )!;
+  const composer = container.querySelector("textarea")!;
+  await act(async () => setInputValue(composer, "brouillon"));
+  const prompts = () => sent().filter(({ type }) => type === "prompt");
+  await act(async () => run.click());
+  await act(async () => run.click());
+  expect(prompts()).toEqual([
+    expect.objectContaining({ message: "/skill:review" }),
+  ]);
+  expect(composer.value).toBe("brouillon");
+
+  await act(async () => {
+    respond(emit, prompts());
+    emit({ type: "agent_start" });
+  });
+  expect(run.disabled).toBe(true);
+  await act(async () => emit({ type: "session_settled" }));
+  expect(run.disabled).toBe(false);
+
+  await commands("skill:other");
+  expect(run.disabled).toBe(true);
+});
+
 it("asks nothing of a run that exited before the view subscribed", async () => {
   vi.mocked(api.subscribeAgentConversation).mockImplementation(
     async (_sessionId, onRecord) => {

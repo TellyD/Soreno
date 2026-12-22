@@ -558,6 +558,13 @@ export function AgentConversation({
       });
   }
 
+  /** Leaves the draft alone; a refusal shows in the transcript. */
+  async function runCommand(name: string) {
+    nearBottom.current = true;
+    composer.current?.focus();
+    await conversation.prompt(`/${name}`);
+  }
+
   /** The messages still queued come back into the composer, before what it holds. */
   async function stop() {
     const { messages: restored, incomplete } = await conversation.abort();
@@ -972,6 +979,7 @@ export function AgentConversation({
           idle={idle}
           locked={switching}
           onSubmit={submit}
+          onRunCommand={runCommand}
           onAbort={() => void stop()}
           presets={presets}
           // shortcut: like a model pick, a pending switch leaves Send open, so an image sent at once can meet a text-only preset; lock if reported.

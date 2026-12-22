@@ -19,6 +19,7 @@ static WRITE_LOCK: Mutex<()> = Mutex::new(());
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 const FILE_LIMIT: u64 = 1024 * 1024;
+const IMAGE_LIMIT: u64 = 32 * 1024 * 1024;
 const DIRECTORY_LIMIT: usize = 2_000;
 const SEARCH_RESULT_LIMIT: usize = 100;
 const FALLBACK_SEARCH_SCAN_LIMIT: usize = 20_000;
@@ -190,12 +191,24 @@ pub fn linked_image(project: &AgentProject, path: &str) -> Result<String, Projec
 
 pub fn read(project: &AgentProject, path: &str) -> Result<ProjectFileContent, ProjectFileError> {
     validate_relative_path(path, false)?;
-    let bytes = if project.environment.kind == "ssh" {
-        read_remote(project, path)?
-    } else {
-        read_local(&filesystem_root(project)?, path)?
+    let image = image_mime_type(path).is_some();
+    let bytes = match (project.environment.kind == "ssh", image) {
+        (true, true) => read_remote_image(project, path)?,
+        (true, false) => read_remote(project, path)?,
+        (false, true) => read_bounded(
+            open_local(&filesystem_root(project)?, path)?,
+            path,
+            IMAGE_LIMIT,
+            image_too_large,
+        )?,
+        (false, false) => read_local(&filesystem_root(project)?, path)?,
     };
-    content_from_bytes(path, bytes)
+    let content = content_from_bytes(path, bytes)?;
+    // Text behind an image extension opens in the editor, so it keeps the text limit.
+    if content.media_type.is_none() && content.content.len() as u64 > FILE_LIMIT {
+        return Err(too_large());
+    }
+    Ok(content)
 }
 
 /// Writes through a temporary sibling, so a failed copy leaves no truncated file, even over the source.
@@ -611,21 +624,30 @@ fn read_local(root: &Path, relative: &str) -> Result<Vec<u8>, ProjectFileError> 
 }
 
 fn read_open_file(file: File, path: &str) -> Result<Vec<u8>, ProjectFileError> {
+    read_bounded(file, path, FILE_LIMIT, too_large)
+}
+
+fn read_bounded(
+    file: File,
+    path: &str,
+    limit: u64,
+    limit_error: fn() -> ProjectFileError,
+) -> Result<Vec<u8>, ProjectFileError> {
     let metadata = file
         .metadata()
         .map_err(|error| file_io_error(path, error))?;
     if !metadata.is_file() {
         return Err(not_file());
     }
-    if metadata.len() > FILE_LIMIT {
-        return Err(too_large());
+    if metadata.len() > limit {
+        return Err(limit_error());
     }
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    file.take(FILE_LIMIT + 1)
+    file.take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| file_io_error(path, error))?;
-    if bytes.len() as u64 > FILE_LIMIT {
-        return Err(too_large());
+    if bytes.len() as u64 > limit {
+        return Err(limit_error());
     }
     Ok(bytes)
 }
@@ -958,7 +980,7 @@ mod windows_handles;
 use content::{content_from_bytes, ensure_expected_version, validate_text_bytes, version};
 #[cfg(not(any(unix, windows)))]
 use errors::conflict;
-use errors::{invalid_path, not_directory, not_file, too_large};
+use errors::{image_too_large, invalid_path, not_directory, not_file, too_large};
 use git_inventory::{
     git_inventory, invalidate_search_cache, parse_git_inventory, GitInventoryPath,
 };
@@ -974,13 +996,16 @@ use operations::unix::{c_name, open_at, open_root};
 pub use operations::{create, delete, duplicate, import_files, rename, ProjectFileKind};
 use paths::{filesystem_root, is_local_link, resolve_local, validate_relative_path};
 use remote::{
-    download_remote, list_remote, read_remote, read_remote_absolute, remote_run, search_remote,
-    write_remote, REMOTE_DOWNLOAD_LIMIT,
+    download_remote, list_remote, read_remote, read_remote_absolute, read_remote_image, remote_run,
+    search_remote, write_remote, REMOTE_DOWNLOAD_LIMIT,
 };
 #[cfg(test)]
 use remote::{parse_remote_listing, parse_remote_search, remote_guard, remote_search_script};
 #[cfg(all(test, unix))]
-use remote::{remote_list_script, remote_read_script, remote_write_script};
+use remote::{
+    read_image_chunks, remote_error, remote_image_chunk_script, remote_list_script,
+    remote_read_script, remote_write_script,
+};
 use search_rank::{search_score, with_recent_files};
 pub use text_search::{search_text, ProjectTextSearchOptions, ProjectTextSearchResult};
 #[cfg(windows)]

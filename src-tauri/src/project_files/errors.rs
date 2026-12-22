@@ -11,6 +11,13 @@ pub(super) fn too_large() -> ProjectFileError {
     ProjectFileError::new("tooLarge", "This file exceeds the 1 MiB limit.")
 }
 
+pub(super) fn image_too_large() -> ProjectFileError {
+    ProjectFileError::new(
+        "imageTooLarge",
+        "Images are limited to 32 MiB, or 8 MiB in an SSH project.",
+    )
+}
+
 pub(super) fn conflict() -> ProjectFileError {
     ProjectFileError::new(
         "conflict",

@@ -1,8 +1,8 @@
 use super::{
     entry_value,
     errors::{
-        conflict, download_too_large, exists, invalid_path, not_directory, not_file, symlink_error,
-        too_large,
+        conflict, download_too_large, exists, image_too_large, invalid_path, not_directory,
+        not_file, symlink_error, too_large,
     },
     link_entry_value, search_entry, sort_entries, sort_search_entries, validate_relative_path,
     AgentProject, ProjectFileError, ProjectFileListing, DIRECTORY_LIMIT,
@@ -156,14 +156,19 @@ pub(super) fn parse_remote_search(output: &[u8]) -> Result<ProjectFileListing, P
     Ok(ProjectFileListing { entries, truncated })
 }
 
-pub(super) fn remote_read_script(root: &str, path: &str, limit: u64) -> String {
+/// Defines `$target` and rejects anything but a regular file within `limit`.
+fn remote_read_checks(root: &str, path: &str, limit: u64) -> String {
     let target = remote_target(root, path);
     format!(
-        "set -eu; {}target={}; [ -e \"$target\" ] || {{ printf 'SORENO_FILE_NOT_FOUND\\n' >&2; exit 47; }}; [ -f \"$target\" ] || {{ printf 'SORENO_FILE_NOT_FILE\\n' >&2; exit 44; }}; size=$(wc -c < \"$target\"); [ \"$size\" -le {} ] || {{ printf 'SORENO_FILE_TOO_LARGE\\n' >&2; exit 45; }}; cat \"$target\"",
+        "set -eu; {}target={}; [ -e \"$target\" ] || {{ printf 'SORENO_FILE_NOT_FOUND\\n' >&2; exit 47; }}; [ -f \"$target\" ] || {{ printf 'SORENO_FILE_NOT_FILE\\n' >&2; exit 44; }}; size=$(wc -c < \"$target\"); [ \"$size\" -le {} ] || {{ printf 'SORENO_FILE_TOO_LARGE\\n' >&2; exit 45; }}; ",
         remote_guard(root, path),
         crate::ssh::quote(&target),
         limit,
     )
+}
+
+pub(super) fn remote_read_script(root: &str, path: &str, limit: u64) -> String {
+    format!("{}cat \"$target\"", remote_read_checks(root, path, limit))
 }
 
 pub(super) fn read_remote(project: &AgentProject, path: &str) -> Result<Vec<u8>, ProjectFileError> {
@@ -173,6 +178,52 @@ pub(super) fn read_remote(project: &AgentProject, path: &str) -> Result<Vec<u8>,
         None,
         FILE_LIMIT as usize + 1,
     )
+}
+
+const REMOTE_IMAGE_LIMIT: u64 = 8 * FILE_LIMIT;
+
+pub(super) fn remote_image_chunk_script(root: &str, path: &str, index: u64) -> String {
+    format!(
+        "{}dd if=\"$target\" bs={FILE_LIMIT} skip={index} count=1 2>/dev/null",
+        remote_read_checks(root, path, REMOTE_IMAGE_LIMIT)
+    )
+}
+
+pub(super) fn read_image_chunks(
+    mut fetch: impl FnMut(u64) -> Result<Vec<u8>, ProjectFileError>,
+) -> Result<Vec<u8>, ProjectFileError> {
+    let mut bytes = Vec::new();
+    for index in 0..REMOTE_IMAGE_LIMIT / FILE_LIMIT {
+        let chunk = fetch(index)?;
+        bytes.extend_from_slice(&chunk);
+        if (chunk.len() as u64) < FILE_LIMIT {
+            break;
+        }
+    }
+    Ok(bytes)
+}
+
+/// Reads in chunks because one large relay frame starves the other requests of the connection.
+// shortcut: a file rewritten between two chunks gives a torn preview, compare size and mtime per chunk if that shows up.
+pub(super) fn read_remote_image(
+    project: &AgentProject,
+    path: &str,
+) -> Result<Vec<u8>, ProjectFileError> {
+    read_image_chunks(|index| {
+        remote_run(
+            project,
+            &remote_image_chunk_script(&project.path, path, index),
+            None,
+            FILE_LIMIT as usize + 1,
+        )
+    })
+    .map_err(|error| {
+        if error.code == "tooLarge" {
+            image_too_large()
+        } else {
+            error
+        }
+    })
 }
 
 /// The relay rejects requests whose output limit (cap + 1 byte) exceeds its 8 MiB output limit.

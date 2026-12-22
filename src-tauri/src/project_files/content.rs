@@ -1,9 +1,8 @@
 use super::{
     errors::conflict,
-    media::{image_mime_type, valid_image_signature},
+    media::{data_url, image_mime_type, valid_image_signature},
     ProjectFileContent, ProjectFileError,
 };
-use base64::{engine::general_purpose::STANDARD, Engine};
 use sha2::{Digest, Sha256};
 
 pub(super) fn content_from_bytes(
@@ -16,7 +15,7 @@ pub(super) fn content_from_bytes(
     {
         return Ok(ProjectFileContent {
             path: path.into(),
-            content: format!("data:{media_type};base64,{}", STANDARD.encode(bytes)),
+            content: data_url(media_type, &bytes),
             version,
             media_type: Some(media_type.into()),
         });

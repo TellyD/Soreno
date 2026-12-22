@@ -33,7 +33,14 @@ pub(crate) fn image_data_url(bytes: &[u8]) -> Option<String> {
     ]
     .into_iter()
     .find(|media_type| valid_image_signature(media_type, bytes))
-    .map(|media_type| format!("data:{media_type};base64,{}", STANDARD.encode(bytes)))
+    .map(|media_type| data_url(media_type, bytes))
+}
+
+pub(super) fn data_url(media_type: &str, bytes: &[u8]) -> String {
+    let mut url = format!("data:{media_type};base64,");
+    url.reserve_exact(bytes.len().div_ceil(3) * 4);
+    STANDARD.encode_string(bytes, &mut url);
+    url
 }
 
 pub(crate) fn valid_image_signature(media_type: &str, bytes: &[u8]) -> bool {
