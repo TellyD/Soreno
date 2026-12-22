@@ -318,7 +318,7 @@ export function useAgentConversation(
           : { type: "prompt", ...content },
       );
       const accepted = answer?.success === true;
-      // Commands such as `/todo done` change the todos without any event.
+      // Before OMP 19.8.7, commands such as `/todo done` change the todos without any event.
       if (accepted && message.startsWith("/")) void send({ type: "get_state" });
       return accepted;
     },

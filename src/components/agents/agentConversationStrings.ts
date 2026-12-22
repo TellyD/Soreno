@@ -75,6 +75,12 @@ export const agentConversationStringsEn = {
   planMode: "Plan mode",
   extendedContext: "Extended context",
   computerActive: "Computer use",
+  loopStates: {
+    waiting: "Loop waiting",
+    running: "Loop running",
+    paused: "Loop paused",
+  } as Record<string, string>,
+  loopNext: "The loop will use your next message. /loop off ends it.",
   alwaysFast: "Fast (always on)",
   advisors: (active: number) => `Active advisors: ${active}`,
   advisorStatuses: {
@@ -352,6 +358,12 @@ export const agentConversationStringsFr: typeof agentConversationStringsEn = {
   planMode: "Mode plan",
   extendedContext: "Contexte étendu",
   computerActive: "Contrôle de l’ordinateur",
+  loopStates: {
+    waiting: "Boucle en attente",
+    running: "Boucle en cours",
+    paused: "Boucle en pause",
+  } as Record<string, string>,
+  loopNext: "La boucle utilisera votre prochain message. /loop off l’arrête.",
   alwaysFast: "Fast (toujours actif)",
   advisors: (active: number) => `Conseillers actifs : ${active}`,
   advisorStatuses: {

@@ -876,6 +876,31 @@ it("follows Fast and advisors changed without events, then drops the modes when 
   expect(container.textContent).not.toContain(s.advisors(0));
 });
 
+it("offers Auto beside the only level of a model that always thinks", async () => {
+  const { emit } = await openConversation();
+  const levels = (levels: string[], thinkingLevels: string[]) =>
+    act(async () =>
+      respond(
+        emit,
+        [{ type: "get_state" }, { type: "get_available_thinking_levels" }],
+        (type) =>
+          type === "get_state"
+            ? { thinkingLevel: "high", thinkingLevels }
+            : { levels },
+      ),
+    );
+  const offered = () =>
+    [
+      ...container.querySelectorAll<HTMLOptionElement>(
+        `select[aria-label="${s.thinking}"] option:not([value=""])`,
+      ),
+    ].map(({ value }) => value);
+  await levels(["off", "high"], ["off", "auto", "high"]);
+  expect(offered()).toEqual(["off", "auto", "high"]);
+  await levels(["high"], ["auto", "high"]);
+  expect(offered()).toEqual(["auto", "high"]);
+});
+
 it("asks a side question during a turn, streams it apart, stops it and follows it up", async () => {
   const { emit, sent } = await openConversation();
   await act(async () => {
