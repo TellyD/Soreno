@@ -107,6 +107,7 @@ type AgentConversationComposerProps = {
     | "planMode"
     | "extendedContext"
     | "computerActive"
+    | "loop"
     | "fastMode"
     | "advisors"
     | "stats"
@@ -542,6 +543,14 @@ export function AgentConversationComposer({
 
   const models = conversation.models;
   const currentModel = conversation.model;
+  // OMP 19.8.8 leaves out `off` for a model that always thinks: `auto` then comes first.
+  const thinkingLevels = conversation.thinkingAuto
+    ? [
+        ...conversation.thinkingLevels.filter((level) => level === "off"),
+        "auto",
+        ...conversation.thinkingLevels.filter((level) => level !== "off"),
+      ]
+    : conversation.thinkingLevels;
   const modelOptions = useMemo(() => {
     const options = modelSelectOptions(models);
     if (!currentModel) return options;
@@ -822,8 +831,7 @@ export function AgentConversationComposer({
               }}
             />
           ) : null}
-          {conversation.thinkingLevels.length > 1 &&
-          conversation.thinkingLevel ? (
+          {thinkingLevels.length > 1 && conversation.thinkingLevel ? (
             <Select
               size="small"
               popupClassName="agent-conversation-select-popup"
@@ -834,14 +842,7 @@ export function AgentConversationComposer({
                 s.thinkingLevels,
                 conversation.thinkingLevel,
               )}`}
-              options={(conversation.thinkingAuto
-                ? [
-                    ...conversation.thinkingLevels.slice(0, 1),
-                    "auto",
-                    ...conversation.thinkingLevels.slice(1),
-                  ]
-                : conversation.thinkingLevels
-              ).map((level) => ({
+              options={thinkingLevels.map((level) => ({
                 value: level,
                 label: label(s.thinkingLevels, level),
               }))}
@@ -859,6 +860,14 @@ export function AgentConversationComposer({
           {conversation.computerActive ? (
             <span className="agent-conversation-context">
               {s.computerActive}
+            </span>
+          ) : null}
+          {conversation.loop ? (
+            <span
+              className="agent-conversation-context"
+              title={conversation.loop === "running" ? undefined : s.loopNext}
+            >
+              {label(s.loopStates, conversation.loop)}
             </span>
           ) : null}
           {conversation.fastMode ? (

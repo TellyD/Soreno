@@ -697,6 +697,7 @@ describe("OMP conversation transcript", () => {
           planModeEnabled: true,
           computerActive: true,
           extendedContextEnabled: true,
+          loop: { state: "running", limit: { kind: "count" } },
           fastModeActive: true,
           fastModeSupported: false,
           advisorEnabled: true,
@@ -715,6 +716,7 @@ describe("OMP conversation transcript", () => {
       planMode: true,
       computerActive: true,
       extendedContext: true,
+      loop: "running",
       fastMode: "always",
       advisors: [
         {
@@ -725,6 +727,14 @@ describe("OMP conversation transcript", () => {
         { name: "b", status: "paused", model: null },
       ],
     });
+    const paused = apply(
+      [{ type: "loop_updated", loop: { state: "paused" } }],
+      active,
+    );
+    expect(paused.loop).toBe("paused");
+    expect(
+      apply([{ type: "loop_updated", loop: null }], paused).loop,
+    ).toBeNull();
     // The composer outlives the process, but none of its modes does.
     expect(
       apply([{ type: "soreno_exited", exitCode: 0 }], active),
@@ -732,6 +742,7 @@ describe("OMP conversation transcript", () => {
       planMode: false,
       computerActive: false,
       extendedContext: false,
+      loop: null,
       fastMode: null,
       advisors: null,
     });
@@ -1263,6 +1274,13 @@ describe("OMP conversation transcript", () => {
     expect(updated.todos).toEqual([
       { name: "Fix", tasks: [{ content: "Patch", status: "completed" }] },
     ]);
+    // OMP 19.8.7: a subagent or an eval cell changed the list, outside the `todo` tool.
+    const phases = [
+      { name: "Fix", tasks: [{ content: "Ship", status: "in_progress" }] },
+    ];
+    expect(apply([{ type: "todo_updated", phases }], updated).todos).toEqual(
+      phases,
+    );
     expect(apply([{ type: "todo_auto_clear" }], updated).todos).toEqual([]);
   });
 });

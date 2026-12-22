@@ -238,6 +238,8 @@ export type AgentConversationState = {
   planMode: boolean;
   extendedContext: boolean;
   computerActive: boolean;
+  /** OMP 19.8.7: `waiting` or `paused`, `/loop` takes the next message as the one to repeat. */
+  loop: string | null;
   fastMode: "active" | "always" | null;
   advisors:
     | {
@@ -314,6 +316,7 @@ export const initialAgentConversationState: AgentConversationState = {
   planMode: false,
   extendedContext: false,
   computerActive: false,
+  loop: null,
   fastMode: null,
   advisors: null,
   exit: null,
@@ -333,6 +336,9 @@ function goalOf(value: unknown): AgentConversationGoal | null {
     ? { objective: text(value.objective), status: text(value.status) }
     : null;
 }
+
+const loopOf = (value: unknown) =>
+  isObject(value) ? text(value.state) || null : null;
 
 // A completed or dropped goal no longer runs: OMP clears it without a later update.
 const pursued = (goal: AgentConversationGoal | null) =>
@@ -721,6 +727,7 @@ function response(
         planMode: data.planModeEnabled === true,
         extendedContext: data.extendedContextEnabled === true,
         computerActive: data.computerActive === true,
+        loop: loopOf(data.loop),
         fastMode:
           data.fastModeActive !== true
             ? null
@@ -941,6 +948,11 @@ export function applyAgentConversationRecord(
     }
     case "todo_auto_clear":
       return { ...state, todos: [] };
+    // OMP 19.8.7 reports the changes made outside the `todo` tool, by a subagent or an eval cell.
+    case "todo_updated":
+      return { ...state, todos: todoPhases(record.phases) ?? state.todos };
+    case "loop_updated":
+      return { ...state, loop: loopOf(record.loop) };
     case "goal_updated":
       return { ...state, goal: pursued(goalOf(record.goal)) };
     case "btw_record": {
@@ -1107,6 +1119,7 @@ export function applyAgentConversationRecord(
         planMode: false,
         extendedContext: false,
         computerActive: false,
+        loop: null,
         fastMode: null,
         advisors: null,
         entries: settled.entries.map((entry) =>
