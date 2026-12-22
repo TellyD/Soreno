@@ -668,7 +668,7 @@ export function Stopped({
       {modelRestore && models.length > 0 ? (
         <Select
           size="small"
-          popupClassName="agent-conversation-select-popup"
+          popupClassName="agent-conversation-select-popup agent-conversation-model-popup"
           aria-label={s.chooseModel}
           value=""
           valueLabel={s.chooseModel}

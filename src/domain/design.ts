@@ -35,7 +35,7 @@ const CLAUDE_MODELS = [
 export type DesignModelOption = {
   value: string;
   label: string;
-  description?: string;
+  hint?: string;
 };
 
 /** Models a design agent launches with, the current one kept when the CLI no longer lists it; null for other agents. */

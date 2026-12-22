@@ -34,6 +34,8 @@ type SelectProps = Omit<
     empty: string;
     loading?: string;
     dynamic?: boolean;
+    /** Controls kept in view under the list; using them leaves it open. */
+    footer?: ReactNode;
   };
 };
 
@@ -237,6 +239,9 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(
                     </Fragment>
                   )}
                 </Combobox.List>
+                {search.footer ? (
+                  <div className="app-select-footer">{search.footer}</div>
+                ) : null}
               </Combobox.Popup>
             </Combobox.Positioner>
           </Combobox.Portal>

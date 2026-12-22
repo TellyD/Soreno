@@ -559,10 +559,10 @@ export function AgentConversation({
   }
 
   /** Leaves the draft alone; a refusal shows in the transcript. */
-  async function runCommand(name: string) {
+  function runCommand(name: string) {
     nearBottom.current = true;
     composer.current?.focus();
-    await conversation.prompt(`/${name}`);
+    void conversation.prompt(`/${name}`);
   }
 
   /** The messages still queued come back into the composer, before what it holds. */
@@ -977,6 +977,7 @@ export function AgentConversation({
           canDraft={canDraft}
           ready={ready}
           idle={idle}
+          turnStarting={conversation.turnStarting}
           locked={switching}
           onSubmit={submit}
           onRunCommand={runCommand}

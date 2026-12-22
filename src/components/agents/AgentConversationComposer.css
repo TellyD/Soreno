@@ -184,43 +184,40 @@
   background: var(--surface-hover);
 }
 
-.agent-conversation-controls > .app-button {
-  --app-button-min-width: 0;
-  --app-button-bg: transparent;
-  --app-button-bg-hover: var(--surface-hover);
-  --app-button-bg-active: var(--surface-hover);
-  --app-button-border: transparent;
-  --app-button-border-hover: transparent;
-  --app-button-text: var(--text-muted);
-
-  max-width: 15rem;
-  font-weight: 500;
+/* An action among settings: it looks like a button, its picker the chevron joined to it. */
+.agent-conversation-skill-control {
+  display: inline-flex;
+  min-width: 0;
+  margin-left: 4px;
 }
 
-.agent-conversation-controls > .app-button:hover:not(:disabled) {
-  color: var(--text-heading);
+.agent-conversation-skill-control > .app-icon-button {
+  --app-icon-button-size: var(--control-height-small);
+  --app-icon-button-icon-size: var(--icon-size-md);
+  --app-icon-button-hover-bg: var(--button-secondary-bg-hover);
+
+  border-color: var(--button-secondary-border);
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  color: var(--button-secondary-text);
+  background: var(--button-secondary-bg);
 }
 
-/* Fades like the disabled selects beside it. */
-.agent-conversation-controls > .app-button:disabled {
-  border-color: transparent;
-  color: var(--text-muted);
-  background: transparent;
-  opacity: 0.42;
-}
-
-/* The skill picker beside its button is only a chevron. */
-.agent-conversation-controls > .app-button + .app-select {
+.agent-conversation-skill-control > .app-icon-button + .app-select {
   --app-select-gap: 0px;
   --app-select-padding-x: 5px;
 
-  margin-left: -4px;
+  flex: none;
+  width: auto;
+  margin-left: -1px;
+  border-color: var(--button-secondary-border);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  background: var(--button-secondary-bg);
 }
 
-.agent-conversation-skill-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.agent-conversation-skill-control > .app-icon-button + .app-select:hover {
+  background: var(--button-secondary-bg-hover);
 }
 
 .agent-conversation-controls-end {
@@ -241,6 +238,67 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.agent-conversation-model-popup {
+  min-width: min(320px, var(--available-width));
+}
+
+/* A dated id differs by its end: the short model name leaves it the room. */
+.agent-conversation-model-popup .app-select-option-hint {
+  max-width: 62%;
+}
+
+/* A long model name gives way before the reasoning level. */
+.agent-conversation-model-value {
+  display: flex;
+  gap: 4px;
+}
+
+.agent-conversation-model-value > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-conversation-model-value > span + span {
+  flex: none;
+}
+
+.agent-conversation-thinking-title {
+  padding: 0 4px 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.agent-conversation-thinking-levels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(70px, 1fr));
+  gap: 4px;
+}
+
+.agent-conversation-thinking-levels button {
+  border-radius: 4px;
+  padding: 5px 2px;
+  color: var(--text-soft);
+  background: var(--surface-control);
+  font-size: 12px;
+}
+
+.agent-conversation-thinking-levels button:hover:not(:disabled) {
+  color: var(--text-strong);
+  background: var(--menu-hover-bg);
+}
+
+.agent-conversation-thinking-levels button[aria-pressed="true"] {
+  color: var(--text-strong);
+  background: var(--surface-selected);
+  font-weight: 600;
+}
+
+.agent-conversation-thinking-levels button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .agent-conversation-context {

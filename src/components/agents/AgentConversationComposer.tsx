@@ -60,7 +60,6 @@ import { useContentStableValue } from "../../hooks/useContentStableValue";
 import { useStoredPreference } from "../../hooks/useStoredPreference";
 import { useAppSettings } from "../../settings";
 import { FileIcon } from "../FileIcon";
-import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { MenuItem, MenuSurface } from "../ui/Menu";
 import { Select } from "../ui/Select";
@@ -118,11 +117,13 @@ type AgentConversationComposerProps = {
   ready: boolean;
   /** Running, with no step, compaction or conversation switch in progress. */
   idle: boolean;
+  /** OMP has yet to tell whether a sent prompt runs: a skill sent now would steer that turn. */
+  turnStarting: boolean;
   /** A conversation switch is pending: the draft can be neither edited nor sent. */
   locked: boolean;
   onSubmit: () => void;
-  /** Sends a command beside the draft; settles once OMP took or refused it. */
-  onRunCommand: (name: string) => Promise<void>;
+  /** Sends a command beside the draft. */
+  onRunCommand: (name: string) => void;
   onAbort: () => void;
   presets: readonly string[];
   onModelChange: (modelKey: string) => void;
@@ -147,17 +148,26 @@ const NO_PRESET = "(none)";
 export const modelKey = (model: { provider: string; id: string }) =>
   `${model.provider}/${model.id}`;
 
-export const modelSelectOptions = (models: readonly AgentConversationModel[]) =>
-  models.map((model) => ({
-    value: modelKey(model),
-    label: model.name,
-    // Second line: dated snapshots share their family's name, the id tells them apart.
-    description: models.some(
-      (other) => other !== model && other.name === model.name,
-    )
-      ? `${model.provider} · ${model.id}`
-      : model.provider,
-  }));
+export function modelSelectOptions(models: readonly AgentConversationModel[]) {
+  const severalProviders = models.some(
+    ({ provider }) => provider !== models[0].provider,
+  );
+  return models.map((model) => {
+    const { provider, id, name } = model;
+    const namesakes = models.filter(
+      (other) => other !== model && other.name === name,
+    );
+    let hint = severalProviders ? provider : undefined;
+    // Dated snapshots share their family's name: the id tells them apart, unless another provider serves it too.
+    if (namesakes.some((other) => other.provider === provider))
+      hint = namesakes.some(
+        (other) => other.provider !== provider && other.id === id,
+      )
+        ? `${provider} · ${id}`
+        : id;
+    return { value: modelKey(model), label: name, hint };
+  });
+}
 
 // Resizing a textarea doesn't scroll its selection back into view.
 function revealSelection(textarea: HTMLTextAreaElement) {
@@ -203,6 +213,7 @@ export function AgentConversationComposer({
   canDraft,
   ready,
   idle,
+  turnStarting,
   locked,
   onSubmit,
   onRunCommand,
@@ -270,22 +281,25 @@ export function AgentConversationComposer({
     "soreno:agents-pinned-skill-change",
     parsePinnedSkill,
   );
-  const [runningSkill, setRunningSkill] = useState(false);
   const pinnedSkillName = pinnedSkill.slice(SKILL_PREFIX.length);
   // OMP would send a skill it does not know to the model as plain text.
   const skillAvailable = conversation.commands.some(
     ({ name }) => name === pinnedSkill,
   );
-  const skillOptions = conversation.commands
-    .filter(
-      ({ name }) =>
-        name.startsWith(SKILL_PREFIX) && !hiddenChatCommands.includes(name),
-    )
-    .map(({ name, description }) => ({
-      value: name,
-      label: name.slice(SKILL_PREFIX.length),
-      description,
-    }));
+  const skillOptions = useMemo(
+    () =>
+      conversation.commands
+        .filter(
+          ({ name }) =>
+            name.startsWith(SKILL_PREFIX) && !hiddenChatCommands.includes(name),
+        )
+        .map(({ name, description }) => ({
+          value: name,
+          label: name.slice(SKILL_PREFIX.length),
+          description,
+        })),
+    [conversation.commands, hiddenChatCommands],
+  );
   const commandMatches = activeCommand
     ? agentConversationCommandMatches(
         conversation.commands.filter(
@@ -484,16 +498,6 @@ export function AgentConversationComposer({
     onDraftChange(next.text);
   }
 
-  async function runPinnedSkill() {
-    // OMP only turns busy once it took the command: a double click must not run it twice.
-    setRunningSkill(true);
-    try {
-      await onRunCommand(pinnedSkill);
-    } finally {
-      setRunningSkill(false);
-    }
-  }
-
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (isImeComposing(event.nativeEvent) || locked) return;
     // An Enter held on a button that hands focus here must not choose or send.
@@ -591,6 +595,9 @@ export function AgentConversationComposer({
         ...conversation.thinkingLevels.filter((level) => level !== "off"),
       ]
     : conversation.thinkingLevels;
+  const thinkingLevel =
+    thinkingLevels.length > 1 ? conversation.thinkingLevel : null;
+  const modelLabel = thinkingLevel ? s.modelAndThinking : s.model;
   const modelOptions = useMemo(() => {
     const options = modelSelectOptions(models);
     if (!currentModel) return options;
@@ -601,7 +608,7 @@ export function AgentConversationComposer({
       options.unshift({
         value: key,
         label: currentModel.name,
-        description: currentModel.provider,
+        hint: currentModel.provider,
       });
     else if (index > 0) options.unshift(options.splice(index, 1)[0]);
     return options;
@@ -825,49 +832,6 @@ export function AgentConversationComposer({
               event.target.value = "";
             }}
           />
-          {pinnedSkill ? (
-            <Button
-              size="small"
-              startIcon={<Sparkle />}
-              aria-label={s.runSkill(pinnedSkillName)}
-              title={
-                idle && !skillAvailable
-                  ? s.skillUnavailable(pinnedSkillName)
-                  : s.runSkill(pinnedSkillName)
-              }
-              disabled={!idle || !skillAvailable || runningSkill}
-              onClick={() => void runPinnedSkill()}
-            >
-              <span className="agent-conversation-skill-name">
-                {pinnedSkillName}
-              </span>
-            </Button>
-          ) : null}
-          {pinnedSkill || skillOptions.length > 0 ? (
-            <Select
-              size="small"
-              popupClassName="agent-conversation-select-popup"
-              aria-label={s.pinSkill}
-              title={s.pinSkill}
-              startIcon={pinnedSkill ? undefined : <Sparkle />}
-              value={pinnedSkill}
-              valueLabel={pinnedSkill ? "" : s.skill}
-              options={
-                pinnedSkill
-                  ? [
-                      ...skillOptions,
-                      { value: "", label: s.unpinSkill, separated: true },
-                    ]
-                  : skillOptions
-              }
-              onValueChange={setPinnedSkill}
-              search={{
-                placeholder: s.skillSearch,
-                empty: s.noSkillMatch,
-                dynamic: true,
-              }}
-            />
-          ) : null}
           {presets.length > 0 ? (
             <Select
               size="small"
@@ -898,11 +862,19 @@ export function AgentConversationComposer({
           {currentModel ? (
             <Select
               size="small"
-              popupClassName="agent-conversation-select-popup"
-              aria-label={s.model}
+              popupClassName="agent-conversation-select-popup agent-conversation-model-popup"
+              aria-label={modelLabel}
+              title={modelLabel}
               disabled={!idle}
               value={modelKey(currentModel)}
-              valueLabel={currentModel.name}
+              valueLabel={
+                <span className="agent-conversation-model-value">
+                  <span>{currentModel.name}</span>
+                  {thinkingLevel ? (
+                    <span>· {label(s.thinkingLevels, thinkingLevel)}</span>
+                  ) : null}
+                </span>
+              }
               options={modelOptions}
               onValueChange={onModelChange}
               onOpenChange={(open) => open && onModelsOpen()}
@@ -911,26 +883,76 @@ export function AgentConversationComposer({
                 empty: s.noModel,
                 loading: modelsLoading ? s.modelsLoading : undefined,
                 dynamic: true,
+                footer: thinkingLevel ? (
+                  <>
+                    <div
+                      className="agent-conversation-thinking-title"
+                      aria-hidden="true"
+                    >
+                      {s.thinking}
+                    </div>
+                    <div
+                      role="group"
+                      aria-label={s.thinking}
+                      className="agent-conversation-thinking-levels"
+                    >
+                      {thinkingLevels.map((level) => (
+                        <button
+                          key={level}
+                          type="button"
+                          aria-pressed={level === thinkingLevel}
+                          disabled={!idle}
+                          onClick={() => onThinkingLevelChange(level)}
+                        >
+                          {label(s.thinkingLevels, level)}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                ) : null,
               }}
             />
           ) : null}
-          {thinkingLevels.length > 1 && conversation.thinkingLevel ? (
-            <Select
-              size="small"
-              popupClassName="agent-conversation-select-popup"
-              aria-label={s.thinking}
-              disabled={!idle}
-              value={conversation.thinkingLevel}
-              valueLabel={`${s.thinking} : ${label(
-                s.thinkingLevels,
-                conversation.thinkingLevel,
-              )}`}
-              options={thinkingLevels.map((level) => ({
-                value: level,
-                label: label(s.thinkingLevels, level),
-              }))}
-              onValueChange={onThinkingLevelChange}
-            />
+          {pinnedSkill || skillOptions.length > 0 ? (
+            <div className="agent-conversation-skill-control">
+              {pinnedSkill ? (
+                <IconButton
+                  aria-label={s.runSkill(pinnedSkillName)}
+                  title={
+                    idle && !skillAvailable
+                      ? s.skillUnavailable(pinnedSkillName)
+                      : s.runSkill(pinnedSkillName)
+                  }
+                  disabled={!idle || !skillAvailable || turnStarting}
+                  onClick={() => onRunCommand(pinnedSkill)}
+                >
+                  <Sparkle />
+                </IconButton>
+              ) : null}
+              <Select
+                size="small"
+                popupClassName="agent-conversation-select-popup"
+                aria-label={s.pinSkill}
+                title={s.pinSkill}
+                startIcon={pinnedSkill ? undefined : <Sparkle />}
+                value={pinnedSkill}
+                valueLabel={pinnedSkill ? "" : s.skill}
+                options={
+                  pinnedSkill
+                    ? [
+                        ...skillOptions,
+                        { value: "", label: s.unpinSkill, separated: true },
+                      ]
+                    : skillOptions
+                }
+                onValueChange={setPinnedSkill}
+                search={{
+                  placeholder: s.skillSearch,
+                  empty: s.noSkillMatch,
+                  dynamic: true,
+                }}
+              />
+            </div>
           ) : null}
           {conversation.planMode ? (
             <span className="agent-conversation-context">{s.planMode}</span>

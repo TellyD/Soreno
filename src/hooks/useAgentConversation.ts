@@ -83,6 +83,8 @@ export function useAgentConversation(
   // The run's model list, fetched once per run; cleared on failure so a reopening retries.
   const models = useRef<Promise<unknown> | null>(null);
   const [modelsLoading, setModelsLoading] = useState(false);
+  // A count: Send stays open meanwhile, so these prompts can overlap.
+  const [startingTurns, setStartingTurns] = useState(0);
 
   const fail = useCallback((reason: unknown) => {
     dispatch({
@@ -289,11 +291,27 @@ export function useAgentConversation(
   }, [fail, hasRun, loadModelDetails, request, runRevision, send, sessionId]);
 
   const busy = state.busy;
+  /** OMP accepts a prompt before its turn shows: `turnStarting` holds until its state tells. */
+  const startTurn = useCallback(
+    async (record: AgentConversationRecord) => {
+      setStartingTurns((count) => count + 1);
+      try {
+        const accepted = (await request(record))?.success === true;
+        if (accepted) await request({ type: "get_state" });
+        return accepted;
+      } finally {
+        setStartingTurns((count) => count - 1);
+      }
+    },
+    [request],
+  );
+
   /** Resolves to whether OMP accepted the message; a refusal is shown as an error notice. */
   const prompt = useCallback(
     async (message: string, images: AgentConversationImage[] = []) => {
       const goal = agentConversationGoalRequest(message);
-      if (goal) return (await request(goal))?.success === true;
+      if (goal)
+        return busy ? (await request(goal))?.success === true : startTurn(goal);
       // A side question runs beside the turn: neither steered nor queued.
       const btw = agentConversationBtwRequest(message);
       if (btw) {
@@ -311,18 +329,19 @@ export function useAgentConversation(
             images: images.map((image) => ({ type: "image", ...image })),
           }
         : { message };
-      const answer = await request(
-        // A message typed during a run steers it, as Enter does in OMP's terminal view.
-        busy
-          ? { type: "prompt", ...content, streamingBehavior: "steer" }
-          : { type: "prompt", ...content },
-      );
+      if (!busy) return startTurn({ type: "prompt", ...content });
+      // A message typed during a run steers it, as Enter does in OMP's terminal view.
+      const answer = await request({
+        type: "prompt",
+        ...content,
+        streamingBehavior: "steer",
+      });
       const accepted = answer?.success === true;
       // Before OMP 19.8.7, commands such as `/todo done` change the todos without any event.
       if (accepted && message.startsWith("/")) void send({ type: "get_state" });
       return accepted;
     },
-    [busy, fail, request, send],
+    [busy, fail, request, send, startTurn],
   );
 
   /** Resolves to whether OMP took the follow-up in topic `recordId`. */
@@ -457,6 +476,7 @@ export function useAgentConversation(
   return {
     state,
     loaded,
+    turnStarting: startingTurns > 0,
     prompt,
     abort,
     removeQueued,

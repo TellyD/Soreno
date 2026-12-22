@@ -106,6 +106,23 @@
   scroll-padding-block: 5px;
 }
 
+/* A short window shrinks the list, never the footer. */
+.app-select-popup:has(> .app-select-footer) {
+  display: flex;
+  flex-direction: column;
+  max-height: var(--available-height);
+}
+
+.app-select-popup:has(> .app-select-footer) > .app-select-list {
+  min-height: 0;
+}
+
+.app-select-footer {
+  flex: none;
+  border-top: 1px solid var(--border-muted);
+  padding: 8px;
+}
+
 /* A search matching nothing leaves only the empty message. */
 .app-select-list[data-empty] {
   padding: 0;

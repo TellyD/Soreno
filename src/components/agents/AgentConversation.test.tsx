@@ -12,6 +12,7 @@ import { deferred } from "../../testing/deferred";
 import { setInputValue } from "../ui/testInput";
 import { stubModalSelector } from "../ui/testTopLayer";
 import { AgentConversation } from "./AgentConversation";
+import { modelSelectOptions } from "./AgentConversationComposer";
 import { agentStringsForLocale } from "./agentStrings";
 
 vi.mock("../../i18n", () => ({ useI18n: () => ({ locale: "fr-FR" }) }));
@@ -35,22 +36,28 @@ vi.mock("../ui/Select", () => ({
     options: readonly { value: string; label: string }[];
     onValueChange: (value: string) => void;
     onOpenChange?: (open: boolean) => void;
+    search?: { footer?: ReactNode };
   }) => (
-    <select
-      aria-label={props["aria-label"]}
-      disabled={props.disabled}
-      value={props.value}
-      onChange={(event) => props.onValueChange(event.target.value)}
-      onMouseDown={() => props.onOpenChange?.(true)}
-      onKeyDown={() => props.onOpenChange?.(true)}
-    >
-      <option value="">{props.valueLabel}</option>
-      {props.options.map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
+    <>
+      <select
+        aria-label={props["aria-label"]}
+        disabled={props.disabled}
+        value={props.value}
+        onChange={(event) => props.onValueChange(event.target.value)}
+        onMouseDown={() => props.onOpenChange?.(true)}
+        onKeyDown={() => props.onOpenChange?.(true)}
+      >
+        <option value="">
+          {typeof props.valueLabel === "string" ? props.valueLabel : null}
         </option>
-      ))}
-    </select>
+        {props.options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+      {props.search?.footer}
+    </>
   ),
 }));
 vi.mock("../../data/projectFilesApi", () => ({ searchProjectFiles: vi.fn() }));
@@ -877,7 +884,7 @@ it("follows Fast and advisors changed without events, then drops the modes when 
 });
 
 it("offers Auto beside the only level of a model that always thinks", async () => {
-  const { emit } = await openConversation();
+  const { emit, sent } = await openConversation();
   const levels = (levels: string[], thinkingLevels: string[]) =>
     act(async () =>
       respond(
@@ -885,20 +892,33 @@ it("offers Auto beside the only level of a model that always thinks", async () =
         [{ type: "get_state" }, { type: "get_available_thinking_levels" }],
         (type) =>
           type === "get_state"
-            ? { thinkingLevel: "high", thinkingLevels }
+            ? {
+                model: { provider: "p", id: "m" },
+                thinkingLevel: "high",
+                thinkingLevels,
+              }
             : { levels },
       ),
     );
-  const offered = () =>
-    [
-      ...container.querySelectorAll<HTMLOptionElement>(
-        `select[aria-label="${s.thinking}"] option:not([value=""])`,
-      ),
-    ].map(({ value }) => value);
+  const offered = () => [
+    ...container.querySelectorAll<HTMLButtonElement>(
+      `[role="group"][aria-label="${s.thinking}"] button`,
+    ),
+  ];
+  const { off, auto, high } = s.thinkingLevels;
+  const names = () => offered().map(({ textContent }) => textContent);
   await levels(["off", "high"], ["off", "auto", "high"]);
-  expect(offered()).toEqual(["off", "auto", "high"]);
+  expect(names()).toEqual([off, auto, high]);
   await levels(["high"], ["auto", "high"]);
-  expect(offered()).toEqual(["auto", "high"]);
+  expect(names()).toEqual([auto, high]);
+  expect(offered()[1].getAttribute("aria-pressed")).toBe("true");
+  await act(async () => respond(emit, sent()));
+  await levels(["high"], ["auto", "high"]);
+  await act(async () => offered()[0].click());
+  expect(sent().pop()).toMatchObject({
+    type: "set_thinking_level",
+    level: "auto",
+  });
 });
 
 it("asks a side question during a turn, streams it apart, stops it and follows it up", async () => {
@@ -1711,16 +1731,93 @@ it("remembers a skill and runs it in one click, only when OMP is idle and has it
   ]);
   expect(composer.value).toBe("brouillon");
 
-  await act(async () => {
-    respond(emit, prompts());
-    emit({ type: "agent_start" });
-  });
+  // Accepted, but the turn has not shown yet: a second click would steer it.
+  const answerLast = (data: unknown = {}) =>
+    act(async () => respond(emit, [sent().pop()!], () => data));
+  await answerLast();
+  await act(async () => run.click());
+  expect(prompts()).toHaveLength(1);
+  expect(run.disabled).toBe(true);
+  expect(sent().pop()).toMatchObject({ type: "get_state" });
+  await answerLast({ isStreaming: true });
   expect(run.disabled).toBe(true);
   await act(async () => emit({ type: "session_settled" }));
   expect(run.disabled).toBe(false);
 
+  const refuseLast = () =>
+    act(async () => {
+      const { id, type } = sent().pop()!;
+      emit({
+        type: "response",
+        id,
+        command: type,
+        success: false,
+        error: "refused",
+      });
+    });
+  await act(async () => run.click());
+  expect(sent().pop()).toMatchObject({ message: "/skill:review" });
+  await refuseLast();
+  expect(run.disabled).toBe(false);
+  expect(composer.value).toBe("brouillon");
+
+  // An ordinary message locks the skill from its sending until OMP reports no turn.
+  await keydown(composer, "Enter");
+  expect(sent().pop()).toMatchObject({ type: "prompt", message: "brouillon" });
+  expect(run.disabled).toBe(true);
+  await answerLast();
+  expect(run.disabled).toBe(true);
+  await answerLast();
+  expect(run.disabled).toBe(false);
+
+  // Overlapping messages: one settling, even without a state, does not free the skill for the other.
+  for (const message of ["un", "deux"]) {
+    await act(async () => setInputValue(composer, message));
+    await keydown(composer, "Enter");
+  }
+  const [first, second] = prompts().slice(-2);
+  expect([first.message, second.message]).toEqual(["un", "deux"]);
+  await act(async () => respond(emit, [first]));
+  expect(sent().pop()).toMatchObject({ type: "get_state" });
+  await refuseLast();
+  expect(run.disabled).toBe(true);
+  await act(async () => respond(emit, [second]));
+  expect(run.disabled).toBe(true);
+  await answerLast();
+  expect(run.disabled).toBe(false);
+
   await commands("skill:other");
   expect(run.disabled).toBe(true);
+});
+
+it("tells models of the same name apart", () => {
+  const cases: [string[], (string | undefined)[]][] = [
+    [
+      ["a/x", "a/x-2025", "b/x", "b/x-2025"],
+      ["a · x", "a · x-2025", "b · x", "b · x-2025"],
+    ],
+    [
+      ["a/x", "a/x-2025"],
+      ["x", "x-2025"],
+    ],
+    // Another provider without the same ids leaves the long id its room.
+    [
+      ["a/x-2024", "a/x-2025", "b/x"],
+      ["x-2024", "x-2025", "b"],
+    ],
+    [["a/x"], [undefined]],
+  ];
+  for (const [models, hints] of cases) {
+    const options = modelSelectOptions(
+      models.map((key) => {
+        const [provider, id] = key.split("/");
+        return { provider, id, name: "X", images: false };
+      }),
+    );
+    expect(options.map(({ label, hint }) => [label, hint])).toEqual(
+      hints.map((hint) => ["X", hint]),
+    );
+  }
 });
 
 it("asks nothing of a run that exited before the view subscribed", async () => {

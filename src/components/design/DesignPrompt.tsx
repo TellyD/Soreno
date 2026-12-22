@@ -691,7 +691,7 @@ export function DesignPrompt({
           {modelOptions ? (
             <Select
               size="small"
-              popupClassName="agent-conversation-select-popup"
+              popupClassName="agent-conversation-select-popup agent-conversation-model-popup"
               aria-label={s.conversation.model}
               title={t("design.launchRestart")}
               disabled={launchLocked}
