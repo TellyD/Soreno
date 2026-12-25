@@ -351,16 +351,19 @@ pub(super) fn conversation_script(
 }
 
 /// Exit codes of a scheduled start skipped because the previous run still lives.
-pub(super) const SKIPS: [(i32, &str); 4] = [
+pub(super) const SKIPS: [(i32, &str); 5] = [
     (75, "unknown"),
     (76, "working"),
     (77, "blocked"),
     (78, "attached"),
+    (79, "done"),
 ];
 
 /// Starts the terminal run detached with `"$h"`, where the desktop's next open attaches. A previous
-/// run that reported `idle` with no client is stopped first; any other live one is left alone and
+/// run that reported `idle` with no client is stopped first, as is a `done` one whose agent keeps
+/// `SORENO_AUTOMATION_QUIET` present: no background agent runs. Any other live one is left alone and
 /// the start exits with its `SKIPS` code. Else exits with spawn's status.
+// The marker lives in the session directory: every spawn, the desktop's included, removes it first.
 // `"$h" status`: an older session host reports `idle` for a program that never reported anything.
 // shortcut: a desktop launch probed `Absent` just before the timer fires still recreates the directory
 // between the check and the spawn; add a per-session remote lock if launches at the scheduled minute matter.
@@ -374,9 +377,14 @@ s=$("$h" status "$d" 2>/dev/null)
 case $s in *'"state":"live"'*)
   case $s in *'"activity":"working"'*) exit 76;; *'"activity":"blocked"'*) exit 77;; esac
   case $s in *'"clients":0,'*|*'"clients":0}}'*) ;; *) exit 78;; esac
-  case $s in *'"activity":"idle"'*) "$h" stop "$d" >/dev/null || exit;; *) exit 75;; esac
+  case $s in
+    *'"activity":"idle"'*) ;;
+    *'"activity":"done"'*) [ -e "$d/quiet" ] || exit 79;;
+    *) exit 75;;
+  esac
+  "$h" stop "$d" >/dev/null || exit
 esac
-export SORENO_HOST_ANSWER_STATUS=1
+export SORENO_HOST_ANSWER_STATUS=1 SORENO_AUTOMATION_QUIET="$d/quiet"
 {}"#,
         session_dir(TERMINALS, session_id),
         spawn_lines(

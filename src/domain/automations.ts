@@ -20,7 +20,7 @@ export type AgentAutomationRun = {
   /** The started run still lives on the server. */
   running: boolean;
   /** Why a run was skipped; null for other runs and older records. */
-  reason: "working" | "blocked" | "attached" | "unknown" | null;
+  reason: "working" | "blocked" | "attached" | "done" | "unknown" | null;
   trigger: "timer" | "manual";
   /** Final reply to the scheduled prompt, independent of the terminal's lifetime. */
   summary?: string | null;

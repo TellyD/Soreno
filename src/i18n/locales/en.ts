@@ -1355,6 +1355,7 @@ export const en = {
   "automations.skip.working": "agent still working",
   "automations.skip.blocked": "waiting for your answer",
   "automations.skip.attached": "session open",
+  "automations.skip.done": "previous session finished but still open",
   "automations.skip.unknown": "unknown state",
   "automations.history.running": "Session open",
   "automations.history.finished": "Finished",

@@ -83,7 +83,7 @@ pub struct AgentAutomationRun {
     pub exit_code: Option<i32>,
     /// The started run still lives on the server.
     pub running: bool,
-    /// Why a run was skipped: `working`, `blocked`, `attached` or `unknown`; none in older records.
+    /// Why a run was skipped: `working`, `blocked`, `attached`, `done` or `unknown`; none in older records.
     #[serde(default)]
     pub reason: Option<String>,
     /// `timer` or `manual`.
@@ -399,6 +399,9 @@ fn host_line(host: &str) -> String {
     )
 }
 
+/// Second line of every `run` script. Bump it when installed scripts or their reporter must be rewritten.
+const RUN_VERSION: &str = "# soreno-run 2";
+
 fn run_script(
     project: &AgentProject,
     session: &AgentSession,
@@ -425,6 +428,7 @@ fn run_script(
     // run is not written and it shows as finished; match `NF == 2` too if such failures go unnoticed.
     Ok(format!(
         r#"#!/bin/sh
+{RUN_VERSION}
 a="$HOME/.config/soreno/automations/{key}"
 now=$(date +%s)
 t=timer
@@ -541,7 +545,7 @@ rm -f -- "$base/{key}/manual"
     )
 }
 
-/// One line per session: key, probe, `stale` while its `run` script predates reports,
+/// One line per session: key, probe, `stale` while its `run` script is not at `RUN_VERSION`,
 /// then its runs, oldest first: `history`, else the `last` line of older run scripts.
 fn state_script(session_ids: &[&str]) -> String {
     let mut script = String::new();
@@ -549,7 +553,7 @@ fn state_script(session_ids: &[&str]) -> String {
         let key = remote_host::key(session_id);
         script.push_str(&format!(
             r#"a="$HOME/.config/soreno/automations/{key}"
-m=; [ -f "$a/run" ] && ! grep -qF 'export SORENO_AUTOMATION_REPORT="$a/runs/' "$a/run" 2>/dev/null && m=stale
+m=; [ ! -f "$a/run" ] || [ "$(sed -n 2p "$a/run" 2>/dev/null)" = '{RUN_VERSION}' ] || m=stale
 printf '%s\t%s\t%s' {key} "$( ( {} ) )" "$m"
 f="$a/history"; [ -f "$f" ] || f="$a/last"
 [ ! -f "$f" ] || tail -n {HISTORY_LIMIT} -- "$f" 2>/dev/null | while read -r at outcome detail trigger report; do
@@ -893,7 +897,7 @@ impl AgentSessions {
         self.automations()
     }
 
-    /// Also upgrades timers installed before run reports.
+    /// Also upgrades timers installed by older versions.
     pub(super) fn read_states(
         &self,
         connection: &SshConnection,

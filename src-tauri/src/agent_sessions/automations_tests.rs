@@ -933,7 +933,32 @@ printf '%s' '{"last_assistant_message":"uncorrelated"}' | sh "$SORENO_CONVERSATI
         );
         assert!(runs[0].at >= runs[1].at);
 
-        for (state, reason) in [("working", "working"), ("blocked", "blocked")] {
+        // As OMP's reporter does while no background agent runs.
+        let done = session(
+            "omp",
+            "/bin/sh",
+            &[
+                "-c",
+                r#": > "$SORENO_AUTOMATION_QUIET"; printf '\033]7501;state=done\033\\'; sleep 30"#,
+            ],
+        );
+        server.fire(&done);
+        server.wait_activity("omp", "done");
+        server.fire(&done);
+        assert_eq!(
+            server
+                .runs("omp")
+                .iter()
+                .map(|run| run.outcome.as_str())
+                .collect::<Vec<_>>(),
+            ["started", "started"]
+        );
+
+        for (state, reason) in [
+            ("working", "working"),
+            ("blocked", "blocked"),
+            ("done", "done"),
+        ] {
             let agent = session(
                 state,
                 "/bin/sh",
@@ -994,15 +1019,16 @@ printf '%s' '{"last_assistant_message":"uncorrelated"}' | sh "$SORENO_CONVERSATI
         server.wait_for("missing", |run| run.exit_code == Some(209));
         assert_eq!(server.state("missing").outcome, "started");
 
-        // Timers installed before soreno-host or the `soreno` CLI are flagged for their rewrite,
-        // even never run.
+        // Timers installed by older versions are flagged for their rewrite, even never run.
         let pre_host = "d=$(cat \"$HOME/.config/soreno/automations/dtach\")\n";
         let pre_cli = "exec claude -- /revue\n";
+        // The version in its prompt does not make it current.
+        let pre_done = format!("#!/bin/sh\na=\"$HOME\"\nexec omp -- 'Bump\n{RUN_VERSION}\n'\n");
         for (session_id, last, script) in [
             ("old", Some("100 started\n"), pre_host),
             ("unrun", None, pre_host),
             ("no-cli", None, pre_cli),
-            ("pre-report", None, "tail -n 30 \"$a/history\"\n"),
+            ("pre-done", None, pre_done.as_str()),
         ] {
             let old = server
                 .home
@@ -1015,11 +1041,7 @@ printf '%s' '{"last_assistant_message":"uncorrelated"}' | sh "$SORENO_CONVERSATI
             }
         }
         let states = parse_state(&server.sh(&state_script(&[
-            "old",
-            "unrun",
-            "no-cli",
-            "pre-report",
-            "agent",
+            "old", "unrun", "no-cli", "pre-done", "agent",
         ])));
         assert_eq!(
             states

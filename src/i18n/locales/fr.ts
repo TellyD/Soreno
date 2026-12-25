@@ -1376,6 +1376,7 @@ export const fr = {
   "automations.skip.working": "agent encore au travail",
   "automations.skip.blocked": "en attente de votre réponse",
   "automations.skip.attached": "session ouverte",
+  "automations.skip.done": "session précédente terminée mais encore ouverte",
   "automations.skip.unknown": "état inconnu",
   "automations.history.running": "Session ouverte",
   "automations.history.finished": "Terminée",

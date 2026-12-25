@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { EventEmitter } from "node:events";
 import { basename, join } from "node:path";
-import { confineDesigner, installAutomationReport, installBridge } from "./pi_omp_bridge.mjs";
+import { confineDesigner, installAutomationReport, installBridge, installQuietMarker } from "./pi_omp_bridge.mjs";
 
 const firstId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const nextId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -216,6 +216,37 @@ describe("automation report", () => {
       expect(next.read()).toEqual({});
     });
   });
+});
+
+it("marks an OMP automation quiet only while no background agent runs", () => {
+  const path = join(directory, "quiet");
+  const events = new EventEmitter();
+  const install = (bus) => {
+    let start;
+    installQuietMarker({ on: (_name, handler) => { start = handler; }, events: bus }, path);
+    return (mode) => start({}, { mode });
+  };
+  install(undefined)("tui");
+  expect(existsSync(path)).toBe(false);
+
+  const start = install(events);
+  start("rpc");
+  expect(existsSync(path)).toBe(false);
+  start("tui");
+  expect(existsSync(path)).toBe(true);
+  for (const [id, status, quiet] of [
+    ["one", "started", false],
+    ["two", "started", false],
+    ["one", "completed", false],
+    ["two", "aborted", true],
+    ["one", "started", false],
+  ]) {
+    events.emit("task:subagent:lifecycle", { id, status });
+    expect(existsSync(path)).toBe(quiet);
+  }
+  // A later start does not vouch for the agent still running.
+  start("tui");
+  expect(existsSync(path)).toBe(false);
 });
 
 it("publishes the final assistant message of each terminal loop as a finished turn", () => {

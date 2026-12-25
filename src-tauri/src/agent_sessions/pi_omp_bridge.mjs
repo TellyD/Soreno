@@ -1,13 +1,17 @@
 // Loaded only by Soreno's Pi/OMP launch; Rust prepends the run-specific `soreno` config.
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 export default function (api) {
   // A Chat conversation (`omp --mode rpc-ui`) has no `runId` and reports through RPC: it only takes the instruction.
   if (soreno.runId) installBridge(api, soreno);
   else {
-    if (soreno.automation) installAutomationReport(api, process.env.SORENO_AUTOMATION_REPORT, soreno.provider);
+    if (soreno.automation) {
+      installAutomationReport(api, process.env.SORENO_AUTOMATION_REPORT, soreno.provider);
+      const quiet = process.env.SORENO_AUTOMATION_QUIET;
+      if (soreno.provider === "omp" && quiet) installQuietMarker(api, quiet);
+    }
     appendSystemPrompt(api, soreno.systemAppend);
   }
   if (soreno.designDirectory) confineDesigner(api, soreno.designDirectory, soreno.provider);
@@ -194,6 +198,41 @@ export function installAutomationReport(api, path, provider) {
   });
 }
 
+/** Keeps the ids of OMP's running agents in `running`; returns the unsubscribe function. */
+function watchSubagents(api, running, onChange) {
+  return api.events.on("task:subagent:lifecycle", (event) => {
+    if (typeof event?.id !== "string" || !event.id) return;
+    if (event.status === "started") running.add(event.id);
+    else if (["completed", "failed", "aborted"].includes(event.status)) running.delete(event.id);
+    else return;
+    onChange?.();
+  });
+}
+
+/**
+ * Keeps an empty file at `path` while no background agent runs. OMP reports `done` even while a `/tan` agent,
+ * or one the user prompted directly, still runs: the next scheduled run replaces a `done` session only with this file.
+ * Shell jobs OMP does not wait for are ignored: a leftover server would block every later run.
+ */
+export function installQuietMarker(api, path) {
+  // Never cleared: agents survive /new.
+  const running = new Set();
+  let started = false;
+  const mark = () => {
+    try {
+      if (running.size > 0) rmSync(path, { force: true });
+      else writeFileSync(path, "", { mode: 0o600 });
+    } catch { /* The session directory may have been removed. */ }
+  };
+  api.on("session_start", (_event, context) => {
+    if (started || !isMainSession(context)) return;
+    started = true;
+    if (typeof api.events?.on !== "function") return;
+    watchSubagents(api, running, mark);
+    mark();
+  });
+}
+
 export function installBridge(api, config) {
   let context;
   let timer;
@@ -317,11 +356,7 @@ export function installBridge(api, config) {
     if (sessionChanged) pendingQuestions.clear();
     if (config.provider === "pi") context.ui?.setWorkingIndicator?.({ frames: ["•"] });
     if (config.provider === "omp" && !unsubscribeSubagents && typeof api.events?.on === "function") {
-      unsubscribeSubagents = api.events.on("task:subagent:lifecycle", (event) => {
-        if (typeof event?.id !== "string" || !event.id) return;
-        if (event.status === "started") activeSubagents.add(event.id);
-        else if (["completed", "failed", "aborted"].includes(event.status)) activeSubagents.delete(event.id);
-      });
+      unsubscribeSubagents = watchSubagents(api, activeSubagents);
     }
     publish();
     clearInterval(timer);
