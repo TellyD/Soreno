@@ -12,5 +12,6 @@
 ## Checks
 
 - Cibler les vérifications. N’ajouter un test que pour un risque concret non couvert.
+- Les tests sont du code à maintenir. Privilégier l’adaptation des tests existants. Tester les comportements observables, pas l’implémentation. Ne pas réimplémenter la logique métier dans les mocks. Si tester une correction simple exige une infrastructure disproportionnée, réexaminer l’approche avant de l’ajouter. Une correction ne justifie pas automatiquement un nouveau test.
 - CSS local seul : relire le diff. Sinon, selon le changement : `npm test`, `npm run test:scripts` ou `cargo test` depuis `src-tauri/` pour Rust.
 - Si `soreno-host` ou `soreno-cli` changent, reconstruire les binaires embarqués avec `npm run build:host` et les outils de la CI (`.github/workflows/quality.yml`). Si un commit est autorisé, y inclure les binaires modifiés avec les sources.
