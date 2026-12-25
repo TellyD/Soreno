@@ -232,12 +232,17 @@ fn comparison_with_memo(
     validate_relative_path(path)?;
     let current = snapshot(project, false, memo_use)?;
     require_ready(&current)?;
-    let comparison = comparison_from_snapshot(&current, path, side, false)?.ok_or_else(|| {
-        GitError::new(
-            "stalePath",
-            "This side of the file is no longer among the Git changes.",
-        )
-    })?;
+    let mut comparison =
+        comparison_from_snapshot(&current, path, side, false)?.ok_or_else(|| {
+            GitError::new(
+                "stalePath",
+                "This side of the file is no longer among the Git changes.",
+            )
+        })?;
+    // Before the second snapshot, whose version check detects a file replaced meanwhile.
+    if matches!(memo_use, MemoUse::Reuse) {
+        preview_large_images(&current.project, &mut comparison, side == GitSide::Unstaged);
+    }
     if snapshot(&current.project, false, memo_use)?
         .repository
         .version
@@ -281,7 +286,14 @@ fn preview_comparison_with_caches(
     validate_relative_path(path)?;
     if let Some(snapshot) = cached_snapshot(snapshot_cache, project, version) {
         match comparison_from_snapshot_with_cache(&snapshot, path, side, true, content_cache) {
-            Ok(Some(comparison)) => return Ok(comparison),
+            Ok(Some(mut comparison)) => {
+                preview_large_images(
+                    &snapshot.project,
+                    &mut comparison,
+                    side == GitSide::Unstaged,
+                );
+                return Ok(comparison);
+            }
             Err(error) if error.code == "conflict" => return Err(error),
             _ => {}
         }
@@ -867,8 +879,8 @@ use transport::{remote_read_error, remote_read_timeout};
 mod content;
 use content::{
     ascii, disk_content_checked, file_error, filesystem_root, hash_file_bounded, index_content,
-    object_content_pair, read_link_bytes, remote_unstaged_contents, staged_contents,
-    validate_object_mode, DiskEntry, DiskRoot,
+    object_content_pair, preview_large_images, read_link_bytes, remote_unstaged_contents,
+    staged_contents, validate_object_mode, DiskEntry, DiskRoot,
 };
 #[cfg(test)]
 use content::{

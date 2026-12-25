@@ -1581,6 +1581,14 @@ fn reads_unborn_renamed_deleted_special_binary_and_symlink_entries() {
     std::fs::write(root.join("image.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
     temp.git(&root, &["add", "image.png"]);
     std::fs::write(root.join("image.png"), b"\xff\xd8\xff\xe0JFIF").unwrap();
+    let large_image = |signature: &[u8]| {
+        let mut bytes = signature.to_vec();
+        bytes.resize(1024 * 1024 + 1, 0);
+        bytes
+    };
+    std::fs::write(root.join("large.png"), large_image(b"\x89PNG\r\n\x1a\n")).unwrap();
+    temp.git(&root, &["add", "large.png"]);
+    std::fs::write(root.join("large.png"), large_image(b"\xff\xd8\xff")).unwrap();
     std::fs::write(root.join("non-utf8.txt"), [0xff, b'x']).unwrap();
     std::fs::write(root.join("large.txt"), vec![b'x'; 1024 * 1024 + 1]).unwrap();
     #[cfg(unix)]
@@ -1629,6 +1637,32 @@ fn reads_unborn_renamed_deleted_special_binary_and_symlink_entries() {
         image.after.image_data_url.as_deref(),
         Some("data:image/jpeg;base64,/9j/4EpGSUY=")
     );
+    let plain = comparison(&temp.project(&root), "large.png", GitSide::Unstaged).unwrap();
+    for content in [&plain.before, &plain.after] {
+        assert_eq!(content.reason.as_deref(), Some("tooLarge"));
+        assert_eq!(content.image_data_url, None);
+    }
+    let project = temp.project(&root);
+    let preview = |side| preview_comparison(&project, "large.png", side, None).unwrap();
+    let unstaged = preview(GitSide::Unstaged);
+    let staged = preview(GitSide::Staged);
+    temp.git(&root, &["commit", "-m", "images"]);
+    let head = temp.git(&root, &["rev-parse", "HEAD"]);
+    let committed = commit_comparison(&temp.project(&root), head.trim(), "large.png").unwrap();
+    for (content, prefix) in [
+        (&unstaged.before, "data:image/png;base64,"),
+        (&unstaged.after, "data:image/jpeg;base64,"),
+        (&staged.after, "data:image/png;base64,"),
+        (&committed.after, "data:image/png;base64,"),
+    ] {
+        assert_eq!(content.reason.as_deref(), Some("binary"));
+        assert_eq!(content.size, 1024 * 1024 + 1);
+        assert!(content
+            .image_data_url
+            .as_deref()
+            .unwrap()
+            .starts_with(prefix));
+    }
     let non_utf8 = comparison(&temp.project(&root), "non-utf8.txt", GitSide::Unstaged).unwrap();
     assert_eq!(non_utf8.after.reason.as_deref(), Some("nonUtf8"));
     let large = comparison(&temp.project(&root), "large.txt", GitSide::Unstaged).unwrap();

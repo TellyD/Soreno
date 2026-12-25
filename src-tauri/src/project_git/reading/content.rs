@@ -3,8 +3,8 @@ use super::super::{
     command_builder::posix_git_environment,
     execute,
     object_hash::{blob_oid, snapshot_version, ObjectFormat},
-    oid_output, validate_oid, validate_relative_path, validate_ssh_path, GitContent, GitError,
-    GitIdentity, GitOperation,
+    oid_output, validate_oid, validate_relative_path, validate_ssh_path, GitComparison, GitContent,
+    GitError, GitIdentity, GitOperation, DATA_LIMIT,
 };
 use super::{
     content_format::{content_from_bytes, empty_content, unreadable_content},
@@ -13,7 +13,13 @@ use super::{
     posix_read, requires_posix_file_reads, GitContentCache, GitContentCacheKey, SnapshotCacheKey,
     WorktreeFingerprint, FILE_LIMIT,
 };
-use crate::agent_sessions::{project_filesystem_directory, AgentProject};
+use crate::{
+    agent_sessions::{project_filesystem_directory, AgentProject},
+    project_files::{
+        self,
+        media::{image_data_url, image_mime_type},
+    },
+};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
@@ -442,6 +448,49 @@ pub(super) fn object_content(
         cache.store(key, content.clone());
     }
     Ok(content)
+}
+
+/// Previews images above the text limit. Best effort: an unreadable one stays "tooLarge".
+pub(super) fn preview_large_images(
+    project: &AgentProject,
+    comparison: &mut GitComparison,
+    after_on_disk: bool,
+) {
+    // shortcut: no SSH previews, a slow link would exhaust the Git read budget and fail the whole comparison; load them in a separate request if they matter.
+    if project.environment.kind == "ssh" || image_mime_type(&comparison.path).is_none() {
+        return;
+    }
+    for (content, on_disk) in [
+        (&mut comparison.before, false),
+        (&mut comparison.after, after_on_disk),
+    ] {
+        if content.reason.as_deref() != Some("tooLarge") {
+            continue;
+        }
+        let bytes = if on_disk {
+            project_files::read_image(project, &comparison.path).ok()
+        } else {
+            // shortcut: committed or staged images stop at the 8 MiB Git output limit, stream the blob if larger ones matter.
+            content
+                .oid
+                .as_deref()
+                .filter(|_| content.size <= DATA_LIMIT as u64)
+                .and_then(|oid| {
+                    execute(
+                        project,
+                        &["cat-file", "blob", oid],
+                        GitOperation::Read,
+                        None,
+                    )
+                    .ok()
+                })
+                .map(|output| output.stdout)
+        };
+        if let Some(url) = bytes.and_then(|bytes| image_data_url(&bytes)) {
+            content.image_data_url = Some(url);
+            content.reason = Some("binary".into());
+        }
+    }
 }
 
 fn object_content_from_bytes(

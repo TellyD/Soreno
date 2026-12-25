@@ -1,8 +1,8 @@
 //! Immutable commit comparisons, never mutation authority.
 use super::{
     ascii, display_path, execute, git_content_cache, object_content_pair, parse_numstat,
-    snapshot_cache_key, validate_object_mode, validate_oid, validate_relative_path, GitComparison,
-    GitError, GitFile, GitOperation, SnapshotCacheKey,
+    preview_large_images, snapshot_cache_key, validate_object_mode, validate_oid,
+    validate_relative_path, GitComparison, GitError, GitFile, GitOperation, SnapshotCacheKey,
 };
 use crate::{agent_sessions::AgentProject, project_git::GitCommitDetail};
 use std::{
@@ -222,14 +222,16 @@ fn comparison(
         [&entry.before, &entry.after],
         git_content_cache(),
     )?;
-    Ok(Some(GitComparison {
+    let mut comparison = GitComparison {
         path: path.into(),
         old_path: entry.file.old_path.clone(),
         version: version.into(),
         before,
         after,
         conflict_stages: None,
-    }))
+    };
+    preview_large_images(project, &mut comparison, false);
+    Ok(Some(comparison))
 }
 
 fn malformed() -> GitError {

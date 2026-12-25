@@ -189,19 +189,28 @@ pub fn linked_image(project: &AgentProject, path: &str) -> Result<String, Projec
     media::image_data_url(&bytes).ok_or_else(not_file)
 }
 
+/// The bytes of a project file up to the image limit.
+pub(crate) fn read_image(project: &AgentProject, path: &str) -> Result<Vec<u8>, ProjectFileError> {
+    validate_relative_path(path, false)?;
+    if project.environment.kind == "ssh" {
+        return read_remote_image(project, path);
+    }
+    read_bounded(
+        open_local(&filesystem_root(project)?, path)?,
+        path,
+        IMAGE_LIMIT,
+        image_too_large,
+    )
+}
+
 pub fn read(project: &AgentProject, path: &str) -> Result<ProjectFileContent, ProjectFileError> {
     validate_relative_path(path, false)?;
-    let image = image_mime_type(path).is_some();
-    let bytes = match (project.environment.kind == "ssh", image) {
-        (true, true) => read_remote_image(project, path)?,
-        (true, false) => read_remote(project, path)?,
-        (false, true) => read_bounded(
-            open_local(&filesystem_root(project)?, path)?,
-            path,
-            IMAGE_LIMIT,
-            image_too_large,
-        )?,
-        (false, false) => read_local(&filesystem_root(project)?, path)?,
+    let bytes = if image_mime_type(path).is_some() {
+        read_image(project, path)?
+    } else if project.environment.kind == "ssh" {
+        read_remote(project, path)?
+    } else {
+        read_local(&filesystem_root(project)?, path)?
     };
     let content = content_from_bytes(path, bytes)?;
     // Text behind an image extension opens in the editor, so it keeps the text limit.

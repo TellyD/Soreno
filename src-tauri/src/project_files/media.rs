@@ -1,6 +1,6 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 
-pub(super) fn image_mime_type(path: &str) -> Option<&'static str> {
+pub(crate) fn image_mime_type(path: &str) -> Option<&'static str> {
     match path.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
         "png" => Some("image/png"),
         "jpg" | "jpeg" => Some("image/jpeg"),
