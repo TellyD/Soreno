@@ -4262,7 +4262,7 @@ dependencies = [
 
 [[package]]
 name = "soreno"
-version = "1.7.11"
+version = "1.7.12"
 dependencies = [
  "arboard",
  "base64 0.22.1",
