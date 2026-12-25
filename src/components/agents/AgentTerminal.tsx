@@ -76,7 +76,6 @@ const failureMessages = {
   link: "urlOpenError",
 } as const satisfies Record<TerminalFailure, keyof AgentStrings>;
 
-const platform = import.meta.env.TAURI_ENV_PLATFORM ?? "";
 const PROBE_TEXT = "W".repeat(32);
 // Repeats a drag held past an edge, which scrolls by its distance each time.
 const SELECTION_SCROLL_MS = 50;
@@ -509,6 +508,7 @@ export const AgentTerminal = memo(function AgentTerminal({
     const renderer = rendererRef.current;
     if (!host || !textarea || !renderer) return;
     let disposed = false;
+    const platform = import.meta.env.TAURI_ENV_PLATFORM ?? "";
     const provider = agentProviderOf(executable);
     const distinguishCtrlShift =
       provider !== null && provider !== ompConversationExecutable;
@@ -649,7 +649,9 @@ export const AgentTerminal = memo(function AgentTerminal({
     };
     clipboardActionRef.current = clipboardAction;
 
+    let nativeCtrlV = false;
     const keydown = (event: KeyboardEvent) => {
+      nativeCtrlV = false;
       if (event.isComposing || event.keyCode === 229) return;
       announcerRef.current?.clear();
       if (
@@ -673,9 +675,21 @@ export const AgentTerminal = memo(function AgentTerminal({
           (event.shiftKey || key === "v" || (key === "c" && canCopy()))) ||
           (event.metaKey && !event.ctrlKey && !event.shiftKey));
       if (shortcut && (key === "c" || key === "v")) {
-        // Keep unselected Ctrl+C as SIGINT; Ctrl+V preserves dictated text while images use the configured CLI shortcut.
-        event.preventDefault();
         event.stopPropagation();
+        // Capture temporary dictation from WebView2's paste event before the clipboard is restored.
+        if (
+          platform === "windows" &&
+          key === "v" &&
+          event.ctrlKey &&
+          !event.shiftKey &&
+          !event.repeat &&
+          event.target === textarea &&
+          canInput()
+        ) {
+          nativeCtrlV = true;
+          return;
+        }
+        event.preventDefault();
         if (!event.repeat) clipboardAction(key === "c" ? "copy" : "paste");
         return;
       }
@@ -730,33 +744,46 @@ export const AgentTerminal = memo(function AgentTerminal({
         write(focused ? "\x1b[I" : "\x1b[O");
     };
     const focus = () => focusReport(true);
-    const blur = () => focusReport(false);
-
-    // Own native paste: no second IPC read or duplicate input.
+    const blur = () => {
+      nativeCtrlV = false;
+      focusReport(false);
+    };
     const paste = (event: ClipboardEvent) => {
       event.preventDefault();
       event.stopPropagation();
+      const ctrlV = nativeCtrlV;
+      nativeCtrlV = false;
       const revision = ++clipboardRevision.current;
+      if (!canInput()) return;
       const data = event.clipboardData;
-      if (!canInput() || !data) return;
+      const imageItem = Array.from(data?.items ?? []).find(
+        (item) => item.kind === "file" && item.type.startsWith("image/"),
+      );
+      const image =
+        Array.from(data?.files ?? []).find((file) =>
+          file.type.startsWith("image/"),
+        ) ?? imageItem?.getAsFile();
+      const text =
+        !image && data?.types.includes("text/plain")
+          ? data.getData("text/plain")
+          : null;
+      // An announced format that reads empty may already be replaced: Tauri could return the restored old copy.
+      if (ctrlV && (image ? image.size === 0 : imageItem || text === "")) {
+        fail("clipboard");
+        return;
+      }
+      if (!image && text === null) {
+        // Some Windows clipboard formats are available only through Tauri.
+        if (ctrlV) clipboardAction("paste");
+        return;
+      }
       const isCurrent = () =>
         !disposed && revision === clipboardRevision.current && canInteract();
-      const image =
-        Array.from(data.files ?? []).find((file) =>
-          file.type.startsWith("image/"),
-        ) ??
-        Array.from(data.items ?? [])
-          .find((item) => item.type.startsWith("image/"))
-          ?.getAsFile();
-      if (!image && !Array.from(data.types ?? []).includes("text/plain"))
-        return;
       const clipboard =
         image && remote
-          ? terminalClipboardImage(image)
+          ? terminalClipboardImage(image, ctrlV)
           : Promise.resolve<TerminalClipboard>(
-              image
-                ? { type: "image" }
-                : { type: "text", text: data.getData("text/plain") },
+              image ? { type: "image" } : { type: "text", text: text ?? "" },
             );
       void clipboard
         .then((value) => pasteClipboard(value, isCurrent))

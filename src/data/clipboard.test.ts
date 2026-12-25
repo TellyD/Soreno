@@ -10,6 +10,7 @@ import {
   readClipboardImage,
   readClipboardText,
   readTerminalClipboard,
+  terminalClipboardImage,
   writeClipboardText,
 } from "./clipboard";
 
@@ -92,6 +93,36 @@ it("encodes native clipboard pixels when a remote image payload is requested", a
   expect(image.close).toHaveBeenCalledOnce();
   getContext.mockRestore();
   toBlob.mockRestore();
+});
+
+it("applies the SSH limit after encoding a large pasted bitmap and releases it", async () => {
+  const file = { type: "image/png", size: 5 * 1024 * 1024 } as Blob;
+  const bitmap = { width: 100, height: 100, close: vi.fn() };
+  vi.stubGlobal("createImageBitmap", vi.fn().mockResolvedValue(bitmap));
+  const drawImage = vi.fn();
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    drawImage,
+  } as never);
+  const toBlob = vi.spyOn(HTMLCanvasElement.prototype, "toBlob");
+  toBlob.mockImplementationOnce((callback) =>
+    callback({
+      type: "image/webp",
+      size: 3,
+      arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
+    } as Blob),
+  );
+  await expect(terminalClipboardImage(file, true)).resolves.toEqual({
+    type: "image",
+    mimeType: "image/webp",
+    dataBase64: "AQID",
+  });
+  expect(drawImage).toHaveBeenCalledWith(bitmap, 0, 0);
+  expect(bitmap.close).toHaveBeenCalledOnce();
+  toBlob.mockImplementationOnce((callback) => callback(file));
+  await expect(terminalClipboardImage(file, true)).rejects.toThrow(
+    "Clipboard image unavailable",
+  );
+  expect(bitmap.close).toHaveBeenCalledTimes(2);
 });
 
 it("hands a native clipboard image over 4 MiB as a blob without reading text", async () => {

@@ -45,6 +45,7 @@ let root: Root;
 let container: HTMLDivElement;
 
 beforeEach(() => {
+  vi.stubEnv("TAURI_ENV_PLATFORM", "linux");
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.stubGlobal(
     "ResizeObserver",
@@ -68,6 +69,7 @@ afterEach(async () => {
   vi.resetAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 function drop(target: Element, type: string, files: File[]) {
@@ -225,17 +227,19 @@ it("moves keyboard focus from the covered terminal to the notice actions", async
   expect(retry.closest("[inert]")).toBeNull();
 });
 
-async function pasteShortcut() {
-  await act(async () =>
-    container.querySelector("textarea")!.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "v",
-        ctrlKey: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    ),
-  );
+async function pasteShortcut(
+  options: KeyboardEventInit = {},
+  target: Element = container.querySelector("textarea")!,
+) {
+  const event = new KeyboardEvent("keydown", {
+    key: "v",
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+    ...options,
+  });
+  await act(async () => target.dispatchEvent(event));
+  return event;
 }
 
 it("sends the configured CLI image shortcut raw when the clipboard holds an image", async () => {
@@ -361,12 +365,192 @@ it("reports denied clipboard access and ignores a late failure from the previous
   expect(getNotifications()).toEqual([]);
 });
 
+function imageItems(kind: "file" | "string", file: File | null) {
+  return [
+    { kind, type: "image/png", getAsFile: () => file },
+  ] as unknown as DataTransferItemList;
+}
+
 function nativePaste(clipboardData: Partial<DataTransfer>) {
   const event = new Event("paste", { bubbles: true, cancelable: true });
   Object.defineProperty(event, "clipboardData", { value: clipboardData });
   container.querySelector("textarea")!.dispatchEvent(event);
   return event;
 }
+
+it.each([
+  ["omp", { type: "text", text: "old copy" }],
+  ["claude", { type: "image" }],
+] as const)(
+  "pastes Windows dictation once in %s without reading the restored clipboard",
+  async (executable, restored) => {
+    vi.stubEnv("TAURI_ENV_PLATFORM", "windows");
+    vi.mocked(clipboard.readTerminalClipboard).mockResolvedValue(restored);
+    await render("running", { executable });
+    await paint(GridMode.bracketedPaste);
+    expect((await pasteShortcut()).defaultPrevented).toBe(false);
+    await act(async () => {
+      nativePaste({ types: ["text/plain"], getData: () => "dictée\r\nsuite" });
+    });
+    expect((await pasteShortcut({ repeat: true })).defaultPrevented).toBe(true);
+    expect(api.writeAgentTerminal).toHaveBeenCalledExactlyOnceWith(
+      "s1",
+      "\x1b[200~dictée\rsuite\x1b[201~",
+    );
+    expect(clipboard.readTerminalClipboard).not.toHaveBeenCalled();
+    expect(clipboard.writeClipboardText).not.toHaveBeenCalled();
+  },
+);
+
+it("keeps explicit Windows paste for Ctrl+Shift+V, host focus and formats missing from WebView2", async () => {
+  vi.stubEnv("TAURI_ENV_PLATFORM", "windows");
+  vi.mocked(clipboard.readTerminalClipboard)
+    .mockResolvedValueOnce({ type: "text", text: "shift" })
+    .mockResolvedValueOnce({ type: "text", text: "host" })
+    .mockResolvedValueOnce({ type: "image" });
+  const host = await render("running", { imagePasteSequence: "\x1bv" });
+  expect((await pasteShortcut({ shiftKey: true })).defaultPrevented).toBe(true);
+  host.focus();
+  expect((await pasteShortcut({}, host)).defaultPrevented).toBe(true);
+  expect((await pasteShortcut()).defaultPrevented).toBe(false);
+  await act(async () => void nativePaste({ types: [] }));
+  expect(vi.mocked(api.writeAgentTerminal).mock.calls).toEqual([
+    ["s1", "shift"],
+    ["s1", "host"],
+    ["s1", "\x1bv"],
+  ]);
+});
+
+it("keeps Shift+Insert native and blocks Ctrl+V on a stopped Windows terminal", async () => {
+  vi.stubEnv("TAURI_ENV_PLATFORM", "windows");
+  await render();
+  const insert = await pasteShortcut({
+    key: "Insert",
+    ctrlKey: false,
+    shiftKey: true,
+  });
+  expect(insert.defaultPrevented).toBe(false);
+  await act(async () => {
+    nativePaste({ types: ["text/plain"], getData: () => "native" });
+  });
+  await render("exited");
+  expect((await pasteShortcut()).defaultPrevented).toBe(true);
+  expect(clipboard.readTerminalClipboard).not.toHaveBeenCalled();
+  expect(api.writeAgentTerminal).toHaveBeenCalledExactlyOnceWith(
+    "s1",
+    "native",
+  );
+});
+
+it("keeps Cmd+V on the macOS clipboard path", async () => {
+  vi.stubEnv("TAURI_ENV_PLATFORM", "darwin");
+  vi.mocked(clipboard.readTerminalClipboard).mockResolvedValue({
+    type: "text",
+    text: "mac",
+  });
+  await render();
+  const key = await pasteShortcut({ ctrlKey: false, metaKey: true });
+  expect(key.defaultPrevented).toBe(true);
+  expect(api.writeAgentTerminal).toHaveBeenCalledExactlyOnceWith("s1", "mac");
+});
+
+it("uploads the Windows paste snapshot over SSH and inserts only its path", async () => {
+  vi.stubEnv("TAURI_ENV_PLATFORM", "windows");
+  const file = new File(["image"], "shot.png", { type: "image/png" });
+  vi.mocked(clipboard.terminalClipboardImage).mockResolvedValue({
+    type: "image",
+    mimeType: "image/webp",
+    dataBase64: "aW1hZ2U=",
+  });
+  vi.mocked(api.uploadAgentClipboardImage).mockResolvedValue("/tmp/shot.webp");
+  await render("running", { remote: true });
+  await pasteShortcut();
+  await act(async () => {
+    nativePaste({
+      items: [
+        { kind: "file", type: file.type, getAsFile: () => file },
+      ] as unknown as DataTransferItemList,
+    });
+  });
+  expect(clipboard.readTerminalClipboard).not.toHaveBeenCalled();
+  expect(clipboard.terminalClipboardImage).toHaveBeenCalledExactlyOnceWith(
+    file,
+    true,
+  );
+  expect(api.uploadAgentClipboardImage).toHaveBeenCalledExactlyOnceWith(
+    "s1",
+    "image/webp",
+    "aW1hZ2U=",
+  );
+  expect(api.writeAgentTerminal).toHaveBeenCalledExactlyOnceWith(
+    "s1",
+    "/tmp/shot.webp",
+  );
+});
+
+const emptyImage = new File([], "shot.png", { type: "image/png" });
+
+it.each<[string, Partial<DataTransfer>]>([
+  [
+    "an unreadable image",
+    { types: ["Files"], items: imageItems("file", null) },
+  ],
+  [
+    "an unreadable image announced with text",
+    {
+      types: ["text/plain", "Files"],
+      items: imageItems("file", null),
+      getData: () => "ignored text",
+    },
+  ],
+  [
+    "an empty image item",
+    { types: ["Files"], items: imageItems("file", emptyImage) },
+  ],
+  [
+    "an empty image file",
+    { types: ["Files"], files: [emptyImage] as unknown as FileList },
+  ],
+  ["empty text", { types: ["text/plain"], getData: () => "" }],
+])(
+  "reports %s on Windows Ctrl+V over SSH instead of pasting the restored clipboard",
+  async (_, data) => {
+    vi.stubEnv("TAURI_ENV_PLATFORM", "windows");
+    vi.mocked(clipboard.readTerminalClipboard).mockResolvedValue({
+      type: "text",
+      text: "old copy",
+    });
+    vi.mocked(clipboard.terminalClipboardImage).mockResolvedValue({
+      type: "image",
+      mimeType: "image/webp",
+      dataBase64: "aW1hZ2U=",
+    });
+    vi.mocked(api.uploadAgentClipboardImage).mockResolvedValue("/tmp/old.webp");
+    await render("running", { remote: true });
+    await paint(GridMode.bracketedPaste);
+    await pasteShortcut();
+    await act(async () => void nativePaste(data));
+    expect(messages()).toEqual(["The clipboard is unavailable."]);
+    expect(clipboard.readTerminalClipboard).not.toHaveBeenCalled();
+    expect(api.uploadAgentClipboardImage).not.toHaveBeenCalled();
+    expect(api.writeAgentTerminal).not.toHaveBeenCalled();
+  },
+);
+
+it("pastes whitespace on Windows Ctrl+V and ignores image items holding strings", async () => {
+  vi.stubEnv("TAURI_ENV_PLATFORM", "windows");
+  await render("running", { remote: true });
+  await pasteShortcut();
+  await act(async () => {
+    nativePaste({
+      types: ["image/png", "text/plain"],
+      items: imageItems("string", null),
+      getData: () => "  ",
+    });
+  });
+  expect(messages()).toEqual([]);
+  expect(api.writeAgentTerminal).toHaveBeenCalledExactlyOnceWith("s1", "  ");
+});
 
 it("accepts native text paste exactly once and supersedes an outstanding clipboard read", async () => {
   const read = deferred<clipboard.TerminalClipboard>();
@@ -406,7 +590,9 @@ it("accepts native text paste exactly once and supersedes an outstanding clipboa
 });
 
 it("prioritizes native image files over text without another clipboard read", async () => {
+  vi.stubEnv("TAURI_ENV_PLATFORM", "windows");
   await render();
+  await pasteShortcut();
   const browserPaste = vi.fn();
   container.querySelector("textarea")!.addEventListener("paste", browserPaste);
   let event!: Event;

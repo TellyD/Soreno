@@ -26,8 +26,12 @@ export async function blobBase64(blob: Blob): Promise<string> {
 
 export async function terminalClipboardImage(
   blob: Blob,
+  encodeWebp = false,
 ): Promise<TerminalClipboard> {
-  if (!blob.type.startsWith("image/") || blob.size > MAX_REMOTE_IMAGE_BYTES)
+  if (!blob.type.startsWith("image/"))
+    throw new Error("Clipboard image unavailable");
+  if (encodeWebp) blob = await clipboardWebp(await createImageBitmap(blob));
+  if (blob.size > MAX_REMOTE_IMAGE_BYTES)
     throw new Error("Clipboard image unavailable");
   return {
     type: "image",
@@ -36,22 +40,28 @@ export async function terminalClipboardImage(
   };
 }
 
-async function nativeClipboardBlob(image: Image): Promise<Blob> {
+async function clipboardWebp(image: Image | ImageBitmap): Promise<Blob> {
   try {
-    const [{ width, height }, rgba] = await Promise.all([
-      image.size(),
-      image.rgba(),
-    ]);
-    if (!width || !height || rgba.length !== width * height * 4)
-      throw new Error("Clipboard image unavailable");
     const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
     const context = canvas.getContext("2d");
     if (!context) throw new Error("Clipboard image unavailable");
-    const pixels = context.createImageData(width, height);
-    pixels.data.set(rgba);
-    context.putImageData(pixels, 0, 0);
+    if ("rgba" in image) {
+      const [{ width, height }, rgba] = await Promise.all([
+        image.size(),
+        image.rgba(),
+      ]);
+      if (!width || !height || rgba.length !== width * height * 4)
+        throw new Error("Clipboard image unavailable");
+      canvas.width = width;
+      canvas.height = height;
+      const pixels = context.createImageData(width, height);
+      pixels.data.set(rgba);
+      context.putImageData(pixels, 0, 0);
+    } else {
+      canvas.width = image.width;
+      canvas.height = image.height;
+      context.drawImage(image, 0, 0);
+    }
     return await new Promise<Blob>((resolve, reject) =>
       canvas.toBlob(
         (value) =>
@@ -77,7 +87,7 @@ async function browserImage() {
 
 /** Design calls this only in the desktop app, after a paste without a file or text. Native access errors must reach the user. */
 export async function readClipboardImage(): Promise<Blob> {
-  return nativeClipboardBlob(await readImage());
+  return clipboardWebp(await readImage());
 }
 
 export async function readTerminalClipboard(
@@ -87,7 +97,7 @@ export async function readTerminalClipboard(
     const image = await readImage().catch(() => null);
     if (image) {
       if (includeImageData)
-        return terminalClipboardImage(await nativeClipboardBlob(image));
+        return terminalClipboardImage(await clipboardWebp(image));
       await image.close();
       return { type: "image" };
     }
