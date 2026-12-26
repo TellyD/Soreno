@@ -1126,6 +1126,12 @@ describe("OMP conversation transcript", () => {
       apply([{ type: "auto_compaction_end", aborted: true }], automatic)
         .compacting,
     ).toBe(false);
+    expect(
+      apply(
+        [{ type: "auto_compaction_end", aborted: false, skipped: true }],
+        automatic,
+      ),
+    ).toMatchObject({ compacting: false, entries: [] });
     // OMP 18.13.3 also announces a manual one; its text still brings the result.
     const compact = apply([{ type: "manual_compaction_start" }]);
     expect(compact.compacting).toBe(true);

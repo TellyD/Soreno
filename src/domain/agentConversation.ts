@@ -1035,6 +1035,8 @@ export function applyAgentConversationRecord(
           kind: "error",
           message: text(record.errorMessage),
         });
+      // Nothing was compacted: OMP 19.8.13 also skips when the session changes meanwhile.
+      if (record.skipped === true) return ended;
       const result = isObject(record.result) ? record.result : {};
       return noticeBeforeStream(ended, {
         kind: "compacted",
