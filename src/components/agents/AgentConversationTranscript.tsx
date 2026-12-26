@@ -46,11 +46,16 @@ const COPIED_FEEDBACK_MS = 1500;
 
 type Strings = AgentStrings["conversation"];
 
-/** Agents show images they saved, e.g. screenshots, by linking their absolute path. */
+/** Agents link local files by absolute or project-relative path: images show, others keep their label. */
 export function linkedImageLinks(projectId: string): MarkdownLocalLinks {
   return {
+    // A path has a separator or an extension, and no URL scheme (`C:` and `App.tsx:12` are not schemes).
+    // An unclosed `(` means the parser cut the target at its first `)`.
+    // The length bound is the backend's path limit and keeps nested openers linear.
     accepts: (href) =>
-      /^(?:\/|[a-z]:[\\/]).*\.(?:png|jpe?g|gif|webp|avif|bmp)$/i.test(href),
+      href.length <= 4096 &&
+      href.lastIndexOf("(") <= href.lastIndexOf(")") &&
+      /^(?![a-z][a-z\d+.-]+:(?!\d+(?:[:-]\d+)*$)).*[\\/.]/i.test(href),
     render: (href, text) => {
       let path = href;
       try {
@@ -58,6 +63,8 @@ export function linkedImageLinks(projectId: string): MarkdownLocalLinks {
       } catch {
         // Malformed escape such as `100%.png`: the raw href is the path.
       }
+      if (!/\.(?:png|jpe?g|gif|webp|avif|bmp)$/i.test(path))
+        return <span title={path}>{text}</span>;
       return <AgentLinkedImage projectId={projectId} path={path} alt={text} />;
     },
   };

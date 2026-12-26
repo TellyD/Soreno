@@ -150,28 +150,37 @@ fn search_inventory(
     }
 }
 
-/// Data URL of an image an agent message links to by absolute path, read where the agent runs.
+/// Data URL of an image an agent message links to, read where the agent runs. A relative path starts at the project folder.
 pub fn linked_image(project: &AgentProject, path: &str) -> Result<String, ProjectFileError> {
     use std::path::{Component, Prefix};
-    let local = project.environment.kind == "local";
-    // A local path must stay on this machine: UNC, verbatim or device prefixes could reach an SMB server.
-    let absolute = if local {
-        match Path::new(path).components().next() {
-            Some(Component::RootDir) => true,
-            Some(Component::Prefix(prefix)) => matches!(prefix.kind(), Prefix::Disk(_)),
-            _ => false,
-        }
-    } else {
-        // ssh and wsl paths are POSIX paths on another machine, not host paths.
-        path.starts_with('/')
-    };
-    if image_mime_type(path).is_none() || !absolute {
+    if image_mime_type(path).is_none() {
         return Err(not_file());
     }
+    let path: &str = &if project.environment.kind == "local" {
+        // A local path must stay on this machine: UNC, verbatim or device prefixes could reach an SMB server.
+        if matches!(
+            Path::new(path).components().next(),
+            Some(Component::Prefix(prefix)) if !matches!(prefix.kind(), Prefix::Disk(_))
+        ) {
+            return Err(not_file());
+        }
+        // On Windows `join` cannot leave a canonical root's drive or share, and resolves `/` and `..` under it.
+        // Without the folder the base is empty: only an absolute path still works.
+        fs::canonicalize(&project.path)
+            .unwrap_or_default()
+            .join(path)
+            .to_string_lossy()
+            .into_owned()
+    } else if path.starts_with('/') {
+        // ssh and wsl paths are POSIX paths on another machine, not host paths.
+        path.to_owned()
+    } else {
+        format!("{}/{path}", project.path)
+    };
     let bytes = if project.environment.kind == "ssh" {
         read_remote_absolute(project, path)?
     } else {
-        // Maps a WSL path to its Windows UNC path; a relative local path gives None.
+        // Maps a WSL path to its Windows UNC path; a drive-relative local path (`C:x.png`) gives None.
         let host_path =
             crate::agent_sessions::project_filesystem_directory(&project.environment, Some(path))
                 .map_err(|message| ProjectFileError::new("project", message))?

@@ -886,7 +886,7 @@ fn ignores_avif_brands_beyond_the_declared_ftyp_box() {
 }
 
 #[test]
-fn reads_only_images_a_message_links_to_by_absolute_path() {
+fn reads_only_images_a_message_links_to() {
     let temp = TempProject::new();
     let project = temp.project();
     let image = temp.0.join("shot.png");
@@ -895,11 +895,27 @@ fn reads_only_images_a_message_links_to_by_absolute_path() {
     fs::write(temp.0.join("notes.txt"), b"\x89PNG\r\n\x1a\nrest").unwrap();
     let absolute = |name: &str| temp.0.join(name).to_string_lossy().into_owned();
 
-    assert!(linked_image(&project, &absolute("shot.png"))
-        .unwrap()
-        .starts_with("data:image/png;base64,"));
+    let outside = format!(
+        "../{}/shot.png",
+        temp.0.file_name().unwrap().to_string_lossy()
+    );
+    for path in [absolute("shot.png").as_str(), "shot.png", &outside] {
+        assert!(
+            linked_image(&project, path)
+                .unwrap()
+                .starts_with("data:image/png;base64,"),
+            "{path}"
+        );
+    }
+    #[cfg(windows)]
+    {
+        let verbatim = local_project("project", "Project", &fs::canonicalize(&temp.0).unwrap());
+        assert!(linked_image(&verbatim, &outside)
+            .unwrap()
+            .starts_with("data:image/png;base64,"));
+    }
     for (path, code) in [
-        ("shot.png".to_owned(), "notFile"),
+        ("missing.png".to_owned(), "notFound"),
         (absolute("fake.png"), "notFile"),
         (absolute("notes.txt"), "notFile"),
         (absolute("missing.png"), "notFound"),

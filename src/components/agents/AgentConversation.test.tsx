@@ -4,15 +4,20 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "../../data/agentConversationApi";
 import { attachAgentFile } from "../../data/agentSessionsApi";
-import { searchProjectFiles } from "../../data/projectFilesApi";
+import {
+  loadLinkedImage,
+  searchProjectFiles,
+} from "../../data/projectFilesApi";
 import type { AgentConversationRecord } from "../../domain/agentConversation";
 import { agentConversationPrompt } from "../../domain/agentConversationAttachments";
 import { readChatCommandCatalog } from "../../domain/agentConversationCommands";
 import { deferred } from "../../testing/deferred";
 import { setInputValue } from "../ui/testInput";
 import { stubModalSelector } from "../ui/testTopLayer";
+import { MarkdownContent } from "../MarkdownContent";
 import { AgentConversation } from "./AgentConversation";
 import { modelSelectOptions } from "./AgentConversationComposer";
+import { linkedImageLinks } from "./AgentConversationTranscript";
 import { agentStringsForLocale } from "./agentStrings";
 
 vi.mock("../../i18n", () => ({ useI18n: () => ({ locale: "fr-FR" }) }));
@@ -60,7 +65,10 @@ vi.mock("../ui/Select", () => ({
     </>
   ),
 }));
-vi.mock("../../data/projectFilesApi", () => ({ searchProjectFiles: vi.fn() }));
+vi.mock("../../data/projectFilesApi", () => ({
+  loadLinkedImage: vi.fn(),
+  searchProjectFiles: vi.fn(),
+}));
 vi.mock("../../data/agentSessionsApi", () => ({ attachAgentFile: vi.fn() }));
 vi.mock("../../settings", () => ({
   useAppSettings: () => ({
@@ -784,6 +792,32 @@ it("focuses approvals without arming them, preserving text and file drafts", asy
   expect(sent().some(({ type }) => type === "abort_and_restore_queue")).toBe(
     false,
   );
+});
+
+it("shows linked local images and keeps only the label of other local links", async () => {
+  vi.mocked(loadLinkedImage).mockResolvedValue("data:image/png;base64,AA==");
+  await act(async () =>
+    root.render(
+      <MarkdownContent
+        className=""
+        content={
+          "[🎮 Lancer](../Copie/Jeu.exe) · [code](src/App.tsx:12) · [web](https://example.com/a.png)\n\n![Vue](../Copie/Aper%C3%A7u.png) ![Abs](C:/shots/a.png) ![Par](<images/demo(1).png>)\n\n[mail](mailto:1@b.io) [page](app/(chat)/page.tsx) ![Vue](images/demo(1).png)"
+        }
+        localLinks={linkedImageLinks("p1")}
+      />,
+    ),
+  );
+  expect(container.textContent).toBe(
+    "🎮 Lancer · code · web  [mail](mailto:1@b.io) [page](app/(chat)/page.tsx) ![Vue](images/demo(1).png)",
+  );
+  expect(container.querySelector("a")?.href).toBe("https://example.com/a.png");
+  expect(container.querySelector("span")?.title).toBe("../Copie/Jeu.exe");
+  expect(container.querySelectorAll("img")).toHaveLength(3);
+  expect(vi.mocked(loadLinkedImage).mock.calls).toEqual([
+    ["p1", "../Copie/Aperçu.png"],
+    ["p1", "C:/shots/a.png"],
+    ["p1", "images/demo(1).png"],
+  ]);
 });
 
 it("shows the plan and its file without arming execution, then refreshes the mode after the decision", async () => {
