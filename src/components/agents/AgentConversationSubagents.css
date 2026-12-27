@@ -37,19 +37,33 @@
   color: var(--danger-text);
 }
 
+.agent-conversation-subagent-name,
+.agent-conversation-subagent-type,
+.agent-conversation-subagent-model {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .agent-conversation-subagent-name {
-  flex: none;
   color: var(--text-soft);
   font-weight: 600;
 }
 
 .agent-conversation-subagent-type {
-  flex: none;
   color: var(--text-muted);
 }
 
+/* Second to the name only: which model works is what the row is read for. */
+.agent-conversation-subagent-model {
+  color: var(--text);
+}
+
+/* From a zero basis, the activity gives way before the model. */
 .agent-conversation-subagent-detail {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -57,7 +71,19 @@
 }
 
 .agent-conversation-subagent-meta {
-  flex: none;
+  /* Gives way first; huge, so that the others do not lose the one pixel that ellipsizes them. */
+  flex: 0 99999 auto;
+  min-width: 0;
+  overflow: hidden;
   font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A finished agent's counters start with its outcome, which stays readable. */
+.agent-conversation-subagents
+  li:not(.is-running)
+  > .agent-conversation-subagent-meta {
+  min-width: 5em;
+  text-align: right;
 }

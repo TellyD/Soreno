@@ -1278,10 +1278,26 @@ describe("OMP conversation transcript", () => {
             id: "Reader",
             status: "running",
             description: "Read a.txt",
+            resolvedModel: "openai-codex/gpt-6.3-astra:high",
+            resolvedModelIdentity: "openai-codex/gpt-6.3-astra",
+            resolvedThinkingLevel: "high",
             lastIntent: "Reading a.txt",
             toolCount: 1,
             tokens: 5_709,
             durationMs: 2_690,
+          },
+        },
+      },
+      // A retry fallback moved it to a model without a level.
+      {
+        type: "subagent_progress",
+        payload: {
+          parentToolCallId: "task-1",
+          progress: {
+            id: "Reader",
+            status: "running",
+            resolvedModel: "anthropic/claude-opus-5-6",
+            resolvedModelIdentity: "anthropic/claude-opus-5-6",
           },
         },
       },
@@ -1302,6 +1318,8 @@ describe("OMP conversation transcript", () => {
       {
         id: "Counter",
         agent: null,
+        model: null,
+        thinkingLevel: null,
         index: 0,
         description: null,
         status: "completed",
@@ -1314,6 +1332,8 @@ describe("OMP conversation transcript", () => {
       {
         id: "Reader",
         agent: "reviewer",
+        model: "claude-opus-5-6",
+        thinkingLevel: null,
         index: 1,
         description: "Read a.txt",
         status: "aborted",

@@ -21,9 +21,17 @@ export function withSubagent(
   const id = text(entry.id);
   const known = state.subagents.find((agent) => agent.id === id);
   const status = text(entry.status);
+  const model = (
+    text(entry.resolvedModelIdentity) || text(entry.resolvedModel)
+  ).replace(/^[^/]*\//, "");
   const agent: AgentConversationSubagent = {
     id,
     agent: text(entry.agent) || known?.agent || null,
+    model: model || known?.model || null,
+    // A fallback model may have no level: never keep the one of the model it replaces.
+    thinkingLevel: model
+      ? text(entry.resolvedThinkingLevel) || null
+      : (known?.thinkingLevel ?? null),
     index: count(entry.index) ?? known?.index ?? state.subagents.length,
     description: text(entry.description) || known?.description || null,
     status: status

@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import type { AgentConversationSubagent } from "../../domain/agentConversation";
 import { IconButton } from "../ui/IconButton";
+import { label } from "./agentConversationStrings";
 import type { AgentStrings } from "./agentStrings";
 import { useConversationPanel } from "./useConversationPanel";
 import "./AgentConversationSubagents.css";
@@ -22,6 +23,15 @@ const SUBAGENT_ICONS: Record<AgentConversationSubagent["status"], LucideIcon> =
     failed: CircleX,
     aborted: CircleSlash,
   };
+
+/** Like the composer's: the model, then its reasoning level. */
+const modelLabel = (
+  { model, thinkingLevel }: AgentConversationSubagent,
+  s: Strings,
+) =>
+  [model, thinkingLevel && label(s.thinkingLevels, thinkingLevel)]
+    .filter(Boolean)
+    .join(" · ");
 
 /** One quiet line per agent; stoppable only where `onCancel` is given. */
 export function SubagentList({
@@ -39,6 +49,7 @@ export function SubagentList({
       {agents.map((agent) => {
         const Icon = SUBAGENT_ICONS[agent.status];
         const running = agent.status === "running";
+        const model = modelLabel(agent, s);
         return (
           <li key={agent.id} className={`is-${agent.status}`}>
             <Icon
@@ -46,10 +57,17 @@ export function SubagentList({
               size={14}
               aria-hidden="true"
             />
-            <span className="agent-conversation-subagent-name">{agent.id}</span>
+            <span className="agent-conversation-subagent-name" title={agent.id}>
+              {agent.id}
+            </span>
             {agent.agent ? (
               <span className="agent-conversation-subagent-type">
                 {agent.agent}
+              </span>
+            ) : null}
+            {model ? (
+              <span className="agent-conversation-subagent-model" title={model}>
+                {model}
               </span>
             ) : null}
             <span className="agent-conversation-subagent-detail">
@@ -108,11 +126,18 @@ export function AgentConversationSubagents({
         <span className="agent-conversation-panel-progress">
           {running.length}
         </span>
-        <span className="agent-conversation-panel-current">
-          {running
-            .map(({ id, agent }) => (agent ? `${id} (${agent})` : id))
-            .join(", ")}
-        </span>
+        {!open ? (
+          <span className="agent-conversation-panel-current">
+            {running
+              .map((agent) => {
+                const kind = [agent.agent, modelLabel(agent, s)]
+                  .filter(Boolean)
+                  .join(" · ");
+                return kind ? `${agent.id} (${kind})` : agent.id;
+              })
+              .join(", ")}
+          </span>
+        ) : null}
       </button>
       {open ? (
         <div

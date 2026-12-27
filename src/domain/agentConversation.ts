@@ -209,6 +209,9 @@ export type AgentConversationSubagent = {
   id: string;
   /** OMP's agent definition it runs, such as `task` or `reviewer`. */
   agent: string | null;
+  /** The model it runs on, often not the conversation's, without its provider. */
+  model: string | null;
+  thinkingLevel: string | null;
   index: number;
   description: string | null;
   status: "running" | "completed" | "failed" | "aborted";
