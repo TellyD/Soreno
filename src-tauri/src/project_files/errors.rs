@@ -18,6 +18,13 @@ pub(super) fn image_too_large() -> ProjectFileError {
     )
 }
 
+pub(super) fn media_too_large() -> ProjectFileError {
+    ProjectFileError::new(
+        "mediaTooLarge",
+        "Videos and sounds are limited to 100 MiB, or 8 MiB in an SSH project.",
+    )
+}
+
 pub(super) fn conflict() -> ProjectFileError {
     ProjectFileError::new(
         "conflict",

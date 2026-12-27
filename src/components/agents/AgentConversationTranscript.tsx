@@ -35,6 +35,7 @@ import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
 import { IconButton } from "../ui/IconButton";
 import { AgentImagePreview, AgentLinkedImage } from "./AgentImagePreview";
+import { AgentLinkedMedia, linkedMediaType } from "./AgentLinkedMedia";
 import { modelSelectOptions } from "./AgentConversationComposer";
 import { SubagentList } from "./AgentConversationSubagents";
 import { label } from "./agentConversationStrings";
@@ -47,7 +48,7 @@ const COPIED_FEEDBACK_MS = 1500;
 
 type Strings = AgentStrings["conversation"];
 
-/** Agents link local files by absolute or project-relative path: images show, others keep their label. */
+/** Agents link local files by absolute or project-relative path: images show, videos and sounds play on demand, others keep their label. */
 export function linkedImageLinks(projectId: string): MarkdownLocalLinks {
   return {
     // A path has a separator or an extension, and no URL scheme (`C:` and `App.tsx:12` are not schemes).
@@ -64,6 +65,17 @@ export function linkedImageLinks(projectId: string): MarkdownLocalLinks {
       } catch {
         // Malformed escape such as `100%.png`: the raw href is the path.
       }
+      const mediaType = linkedMediaType(path);
+      if (mediaType)
+        return (
+          <AgentLinkedMedia
+            key={path}
+            projectId={projectId}
+            path={path}
+            type={mediaType}
+            text={text}
+          />
+        );
       if (!/\.(?:png|jpe?g|gif|webp|avif|bmp)$/i.test(path))
         return <span title={path}>{text}</span>;
       return <AgentLinkedImage projectId={projectId} path={path} alt={text} />;

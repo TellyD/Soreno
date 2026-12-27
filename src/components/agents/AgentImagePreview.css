@@ -7,3 +7,9 @@
   padding: 0;
   cursor: zoom-in;
 }
+
+/* A bullet follows the first baseline, which is the bottom edge of a block image. */
+.agent-conversation-prose li > .agent-image-preview-trigger {
+  display: inline-flex;
+  vertical-align: top;
+}

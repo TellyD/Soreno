@@ -205,19 +205,26 @@ pub(super) fn read_image_chunks(
 
 /// Reads in chunks because one large relay frame starves the other requests of the connection.
 // shortcut: a file rewritten between two chunks gives a torn preview, compare size and mtime per chunk if that shows up.
-pub(super) fn read_remote_image(
+fn read_remote_chunks(
     project: &AgentProject,
+    root: &str,
     path: &str,
 ) -> Result<Vec<u8>, ProjectFileError> {
     read_image_chunks(|index| {
         remote_run(
             project,
-            &remote_image_chunk_script(&project.path, path, index),
+            &remote_image_chunk_script(root, path, index),
             None,
             FILE_LIMIT as usize + 1,
         )
     })
-    .map_err(|error| {
+}
+
+pub(super) fn read_remote_image(
+    project: &AgentProject,
+    path: &str,
+) -> Result<Vec<u8>, ProjectFileError> {
+    read_remote_chunks(project, &project.path, path).map_err(|error| {
         if error.code == "tooLarge" {
             image_too_large()
         } else {
@@ -234,12 +241,7 @@ pub(super) fn read_remote_absolute(
     project: &AgentProject,
     path: &str,
 ) -> Result<Vec<u8>, ProjectFileError> {
-    remote_run(
-        project,
-        &remote_read_script(path, "", REMOTE_DOWNLOAD_LIMIT),
-        None,
-        REMOTE_DOWNLOAD_LIMIT as usize + 1,
-    )
+    read_remote_chunks(project, path, "")
 }
 
 pub(super) fn download_remote(

@@ -90,6 +90,20 @@ pub(crate) async fn project_files_linked_image(
     .await
 }
 
+/// Raw bytes: WebKitGTK plays a `blob:` URL but no custom protocol such as `asset://`.
+#[tauri::command]
+pub(crate) async fn project_files_linked_media(
+    app: AppHandle,
+    project_id: String,
+    path: String,
+) -> Result<tauri::ipc::Response, ProjectFileError> {
+    with_project(app, project_id, move |project| {
+        project_files::linked_media(project, &path)
+    })
+    .await
+    .map(tauri::ipc::Response::new)
+}
+
 #[tauri::command]
 pub(crate) async fn project_files_read(
     app: AppHandle,

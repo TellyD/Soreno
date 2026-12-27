@@ -14,6 +14,10 @@ import type {
 export const loadLinkedImage = (projectId: string, path: string) =>
   invoke<string>("project_files_linked_image", { projectId, path });
 
+/** Bytes of a video or sound an agent message links to, found like `loadLinkedImage`. */
+export const loadLinkedMedia = (projectId: string, path: string) =>
+  invoke<ArrayBuffer>("project_files_linked_media", { projectId, path });
+
 export const listProjectFiles = (projectId: string, directory: string) =>
   invoke<ProjectFileListing>("project_files_list", { projectId, directory });
 

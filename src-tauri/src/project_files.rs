@@ -20,6 +20,8 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 const FILE_LIMIT: u64 = 1024 * 1024;
 const IMAGE_LIMIT: u64 = 32 * 1024 * 1024;
+/// The webview holds the whole file in memory to play it.
+const LINKED_MEDIA_LIMIT: u64 = 100 * 1024 * 1024;
 const DIRECTORY_LIMIT: usize = 2_000;
 const SEARCH_RESULT_LIMIT: usize = 100;
 const FALLBACK_SEARCH_SCAN_LIMIT: usize = 20_000;
@@ -150,12 +152,37 @@ fn search_inventory(
     }
 }
 
-/// Data URL of an image an agent message links to, read where the agent runs. A relative path starts at the project folder.
+/// Data URL of an image an agent message links to.
 pub fn linked_image(project: &AgentProject, path: &str) -> Result<String, ProjectFileError> {
-    use std::path::{Component, Prefix};
     if image_mime_type(path).is_none() {
         return Err(not_file());
     }
+    let bytes = read_linked(project, path, REMOTE_DOWNLOAD_LIMIT)?;
+    media::image_data_url(&bytes).ok_or_else(not_file)
+}
+
+/// The bytes of a video or sound an agent message links to.
+pub fn linked_media(project: &AgentProject, path: &str) -> Result<Vec<u8>, ProjectFileError> {
+    if !media::is_playable(path) {
+        return Err(not_file());
+    }
+    read_linked(project, path, LINKED_MEDIA_LIMIT).map_err(|error| {
+        if error.code == "tooLarge" {
+            media_too_large()
+        } else {
+            error
+        }
+    })
+}
+
+/// A file an agent message links to, read where the agent runs. A relative path starts at the project folder.
+/// `limit` applies on this machine and WSL; SSH reads stop at 8 MiB.
+fn read_linked(
+    project: &AgentProject,
+    path: &str,
+    limit: u64,
+) -> Result<Vec<u8>, ProjectFileError> {
+    use std::path::{Component, Prefix};
     let path: &str = &if project.environment.kind == "local" {
         // A local path must stay on this machine: UNC, verbatim or device prefixes could reach an SMB server.
         if matches!(
@@ -177,25 +204,17 @@ pub fn linked_image(project: &AgentProject, path: &str) -> Result<String, Projec
     } else {
         format!("{}/{path}", project.path)
     };
-    let bytes = if project.environment.kind == "ssh" {
-        read_remote_absolute(project, path)?
-    } else {
-        // Maps a WSL path to its Windows UNC path; a drive-relative local path (`C:x.png`) gives None.
-        let host_path =
-            crate::agent_sessions::project_filesystem_directory(&project.environment, Some(path))
-                .map_err(|message| ProjectFileError::new("project", message))?
-                .ok_or_else(not_file)?;
-        let mut bytes = Vec::new();
-        // shortcut: a FIFO named like an image blocks this worker until a writer opens it; open with O_NONBLOCK as `import_source` does if agents ever link one.
-        File::open(host_path)
-            .and_then(|file| file.take(REMOTE_DOWNLOAD_LIMIT + 1).read_to_end(&mut bytes))
-            .map_err(|error| file_io_error(path, error))?;
-        if bytes.len() as u64 > REMOTE_DOWNLOAD_LIMIT {
-            return Err(too_large());
-        }
-        bytes
-    };
-    media::image_data_url(&bytes).ok_or_else(not_file)
+    if project.environment.kind == "ssh" {
+        return read_remote_absolute(project, path);
+    }
+    // Maps a WSL path to its Windows UNC path; a drive-relative local path (`C:x.png`) gives None.
+    let host_path =
+        crate::agent_sessions::project_filesystem_directory(&project.environment, Some(path))
+            .map_err(|message| ProjectFileError::new("project", message))?
+            .ok_or_else(not_file)?;
+    // shortcut: a FIFO named like an image or a media file blocks this worker until a writer opens it; open with O_NONBLOCK as `import_source` does if agents ever link one.
+    let file = File::open(host_path).map_err(|error| file_io_error(path, error))?;
+    read_bounded(file, path, limit, too_large)
 }
 
 /// The bytes of a project file up to the image limit.
@@ -998,7 +1017,7 @@ mod windows_handles;
 use content::{content_from_bytes, ensure_expected_version, validate_text_bytes, version};
 #[cfg(not(any(unix, windows)))]
 use errors::conflict;
-use errors::{image_too_large, invalid_path, not_directory, not_file, too_large};
+use errors::{image_too_large, invalid_path, media_too_large, not_directory, not_file, too_large};
 use git_inventory::{
     git_inventory, invalidate_search_cache, parse_git_inventory, GitInventoryPath,
 };

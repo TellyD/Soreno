@@ -6,6 +6,7 @@ import * as api from "../../data/agentConversationApi";
 import { attachAgentFile } from "../../data/agentSessionsApi";
 import {
   loadLinkedImage,
+  loadLinkedMedia,
   searchProjectFiles,
 } from "../../data/projectFilesApi";
 import type { AgentConversationRecord } from "../../domain/agentConversation";
@@ -67,6 +68,7 @@ vi.mock("../ui/Select", () => ({
 }));
 vi.mock("../../data/projectFilesApi", () => ({
   loadLinkedImage: vi.fn(),
+  loadLinkedMedia: vi.fn(),
   searchProjectFiles: vi.fn(),
 }));
 vi.mock("../../data/agentSessionsApi", () => ({ attachAgentFile: vi.fn() }));
@@ -818,6 +820,87 @@ it("shows linked local images and keeps only the label of other local links", as
     ["p1", "C:/shots/a.png"],
     ["p1", "images/demo(1).png"],
   ]);
+});
+
+it("loads a linked video or sound on click, frees it, and explains a failure", async () => {
+  const createObjectURL = vi.fn((_: Blob) => "blob:media");
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = createObjectURL;
+      static revokeObjectURL = revokeObjectURL;
+    },
+  );
+  const content =
+    "![Intro](out/intro.mp4) [Saut](/tmp/jump.WAV) [Boss](out/boss.webm)";
+  await act(async () =>
+    root.render(
+      <MarkdownContent
+        className=""
+        content={content}
+        localLinks={linkedImageLinks("p1")}
+      />,
+    ),
+  );
+  const play = (name: string) =>
+    container.querySelector<HTMLButtonElement>(
+      `button[aria-label="${s.playMedia(name)}"]`,
+    );
+  expect(loadLinkedMedia).not.toHaveBeenCalled();
+
+  const video = deferred<ArrayBuffer>();
+  vi.mocked(loadLinkedMedia).mockReturnValueOnce(video.promise);
+  await act(async () => play("Intro")!.click());
+  await act(async () => play("Intro")!.click());
+  expect(vi.mocked(loadLinkedMedia).mock.calls).toEqual([
+    ["p1", "out/intro.mp4"],
+  ]);
+  await act(async () => video.resolve(new ArrayBuffer(1)));
+  expect(createObjectURL.mock.calls[0][0].type).toBe("video/mp4");
+  expect(container.querySelector("video")?.src).toBe("blob:media");
+
+  // A missing codec only shows once the player reads the file.
+  await act(async () =>
+    container.querySelector("video")!.dispatchEvent(new Event("error")),
+  );
+  expect(container.querySelector("video")).toBeNull();
+  expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+    s.mediaUnplayable,
+  );
+  expect(play("Intro")).not.toBeNull();
+
+  vi.mocked(loadLinkedMedia).mockResolvedValueOnce(new ArrayBuffer(1));
+  await act(async () => play("Saut")!.click());
+  expect(container.querySelector("audio")?.src).toBe("blob:media");
+
+  vi.mocked(loadLinkedMedia).mockRejectedValueOnce({
+    code: "mediaTooLarge",
+    message: "raw",
+  });
+  await act(async () => play("Boss")!.click());
+  expect(container.textContent).toContain(
+    agentStringsForLocale("fr-FR").operationFileMediaTooLarge,
+  );
+
+  // When the message goes away, a file loaded but not yet shown is freed, and one still loading never becomes a URL.
+  const unshown = deferred<ArrayBuffer>();
+  const late = deferred<ArrayBuffer>();
+  vi.mocked(loadLinkedMedia)
+    .mockReturnValueOnce(unshown.promise)
+    .mockReturnValueOnce(late.promise);
+  await act(async () => play("Intro")!.click());
+  await act(async () => play("Boss")!.click());
+  await act(async () => {
+    unshown.resolve(new ArrayBuffer(1));
+    await unshown.promise;
+    root.render(null);
+  });
+  expect(createObjectURL).toHaveBeenCalledTimes(3);
+  expect(revokeObjectURL).toHaveBeenCalledTimes(3);
+  await act(async () => late.resolve(new ArrayBuffer(1)));
+  expect(createObjectURL).toHaveBeenCalledTimes(3);
 });
 
 it("shows the plan and its file without arming execution, then refreshes the mode after the decision", async () => {

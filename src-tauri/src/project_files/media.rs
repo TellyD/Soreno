@@ -12,6 +12,15 @@ pub(crate) fn image_mime_type(path: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether a conversation can play the file; `MEDIA_TYPES` in `AgentLinkedMedia.tsx` lists the same extensions.
+pub(super) fn is_playable(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, extension)| {
+        ["mp4", "webm", "mp3", "wav", "ogg"]
+            .iter()
+            .any(|playable| extension.eq_ignore_ascii_case(playable))
+    })
+}
+
 pub(crate) fn attachment_image_type(mime_type: &str) -> Option<(&'static str, &'static str)> {
     match mime_type {
         "image/png" => Some(("image/png", "png")),

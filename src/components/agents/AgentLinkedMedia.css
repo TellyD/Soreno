@@ -1,0 +1,37 @@
+.agent-linked-media {
+  display: block;
+  max-width: 100%;
+  border-radius: 10px;
+}
+
+/* Keeps the bullet level with the top of the player. */
+.agent-conversation-prose li > .agent-linked-media {
+  display: inline-block;
+  vertical-align: top;
+}
+
+video.agent-linked-media {
+  max-height: 24rem;
+  background: var(--surface-control);
+}
+
+.agent-linked-media:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* A long name wraps: in a list, an ellipsis would first widen the row past the pane. */
+.app-button.agent-linked-media-play {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--app-button-height);
+  text-align: left;
+  vertical-align: middle;
+  white-space: normal;
+}
+
+.agent-linked-media-error {
+  margin-left: 6px;
+  color: var(--danger-text);
+  font-size: calc(12px * var(--agent-text-scale));
+}

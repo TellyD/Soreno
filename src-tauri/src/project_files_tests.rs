@@ -942,6 +942,40 @@ fn reads_only_images_a_message_links_to() {
 }
 
 #[test]
+fn reads_only_bounded_videos_and_sounds_a_message_links_to() {
+    let temp = TempProject::new();
+    let project = temp.project();
+    fs::write(temp.0.join("clip.MP4"), b"movie").unwrap();
+    fs::write(temp.0.join("secret.txt"), b"text").unwrap();
+    fs::create_dir(temp.0.join("folder.wav")).unwrap();
+    let sized = |name: &str, size| {
+        File::create(temp.0.join(name))
+            .unwrap()
+            .set_len(size)
+            .unwrap()
+    };
+    sized("long.webm", REMOTE_DOWNLOAD_LIMIT + 2);
+    sized("huge.ogg", LINKED_MEDIA_LIMIT + 1);
+
+    assert_eq!(linked_media(&project, "clip.MP4").unwrap(), b"movie");
+    // Local media may exceed the SSH limit.
+    assert!(linked_media(&project, "long.webm").is_ok());
+    for (path, code) in [
+        ("secret.txt", "notFile"),
+        ("missing.mp3", "notFound"),
+        ("huge.ogg", "mediaTooLarge"),
+        #[cfg(unix)]
+        ("folder.wav", "notFile"),
+    ] {
+        assert_eq!(
+            linked_media(&project, path).unwrap_err().code,
+            code,
+            "{path}"
+        );
+    }
+}
+
+#[test]
 fn parses_bounded_remote_directory_records() {
     let listing = parse_remote_listing(b"d\0src\0f\0App.tsx\0f\0image.png\0t\0\0", "").unwrap();
     assert!(listing.truncated);
@@ -986,13 +1020,14 @@ fn remote_read_script_distinguishes_a_missing_file() {
 fn remote_image_chunks_reassemble_the_file_up_to_8_mib() {
     let temp = TempProject::new();
     let root = temp.0.to_str().unwrap();
+    let file = format!("{root}/image.png");
     let limit = 8 * 1024 * 1024;
-    let read_image = |size: usize| {
+    let read_image = |size: usize, root: &str, path: &str| {
         // The 251-byte period does not divide 1 MiB, so swapped or repeated chunks differ.
         let bytes: Vec<u8> = (0..size).map(|index| (index % 251) as u8).collect();
         fs::write(temp.0.join("image.png"), &bytes).unwrap();
         let read = read_image_chunks(|index| {
-            let script = remote_image_chunk_script(root, "image.png", index);
+            let script = remote_image_chunk_script(root, path, index);
             let output = std::process::Command::new("sh")
                 .args(["-c", &script])
                 .output()
@@ -1006,11 +1041,15 @@ fn remote_image_chunks_reassemble_the_file_up_to_8_mib() {
         (bytes, read)
     };
 
-    for size in [2 * 1024 * 1024 + 12_345, limit] {
-        let (bytes, read) = read_image(size);
-        assert!(read.unwrap() == bytes, "{size} bytes must come back intact");
+    // An absolute file is its own root, with an empty relative path.
+    for (root, path) in [(root, "image.png"), (file.as_str(), "")] {
+        for size in [2 * 1024 * 1024 + 12_345, limit] {
+            let (bytes, read) = read_image(size, root, path);
+            assert!(read.unwrap() == bytes, "{size} bytes must come back intact");
+        }
+        let (_, read) = read_image(limit + 1, root, path);
+        assert_eq!(read.unwrap_err().code, "tooLarge");
     }
-    assert_eq!(read_image(limit + 1).1.unwrap_err().code, "tooLarge");
 }
 
 #[cfg(unix)]

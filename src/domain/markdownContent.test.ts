@@ -54,6 +54,10 @@ describe("parseInlineMarkdown", () => {
     expect(parseInlineMarkdown(unfinishedTargets)).toEqual([
       { type: "text", text: unfinishedTargets },
     ]);
+    const emptyLabels = "[](https://".repeat(20_000) + ")";
+    expect(parseInlineMarkdown(emptyLabels)).toEqual([
+      { type: "text", text: emptyLabels },
+    ]);
     expect(performance.now() - start).toBeLessThan(1000);
   });
 
@@ -167,6 +171,26 @@ describe("parseInlineMarkdown", () => {
       { href: "asset://localhost/a.png", text: "shot", type: "link" },
       { text: " [b](asset://localhost/b) ", type: "text" },
       { href: "/tmp/c.png", text: "c", type: "link" },
+    ]);
+    expect(
+      parseInlineMarkdown("[été](</tmp/été (v2).png>)", (href) =>
+        href.endsWith(".png"),
+      ),
+    ).toEqual([{ href: "/tmp/été (v2).png", text: "été", type: "link" }]);
+    // A leading space must not hide the scheme from the consumer; the bare URL still autolinks.
+    expect(
+      parseInlineMarkdown(
+        "[x](< javascript:foo.mp4>) [x](< https://example.com/a.mp4>)",
+        () => true,
+      ),
+    ).toEqual([
+      { text: "[x](< javascript:foo.mp4>) [x](< ", type: "text" },
+      {
+        href: "https://example.com/a.mp4>",
+        text: "https://example.com/a.mp4>",
+        type: "link",
+      },
+      { text: ")", type: "text" },
     ]);
   });
 

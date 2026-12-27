@@ -113,6 +113,21 @@
   list-style: decimal;
 }
 
+/* A list of files with images, videos or sounds reads as a gallery: no bullets, level with the text. */
+.agent-conversation-prose
+  ul:has(
+    > .markdown-link-item
+      > :is(
+        .agent-image-preview-trigger,
+        .agent-linked-media,
+        .agent-linked-media-play
+      )
+  ):not(:has(> li:not(.markdown-link-item))) {
+  gap: 8px;
+  padding-left: 0;
+  list-style: none;
+}
+
 .agent-conversation-prose a {
   color: var(--primary);
   text-decoration: underline;

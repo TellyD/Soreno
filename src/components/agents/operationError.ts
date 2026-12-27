@@ -61,6 +61,7 @@ const fileCodeMessages = {
   invalidPath: "operationFileInvalidPath",
   tooLarge: "operationFileTooLarge",
   imageTooLarge: "operationFileImageTooLarge",
+  mediaTooLarge: "operationFileMediaTooLarge",
   symlink: "operationFileSymlink",
   notDirectory: "operationFileNotDirectory",
   notFile: "operationFileNotFile",

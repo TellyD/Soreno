@@ -118,7 +118,19 @@ function renderBlock(
     return (
       <ul key={index}>
         {block.items.map((item, itemIndex) => (
-          <li key={itemIndex}>
+          <li
+            key={itemIndex}
+            // CSS sees elements but not the text beside them.
+            className={
+              item.content.every(
+                (token) =>
+                  token.type === "link" ||
+                  (token.type === "text" && !token.text.trim()),
+              )
+                ? "markdown-link-item"
+                : undefined
+            }
+          >
             {renderInlineTokens(
               item.content,
               `${index}-${itemIndex}`,

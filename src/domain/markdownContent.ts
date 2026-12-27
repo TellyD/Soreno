@@ -400,9 +400,9 @@ export function parseInlineMarkdown(
   let linkTargetEnd = -1;
   let angleTargetEnd = -1;
   const linkStart = acceptLocalLink ? /\]\(<?/y : /\]\(<?https?:\/\//iy;
-  // shortcut: a target ends at its first space, and outside `<…>` at its first `)`; local paths like `shot (1).png` stay text until agents link such names.
+  // shortcut: outside `<…>` a target ends at its first space or `)`; local paths like `shot (1).png` stay text there until agents link such names bare.
   const linkEnd = /[\s)]/gu;
-  const angleLinkEnd = /[\s<>]/gu;
+  const angleLinkEnd = /[\n<>]/gu;
   const bareUrl = /https?:\/\/[\w-][\w.-]*[^\s<]*/iy;
 
   function pushText(text: string) {
@@ -459,7 +459,9 @@ export function parseInlineMarkdown(
               markdown.startsWith(">)", angleTargetEnd) &&
               angleTargetEnd > contentStart
             ) {
-              linkHref = markdown.slice(linkLabelEnd + 3, angleTargetEnd);
+              const target = markdown.slice(linkLabelEnd + 3, angleTargetEnd);
+              // A leading space would hide the scheme from the consumer.
+              if (!/^(?:\s|https?:\/\/\S*\s)/i.test(target)) linkHref = target;
               linkClose = angleTargetEnd + 1;
             }
           } else {
