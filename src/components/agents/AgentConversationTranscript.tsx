@@ -22,6 +22,7 @@ import type {
   AgentConversationBlock,
   AgentConversationDiffLine,
   AgentConversationEntry,
+  AgentConversationImage,
   AgentConversationModel,
   AgentConversationSubagent,
   AgentConversationTool,
@@ -91,21 +92,81 @@ export const ConversationEntry = memo(function ConversationEntry({
   linkedImages: MarkdownLocalLinks;
   s: Strings;
 }) {
+  function copyActions(text: string) {
+    return (
+      <div
+        className="agent-conversation-actions"
+        role="group"
+        aria-label={s.messageActions}
+      >
+        <CopyButton text={text} onCopy={onCopy} s={s} />
+      </div>
+    );
+  }
+
   function userRow(text: string, content: ReactNode) {
     return (
       <div className="agent-conversation-user-row">
-        <div
-          className="agent-conversation-actions"
-          role="group"
-          aria-label={s.messageActions}
-        >
-          <CopyButton text={text} onCopy={onCopy} s={s} />
-        </div>
+        {copyActions(text)}
         <div className="agent-conversation-user-text">{content}</div>
       </div>
     );
   }
 
+  if (entry.role === "peer")
+    return (
+      <article className="agent-conversation-message">
+        <details
+          open
+          className="agent-conversation-thinking agent-conversation-soreno"
+        >
+          <summary>
+            <ChevronRight size={14} aria-hidden="true" />
+            <span className="agent-conversation-notice-summary">
+              {s.peerMessage(entry.from)}
+            </span>
+          </summary>
+          <MarkdownContent
+            className="agent-conversation-prose"
+            content={entry.text}
+          />
+        </details>
+        <Images images={entry.images} s={s} />
+        {copyActions(entry.text)}
+      </article>
+    );
+  // Like the tool calls it comes from.
+  if (entry.role === "background")
+    return hideTools ? null : (
+      <article className="agent-conversation-message is-agent">
+        {entry.tasks.map((task, index) => (
+          <details
+            key={index}
+            className={`agent-conversation-tool is-${task.outcome === "failed" ? "error" : "done"}`}
+          >
+            <summary>
+              <span className="agent-conversation-tool-icon" aria-hidden="true">
+                <Timer size={14} />
+              </span>
+              <span className="agent-conversation-tool-name">
+                {s.backgroundTask}
+              </span>
+              <code className="agent-conversation-tool-subject">
+                {task.name}
+              </code>
+              <span className="agent-conversation-tool-status">
+                {s.backgroundStatus(task.outcome, task.exitCode)}
+                {task.durationMs !== null
+                  ? ` · ${s.duration(task.durationMs)}`
+                  : null}
+              </span>
+            </summary>
+            {task.output ? <Output text={task.output} s={s} /> : null}
+          </details>
+        ))}
+        <Images images={entry.images} s={s} />
+      </article>
+    );
   if (entry.role === "user" || entry.role === "btw") {
     const notices =
       entry.role === "btw" || entry.images.length
@@ -137,13 +198,7 @@ export const ConversationEntry = memo(function ConversationEntry({
               </p>
             ),
           )}
-          <div
-            className="agent-conversation-actions"
-            role="group"
-            aria-label={s.messageActions}
-          >
-            <CopyButton text={entry.text.trim()} onCopy={onCopy} s={s} />
-          </div>
+          {copyActions(entry.text.trim())}
         </article>
       );
     const { text, files } =
@@ -157,18 +212,7 @@ export const ConversationEntry = memo(function ConversationEntry({
             {s.btwSteer}
           </p>
         ) : null}
-        {entry.images.length > 0 ? (
-          <div className="agent-conversation-images">
-            {entry.images.map((image, index) => (
-              <AgentImagePreview
-                key={index}
-                src={`data:${image.mimeType};base64,${image.data}`}
-                name={s.image(index + 1)}
-                label={s.previewAttachment(s.image(index + 1))}
-              />
-            ))}
-          </div>
-        ) : null}
+        <Images images={entry.images} s={s} />
         {text
           ? userRow(
               text,
@@ -284,6 +328,7 @@ export const ConversationEntry = memo(function ConversationEntry({
               block={block}
               streaming={entry.streaming}
               awaiting={block.type === "tool" && awaiting.has(block.id)}
+              hideTools={hideTools}
               linkedImages={linkedImages}
               s={s}
             />
@@ -318,6 +363,28 @@ export const ConversationEntry = memo(function ConversationEntry({
     </article>
   );
 });
+
+function Images({
+  images,
+  s,
+}: {
+  images: readonly AgentConversationImage[];
+  s: Strings;
+}) {
+  if (images.length === 0) return null;
+  return (
+    <div className="agent-conversation-images">
+      {images.map((image, index) => (
+        <AgentImagePreview
+          key={index}
+          src={`data:${image.mimeType};base64,${image.data}`}
+          name={s.image(index + 1)}
+          label={s.previewAttachment(s.image(index + 1))}
+        />
+      ))}
+    </div>
+  );
+}
 
 // Loaded skills stay visible with tools hidden: they tell how the agent works.
 function isSkillRead(block: AgentConversationBlock) {
@@ -429,12 +496,14 @@ function Block({
   block,
   streaming,
   awaiting,
+  hideTools,
   linkedImages,
   s,
 }: {
   block: AgentConversationBlock;
   streaming: boolean;
   awaiting: boolean;
+  hideTools: boolean;
   linkedImages: MarkdownLocalLinks;
   s: Strings;
 }) {
@@ -457,7 +526,10 @@ function Block({
       </details>
     );
   return (
-    <ToolRow tool={block} streaming={streaming} awaiting={awaiting} s={s} />
+    <>
+      <ToolRow tool={block} streaming={streaming} awaiting={awaiting} s={s} />
+      {hideTools ? null : <Images images={block.images} s={s} />}
+    </>
   );
 }
 

@@ -17,6 +17,10 @@ import type {
   AgentConversationFormValue,
 } from "./agentConversationForm";
 import { contentImages } from "./agentConversationAttachments";
+import {
+  backgroundTasks,
+  type AgentConversationBackgroundTask,
+} from "./agentConversationBackground";
 import { count, isObject, text, type Json } from "./agentConversationRecords";
 import { withSubagent } from "./agentConversationSubagents";
 import { todoPhases } from "./agentConversationTodos";
@@ -48,6 +52,8 @@ export type AgentConversationTool = {
   intent: string | null;
   status: AgentConversationToolStatus;
   output: string;
+  /** What the call returned besides text, such as a screenshot. */
+  images: AgentConversationImage[];
   /** Files an edit or a write changed, as OMP reports them. */
   changes: AgentConversationFileChange[] | null;
   /** Soreno's clock when the run started it; unknown for history. */
@@ -77,6 +83,23 @@ export type AgentConversationEntry =
   | { id: number; role: "user"; text: string; images: AgentConversationImage[] }
   /** A steer drafted by a side question (`/btw`) for the main conversation, not typed by the user. */
   | { id: number; role: "btw"; text: string; images: AgentConversationImage[] }
+  /** A message from another agent (a subagent, another OMP session, an advisor) or an extension. */
+  | {
+      id: number;
+      role: "peer";
+      /** OMP's id, for the messages it sends twice; empty for the others. */
+      messageId: string;
+      from: string;
+      text: string;
+      images: AgentConversationImage[];
+    }
+  /** Background work that reached the agent, often waking it. */
+  | {
+      id: number;
+      role: "background";
+      tasks: AgentConversationBackgroundTask[];
+      images: AgentConversationImage[];
+    }
   | {
       id: number;
       role: "assistant";
@@ -386,6 +409,20 @@ function resultOutput(result: unknown, fallback: string) {
   return typeof display === "string" ? display : contentText(result.content);
 }
 
+/** An advisor's notes, each after its severity; null for another message. */
+function advisorNotes(details: Json) {
+  if (!Array.isArray(details.notes)) return null;
+  return details.notes
+    .filter(isObject)
+    .map((note) => {
+      const origin = [text(note.advisor), text(note.severity)]
+        .filter(Boolean)
+        .join(" · ");
+      return origin ? `**${origin}** — ${text(note.note)}` : text(note.note);
+    })
+    .join("\n\n");
+}
+
 function newTool(
   id: unknown,
   name: unknown,
@@ -401,6 +438,7 @@ function newTool(
     intent: text(intent) || text(values.i) || null,
     status: "pending",
     output: "",
+    images: [],
     changes: null,
     startedAt: null,
     durationMs: null,
@@ -466,6 +504,7 @@ function toolResult(
     ...tool,
     status: message.isError === true ? "error" : "done",
     output: resultOutput(message, tool.output),
+    images: contentImages(message.content),
     changes: resultChanges(message.details) ?? tool.changes,
   }));
 }
@@ -503,26 +542,61 @@ function appendMessage(
         images: contentImages(message.content),
       });
     case "custom": {
-      if (message.attribution !== "user") return state;
+      const details = isObject(message.details) ? message.details : {};
+      const images = contentImages(message.content);
+      // A `/skill:` command is stored expanded; its details keep what the user typed.
+      if (message.customType === "skill-prompt") {
+        if (message.attribution !== "user") return state;
+        const name = text(details.name);
+        const args = text(details.args).trim();
+        return withEntry(state, {
+          role: "user",
+          text:
+            text(details.__queueChipText).trim() ||
+            text(details.prompt).trim() ||
+            (name ? `/skill:${name}${args ? ` ${args}` : ""}` : args),
+          images,
+        });
+      }
+      // The others are instructions for the model.
+      if (message.display !== true) return state;
       // OMP 19.8.2 sends a steer drafted by `/btw` as this custom message, no longer as a user one.
-      if (message.customType === "btw-inject" && message.display === true)
+      if (message.customType === "btw-inject")
         return withEntry(state, {
           role: "btw",
           text: contentText(message.content),
-          images: contentImages(message.content),
+          images,
         });
-      // A `/skill:` command is stored expanded; its details keep what the user typed.
-      if (message.customType !== "skill-prompt") return state;
-      const details = isObject(message.details) ? message.details : {};
-      const name = text(details.name);
-      const args = text(details.args).trim();
-      return withEntry(state, {
-        role: "user",
+      if (message.customType === "irc:incoming") {
+        const messageId = text(details.id);
+        // Sent as `irc_message` on arrival, then as `message_start` once the agent reads it.
+        if (
+          state.entries.some(
+            (entry) => entry.role === "peer" && entry.messageId === messageId,
+          )
+        )
+          return state;
+        return entryBeforeStream(state, {
+          role: "peer",
+          messageId,
+          // Another session is identified by its pid; its label is its title.
+          from: text(details.fromLabel) || text(details.from),
+          text: text(details.message),
+          images,
+        });
+      }
+      const content = contentText(message.content);
+      const tasks = backgroundTasks(message.customType, details, content);
+      if (tasks)
+        return entryBeforeStream(state, { role: "background", tasks, images });
+      return entryBeforeStream(state, {
+        role: "peer",
+        messageId: "",
+        from: text(message.customType),
         text:
-          text(details.__queueChipText).trim() ||
-          text(details.prompt).trim() ||
-          (name ? `/skill:${name}${args ? ` ${args}` : ""}` : args),
-        images: contentImages(message.content),
+          (message.customType === "advisor" ? advisorNotes(details) : null) ??
+          content,
+        images,
       });
     }
     case "assistant":
@@ -565,16 +639,23 @@ function updateStreaming(
   return { ...state, entries };
 }
 
-/** Adds a notice that leaves a streaming reply last, so its next updates still reach it. */
+/** Adds an entry that leaves a streaming reply last, so its next updates still reach it. */
+function entryBeforeStream(
+  state: AgentConversationState,
+  entry: NewEntry,
+): AgentConversationState {
+  const index = streamingIndex(state);
+  if (index < 0) return withEntry(state, entry);
+  const entries = [...state.entries];
+  entries.splice(index, 0, { ...entry, id: state.nextId });
+  return { ...state, entries, nextId: state.nextId + 1 };
+}
+
 function noticeBeforeStream(
   state: AgentConversationState,
   notice: AgentConversationNotice,
 ) {
-  const index = streamingIndex(state);
-  if (index < 0) return withEntry(state, { role: "notice", notice });
-  const entries = [...state.entries];
-  entries.splice(index, 0, { role: "notice", notice, id: state.nextId });
-  return { ...state, entries, nextId: state.nextId + 1 };
+  return entryBeforeStream(state, { role: "notice", notice });
 }
 
 function streamUpdate(
@@ -659,6 +740,7 @@ function endStream(
             intent: block.intent ?? live.intent,
             status: live.status,
             output: live.output,
+            images: live.images,
             changes: live.changes,
             startedAt: live.startedAt,
             durationMs: live.durationMs,
@@ -880,6 +962,12 @@ export function applyAgentConversationRecord(
           aborted: false,
         });
       return state;
+    // It also relays what subagents tell each other, which OMP does not keep.
+    case "irc_message":
+      return isObject(record.message) &&
+        record.message.customType === "irc:incoming"
+        ? appendMessage(state, record.message)
+        : state;
     case "message_update":
       return streamUpdate(state, record.assistantMessageEvent);
     case "message_end":
@@ -929,11 +1017,13 @@ export function applyAgentConversationRecord(
       });
     }
     case "tool_execution_end": {
-      const details = isObject(record.result) ? record.result.details : null;
+      const result = isObject(record.result) ? record.result : {};
+      const { details } = result;
       const ended = updateTool(state, text(record.toolCallId), (tool) => ({
         ...tool,
         status: record.isError === true ? "error" : "done",
         output: resultOutput(record.result, tool.output),
+        images: contentImages(result.content),
         changes: resultChanges(details) ?? tool.changes,
         durationMs:
           typeof record.receivedAt === "number" && tool.startedAt !== null

@@ -95,6 +95,18 @@ export const agentConversationStringsEn = {
     `${command} takes no attachments: remove them or send them in another message.`,
   btw: "Side question",
   btwSteer: "Sent to the main agent by /btw",
+  peerMessage: (from: string) => `Message from “${from}”`,
+  backgroundTask: "Background task",
+  backgroundStatus: (outcome: string, exitCode: number | null) =>
+    `${label(
+      {
+        completed: "Done",
+        failed: "Failed",
+        cancelled: "Stopped",
+        output: "Expected output",
+      },
+      outcome,
+    )}${exitCode ? ` (exit code ${exitCode})` : ""}`,
   btwHistory: "Side questions",
   btwEmpty: "No side questions yet. Type /btw and a question to ask one.",
   btwOpenHistory: "All side questions",
@@ -387,6 +399,18 @@ export const agentConversationStringsFr: typeof agentConversationStringsEn = {
     `${command} ne prend pas de pièce jointe : retirez-les ou envoyez-les dans un autre message.`,
   btw: "Question annexe",
   btwSteer: "Transmis à l’agent principal par /btw",
+  peerMessage: (from: string) => `Message de « ${from} »`,
+  backgroundTask: "Tâche en arrière-plan",
+  backgroundStatus: (outcome: string, exitCode: number | null) =>
+    `${label(
+      {
+        completed: "Terminée",
+        failed: "Échec",
+        cancelled: "Arrêtée",
+        output: "Sortie attendue",
+      },
+      outcome,
+    )}${exitCode ? ` (code ${exitCode})` : ""}`,
   btwHistory: "Questions annexes",
   btwEmpty:
     "Aucune question annexe pour l’instant. Tapez /btw suivi d’une question pour en poser une.",

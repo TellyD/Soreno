@@ -406,6 +406,12 @@
   gap: 6px;
 }
 
+/* Only the user's own images sit on their side. */
+.agent-conversation-message.is-agent > .agent-conversation-images,
+.agent-conversation-soreno + .agent-conversation-images {
+  justify-content: flex-start;
+}
+
 .agent-conversation-images img,
 .agent-conversation-prose .agent-image-preview-trigger img {
   max-width: 100%;

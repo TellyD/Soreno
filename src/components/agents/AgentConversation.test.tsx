@@ -1303,12 +1303,25 @@ it("recalls sent messages with ↑ and ↓ from the edge lines, then the draft",
         attribution: "user",
       },
     });
+    emit({
+      type: "irc_message",
+      message: {
+        role: "custom",
+        customType: "irc:incoming",
+        content: "<irc>…</irc>",
+        display: true,
+        attribution: "agent",
+        details: { id: "irc-1", from: "294801", message: "Le build est vert." },
+      },
+    });
   });
   const shown = container.querySelector(
     ".agent-conversation-history",
   )!.textContent;
   expect(shown).toContain(steer);
   expect(shown).toContain(s.btwSteer);
+  expect(shown).toContain(s.peerMessage("294801"));
+  expect(shown).toContain("Le build est vert.");
   const composer = container.querySelector("textarea")!;
   const press = (key: string) => keydown(composer, key, { cancelable: true });
   await act(async () => setInputValue(composer, "brouillon\nfin"));
@@ -1554,12 +1567,37 @@ it("hides tools and reasoning in every open conversation and remembers it", asyn
           ],
         },
       });
+    for (const emit of emits.values()) {
+      for (const toolCallId of ["call-1", "call-skill"])
+        emit({
+          type: "message_end",
+          message: {
+            role: "toolResult",
+            toolCallId,
+            content: [{ type: "image", data: "aGk=", mimeType: "image/png" }],
+          },
+        });
+      emit({
+        type: "message_start",
+        message: {
+          role: "custom",
+          customType: "launch-completion",
+          content: "Supervised process dev failed with exit code 1.",
+          details: { daemons: [{ key: "dev", state: "failed", exitCode: 1 }] },
+          display: true,
+          attribution: "agent",
+        },
+      });
+    }
   });
   const panes = [...container.querySelectorAll("section")];
   expect(panes).toHaveLength(2);
+  const image = 'img[src="data:image/png;base64,aGk="]';
   for (const pane of panes) {
     expect(pane.textContent).toContain("npm test");
     expect(pane.textContent).toContain(s.reasoning);
+    expect(pane.textContent).toContain(s.backgroundStatus("failed", 1));
+    expect(pane.querySelector(image)).not.toBeNull();
   }
 
   const toggle = panes[0].querySelector<HTMLButtonElement>(
@@ -1571,6 +1609,8 @@ it("hides tools and reasoning in every open conversation and remembers it", asyn
   for (const pane of panes) {
     expect(pane.textContent).not.toContain("npm test");
     expect(pane.textContent).not.toContain(s.reasoning);
+    expect(pane.textContent).not.toContain(s.backgroundTask);
+    expect(pane.querySelector(image)).toBeNull();
     expect(pane.textContent).toContain("Tests verts.");
     expect(pane.textContent).toContain("skill://ponytail-review");
   }

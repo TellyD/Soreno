@@ -550,7 +550,7 @@ describe("OMP conversation transcript", () => {
           messages: [
             skill({ name: "review", args: "src" }),
             { ...skill({ name: "review" }), attribution: "agent" },
-            { ...skill({}), customType: "custom-message" },
+            { ...skill({}), customType: "custom-message", display: false },
             steer,
             { ...steer, display: false },
           ],
@@ -562,6 +562,270 @@ describe("OMP conversation transcript", () => {
       { role: "btw", text: "Fix the build first." },
     ]);
     expect(history.entries).toHaveLength(2);
+  });
+
+  it("shows another agent's message once, without cutting the reply it lands in", () => {
+    const peer = (id: string, details: Record<string, unknown> = {}) => ({
+      role: "custom",
+      customType: "irc:incoming",
+      content: "<irc>\nIncoming IRC message…",
+      display: true,
+      attribution: "agent",
+      details: {
+        id,
+        from: "294801",
+        message: "Le build est **vert**.",
+        ...details,
+      },
+    });
+    const labelled = peer("a", { fromLabel: "Mode inbox" });
+    const live = apply([
+      { type: "message_start", message: { role: "assistant", content: [] } },
+      update({ type: "text_start", contentIndex: 0 }),
+      update({ type: "text_delta", contentIndex: 0, delta: "Sa" }),
+      { type: "irc_message", message: labelled },
+      {
+        type: "irc_message",
+        message: { ...peer("r"), customType: "irc:relay" },
+      },
+      update({ type: "text_delta", contentIndex: 0, delta: "lut" }),
+      { type: "message_start", message: labelled },
+    ]);
+    expect(live.entries).toMatchObject([
+      { role: "peer", from: "Mode inbox", text: "Le build est **vert**." },
+      { role: "assistant", blocks: [{ type: "text", text: "Salut" }] },
+    ]);
+    expect(live.entries).toHaveLength(2);
+
+    const history = apply([
+      { type: "irc_message", message: labelled },
+      {
+        type: "response",
+        command: "get_messages",
+        success: true,
+        data: {
+          messages: [labelled, peer("b"), { ...peer("c"), display: false }],
+        },
+      },
+    ]);
+    expect(history.entries).toMatchObject([
+      { role: "peer", from: "Mode inbox" },
+      { role: "peer", from: "294801" },
+    ]);
+    expect(history.entries).toHaveLength(2);
+  });
+
+  it("shows what reaches the agent from its background tasks, its advisor and extensions", () => {
+    const image = { type: "image", data: "aGk=", mimeType: "image/png" };
+    const custom = (
+      customType: string,
+      content: unknown,
+      details?: Record<string, unknown>,
+    ) => ({
+      role: "custom",
+      customType,
+      content,
+      details,
+      display: true,
+      attribution: "agent",
+    });
+    const state = apply([
+      { type: "message_start", message: { role: "assistant", content: [] } },
+      update({ type: "text_start", contentIndex: 0 }),
+      ...[
+        custom(
+          "async-result",
+          [
+            {
+              type: "text",
+              text: "<system-notice>\nBackground job bg_1 (npm test) has completed.\nResume your work using the result below.\n  Tests 12 passed\nWall time: 4 seconds\n\n</system-notice>",
+            },
+            image,
+          ],
+          {
+            jobs: [
+              {
+                jobId: "bg_1",
+                label: "npm test",
+                status: "completed",
+                durationMs: 4000,
+              },
+            ],
+          },
+        ),
+        custom(
+          "async-result",
+          "<system-notice>\n2 background jobs have completed. Resume your work using the results below.\n\n── Job bg_2 (cargo test) ──\nerror\n── Job autre ──\nwarning\n\n── Job Relire (Relire) ──\nRien à signaler.\n\n</system-notice>",
+          {
+            jobs: [
+              {
+                jobId: "bg_2",
+                label: "cargo test",
+                intent: "Tester le backend",
+                status: "failed",
+                exitCode: 101,
+              },
+              { jobId: "Relire", label: "Relire" },
+            ],
+          },
+        ),
+        custom(
+          "async-result",
+          "<system-notice>\nBackground job bg_0 has completed.\nResume your work using the result below.\nBuild terminé.\n</system-notice>",
+          {
+            jobId: "bg_0",
+            label: "npm run build",
+            type: "bash",
+            durationMs: 7,
+          },
+        ),
+        custom(
+          "launch-completion",
+          "Supervised process dev exited with exit code 143.",
+          {
+            daemons: [
+              {
+                key: "dev",
+                state: "exited",
+                exitCode: 143,
+                startedAt: 1000,
+                exitedAt: 3000,
+              },
+            ],
+          },
+        ),
+        custom(
+          "async-notify",
+          "<system-notice>\nBackground job bg_3 (npm run dev) is still running. Its output matched /ready|listening/:\nready\nlistening\n… plus 4 not shown; read proc://bg_3 for the output.\n</system-notice>",
+          {
+            reports: [
+              { id: "bg_3", lines: ["ready", "listening"], omitted: 4 },
+            ],
+          },
+        ),
+        custom("advisor", "<advisory>…</advisory>", {
+          notes: [{ note: "Vérifie le cache.", severity: "concern" }],
+        }),
+        custom("my-extension", "Déploiement prêt."),
+      ].map((message) => ({ type: "message_start", message })),
+      update({ type: "text_delta", contentIndex: 0, delta: "Suite" }),
+    ]);
+    expect(state.entries).toMatchObject([
+      {
+        role: "background",
+        tasks: [
+          {
+            name: "npm test",
+            outcome: "completed",
+            durationMs: 4000,
+            output: "  Tests 12 passed\nWall time: 4 seconds",
+          },
+        ],
+        images: [{ data: "aGk=", mimeType: "image/png" }],
+      },
+      {
+        role: "background",
+        tasks: [
+          {
+            name: "Tester le backend",
+            outcome: "failed",
+            exitCode: 101,
+            output: "error\n── Job autre ──\nwarning",
+          },
+          {
+            name: "Relire",
+            outcome: "completed",
+            durationMs: null,
+            output: "Rien à signaler.",
+          },
+        ],
+      },
+      {
+        role: "background",
+        tasks: [
+          {
+            name: "npm run build",
+            outcome: "completed",
+            durationMs: 7,
+            output: "Build terminé.",
+          },
+        ],
+      },
+      {
+        role: "background",
+        tasks: [
+          {
+            name: "dev",
+            outcome: "failed",
+            exitCode: 143,
+            durationMs: 2000,
+            output: "Supervised process dev exited with exit code 143.",
+          },
+        ],
+      },
+      {
+        role: "background",
+        tasks: [
+          {
+            name: "bg_3",
+            outcome: "output",
+            output:
+              "Background job bg_3 (npm run dev) is still running. Its output matched /ready|listening/:\nready\nlistening\n… plus 4 not shown; read proc://bg_3 for the output.",
+          },
+        ],
+      },
+      {
+        role: "peer",
+        from: "advisor",
+        text: "**concern** — Vérifie le cache.",
+      },
+      { role: "peer", from: "my-extension", text: "Déploiement prêt." },
+      { role: "assistant", blocks: [{ type: "text", text: "Suite" }] },
+    ]);
+  });
+
+  it("keeps the images a tool returns, live and from history", () => {
+    const content = [
+      { type: "text", text: "(1 image)" },
+      { type: "image", data: "aGk=", mimeType: "image/webp" },
+    ];
+    const call = { type: "toolCall", id: "c1", name: "eval", arguments: {} };
+    const tool = {
+      type: "tool",
+      output: "(1 image)",
+      images: [{ data: "aGk=", mimeType: "image/webp" }],
+    };
+    const assistant = {
+      role: "assistant",
+      content: [call],
+      stopReason: "toolUse",
+    };
+    const live = apply([
+      { type: "message_start", message: { role: "assistant", content: [] } },
+      update({ type: "toolcall_start", contentIndex: 0, block: call }),
+      {
+        type: "tool_execution_end",
+        toolCallId: "c1",
+        toolName: "eval",
+        result: { content },
+      },
+      { type: "message_end", message: assistant },
+    ]);
+    expect(live.entries).toMatchObject([{ blocks: [tool] }]);
+    const history = apply([
+      {
+        type: "response",
+        command: "get_messages",
+        success: true,
+        data: {
+          messages: [
+            assistant,
+            { role: "toolResult", toolCallId: "c1", toolName: "eval", content },
+          ],
+        },
+      },
+    ]);
+    expect(history.entries).toMatchObject([{ blocks: [tool] }]);
   });
 
   it("shows a local command's output as plain text and follows the model it switched to", () => {
