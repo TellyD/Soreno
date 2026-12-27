@@ -63,15 +63,20 @@ function withBtwInject(
 ): AgentConversationBtwTurn {
   // Only the last closed block is the draft; other tags may be quoted in the answer.
   const close = turn.answer.lastIndexOf("</inject>");
-  const start = close < 0 ? -1 : turn.answer.lastIndexOf("<inject>", close);
+  let start = close < 0 ? -1 : turn.answer.lastIndexOf("<inject>", close);
+  let end = turn.answer.indexOf("</inject>", start) + "</inject>".length;
+  // Since OMP 19.8.15, `<inject/>` drafts the question as asked.
+  for (const tag of turn.answer.matchAll(/<inject\s*\/>/g))
+    if (tag.index > start) {
+      start = tag.index;
+      end = start + tag[0].length;
+    }
   if (start < 0) return { ...turn, inject, raw: turn.answer };
-  const end = turn.answer.indexOf("</inject>", start);
   return {
     ...turn,
     inject,
     raw: turn.answer,
-    answer:
-      turn.answer.slice(0, start) + turn.answer.slice(end + "</inject>".length),
+    answer: turn.answer.slice(0, start) + turn.answer.slice(end),
   };
 }
 

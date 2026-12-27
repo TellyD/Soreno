@@ -1164,6 +1164,25 @@ describe("OMP conversation transcript", () => {
     );
     const kept = { answer: "Oui.\n", inject: "Corrige le build." };
     expect(suggested.btw[0].turns[0]).toMatchObject(kept);
+    // The last tag is the draft, in either form.
+    for (const [answer, shown] of [
+      ["Oui.\n<inject/>", "Oui.\n"],
+      ["<inject />\nOui.", "\nOui."],
+      ["`<inject>x</inject>` cité.\n<inject/>", "`<inject>x</inject>` cité.\n"],
+      ["`<inject/>` cité.\n<inject>x</inject>", "`<inject/>` cité.\n"],
+    ])
+      expect(
+        apply(
+          [
+            {
+              type: "btw_record",
+              record: { ...drafted, answer },
+              inject: "Capitale ?",
+            },
+          ],
+          suggested,
+        ).btw[0].turns[0],
+      ).toMatchObject({ answer: shown, inject: "Capitale ?", raw: answer });
     const next = { question: "Et Lyon ?", answer: "", status: "running" };
     const continued = apply(
       [{ type: "btw_record", record: { ...drafted, followUps: [next] } }],
