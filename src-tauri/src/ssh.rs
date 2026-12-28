@@ -164,7 +164,19 @@ pub(crate) fn validate_path(path: &str) -> Result<()> {
     Ok(())
 }
 pub(crate) fn quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\"'\"'"))
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('\'');
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => quoted.push_str(r#"'"'"'"#),
+            // fish reads `\'` and `\\` as escapes even in single quotes; moving only those out keeps nested quoting short.
+            '\\' if matches!(chars.peek(), None | Some('\\' | '\'')) => quoted.push_str(r"'\\'"),
+            _ => quoted.push(c),
+        }
+    }
+    quoted.push('\'');
+    quoted
 }
 /// `script` in the user's login shell, which puts CLIs installed by a version manager on PATH.
 pub(crate) fn login_shell_script(script: &str) -> String {

@@ -223,6 +223,48 @@ fn remote_command_is_one_quoted_argument() {
     );
     assert_eq!(args.last().unwrap(), &format!("sh -c {}", quote(&script)));
 }
+#[cfg(unix)]
+#[test]
+fn quoted_text_is_literal_in_every_login_shell() {
+    // Pinned because fish, the shell that needs it, is often missing on CI.
+    assert_eq!(quote(r"a\'b"), r#"'a'\\''"'"'b'"#);
+    // Escaping every backslash would push long nested prompts past the argument size limit.
+    assert_eq!(quote(r"C:\Users\a"), r"'C:\Users\a'");
+    for shell in [
+        "/bin/sh",
+        "/bin/bash",
+        "/usr/bin/zsh",
+        "/bin/zsh",
+        "/usr/bin/fish",
+    ] {
+        if !Path::new(shell).exists() {
+            continue;
+        }
+        for text in [
+            r#"Fix it \'"(touch PWNED)\"#,
+            r"end\",
+            r"a\\b",
+            r"C:\Users\a",
+            "it's",
+            "$HOME $(id)\n`id`",
+        ] {
+            let direct = format!("printf %s {}", quote(text));
+            let nested = format!("sh -c {}", quote(&direct));
+            for script in [direct, nested] {
+                let output = Command::new(shell)
+                    .args(["-c", &script])
+                    .current_dir(std::env::temp_dir())
+                    .output()
+                    .unwrap();
+                assert_eq!(
+                    String::from_utf8_lossy(&output.stdout),
+                    text,
+                    "{shell}: {script}: {output:?}"
+                );
+            }
+        }
+    }
+}
 #[test]
 fn directory_protocol_preserves_names_and_rejects_malformed_data() {
     let listing = parse_listing(b"/home/me\0space ' ;\0.hidden\0line\nbreak\0").unwrap();
