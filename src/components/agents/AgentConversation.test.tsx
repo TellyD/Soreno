@@ -1594,7 +1594,7 @@ it("stops the background jobs once only they keep OMP busy", async () => {
   ).toBe(false);
 });
 
-it("hides tools and reasoning in every open conversation and remembers it", async () => {
+it("hides tools and reasoning but not images in every open conversation and remembers it", async () => {
   vi.stubGlobal("PointerEvent", MouseEvent);
   stubModalSelector();
   const emits = new Map<string, (record: AgentConversationRecord) => void>();
@@ -1665,7 +1665,13 @@ it("hides tools and reasoning in every open conversation and remembers it", asyn
         message: {
           role: "custom",
           customType: "launch-completion",
-          content: "Supervised process dev failed with exit code 1.",
+          content: [
+            {
+              type: "text",
+              text: "Supervised process dev failed with exit code 1.",
+            },
+            { type: "image", data: "aGk=", mimeType: "image/png" },
+          ],
           details: { daemons: [{ key: "dev", state: "failed", exitCode: 1 }] },
           display: true,
           attribution: "agent",
@@ -1680,7 +1686,7 @@ it("hides tools and reasoning in every open conversation and remembers it", asyn
     expect(pane.textContent).toContain("npm test");
     expect(pane.textContent).toContain(s.reasoning);
     expect(pane.textContent).toContain(s.backgroundStatus("failed", 1));
-    expect(pane.querySelector(image)).not.toBeNull();
+    expect(pane.querySelectorAll(image)).toHaveLength(3);
   }
 
   const toggle = panes[0].querySelector<HTMLButtonElement>(
@@ -1693,7 +1699,7 @@ it("hides tools and reasoning in every open conversation and remembers it", asyn
     expect(pane.textContent).not.toContain("npm test");
     expect(pane.textContent).not.toContain(s.reasoning);
     expect(pane.textContent).not.toContain(s.backgroundTask);
-    expect(pane.querySelector(image)).toBeNull();
+    expect(pane.querySelectorAll(image)).toHaveLength(3);
     expect(pane.textContent).toContain("Tests verts.");
     expect(pane.textContent).toContain("skill://ponytail-review");
   }
@@ -1750,6 +1756,56 @@ it("hides tools and reasoning in every open conversation and remembers it", asyn
   await act(async () => toggle.click());
   expect(panes[1].textContent).toContain("npm test");
   expect(localStorage.getItem("soreno.agents.hide-tools.v1")).toBe("false");
+});
+
+it("keeps an open image preview when an earlier hidden tool returns its image", async () => {
+  localStorage.setItem("soreno.agents.hide-tools.v1", "true");
+  const { emit, sent } = await openConversation();
+  const returnImage = (toolCallId: string, data: string) =>
+    act(async () =>
+      emit({
+        type: "message_end",
+        message: {
+          role: "toolResult",
+          toolCallId,
+          content: [{ type: "image", data, mimeType: "image/png" }],
+        },
+      }),
+    );
+  await act(async () => {
+    respond(emit, sent());
+    emit({
+      type: "message_end",
+      message: {
+        role: "assistant",
+        content: ["call-a", "call-b"].map((id) => ({
+          type: "toolCall",
+          id,
+          name: "bash",
+          arguments: { command: id },
+        })),
+      },
+    });
+  });
+  await returnImage("call-b", "Qg==");
+  await act(async () =>
+    container
+      .querySelector<HTMLButtonElement>(
+        `[aria-label="${s.previewAttachment(s.image(1))}"]`,
+      )!
+      .click(),
+  );
+  await returnImage("call-a", "QQ==");
+
+  expect(container.textContent).not.toContain("call-a");
+  expect(
+    [...container.querySelectorAll(".agent-conversation-images img")].map(
+      (img) => img.getAttribute("src"),
+    ),
+  ).toEqual(["data:image/png;base64,QQ==", "data:image/png;base64,Qg=="]);
+  expect(
+    document.querySelector('[role="dialog"] img')?.getAttribute("src"),
+  ).toBe("data:image/png;base64,Qg==");
 });
 
 it("reports a dropped SSH connection as such, not as an OMP crash", async () => {

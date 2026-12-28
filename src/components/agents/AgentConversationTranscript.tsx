@@ -98,7 +98,7 @@ export const ConversationEntry = memo(function ConversationEntry({
   awaiting: ReadonlySet<string>;
   subagents: readonly AgentConversationSubagent[];
   onCopy: (text: string) => Promise<boolean>;
-  /** Shows only the replies: tool calls and reasoning are left out. */
+  /** Leaves out tool calls and reasoning, but keeps the images tools return. */
   hideTools: boolean;
   /** From `linkedImageLinks`, kept across renders. */
   linkedImages: MarkdownLocalLinks;
@@ -149,9 +149,9 @@ export const ConversationEntry = memo(function ConversationEntry({
     );
   // Like the tool calls it comes from.
   if (entry.role === "background")
-    return hideTools ? null : (
+    return hideTools && entry.images.length === 0 ? null : (
       <article className="agent-conversation-message is-agent">
-        {entry.tasks.map((task, index) => (
+        {(hideTools ? [] : entry.tasks).map((task, index) => (
           <details
             key={index}
             className={`agent-conversation-tool is-${task.outcome === "failed" ? "error" : "done"}`}
@@ -325,6 +325,7 @@ export const ConversationEntry = memo(function ConversationEntry({
       return (
         block.type === "tool" &&
         (isSkillRead(block) ||
+          block.images.length > 0 ||
           (block.name === "task" &&
             finished.some((agent) => agent.parentToolCallId === block.id)))
       );
@@ -333,18 +334,21 @@ export const ConversationEntry = memo(function ConversationEntry({
   if (blocks.length === 0 && !entry.error && !entry.aborted) return null;
   return (
     <article className="agent-conversation-message is-agent">
-      {blocks.map((block, index) => (
-        <Fragment key={index}>
+      {blocks.map((block) => (
+        // A block can appear later among the shown ones; an open preview must keep its image.
+        <Fragment key={entry.blocks.indexOf(block)}>
           {hideTools && block.type === "tool" && !isSkillRead(block) ? null : (
             <Block
               block={block}
               streaming={entry.streaming}
               awaiting={block.type === "tool" && awaiting.has(block.id)}
-              hideTools={hideTools}
               linkedImages={linkedImages}
               s={s}
             />
           )}
+          {block.type === "tool" ? (
+            <Images images={block.images} s={s} />
+          ) : null}
           {block.type === "tool" && block.name === "task" ? (
             <SubagentList
               agents={finished.filter(
@@ -508,14 +512,12 @@ function Block({
   block,
   streaming,
   awaiting,
-  hideTools,
   linkedImages,
   s,
 }: {
   block: AgentConversationBlock;
   streaming: boolean;
   awaiting: boolean;
-  hideTools: boolean;
   linkedImages: MarkdownLocalLinks;
   s: Strings;
 }) {
@@ -538,10 +540,7 @@ function Block({
       </details>
     );
   return (
-    <>
-      <ToolRow tool={block} streaming={streaming} awaiting={awaiting} s={s} />
-      {hideTools ? null : <Images images={block.images} s={s} />}
-    </>
+    <ToolRow tool={block} streaming={streaming} awaiting={awaiting} s={s} />
   );
 }
 
