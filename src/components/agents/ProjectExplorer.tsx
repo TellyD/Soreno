@@ -487,13 +487,19 @@ export function ProjectExplorer({
     }
   }
 
-  function toggleDirectory(path: string) {
+  /** `recursive` also collapses the descendants; expanding always opens a single level. */
+  function toggleDirectory(path: string, recursive: boolean) {
     if (expanded.has(path)) {
-      setExpanded((value) => {
-        const next = new Set(value);
-        next.delete(path);
-        return next;
-      });
+      setExpanded(
+        (value) =>
+          new Set(
+            [...value].filter((directory) =>
+              recursive
+                ? !isProjectFileWithin(directory, path)
+                : directory !== path,
+            ),
+          ),
+      );
       return;
     }
     setExpanded((value) => new Set(value).add(path));

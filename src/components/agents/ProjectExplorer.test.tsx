@@ -394,6 +394,39 @@ it("previews a supported image without opening the text editor", async () => {
   expect(container.querySelector(".cm-editor")).toBeNull();
 });
 
+it("collapses nested directories only when Alt-clicking their parent", async () => {
+  vi.mocked(api.listProjectFiles).mockImplementation(
+    async (_projectId, directory) =>
+      directory === ""
+        ? listing(dir("src"), dir("src-tauri"))
+        : directory === "src"
+          ? listing(dir("src/domain"))
+          : listing(file(`${directory}/${directory.length}.ts`)),
+  );
+  await render();
+  await expand("src", "domain");
+  await expand("domain", "10.ts");
+  await expand("src-tauri", "9.ts");
+  const click = (altKey: boolean) =>
+    act(async () =>
+      button("src", container).dispatchEvent(
+        new MouseEvent("click", { bubbles: true, altKey }),
+      ),
+    );
+  const isExpanded = (name: string) =>
+    button(name, container).getAttribute("aria-expanded");
+
+  await click(false);
+  await click(false);
+  expect(isExpanded("domain")).toBe("true");
+
+  await click(true);
+  expect(isExpanded("src")).toBe("false");
+  expect(isExpanded("src-tauri")).toBe("true");
+  await click(false);
+  expect(isExpanded("domain")).toBe("false");
+});
+
 it("revalidates expanded directories while keeping the tree visible", async () => {
   await render();
   await expand("src", "App.tsx");

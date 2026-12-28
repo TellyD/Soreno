@@ -27,7 +27,7 @@ type FileTreeProps = {
   listings: Map<string, ProjectFileListing>;
   loading: Set<string>;
   selectedPath: string | null;
-  onDirectory: (path: string) => void;
+  onDirectory: (path: string, recursive: boolean) => void;
   onFile: (entry: ProjectFileEntry) => void;
 };
 
@@ -109,7 +109,7 @@ export function FileTree({
               aria-expanded={expanded.has(entry.path)}
               data-entry-kind="directory"
               data-entry-path={entry.path}
-              onClick={() => onDirectory(entry.path)}
+              onClick={(event) => onDirectory(entry.path, event.altKey)}
               title={entry.path}
             >
               <ChevronRight
