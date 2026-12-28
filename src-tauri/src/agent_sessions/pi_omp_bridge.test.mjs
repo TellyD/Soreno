@@ -8,10 +8,12 @@ import { confineDesigner, installAutomationReport, installBridge, installQuietMa
 const firstId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const nextId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const managerKey = Symbol.for("pi-subagents:manager");
+const runningKey = Symbol.for("soreno:running-agents");
+const reportKey = Symbol.for("soreno:automation-report");
 let directory;
 // A Soreno session running the tests exports its own terminal here.
 beforeEach(() => { vi.useFakeTimers(); vi.stubEnv("SORENO_CONVERSATION_OUTPUT", ""); directory = mkdtempSync(join(tmpdir(), "soreno-bridge-")); });
-afterEach(() => { delete globalThis[managerKey]; vi.clearAllTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.useRealTimers(); rmSync(directory, { recursive: true, force: true }); });
+afterEach(() => { delete globalThis[managerKey]; delete globalThis[runningKey]; delete globalThis[reportKey]; vi.clearAllTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.useRealTimers(); rmSync(directory, { recursive: true, force: true }); });
 
 function bridge(provider = "pi", overrides = {}) {
   const config = { version: 1, provider, runId: "private-run", metadataPath: join(directory, "metadata.json"), expectedSessionId: firstId, ...overrides };
@@ -158,6 +160,28 @@ describe("automation report", () => {
       end(run);
       expect(run.read()).toEqual({});
     });
+
+    it.each([
+      ["a paused request's final answer", assistant("Checking"), { willContinue: true, awaitingAsyncWork: true }, [reminder, assistant("Done")], { last_assistant_message: "Done" }],
+      ["no exchange following a failed request", assistant("Overloaded", "error"), {}, [user("Hello"), assistant("Hi")], {}],
+    ])("reports %s across /reload", (_name, reply, flags, later, report) => {
+      const run = install("omp", tui);
+      run.say(user("Go"), reply);
+      end(run, flags);
+      run.emit("session_shutdown", { reason: "reload" });
+      expect(run.read()).toBe(false);
+      const child = install("omp", { mode: "rpc" });
+      child.emit("session_start");
+      child.emit("session_shutdown", { reason: "reload" });
+      const next = install("omp", tui);
+      next.emit("session_start");
+      next.say(...later);
+      end(next);
+      expect(next.read()).toEqual(report);
+      next.say(user("Next"), assistant("Interactive"));
+      end(next);
+      expect(next.read()).toEqual(report);
+    });
   });
 
   describe("pi", () => {
@@ -244,9 +268,14 @@ it("marks an OMP automation quiet only while no background agent runs", () => {
     events.emit("task:subagent:lifecycle", { id, status });
     expect(existsSync(path)).toBe(quiet);
   }
-  // A later start does not vouch for the agent still running.
+  // A later start does not vouch for the agent still running, nor does the instance /reload creates.
   start("tui");
   expect(existsSync(path)).toBe(false);
+  events.removeAllListeners();
+  install(events)("tui");
+  expect(existsSync(path)).toBe(false);
+  events.emit("task:subagent:lifecycle", { id: "one", status: "completed" });
+  expect(existsSync(path)).toBe(true);
 });
 
 it("publishes the final assistant message of each terminal loop as a finished turn", () => {
@@ -339,6 +368,21 @@ it("keeps OMP busy until every child finishes, including failures, aborts and du
   run.active.working = true;
   vi.advanceTimersByTime(250);
   expect(run.read().working).toBe(true);
+});
+
+it("keeps OMP busy across /reload until the agents still running finish", () => {
+  const channel = "task:subagent:lifecycle";
+  const run = bridge("omp");
+  run.emit("session_start");
+  run.events.emit(channel, { id: "one", status: "started" });
+  run.emit("session_shutdown", { reason: "reload" });
+  expect(run.read().working).toBe(true);
+  const reload = bridge("omp");
+  reload.emit("session_start");
+  expect(reload.read().working).toBe(true);
+  reload.events.emit(channel, { id: "one", status: "completed" });
+  vi.advanceTimersByTime(250);
+  expect(reload.read().working).toBe(false);
 });
 
 it("gates OMP listeners to the terminal session and cleans them up on shutdown", () => {

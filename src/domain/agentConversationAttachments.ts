@@ -173,15 +173,20 @@ export function insertAgentConversationToken(
 
 export function contentImages(content: unknown): AgentConversationImage[] {
   if (!Array.isArray(content)) return [];
-  return content
-    .filter(isObject)
-    .flatMap((part) =>
-      part.type === "image" &&
-      typeof part.data === "string" &&
-      typeof part.mimeType === "string"
-        ? [{ data: part.data, mimeType: part.mimeType }]
-        : [],
-    );
+  return (
+    content
+      .filter(isObject)
+      // OMP 19.8.15 sends a video itself to more models, its preview grid inside.
+      .map((part) => (part.type === "video" ? part.preview : part))
+      .filter(isObject)
+      .flatMap((part) =>
+        part.type === "image" &&
+        typeof part.data === "string" &&
+        typeof part.mimeType === "string"
+          ? [{ data: part.data, mimeType: part.mimeType }]
+          : [],
+      )
+  );
 }
 
 /** The messages `abort_and_restore_queue` took back, oldest first, and whether OMP dropped some. */

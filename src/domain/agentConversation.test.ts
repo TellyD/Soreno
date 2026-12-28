@@ -788,12 +788,23 @@ describe("OMP conversation transcript", () => {
     const content = [
       { type: "text", text: "(1 image)" },
       { type: "image", data: "aGk=", mimeType: "image/webp" },
+      {
+        type: "video",
+        videoId: "v1",
+        sourcePath: "/clip.mp4",
+        mimeType: "video/mp4",
+        preview: { type: "image", data: "aG8=", mimeType: "image/png" },
+      },
+      { type: "video", videoId: "v2", sourcePath: "/b.mp4" },
     ];
     const call = { type: "toolCall", id: "c1", name: "eval", arguments: {} };
     const tool = {
       type: "tool",
       output: "(1 image)",
-      images: [{ data: "aGk=", mimeType: "image/webp" }],
+      images: [
+        { data: "aGk=", mimeType: "image/webp" },
+        { data: "aG8=", mimeType: "image/png" },
+      ],
     };
     const assistant = {
       role: "assistant",

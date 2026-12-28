@@ -400,7 +400,7 @@ fn host_line(host: &str) -> String {
 }
 
 /// Second line of every `run` script. Bump it when installed scripts or their reporter must be rewritten.
-const RUN_VERSION: &str = "# soreno-run 2";
+const RUN_VERSION: &str = "# soreno-run 3";
 
 fn run_script(
     project: &AgentProject,

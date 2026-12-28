@@ -135,6 +135,8 @@ function isRequest(message) {
     && ["skill-prompt", "collab-prompt", "btw-inject"].includes(message.customType);
 }
 
+const AUTOMATION_REPORT = Symbol.for("soreno:automation-report");
+
 export function installAutomationReport(api, path, provider) {
   // Only the initial request's reply is reported; `{}` closes it without one. Later exchanges are never reported.
   // Live message_end events, unlike agent_end's messages, never replay a resumed history.
@@ -171,7 +173,12 @@ export function installAutomationReport(api, path, provider) {
   });
   // Pi recreates extensions for /new, /resume, /fork and /reload: the request belonged to an earlier instance.
   api.on("session_start", (event, context) => {
-    if (!closed && isMainSession(context) && event?.reason !== undefined && event.reason !== "startup") close();
+    if (!isMainSession(context)) return;
+    if (provider === "omp" && globalThis[AUTOMATION_REPORT]) {
+      ({ requested, closed, reply } = globalThis[AUTOMATION_REPORT]);
+      delete globalThis[AUTOMATION_REPORT];
+    }
+    if (!closed && event?.reason !== undefined && event.reason !== "startup") close();
   });
   for (const name of ["session_switch", "session_branch", "session_fork"]) {
     api.on(name, (_event, context) => {
@@ -179,6 +186,11 @@ export function installAutomationReport(api, path, provider) {
     });
   }
   if (provider === "omp") {
+    // OMP 19.8.15 recreates extensions on /reload, possibly while the request awaits background work: the next instance takes over.
+    // shortcut: a last background job cancelled in the few ms before the next instance starts leaves the report open until the next message, take over on any first event if reports go missing.
+    api.on("session_shutdown", (event, context) => {
+      if (event?.reason === "reload" && isMainSession(context)) globalThis[AUTOMATION_REPORT] = { requested, closed, reply };
+    });
     api.on("agent_end", (event, context) => {
       if (closed || !requested || !isMainSession(context) || event.willContinue || event.isTerminal === false || event.awaitingAsyncWork) return;
       // An error may still be retried: wait for its replacement, a follow-up, or the run's exit.
@@ -198,8 +210,14 @@ export function installAutomationReport(api, path, provider) {
   });
 }
 
+const RUNNING_AGENTS = Symbol.for("soreno:running-agents");
+
 /** Keeps the ids of OMP's running agents in `running`; returns the unsubscribe function. */
 function watchSubagents(api, running, onChange) {
+  // OMP 19.8.15: agents outlive the extension instance /reload replaces, so the next one takes over its ids.
+  // shortcut: an agent ending in the few ms between both instances stays counted, revisit if OMP lists its running agents to extensions.
+  for (const id of globalThis[RUNNING_AGENTS] ?? []) running.add(id);
+  globalThis[RUNNING_AGENTS] = running;
   return api.events.on("task:subagent:lifecycle", (event) => {
     if (typeof event?.id !== "string" || !event.id) return;
     if (event.status === "started") running.add(event.id);
@@ -394,11 +412,12 @@ export function installBridge(api, config) {
     if (!isMainSession(nextContext) || !pendingQuestions.delete(event?.toolCallId)) return;
     publish();
   });
-  api.on("session_shutdown", (_event, nextContext) => {
+  api.on("session_shutdown", (event, nextContext) => {
     if (!isMainSession(nextContext)) return;
     context = nextContext;
     pendingQuestions.clear();
-    stopObservingSubagents();
+    // On /reload, OMP unsubscribes this instance itself and its agents keep running.
+    if (event?.reason !== "reload") stopObservingSubagents();
     publish();
     clearInterval(timer);
   });
