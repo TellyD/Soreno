@@ -35,11 +35,13 @@ type PendingRequest = AgentSessionCreateRequest & { key: string };
 export function SessionCreateRequestDialog({
   projects,
   sessions,
+  sessionName,
   disabled,
   onApprove,
 }: {
   projects: readonly AgentProject[];
   sessions: readonly AgentSession[];
+  sessionName: (session: AgentSession) => string;
   disabled: boolean;
   onApprove: (request: AgentSessionCreateRequest) => Promise<void>;
 }) {
@@ -92,18 +94,28 @@ export function SessionCreateRequestDialog({
     return () => clearTimeout(timer);
   }, [shownKey]);
 
+  /** The name on the asking session's tab, which its agent may have chosen. */
+  const askingName = (asking: AgentSessionCreateRequest) => {
+    const session = sessions.find((item) => item.id === asking.sessionId);
+    return revealHiddenCharacters(
+      session ? sessionName(session) : asking.sessionName,
+    );
+  };
+
   async function approve(
     { key, ...approved }: PendingRequest,
     unaskedLeft: number,
     asked: boolean,
   ) {
+    // Read before the launch: the asking session may close meanwhile.
+    const name = askingName(approved);
     setPendingKey(key);
     try {
       await onApprove(approved);
       if (!asked)
         notifyInfo(
           s.sessionRequestOpened(
-            approved.sessionName,
+            name,
             agentProviderLabel(approved.executable),
             approved.projectName,
           ),
@@ -159,7 +171,7 @@ export function SessionCreateRequestDialog({
       description={
         <>
           {s.sessionRequestDescription(
-            request.sessionName,
+            askingName(request),
             askingProject?.name,
             agentProviderLabel(request.executable),
             request.projectName,

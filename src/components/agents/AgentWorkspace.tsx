@@ -4779,6 +4779,7 @@ export function AgentWorkspace({
         <SessionCreateRequestDialog
           projects={workspace.projects}
           sessions={workspace.sessions}
+          sessionName={sessionName}
           disabled={disabled}
           onApprove={startRequestedAgent}
         />

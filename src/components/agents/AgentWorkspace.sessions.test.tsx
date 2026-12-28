@@ -137,7 +137,13 @@ it("opens an allowed agent's next five sessions unasked, then asks again", async
     prompt: "First",
   };
   const saves = () => vi.mocked(api.saveAgentSession).mock.calls.length;
+  await act(async () =>
+    runtime.titles.get("s1")!("π - Tri des \u202etâches - soreno"),
+  );
   await act(async () => emit(request));
+  expect(dialog().textContent).toContain(
+    "« Tri des \\u{202E}tâches » du projet Soreno",
+  );
   await act(async () =>
     dialog().querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
   );
@@ -146,6 +152,10 @@ it("opens an allowed agent's next five sessions unasked, then asks again", async
   expect(saves()).toBe(1);
   expect(notificationMessages()).toEqual([]);
 
+  // The second unasked launch fails: the first one's notification is the one evicted past four.
+  vi.mocked(api.startAgentSession)
+    .mockImplementationOnce(async (id) => setStatus(id, "running"))
+    .mockRejectedValueOnce(new Error("full"));
   // Another agent is still asked about, and its dialog stays put meanwhile.
   await act(async () => {
     for (let index = 0; index < 7; index++)
@@ -157,10 +167,13 @@ it("opens an allowed agent's next five sessions unasked, then asks again", async
   await act(async () => {});
   expect(dialog().textContent).toContain("From another agent");
   expect(notificationMessages()).toContain(
-    "« Pi notes » a ouvert une session OMP dans Soreno.",
+    "« Tri des \\u{202E}tâches » a ouvert une session OMP dans Soreno.",
   );
+  expect(
+    getNotifications().filter((item) => item.tone === "error"),
+  ).toHaveLength(1);
 
-  // The limit is reached: the two left are asked about, with the box unticked.
+  // The limit is reached, the failure included: the two left are asked about, with the box unticked.
   await click("Refuser", dialog().querySelector("footer")!);
   expect(dialog().textContent).toContain("Unasked 5");
   expect(
