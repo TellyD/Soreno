@@ -7,6 +7,8 @@ pub const MESSAGE_VERSION: u32 = 1;
 pub const DESIGN_FRAME_LIMIT: usize = 512 * 1024;
 /// Largest image or font Soreno imports for frames, in bytes before base64.
 pub const DESIGN_ASSET_LIMIT: usize = 32 * 1024 * 1024;
+/// Largest first prompt of a requested session, in bytes: it travels as a launch argument.
+pub const SESSION_PROMPT_LIMIT: usize = 16 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,6 +59,14 @@ pub enum Command {
         id: Option<String>,
         /// None: every comment of the issue.
         comment: Option<String>,
+    },
+    /// Soreno asks the user, whose approval alone creates the session.
+    SessionCreate {
+        /// None: the caller's own agent.
+        agent: Option<String>,
+        /// A project name or id; none, the caller's own project.
+        project: Option<String>,
+        prompt: Option<String>,
     },
     BoardList,
     /// How to write frames.

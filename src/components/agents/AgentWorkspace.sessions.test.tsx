@@ -35,6 +35,142 @@ import { getNotifications } from "../../notifications";
 import { deferred } from "../../testing/deferred";
 import { agentInboxKey, pinnedTabsKey } from "./agentWorkspaceStorage";
 
+/** Renders the workspace and returns the listener receiving the sessions agents request. */
+async function renderForSessionRequests() {
+  let emit!: Parameters<typeof api.listenAgentSessionCreateRequests>[0];
+  vi.mocked(api.listenAgentSessionCreateRequests).mockImplementation(
+    async (listener) => {
+      emit = listener;
+      return () => {};
+    },
+  );
+  await render();
+  return emit;
+}
+/** Allows the shown request once its button accepts clicks. */
+async function allowSessionRequest() {
+  await vi.waitFor(
+    () => expect(button("Autoriser", dialog()).disabled).toBe(false),
+    { timeout: 2000 },
+  );
+  await click("Autoriser", dialog());
+}
+
+it("creates a session an agent requests only once the user allows it", async () => {
+  const emit = await renderForSessionRequests();
+  const tab = () =>
+    container.querySelector('[aria-current="page"]')?.textContent;
+  const selected = tab();
+  const request = {
+    sessionId: "s1",
+    sessionName: "Pi notes",
+    projectId: "p1",
+    projectName: "Soreno",
+    executable: "omp" as const,
+    prompt: "Fix the \u202elogin",
+  };
+  const focused = button("Pi notes", container);
+  focused.focus();
+  expect(document.activeElement).toBe(focused);
+  await act(async () => {
+    emit(request);
+    emit({ ...request, executable: "claude", prompt: null });
+    emit({ ...request, prompt: "Third" });
+    emit({ ...request, sessionId: "s2", prompt: "From another agent" });
+  });
+  expect(dialog().textContent).toContain("Fix the \\u{202E}login");
+  expect(dialog().textContent).toContain("« Pi notes » du projet Soreno");
+  expect(dialog().textContent).toContain("Local · /projects/soreno");
+  expect(document.activeElement).toBe(
+    [...dialog().querySelectorAll("button")].find(
+      (item) => item.textContent === "Refuser",
+    ),
+  );
+  expect(api.saveAgentSession).not.toHaveBeenCalled();
+
+  await allowSessionRequest();
+  await vi.waitFor(() => expect(dialog().textContent).not.toContain("Fix the"));
+  // A click meant for the previous request does not allow the next one.
+  expect(button("Autoriser", dialog()).disabled).toBe(true);
+  const saved = vi.mocked(api.saveAgentSession).mock.calls[0][0];
+  expect(saved).toMatchObject({
+    projectId: "p1",
+    executable: "omp",
+    name: "OMP",
+  });
+  expect(vi.mocked(api.startAgentSession).mock.calls).toContainEqual([
+    saved.id,
+    undefined,
+    undefined,
+    request.prompt,
+    undefined,
+  ]);
+  expect(tab()).toBe(selected);
+
+  // A failed launch is reported and leaves no session, then the next request shows.
+  vi.mocked(api.startAgentSession).mockRejectedValueOnce(new Error("full"));
+  await allowSessionRequest();
+  await vi.waitFor(() => expect(dialog().textContent).toContain("Third"));
+  expect(api.deleteAgentSession).toHaveBeenCalledExactlyOnceWith(
+    vi.mocked(api.saveAgentSession).mock.calls[1][0].id,
+  );
+  expect(notificationMessages()).toHaveLength(1);
+
+  await act(async () => emit({ ...request, prompt: "Fourth" }));
+  await click("Refuser", dialog().querySelector("footer")!);
+  // Refusing discards that session's other requests, not another session's.
+  expect(dialog().textContent).toContain("From another agent");
+  await click("Refuser", dialog().querySelector("footer")!);
+  expect(dialog()).toBeNull();
+  expect(document.activeElement).toBe(focused);
+  expect(api.saveAgentSession).toHaveBeenCalledTimes(2);
+});
+
+it("opens an allowed agent's next five sessions unasked, then asks again", async () => {
+  const emit = await renderForSessionRequests();
+  const request = {
+    sessionId: "s1",
+    sessionName: "Pi notes",
+    projectId: "p1",
+    projectName: "Soreno",
+    executable: "omp" as const,
+    prompt: "First",
+  };
+  const saves = () => vi.mocked(api.saveAgentSession).mock.calls.length;
+  await act(async () => emit(request));
+  await act(async () =>
+    dialog().querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
+  );
+  await allowSessionRequest();
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  expect(saves()).toBe(1);
+  expect(notificationMessages()).toEqual([]);
+
+  // Another agent is still asked about, and its dialog stays put meanwhile.
+  await act(async () => {
+    for (let index = 0; index < 7; index++)
+      emit({ ...request, prompt: `Unasked ${index}` });
+    emit({ ...request, sessionId: "s2", prompt: "From another agent" });
+  });
+  expect(dialog().textContent).toContain("From another agent");
+  await vi.waitFor(() => expect(saves()).toBe(6));
+  await act(async () => {});
+  expect(dialog().textContent).toContain("From another agent");
+  expect(notificationMessages()).toContain(
+    "« Pi notes » a ouvert une session OMP dans Soreno.",
+  );
+
+  // The limit is reached: the two left are asked about, with the box unticked.
+  await click("Refuser", dialog().querySelector("footer")!);
+  expect(dialog().textContent).toContain("Unasked 5");
+  expect(
+    dialog().querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked,
+  ).toBe(false);
+  await click("Refuser", dialog().querySelector("footer")!);
+  expect(dialog()).toBeNull();
+  expect(saves()).toBe(6);
+});
+
 /** Each session section's name, with its count for a shelf, and its listed sessions. */
 function prioritySections() {
   return [

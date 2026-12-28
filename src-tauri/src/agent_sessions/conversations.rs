@@ -440,7 +440,13 @@ impl PreparedLaunch {
         if separator_needed {
             self.session.args.push("--".into());
         }
-        self.session.args.push(prompt.into());
+        // Pi attaches a positional argument starting with `@` as a file, even after `--`.
+        let pi_file = prompt.starts_with('@') && provider(&self.executable) == Some(Provider::Pi);
+        self.session.args.push(if pi_file {
+            format!(" {prompt}")
+        } else {
+            prompt.into()
+        });
         Ok(())
     }
 

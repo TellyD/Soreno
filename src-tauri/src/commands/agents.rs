@@ -21,6 +21,7 @@ const MESSAGES_EVENT: &str = "agent-session-messages";
 const MESSAGE_POLL: Duration = Duration::from_secs(1);
 pub(crate) const ISSUE_REQUESTS_EVENT: &str = "kanban-issue-request";
 pub(crate) const DESIGN_FRAMES_EVENT: &str = "design-frames-changed";
+pub(crate) const SESSION_CREATE_EVENT: &str = "agent-session-create-request";
 const GRID_LOG_FILE: &str = "terminal-grid.log";
 
 pub(super) async fn blocking<T: Send + 'static>(

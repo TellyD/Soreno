@@ -10,9 +10,14 @@ import {
   type AgentProjectWorktree,
   type AgentProjectWorktreeGroup,
   type AgentSession,
+  type AgentSessionCreateRequest,
   type AgentWorkspace,
+  agentProviderLabel,
 } from "../../domain/agentSessions";
-import { railWorktreeGroups } from "../../domain/agentWorkspaceView";
+import {
+  railWorktreeGroups,
+  uniqueAgentSessionName,
+} from "../../domain/agentWorkspaceView";
 import {
   designAgentSessionName,
   designBranchName,
@@ -39,7 +44,7 @@ import type {
   StartAgentSession,
 } from "./useAgentSessionLifecycle";
 
-/** Creates, links and starts the agent a Kanban issue or a Design board hands work to. */
+/** Creates, links and starts the agent a Kanban issue, a Design board or another agent hands work to. */
 export function useLinkedAgentLaunch({
   closing,
   current,
@@ -114,8 +119,8 @@ export function useLinkedAgentLaunch({
     worktree: boolean;
     branchName: string;
     open: boolean;
-    link: (sessionId: string) => Promise<void>;
-    launch: AgentLaunch;
+    link?: (sessionId: string) => Promise<void>;
+    launch: AgentLaunch | null;
   }) {
     if (closing.current) throw new LocalizedOperationError(s.issueAgentBusy);
     const { projects, groups = [] } = current.current.workspace;
@@ -178,11 +183,23 @@ export function useLinkedAgentLaunch({
         ).id;
       }
       await api.saveAgentSession(session);
-      await link(session.id);
+      if (link) {
+        await link(session.id);
+        return;
+      }
+      try {
+        if (!(await start(session, undefined, launch)))
+          throw new LocalizedOperationError(s.issueAgentProjectDisconnected);
+      } catch (reason) {
+        // Its prompt is never persisted: reopening it would start a bare agent.
+        await api.deleteAgentSession(session.id).catch(() => {});
+        throw reason;
+      }
     });
-    await runIssueAgentStep(async () => {
-      await start(session, undefined, launch);
-    });
+    if (link)
+      await runIssueAgentStep(async () => {
+        await start(session, undefined, launch);
+      });
     if (open) await selectSession(session);
   }
 
@@ -227,5 +244,25 @@ export function useLinkedAgentLaunch({
     });
   }
 
-  return { startIssueAgent, startDesignAgent };
+  async function startRequestedAgent({
+    projectId,
+    executable,
+    prompt,
+  }: AgentSessionCreateRequest) {
+    await startLinkedAgent({
+      projectId,
+      executable,
+      name: uniqueAgentSessionName(
+        current.current.workspace.sessions,
+        projectId,
+        agentProviderLabel(executable),
+      ),
+      worktree: false,
+      branchName: "",
+      open: false,
+      launch: prompt === null ? null : { prompt },
+    });
+  }
+
+  return { startIssueAgent, startDesignAgent, startRequestedAgent };
 }

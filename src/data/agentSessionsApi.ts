@@ -15,6 +15,7 @@ import type {
   AgentServiceBranch,
   AgentServiceDirectory,
   AgentSession,
+  AgentSessionCreateRequest,
   AgentSessionMessage,
   AgentSessionStatus,
   AgentTask,
@@ -229,6 +230,13 @@ export const listenAgentSessionMessages = (
   onChange: (sessionId: string) => void,
 ) =>
   listen<string>("agent-session-messages", (event) => onChange(event.payload));
+/** Fires when an agent asks for a new session; nothing exists until the user approves. */
+export const listenAgentSessionCreateRequests = (
+  onRequest: (request: AgentSessionCreateRequest) => void,
+) =>
+  listen<AgentSessionCreateRequest>("agent-session-create-request", (event) =>
+    onRequest(event.payload),
+  );
 export const listAgentBranches = () =>
   invoke<AgentProjectBranch[]>("agent_branches");
 export const listAgentServiceBranches = (

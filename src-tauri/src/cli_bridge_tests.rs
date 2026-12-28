@@ -134,6 +134,11 @@ fn a_designer_only_reaches_its_board_frames() {
             body: "ok".into(),
         },
         Command::BoardList,
+        Command::SessionCreate {
+            agent: None,
+            project: None,
+            prompt: None,
+        },
     ] {
         assert!(refusal(&designer, &command).is_some(), "{command:?}");
     }
@@ -190,6 +195,66 @@ fn two_boards() -> Fixture {
             .unwrap();
     }
     fixture
+}
+
+#[test]
+fn a_session_request_is_only_announced_and_an_invalid_one_never_is() {
+    let fixture = fixture();
+    let request = |agent: Value, project: Value, prompt: Value| {
+        let payload = json!({
+            "version": MESSAGE_VERSION,
+            "token": session_token("session"),
+            "filesDir": FILES_DIR,
+            "command": { "name": "session-create", "agent": agent, "project": project, "prompt": prompt },
+        });
+        handle(&fixture.sessions, payload.to_string().as_bytes())
+    };
+    let sessions = || fixture.sessions.workspace().unwrap().sessions.len();
+    let before = sessions();
+
+    let (response, events) = request(Value::Null, Value::Null, json!(" \n"));
+    assert_eq!(response.status, Status::Ok, "{}", response.text);
+    let expected = |agent: &str, prompt: Value| {
+        json!({
+            "sessionId": "session",
+            "sessionName": "Agent",
+            "projectId": "project",
+            "projectName": "Projet",
+            "executable": agent,
+            "prompt": prompt,
+        })
+    };
+    assert_eq!(
+        events,
+        [(SESSION_CREATE_EVENT, expected("claude", Value::Null))]
+    );
+    let (_, events) = request(json!("omp"), json!("projet"), json!("Fix it"));
+    assert_eq!(
+        events,
+        [(SESSION_CREATE_EVENT, expected("omp", json!("Fix it")))]
+    );
+
+    fixture
+        .sessions
+        .save_project(local_project("twin", "PROJET", &std::env::temp_dir()))
+        .unwrap();
+    let long = "a".repeat(SESSION_PROMPT_LIMIT + 1);
+    for (agent, project, prompt, status) in [
+        (json!("bash"), Value::Null, Value::Null, Status::Usage),
+        (json!(""), Value::Null, Value::Null, Status::Usage),
+        (Value::Null, json!("missing"), Value::Null, Status::NotFound),
+        (Value::Null, json!("Projet"), Value::Null, Status::Usage),
+        (Value::Null, Value::Null, json!(long), Status::Usage),
+        (Value::Null, Value::Null, json!("a\0b"), Status::Usage),
+    ] {
+        let (response, events) = request(agent, project, prompt);
+        assert_eq!(response.status, status, "{}", response.text);
+        assert!(events.is_empty());
+    }
+    // The id tells homonyms apart.
+    let (_, events) = request(Value::Null, json!("twin"), Value::Null);
+    assert_eq!(events[0].1["projectId"], "twin");
+    assert_eq!(sessions(), before);
 }
 
 fn parse_command(args: &str) -> Command {

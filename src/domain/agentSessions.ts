@@ -584,6 +584,16 @@ export const agentInstallGuides: Record<AgentProvider, string> = {
   claude: "https://code.claude.com/docs/en/setup",
 };
 
+/** A session an agent asks for through the `soreno` CLI; `sessionId` and `sessionName` are the asking session's. */
+export type AgentSessionCreateRequest = {
+  sessionId: string;
+  sessionName: string;
+  projectId: string;
+  projectName: string;
+  executable: AgentProvider;
+  prompt: string | null;
+};
+
 export function isAgentProvider(value: unknown): value is AgentProvider {
   return agentLaunchPresets.some(({ executable }) => executable === value);
 }

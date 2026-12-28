@@ -402,3 +402,33 @@
 .agent-ssh-group-option .app-input {
   flex: 1 1 160px;
 }
+/* A request can appear over an open popover or menu; notifications (1600) stay above. */
+.confirmation-dialog-overlay:has(.session-request-stop-asking) {
+  z-index: 1550;
+}
+.session-request-destination {
+  display: block;
+  margin-top: 8px;
+  color: var(--text-soft);
+}
+.session-request-prompt {
+  max-height: 240px;
+  margin: 12px 0 0;
+  overflow-y: auto;
+  border: 1px solid var(--border-muted);
+  border-radius: var(--control-radius);
+  padding: 10px 12px;
+  color: var(--text-soft);
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.session-request-prompt:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.confirmation-dialog-body > .session-request-others {
+  margin-top: 12px;
+}

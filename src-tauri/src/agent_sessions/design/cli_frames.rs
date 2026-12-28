@@ -1,13 +1,13 @@
 //! What the `soreno` CLI reads from and writes to the agent sessions: the caller's rights and
 //! context, its board's frames, and the issues it creates.
 use super::super::{
-    get, issue_requests, lock, AgentSession, AgentSessions, CreatedIssue, LinearIssueCreator,
-    Result,
+    get, issue_requests, list, lock, AgentProject, AgentSession, AgentSessions, CreatedIssue,
+    LinearIssueCreator, Result,
 };
 use super::{
     assets, board_session, find_frame, frame_file::parse_frame, frame_layout::FrameSummary,
     ingest_frame, instruction, ordered_frames, require_session_board, session_board,
-    valid_frame_id, DesignFrame,
+    valid_frame_id, DesignFrame, PROJECT_ID,
 };
 use crate::cli_bridge::Caller;
 use crate::kanban::KanbanSource;
@@ -39,6 +39,13 @@ impl AgentSessions {
             board_id: session_board(&store.db, session_id)?,
             linked_issue,
         }))
+    }
+
+    /// The projects a session can be requested in: all but the design boards' own.
+    pub(crate) fn cli_projects(&self) -> Result<Vec<AgentProject>> {
+        let mut projects: Vec<AgentProject> = list(&lock(&self.store)?.db, "agent_projects")?;
+        projects.retain(|project| project.id != PROJECT_ID);
+        Ok(projects)
     }
 
     /// Any ID, even an invalid one, is looked up: a missing board is not a malformed request.

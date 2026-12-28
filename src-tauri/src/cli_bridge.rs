@@ -6,16 +6,21 @@ mod token;
 mod web_image;
 
 use crate::agent_sessions::{AgentSessions, CreatedIssue, BOARD_CHANGED, FRAME_NOT_FOUND};
-use crate::commands::agents::DESIGN_FRAMES_EVENT;
+use crate::commands::agents::{DESIGN_FRAMES_EVENT, SESSION_CREATE_EVENT};
 use crate::{kanban, linear};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use soreno_cli::message::{
     Command, OutputFile, Request, Response, Status, DESIGN_ASSET_LIMIT, MESSAGE_VERSION,
+    SESSION_PROMPT_LIMIT,
 };
 use std::sync::OnceLock;
 use tauri::{AppHandle, Emitter, Manager};
+
+/// The agents a session can be requested with, as the interface's presets name them; never a
+/// plain terminal.
+const SESSION_AGENTS: [&str; 5] = ["pi", "omp", "codex", "claude", "omp-conversation"];
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
 static ADDRESS: OnceLock<String> = OnceLock::new();
@@ -225,6 +230,17 @@ fn run(sessions: &AgentSessions, request: Request) -> Outcome {
         Command::IssueDeleteComment { id, comment } => {
             issues::delete_comments(sessions, &caller, id.as_deref(), comment.as_deref())
         }
+        Command::SessionCreate {
+            agent,
+            project,
+            prompt,
+        } => session_create(
+            sessions,
+            &caller,
+            agent.as_deref(),
+            project.as_deref(),
+            prompt,
+        ),
         Command::BoardList => board_list(sessions, &caller),
         Command::DesignGuide => {
             let guide = AgentSessions::cli_design_guide();
@@ -324,6 +340,93 @@ fn refusal(caller: &Caller, command: &Command) -> Option<&'static str> {
     );
     (caller.designer && !frames)
         .then_some("A design session can only read and write its board's frames.")
+}
+
+/// Only hands the request to the interface: the session starts with the user's own options,
+/// maybe less confined than the caller, so nothing is created before the user approves.
+fn session_create(
+    sessions: &AgentSessions,
+    caller: &Caller,
+    agent: Option<&str>,
+    project: Option<&str>,
+    prompt: Option<String>,
+) -> Outcome {
+    let usage = |text: String| Err(Failure::new(Status::Usage, text));
+    let agent = agent.unwrap_or(caller.agent);
+    if !SESSION_AGENTS.contains(&agent) {
+        return usage(format!(
+            "No agent \"{agent}\": give --agent with one of {}.",
+            SESSION_AGENTS.join(", ")
+        ));
+    }
+    let prompt = prompt.filter(|prompt| !prompt.trim().is_empty());
+    if prompt
+        .as_ref()
+        .is_some_and(|prompt| prompt.len() > SESSION_PROMPT_LIMIT || prompt.contains('\0'))
+    {
+        return usage(format!(
+            "The prompt is limited to {} KiB, without NUL character.",
+            SESSION_PROMPT_LIMIT / 1024
+        ));
+    }
+    let projects = sessions.cli_projects()?;
+    let wanted = project.map(|name| name.trim().to_lowercase());
+    let found = projects
+        .iter()
+        .filter(|candidate| match (project, &wanted) {
+            (Some(id), Some(name)) => {
+                candidate.id == id || candidate.name.trim().to_lowercase() == *name
+            }
+            _ => candidate.id == caller.project_id,
+        })
+        .collect::<Vec<_>>();
+    let project = match found.as_slice() {
+        [project] => project,
+        [] => {
+            let names = projects
+                .iter()
+                .map(|project| project.name.as_str())
+                .collect::<Vec<_>>();
+            return Err(Failure::new(
+                Status::NotFound,
+                format!("No such project; the projects: {}.", names.join(", ")),
+            ));
+        }
+        several => {
+            let choices = several
+                .iter()
+                .map(|project| format!("{}  {}", project.id, project.path))
+                .collect::<Vec<_>>();
+            return usage(format!(
+                "Several projects have this name: give --project one of these ids.\n{}",
+                choices.join("\n")
+            ));
+        }
+    };
+    let mut success = Success::new(
+        format!(
+            "Asked the user to approve a new {agent} session in {}. Soreno opens it only if they accept; their answer is not reported here.",
+            project.name
+        ),
+        json!({
+            "status": "awaiting-approval",
+            "agent": agent,
+            "projectId": project.id,
+            "project": project.name,
+        }),
+    );
+    success.events.push((
+        SESSION_CREATE_EVENT,
+        json!({
+            "sessionId": caller.session_id,
+            "sessionName": caller.session_name,
+            "projectId": project.id,
+            "projectName": project.name,
+            "executable": agent,
+            "prompt": prompt,
+        }),
+    ));
+    Ok(success)
 }
 
 fn board(caller: &Caller) -> Result<&str, Failure> {

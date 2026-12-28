@@ -1466,6 +1466,14 @@ fn initial_prompt_is_appended_only_to_a_launch_starting_a_new_conversation() {
     let links = root.join("links");
     let id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
     let prompt = "Issue SOR-1: fix\n--help";
+    for (provider, expected) in [("pi", " @notes.md"), ("codex", "@notes.md")] {
+        let case_root = root.join(format!("{provider}-at"));
+        std::fs::create_dir(&case_root).unwrap();
+        let (db, project, session) = fixture(&case_root, provider);
+        let mut fresh = prepare_launch(&db, &links, &session, &project, None, &[]).unwrap();
+        fresh.append_initial_prompt("@notes.md").unwrap();
+        assert_eq!(fresh.args[fresh.args.len() - 2..], ["--", expected]);
+    }
     for provider in ["claude", "codex"] {
         let case_root = root.join(provider);
         std::fs::create_dir(&case_root).unwrap();

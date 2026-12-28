@@ -130,6 +130,7 @@ vi.mock("../../data/agentSessionsApi", () => ({
   attachAgentFile: vi.fn(),
   listAgentSessionMessages: vi.fn(),
   listenAgentSessionMessages: vi.fn(),
+  listenAgentSessionCreateRequests: vi.fn(),
   setAgentRemoteLabel: vi.fn(),
 }));
 vi.mock("../../data/designApi", () => ({
@@ -408,6 +409,7 @@ beforeEach(() => {
   vi.mocked(designApi.listenDesignFramesChanged).mockResolvedValue(() => {});
   vi.mocked(api.listAgentSessionMessages).mockResolvedValue([]);
   vi.mocked(api.listenAgentSessionMessages).mockResolvedValue(() => {});
+  vi.mocked(api.listenAgentSessionCreateRequests).mockResolvedValue(() => {});
   runtime.settings.hiddenAgentPresets = [];
   runtime.settings.agentPresetArgs = {};
   runtime.settings.agentNotificationsEnabled = false;

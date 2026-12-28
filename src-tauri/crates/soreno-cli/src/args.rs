@@ -1,5 +1,5 @@
 //! Command line of `soreno`: what it asks Soreno, with long texts read from files or stdin.
-use crate::message::{Command, DESIGN_ASSET_LIMIT, DESIGN_FRAME_LIMIT};
+use crate::message::{Command, DESIGN_ASSET_LIMIT, DESIGN_FRAME_LIMIT, SESSION_PROMPT_LIMIT};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{
     fs,
@@ -8,7 +8,7 @@ use std::{
 };
 
 pub const HELP: &str = "\
-soreno: read and edit Soreno's Kanban and Design frames from an agent session.
+soreno: read and edit Soreno's Kanban and Design frames, and request new sessions, from an agent session.
 
 Usage:
   soreno issue show [<ID>]
@@ -17,6 +17,7 @@ Usage:
   soreno issue update [<ID>] [--title T] [--description-file F] [--status S] --expect-revision R
   soreno issue comment [<ID>] --body-file F
   soreno issue delete-comment [<ID>] (--comment C | --all)
+  soreno session create [--agent A] [--project P] [--prompt-file F]
   soreno design board list
   soreno design guide
   soreno design frame list [--board B]
@@ -32,6 +33,9 @@ Options:
   --json                  print the result as JSON (every command)
   --status S              issue list: only issues with this status; issue update: move the issue to this status
   --project P             issue list/create: the project
+                          session create: a project name or id; default: this session's project
+  --agent A               session create: pi, omp, codex, claude or omp-conversation (OMP in a chat view); default: this session's agent
+  --prompt-file F         session create: the new session's first prompt, at most 16 KiB, about 2 KiB on a native Windows project; for more, name a file to read
   --title T               the issue title
   --description-file F    the issue description, Markdown
   --linear                issue create: create it in Linear instead of the local Kanban
@@ -50,6 +54,7 @@ Options:
 
 Long texts are only read from files: F is a path, or `-` for stdin.
 <ID> defaults to the issue linked to this session.
+`session create` asks the user to approve one new session and returns without waiting for their answer: do not repeat it.
 `issue update` needs --title, --description-file or --status; --description-file replaces the whole description.
 Example: soreno issue update SOR-7 --status \"In Review\" --expect-revision R
 Images of an issue are downloaded next to it: keep their paths in a description you write back.
@@ -100,6 +105,8 @@ const VALUES: &[&str] = &[
     "--board",
     "--team",
     "--asset",
+    "--agent",
+    "--prompt-file",
 ];
 
 fn usage(message: impl Into<String>) -> ArgError {
@@ -183,6 +190,10 @@ pub fn parse(args: &[String], stdin: &mut dyn Read) -> Result<Parsed, ArgError> 
         ),
         ["issue", "comment", ..] => (Some(issue_comment), &["--body-file"]),
         ["issue", "delete-comment", ..] => (Some(issue_delete_comment), &["--comment"]),
+        ["session", "create"] => (
+            Some(session_create),
+            &["--agent", "--project", "--prompt-file"],
+        ),
         ["design", "board", "list"] => (Some(|_| Ok(Command::BoardList)), &[]),
         ["design", "guide"] => (Some(|_| Ok(Command::DesignGuide)), &[]),
         ["design", "frame", "list"] => (Some(frame_list), &["--board"]),
@@ -345,6 +356,14 @@ fn issue_delete_comment(options: &mut Options) -> Result<Command, ArgError> {
     Ok(Command::IssueDeleteComment {
         id: options.issue_id()?,
         comment,
+    })
+}
+
+fn session_create(options: &mut Options) -> Result<Command, ArgError> {
+    Ok(Command::SessionCreate {
+        agent: options.value("--agent"),
+        project: options.value("--project"),
+        prompt: options.text("--prompt-file", SESSION_PROMPT_LIMIT)?,
     })
 }
 
@@ -583,6 +602,20 @@ mod tests {
                     linear: true,
                     project: None,
                     team: Some("ENG".into()),
+                },
+                false,
+            )
+        );
+        assert_eq!(
+            run(
+                "session create --agent omp --project Soreno --prompt-file -",
+                "Fix it"
+            ),
+            call(
+                Command::SessionCreate {
+                    agent: Some("omp".into()),
+                    project: Some("Soreno".into()),
+                    prompt: Some("Fix it".into()),
                 },
                 false,
             )

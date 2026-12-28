@@ -323,6 +323,25 @@ const en = {
     `The “${label}” service did not stop in time. Wait a moment, then retry.`,
   servicePortInUse: (services: string) =>
     `Port already in use, not started: ${services}. Stop what is listening on it first.`,
+  sessionRequestTitle: "Allow a new session?",
+  sessionRequestDescription: (
+    session: string,
+    sessionProject: string | undefined,
+    agent: string,
+    project: string,
+  ) =>
+    `“${session}”${sessionProject ? ` from project ${sessionProject}` : ""} wants to open a new session with ${agent} in ${project}. It will use your default options for this agent.`,
+  sessionRequestPrompt: "First prompt",
+  sessionRequestOthers: (count: number) =>
+    count === 1
+      ? "1 more request from this session is waiting: refusing discards it too."
+      : `${count} more requests from this session are waiting: refusing discards them too.`,
+  sessionRequestStopAsking: (count: number) =>
+    `Don’t ask again for this session’s next ${count} requests`,
+  sessionRequestOpened: (session: string, agent: string, project: string) =>
+    `“${session}” opened a new session with ${agent} in ${project}.`,
+  sessionRequestAllow: "Allow",
+  sessionRequestRefuse: "Refuse",
   trustServicesTitle: "Trust these service commands?",
   trustServicesDescription:
     "Soreno will run these commands on the selected SSH server. Review each working directory and argument before continuing.",
@@ -986,6 +1005,25 @@ const fr: typeof en = {
     `Le service « ${label} » ne s’est pas arrêté à temps. Patientez puis réessayez.`,
   servicePortInUse: (services: string) =>
     `Port déjà utilisé, non démarré : ${services}. Arrêtez d’abord ce qui l’occupe.`,
+  sessionRequestTitle: "Autoriser une nouvelle session ?",
+  sessionRequestDescription: (
+    session: string,
+    sessionProject: string | undefined,
+    agent: string,
+    project: string,
+  ) =>
+    `« ${session} »${sessionProject ? ` du projet ${sessionProject}` : ""} veut ouvrir une session ${agent} dans ${project}. Elle utilisera vos options par défaut pour cet agent.`,
+  sessionRequestPrompt: "Première consigne",
+  sessionRequestOthers: (count: number) =>
+    count === 1
+      ? "1 autre demande de cette session est en attente : refuser l’écarte aussi."
+      : `${count} autres demandes de cette session sont en attente : refuser les écarte aussi.`,
+  sessionRequestStopAsking: (count: number) =>
+    `Ne plus demander pour les ${count} prochaines demandes de cette session`,
+  sessionRequestOpened: (session: string, agent: string, project: string) =>
+    `« ${session} » a ouvert une session ${agent} dans ${project}.`,
+  sessionRequestAllow: "Autoriser",
+  sessionRequestRefuse: "Refuser",
   trustServicesTitle: "Faire confiance à ces commandes de services ?",
   trustServicesDescription:
     "Soreno exécutera ces commandes sur le serveur SSH sélectionné. Vérifiez chaque dossier de travail et argument avant de continuer.",

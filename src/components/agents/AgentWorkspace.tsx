@@ -129,6 +129,7 @@ import { AgentProjectRail } from "./AgentProjectRail";
 import { AgentInboxActions, AgentSessionActions } from "./AgentSessionActions";
 import { AgentSessionTabs } from "./AgentSessionTabs";
 import { AgentServiceTrustDialog } from "./AgentServiceTrustDialog";
+import { SessionCreateRequestDialog } from "./SessionCreateRequestDialog";
 import { AgentConversation } from "./AgentConversation";
 import { AgentTerminal } from "./AgentTerminal";
 import { MergeConflictDialog } from "./MergeConflictDialog";
@@ -642,19 +643,20 @@ export function AgentWorkspace({
       group.projectIds.map((id) => [id, group] as const),
     ),
   );
-  const { startIssueAgent, startDesignAgent } = useLinkedAgentLaunch({
-    closing,
-    current,
-    missingProjectIds,
-    orderedProjects,
-    groupByProjectId,
-    branches,
-    execute,
-    start,
-    selectSession,
-    rememberWorktreeProject,
-    refreshBranches,
-  });
+  const { startIssueAgent, startDesignAgent, startRequestedAgent } =
+    useLinkedAgentLaunch({
+      closing,
+      current,
+      missingProjectIds,
+      orderedProjects,
+      groupByProjectId,
+      branches,
+      execute,
+      start,
+      selectSession,
+      rememberWorktreeProject,
+      refreshBranches,
+    });
   const kanbanIssueSessions = useMemo(
     () =>
       (workspace.kanbanIssueSessions ?? []).filter(
@@ -4773,6 +4775,14 @@ export function AgentWorkspace({
             document.body,
           )
         : null}
+      {desktop ? (
+        <SessionCreateRequestDialog
+          projects={workspace.projects}
+          sessions={workspace.sessions}
+          disabled={disabled}
+          onApprove={startRequestedAgent}
+        />
+      ) : null}
       {services.trustRequest ? (
         <AgentServiceTrustDialog
           services={
