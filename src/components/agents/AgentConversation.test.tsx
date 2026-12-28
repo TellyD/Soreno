@@ -109,6 +109,7 @@ const baseProps: Props = {
   sessionId: "s1",
   projectId: "p1",
   name: "Chat",
+  peerName: (title) => `${title} (Soreno)`,
   state: "running",
   resumable: false,
   starting: false,
@@ -1397,6 +1398,22 @@ it("recalls sent messages with ↑ and ↓ from the edge lines, then the draft",
         details: { id: "irc-1", from: "294801", message: "Le build est vert." },
       },
     });
+    emit({
+      type: "irc_message",
+      message: {
+        role: "custom",
+        customType: "irc:incoming",
+        content: "<irc>…</irc>",
+        display: true,
+        attribution: "agent",
+        details: {
+          id: "irc-2",
+          from: "294802",
+          fromLabel: "Relecture",
+          message: "Rien à signaler.",
+        },
+      },
+    });
   });
   const shown = container.querySelector(
     ".agent-conversation-history",
@@ -1404,6 +1421,7 @@ it("recalls sent messages with ↑ and ↓ from the edge lines, then the draft",
   expect(shown).toContain(steer);
   expect(shown).toContain(s.btwSteer);
   expect(shown).toContain(s.peerMessage("294801"));
+  expect(shown).toContain(s.peerMessage("Relecture (Soreno)"));
   expect(shown).toContain("Le build est vert.");
   const composer = container.querySelector("textarea")!;
   const press = (key: string) => keydown(composer, key, { cancelable: true });

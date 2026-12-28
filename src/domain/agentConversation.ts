@@ -90,6 +90,8 @@ export type AgentConversationEntry =
       /** OMP's id, for the messages it sends twice; empty for the others. */
       messageId: string;
       from: string;
+      /** OMP's title of the sending session; empty for other senders. */
+      title: string;
       text: string;
       images: AgentConversationImage[];
     }
@@ -584,6 +586,7 @@ function appendMessage(
           messageId,
           // Another session is identified by its pid; its label is its title.
           from: text(details.fromLabel) || text(details.from),
+          title: text(details.fromLabel),
           text: text(details.message),
           images,
         });
@@ -596,6 +599,7 @@ function appendMessage(
         role: "peer",
         messageId: "",
         from: text(message.customType),
+        title: "",
         text:
           (message.customType === "advisor" ? advisorNotes(details) : null) ??
           content,

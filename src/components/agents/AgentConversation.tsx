@@ -97,6 +97,8 @@ type AgentConversationProps = {
   /** A group overview's members, searched by `@` instead of its own folder. */
   mentionRoots?: readonly AgentConversationMentionRoot[];
   name: string;
+  /** The name Soreno shows for the session OMP titles so. */
+  peerName: (title: string) => string;
   state: AgentSessionStatus["state"];
   /** The session has a conversation OMP can resume. */
   resumable: boolean;
@@ -132,6 +134,7 @@ export function AgentConversation({
   projectId,
   mentionRoots,
   name,
+  peerName,
   state: runState,
   resumable,
   starting,
@@ -849,6 +852,11 @@ export function AgentConversation({
             <ConversationEntry
               key={entry.id}
               entry={entry}
+              from={
+                entry.role === "peer" && entry.title
+                  ? peerName(entry.title)
+                  : undefined
+              }
               awaiting={awaiting}
               subagents={state.subagents}
               onCopy={copy}

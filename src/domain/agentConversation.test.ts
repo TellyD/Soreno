@@ -592,7 +592,12 @@ describe("OMP conversation transcript", () => {
       { type: "message_start", message: labelled },
     ]);
     expect(live.entries).toMatchObject([
-      { role: "peer", from: "Mode inbox", text: "Le build est **vert**." },
+      {
+        role: "peer",
+        from: "Mode inbox",
+        title: "Mode inbox",
+        text: "Le build est **vert**.",
+      },
       { role: "assistant", blocks: [{ type: "text", text: "Salut" }] },
     ]);
     expect(live.entries).toHaveLength(2);
@@ -609,8 +614,8 @@ describe("OMP conversation transcript", () => {
       },
     ]);
     expect(history.entries).toMatchObject([
-      { role: "peer", from: "Mode inbox" },
-      { role: "peer", from: "294801" },
+      { role: "peer", from: "Mode inbox", title: "Mode inbox" },
+      { role: "peer", from: "294801", title: "" },
     ]);
     expect(history.entries).toHaveLength(2);
   });
@@ -779,7 +784,12 @@ describe("OMP conversation transcript", () => {
         from: "advisor",
         text: "**concern** — Vérifie le cache.",
       },
-      { role: "peer", from: "my-extension", text: "Déploiement prêt." },
+      {
+        role: "peer",
+        from: "my-extension",
+        title: "",
+        text: "Déploiement prêt.",
+      },
       { role: "assistant", blocks: [{ type: "text", text: "Suite" }] },
     ]);
   });

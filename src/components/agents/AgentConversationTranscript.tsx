@@ -86,6 +86,7 @@ export function linkedImageLinks(projectId: string): MarkdownLocalLinks {
 // Memoized: every delta re-renders the view, and old diffs are costly to rebuild.
 export const ConversationEntry = memo(function ConversationEntry({
   entry,
+  from,
   awaiting,
   subagents,
   onCopy,
@@ -94,6 +95,8 @@ export const ConversationEntry = memo(function ConversationEntry({
   s,
 }: {
   entry: AgentConversationEntry;
+  /** Name shown for a peer message's sender. */
+  from?: string;
   /** Tool calls waiting for an approval. */
   awaiting: ReadonlySet<string>;
   subagents: readonly AgentConversationSubagent[];
@@ -135,7 +138,7 @@ export const ConversationEntry = memo(function ConversationEntry({
           <summary>
             <ChevronRight size={14} aria-hidden="true" />
             <span className="agent-conversation-notice-summary">
-              {s.peerMessage(entry.from)}
+              {s.peerMessage(from ?? entry.from)}
             </span>
           </summary>
           <MarkdownContent

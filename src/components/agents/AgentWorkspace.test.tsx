@@ -117,9 +117,14 @@ vi.mock("../../data/clipboard", async (importOriginal) => ({
   readClipboardImage: vi.fn(),
 }));
 vi.mock("./AgentConversation", () => ({
-  AgentConversation: (props: { sessionId: string; mentionRoots?: unknown }) => (
+  AgentConversation: (props: {
+    sessionId: string;
+    mentionRoots?: unknown;
+    peerName: (title: string) => string;
+  }) => (
     <div
       data-conversation={props.sessionId}
+      data-peer-name={props.peerName("Titre OMP")}
       data-mention-roots={JSON.stringify(props.mentionRoots ?? null)}
     />
   ),
@@ -1411,6 +1416,52 @@ it("confirms the chosen conflict agent before launch and lets the user retry wit
       ({ action }) => action?.label === "Résoudre avec un agent",
     ),
   ).toBe(false);
+});
+
+it("names a peer after its renamed session unless its OMP title is ambiguous", async () => {
+  const titled = (
+    id: string,
+    customName: string | null,
+    provider: "omp" | "claude" = "omp",
+  ) => {
+    data.sessions.push({
+      ...session,
+      id,
+      kind: provider === "omp" ? "conversation" : "terminal",
+      executable: provider === "omp" ? "omp-conversation" : provider,
+      customName,
+    });
+    data.statuses.push({
+      ...data.statuses[0],
+      sessionId: id,
+      conversation: {
+        provider,
+        sessionId: `${provider}-${id}`,
+        sessionFile: null,
+        name: "Titre OMP",
+      },
+    });
+  };
+  const shownPeer = () =>
+    container
+      .querySelector('[data-conversation="chat-1"]')!
+      .getAttribute("data-peer-name");
+  titled("chat-1", null);
+  titled("chat-2", "Avant");
+  titled("claude-1", null, "claude");
+  rememberSelection("chat-1");
+  await render();
+  expect(shownPeer()).toBe("Avant");
+
+  await action("Avant", "Renommer la session");
+  await input("Nom", "Après");
+  await click("Enregistrer", dialog());
+  expect(shownPeer()).toBe("Après");
+
+  titled("chat-3", "Autre");
+  await act(async () => root.render(null));
+  await render();
+  expect(shownPeer()).toBe("Titre OMP");
 });
 
 it("forgets a worktree only in its repository group", async () => {

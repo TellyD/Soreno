@@ -1079,12 +1079,25 @@ export function AgentWorkspace({
   const displayedSessionIds = new Set(
     displayedSessionId ? [displayedSessionId] : [],
   );
+  const automaticSessionName = (id: string) =>
+    statusOf(id)?.conversation?.name || terminalTitles[id];
   const sessionName = (session: AgentSession) =>
     agentSessionDisplayName(
       session,
-      statusOf(session.id)?.conversation?.name || terminalTitles[session.id],
+      automaticSessionName(session.id),
       kanbanIssueSessions.find((link) => link.sessionId === session.id),
     );
+  // OMP signs messages with its own title, unaware of a name given in Soreno.
+  // shortcut: a title OMP changed since, or shared by several sessions, stays as received, and an OMP session outside Soreno with the very same title takes the Soreno session's name; match by session once OMP sends its id.
+  const peerName = (title: string, receiverId: string) => {
+    const matches = fullWorkspace.sessions.filter((session) => {
+      if (automaticSessionName(session.id) !== title) return false;
+      if (session.id === receiverId) return false;
+      const provider = agentProviderOf(session.executable);
+      return provider === "omp" || provider === ompConversationExecutable;
+    });
+    return matches.length === 1 ? sessionName(matches[0]) : title;
+  };
   // Design sessions notify too, without marks: their tabs live in the Design board only.
   const attentionSessions = useMemo(
     () =>
@@ -4167,6 +4180,7 @@ export function AgentWorkspace({
                         )
                       }
                       name={sessionName(session)}
+                      peerName={(title) => peerName(title, session.id)}
                       state={status?.state ?? "idle"}
                       resumable={status?.resume === "linked"}
                       starting={startingSessionId === session.id}
