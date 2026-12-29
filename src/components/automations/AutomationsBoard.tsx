@@ -19,6 +19,7 @@ import {
   type AgentSession,
 } from "../../domain/agentSessions";
 import {
+  automationHistoryStale,
   automationRecentRuns,
   automationRunState,
   automationUnread,
@@ -179,13 +180,13 @@ export function AutomationsBoard({
   };
   const dateLabel = (date: Date) =>
     formatShortDateTime(date.toISOString(), locale);
-  const runLabel = (run: AgentAutomationRun | null) => {
+  const runLabel = (run: AgentAutomationRun | null, stale = false) => {
     const state = automationRunState(run);
     const date = run ? dateLabel(new Date(run.at * 1000)) : "";
     const reason = t(`automations.skip.${run?.reason ?? "unknown"}`);
     return {
       state,
-      label: t(`automations.run.${state}`, { date, reason }),
+      label: t(`automations.run.${stale ? "stale" : state}`, { date, reason }),
     };
   };
 
@@ -267,7 +268,9 @@ export function AutomationsBoard({
                 );
                 const connecting = connectingProjectId === project.id;
                 const next = nextAutomationRun(automation, now);
-                const last = runLabel(automation.lastRun);
+                const stale =
+                  disconnected && automationHistoryStale(automation, now);
+                const last = runLabel(automation.lastRun, stale);
                 const unread = automationUnread(automation);
                 const hasHistory = !!automation.lastRun;
                 const expanded = expandedId === session.id && hasHistory;
@@ -372,6 +375,7 @@ export function AutomationsBoard({
                     {expanded ? (
                       <AutomationHistory
                         automation={automation}
+                        stale={stale}
                         reading={reading}
                         markSeen={markSeen}
                       />
@@ -482,10 +486,13 @@ export function AutomationsBoard({
 
 function AutomationHistory({
   automation,
+  stale,
   reading,
   markSeen,
 }: {
   automation: AgentAutomation;
+  /** Its server is not read and may hold newer runs. */
+  stale: boolean;
   /** Shown on screen: a report arriving behind the user waits for their return. */
   reading: boolean;
   markSeen: AgentAutomationsState["markSeen"];
@@ -503,6 +510,9 @@ function AutomationHistory({
 
   return (
     <div className="automations-history">
+      {stale ? (
+        <p className="automations-stale">{t("automations.historyStale")}</p>
+      ) : null}
       <ol aria-label={t("automations.historyTitle")}>
         {runs.map((run, index) => (
           <HistoryRun

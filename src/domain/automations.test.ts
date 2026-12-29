@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  automationHistoryStale,
   automationRunState,
   automationUnread,
   automationSkillAt,
@@ -129,6 +130,25 @@ describe("automation runs", () => {
       automationUnread(automation({ lastRun: run({ outcome: "skipped" }) })),
     ).toBe(false);
   });
+});
+
+it.each([
+  ["before the next start", "2026-10-26T06:59Z", {}, false],
+  ["once a start passed", "2026-10-26T07:00Z", {}, true],
+  ["while paused", "2026-10-27T12:00Z", { enabled: false }, false],
+  ["without a known run", "2026-10-27T12:00Z", { lastRun: null }, false],
+])("tells a Friday history is stale %s", (_, now, patch, stale) => {
+  const lastRun = {
+    at: Date.parse("2026-10-23T06:00:17Z") / 1000,
+    outcome: "started" as const,
+    exitCode: null,
+    running: true,
+    reason: null,
+    trigger: "timer" as const,
+  };
+  expect(
+    automationHistoryStale(automation({ lastRun, ...patch }), new Date(now)),
+  ).toBe(stale);
 });
 
 it.each([

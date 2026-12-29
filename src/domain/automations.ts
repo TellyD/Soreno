@@ -134,6 +134,22 @@ export function nextAutomationRun(
   return null;
 }
 
+/**
+ * A scheduled start passed since the last known run: while its server is not read, the history may lack it.
+ * shortcut: also counts starts systemd never fired, those before a schedule moved or resumed after that run
+ * and those in the hour a DST change skips or repeats, so the notice can show until the next run, hence the
+ * UI's "may"; store when the history was last read if that misleads.
+ */
+export function automationHistoryStale(
+  automation: AgentAutomation,
+  now: Date,
+): boolean {
+  const { lastRun } = automation;
+  const due =
+    lastRun && nextAutomationRun(automation, new Date(lastRun.at * 1000));
+  return !!due && due <= now;
+}
+
 /** How the agent's CLI invokes a skill from a message: prefix and name for the `/` completion. */
 export function automationSkillToken(
   executable: string,

@@ -1352,6 +1352,7 @@ export const en = {
   "automations.run.running": "Session open · {date}",
   "automations.run.finished": "Finished · {date}",
   "automations.run.skipped": "Skipped · {reason}",
+  "automations.run.stale": "Not up to date · {date}",
   "automations.skip.working": "agent still working",
   "automations.skip.blocked": "waiting for your answer",
   "automations.skip.attached": "session open",
@@ -1366,6 +1367,8 @@ export const en = {
   "automations.trigger.timer": "Scheduled",
   "automations.trigger.manual": "Manual",
   "automations.historyTitle": "History",
+  "automations.historyStale":
+    "Recent runs may be missing. Connect the project to update this history.",
   "automations.showHistory": "Show history for {name}",
   "automations.hideHistory": "Hide history for {name}",
   "automations.allRuns": "Show all {count} runs",

@@ -1373,6 +1373,7 @@ export const fr = {
   "automations.run.running": "Session ouverte · {date}",
   "automations.run.finished": "Terminée · {date}",
   "automations.run.skipped": "Sautée · {reason}",
+  "automations.run.stale": "Non actualisée · {date}",
   "automations.skip.working": "agent encore au travail",
   "automations.skip.blocked": "en attente de votre réponse",
   "automations.skip.attached": "session ouverte",
@@ -1387,6 +1388,8 @@ export const fr = {
   "automations.trigger.timer": "Planifiée",
   "automations.trigger.manual": "Manuelle",
   "automations.historyTitle": "Historique",
+  "automations.historyStale":
+    "Des exécutions récentes peuvent manquer. Connectez le projet pour actualiser cet historique.",
   "automations.showHistory": "Afficher l’historique de {name}",
   "automations.hideHistory": "Masquer l’historique de {name}",
   "automations.allRuns": "Voir les {count} exécutions",

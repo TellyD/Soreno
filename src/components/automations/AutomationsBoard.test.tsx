@@ -355,6 +355,46 @@ it("leaves a report that arrives out of sight unread until it is shown", async (
   expect(api.markAgentAutomationSeen).toHaveBeenCalledWith(session.id);
 });
 
+it("says a disconnected project's history may lack runs, until it connects", async () => {
+  const run = {
+    at: 100,
+    outcome: "started" as const,
+    exitCode: null,
+    running: true,
+    reason: null,
+    trigger: "timer" as const,
+  };
+  const automation = {
+    sessionId: session.id,
+    prompt: "/revue-du-matin",
+    weekdays: [1, 2, 3, 4, 5, 6, 7],
+    time: "08:00",
+    timeZone: "Europe/Paris",
+    enabled: true,
+    runs: [run],
+    lastRun: run,
+    seenRunAt: 100,
+  };
+  vi.mocked(api.loadAgentAutomations).mockResolvedValue([automation]);
+  vi.mocked(api.refreshAgentAutomations).mockResolvedValue([automation]);
+  await render([session], [project.id]);
+  const row = host.querySelector<HTMLButtonElement>(
+    ".automations-list li button",
+  )!;
+  expect(row.textContent).toContain("Non actualisée");
+  expect(row.textContent).not.toContain("Session ouverte");
+  const last = row.querySelector<HTMLElement>(".automations-last")!;
+  expect(last.title).toBe(last.textContent);
+  await act(async () => row.click());
+  expect(host.textContent).toContain("Des exécutions récentes peuvent manquer");
+
+  await render();
+  expect(row.textContent).toContain("Session ouverte");
+  expect(host.textContent).not.toContain(
+    "Des exécutions récentes peuvent manquer",
+  );
+});
+
 it("pauses at once from the saved schedule, leaving a pending edit unsaved", async () => {
   const automation = {
     sessionId: session.id,

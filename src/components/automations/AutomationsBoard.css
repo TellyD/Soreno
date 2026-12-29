@@ -429,6 +429,15 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
+/* Aligned with the runs' dates, where the missing ones would show. */
+.automations-stale {
+  margin: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 10px 8px 10px 34px;
+  color: var(--warning-text);
+  font-size: 12px;
+}
+
 .automations-history > ol {
   margin: 0;
   padding: 0;
