@@ -261,8 +261,10 @@ export type AgentConversationState = {
   thinkingLevels: string[];
   /** OMP 19.1.0 offers per-turn `auto` effort on top of the model's levels. */
   thinkingAuto: boolean;
-  /** The preset `/modelpreset` reported: null once left, undefined until a switch, as OMP reports no other way. */
+  /** The preset in use, null for none. Before OMP 19.9.0 only `/modelpreset` reports it: undefined until a switch. */
   modelPreset: string | null | undefined;
+  /** OMP 19.9.0 lists the saved presets; null before. */
+  modelPresets: string[] | null;
   planMode: boolean;
   extendedContext: boolean;
   computerActive: boolean;
@@ -288,6 +290,8 @@ export type AgentConversationState = {
   historyLoaded: boolean;
   /** OMP reports a compaction, automatic or not. */
   compacting: boolean;
+  /** OMP 19.9.0: context usage, in percent, at which it compacts on its own; null when it will not or does not say. */
+  compactionPercent: number | null;
   stats: AgentConversationStats | null;
   /** Agents OMP's `task` tool started, by index. */
   subagents: AgentConversationSubagent[];
@@ -341,6 +345,7 @@ export const initialAgentConversationState: AgentConversationState = {
   thinkingLevels: [],
   thinkingAuto: false,
   modelPreset: undefined,
+  modelPresets: null,
   planMode: false,
   extendedContext: false,
   computerActive: false,
@@ -351,6 +356,7 @@ export const initialAgentConversationState: AgentConversationState = {
   aborting: false,
   historyLoaded: false,
   compacting: false,
+  compactionPercent: null,
   stats: null,
   subagents: [],
   todos: [],
@@ -809,6 +815,7 @@ function response(
   switch (record.command) {
     case "get_state": {
       const context = stats(data);
+      const presets = isObject(data.modelPresets) ? data.modelPresets : null;
       return {
         ...state,
         model: model(data.model),
@@ -838,6 +845,10 @@ function response(
         thinkingAuto:
           Array.isArray(data.thinkingLevels) &&
           data.thinkingLevels.includes("auto"),
+        modelPreset: presets ? text(presets.active) || null : state.modelPreset,
+        modelPresets: Array.isArray(presets?.names)
+          ? presets.names.filter((name) => typeof name === "string")
+          : null,
         busy: data.isSettled === false || data.isStreaming === true,
         background:
           data.isSettled === false &&
@@ -845,6 +856,9 @@ function response(
           data.isCompacting !== true &&
           data.hasPendingAsyncWork === true,
         compacting: data.isCompacting === true,
+        compactionPercent: isObject(data.compactionBoundaries)
+          ? count(data.compactionBoundaries.thresholdPercent)
+          : null,
         stats: isObject(data.contextUsage)
           ? {
               ...(state.stats ?? context),

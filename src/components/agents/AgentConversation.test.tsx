@@ -1923,6 +1923,23 @@ it("switches the model preset with OMP's command, which RPC lacks", async () => 
   expect(container.textContent).toContain(s.context(7));
 });
 
+it("offers the presets OMP reports without looking them up", async () => {
+  const { emit, sent } = await openConversation();
+  await act(async () =>
+    respond(emit, sent(), (type) =>
+      type === "get_state"
+        ? { modelPresets: { names: ["Opus"], active: "Opus" } }
+        : {},
+    ),
+  );
+  const picker = container.querySelector<HTMLSelectElement>(
+    `select[aria-label="${s.preset}"]`,
+  )!;
+  expect([...picker.options].map((option) => option.text)).toContain("Opus");
+  expect(picker.value).toBe("Opus");
+  expect(api.ompModelPresets).not.toHaveBeenCalled();
+});
+
 it("remembers a skill and runs it in one click, only when OMP is idle and has it", async () => {
   const { emit, sent } = await openConversation();
   const commands = (...names: string[]) =>

@@ -874,7 +874,7 @@ describe("OMP conversation transcript", () => {
     });
     expect(state.thinkingLevel).toBe("high");
 
-    // OMP reports the model preset only in `/modelpreset`'s output.
+    // Before OMP 19.9.0, only `/modelpreset`'s output reports the model preset.
     const presets = [
       [{ text: 'Switched to preset "Opus" (anthropic/opus · high)' }, "Opus"],
       [{ text: 'Preset "Astra" not applied: no credentials' }, "Opus"],
@@ -904,6 +904,37 @@ describe("OMP conversation transcript", () => {
       );
       expect(presetState.modelPreset).toBe(preset);
     }
+
+    // OMP 19.9.0 reports it in its state, with where it compacts.
+    const reported = (data: Record<string, unknown>) =>
+      apply([{ type: "response", command: "get_state", success: true, data }], {
+        ...initialAgentConversationState,
+        modelPreset: "Opus",
+      });
+    expect(
+      reported({
+        modelPresets: { names: ["Astra", "Opus"], active: "Astra" },
+        compactionBoundaries: {
+          thresholdPercent: 85,
+          speculationPercent: null,
+        },
+      }),
+    ).toMatchObject({
+      modelPreset: "Astra",
+      modelPresets: ["Astra", "Opus"],
+      compactionPercent: 85,
+    });
+    expect(
+      reported({
+        modelPresets: { names: ["Opus"], active: null },
+        compactionBoundaries: null,
+      }),
+    ).toMatchObject({ modelPreset: null, compactionPercent: null });
+    expect(reported({})).toMatchObject({
+      modelPreset: "Opus",
+      modelPresets: null,
+      compactionPercent: null,
+    });
 
     // OMP 19.1.0 resolves `auto` per turn: the chosen level is the one to show and offer.
     const auto = apply(
