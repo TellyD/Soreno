@@ -105,6 +105,7 @@ type AgentConversationComposerProps = {
     | "thinkingLevels"
     | "thinkingAuto"
     | "modelPreset"
+    | "compactionPercent"
     | "planMode"
     | "extendedContext"
     | "computerActive"
@@ -1008,6 +1009,7 @@ export function AgentConversationComposer({
                         stats.contextWindow,
                         stats.totalTokens,
                         stats.cost,
+                        conversation.compactionPercent,
                       )
                     : undefined
                 }

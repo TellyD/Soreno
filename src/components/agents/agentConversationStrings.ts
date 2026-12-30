@@ -292,8 +292,9 @@ export const agentConversationStringsEn = {
     window: number,
     total: number,
     cost: number | null,
+    compactionPercent: number | null,
   ) =>
-    `${tokens.toLocaleString("en-US")} of ${window.toLocaleString("en-US")} tokens in the context. ${total.toLocaleString("en-US")} tokens used by this conversation${cost ? ` (about $${cost.toFixed(2)})` : ""}.`,
+    `${tokens.toLocaleString("en-US")} of ${window.toLocaleString("en-US")} tokens in the context. ${total.toLocaleString("en-US")} tokens used by this conversation${cost ? ` (about $${cost.toFixed(2)})` : ""}.${compactionPercent === null ? "" : ` Compacted automatically at ${Math.round(compactionPercent)}%.`}`,
   moreActions: "More actions",
   newConversation: "New conversation",
   resumeConversation: "Resume a conversation…",
@@ -605,8 +606,9 @@ export const agentConversationStringsFr: typeof agentConversationStringsEn = {
     window: number,
     total: number,
     cost: number | null,
+    compactionPercent: number | null,
   ) =>
-    `${tokens.toLocaleString("fr-FR")} jetons sur ${window.toLocaleString("fr-FR")} dans le contexte. ${total.toLocaleString("fr-FR")} jetons utilisés par cette conversation${cost ? ` (environ ${cost.toFixed(2).replace(".", ",")} $)` : ""}.`,
+    `${tokens.toLocaleString("fr-FR")} jetons sur ${window.toLocaleString("fr-FR")} dans le contexte. ${total.toLocaleString("fr-FR")} jetons utilisés par cette conversation${cost ? ` (environ ${cost.toFixed(2).replace(".", ",")} $)` : ""}.${compactionPercent === null ? "" : ` Compaction automatique à ${Math.round(compactionPercent)} %.`}`,
   moreActions: "Plus d’actions",
   newConversation: "Nouvelle conversation",
   resumeConversation: "Reprendre une conversation…",

@@ -767,11 +767,12 @@ export function AgentConversation({
     };
   }, [modelRestore, projectId, reportError]);
   const [presets, setPresets] = useState<string[]>([]);
+  const presetsUnreported = ready && state.modelPresets === null;
   useEffect(() => {
-    if (!ready) return;
+    if (!presetsUnreported) return;
     let current = true;
-    // shortcut: presets saved during the run show at its next start, refetch after `/modelpreset save` if missed.
-    // shortcut: restarting an exited run fetches twice, `loaded` lagging one render; tie to the run if the extra omp call matters.
+    // shortcut: before OMP 19.9.0, presets saved during the run show at its next start; drop once older OMP is unsupported.
+    // shortcut: restarting an exited run can fetch once too often, `loaded` lagging one render; tie to the run if the extra omp call matters.
     ompModelPresets(projectId).then(
       (names) => {
         if (current) setPresets(names);
@@ -784,7 +785,7 @@ export function AgentConversation({
     return () => {
       current = false;
     };
-  }, [projectId, ready]);
+  }, [projectId, presetsUnreported]);
   async function startWithModel(model: string) {
     try {
       await setAgentConversationLaunchModel(sessionId, model);
@@ -990,7 +991,7 @@ export function AgentConversation({
           onSubmit={submit}
           onRunCommand={runCommand}
           onAbort={() => void stop()}
-          presets={presets}
+          presets={state.modelPresets ?? presets}
           // shortcut: like a model pick, a pending switch leaves Send open, so an image sent at once can meet a text-only preset; lock if reported.
           onPresetChange={(name) => void conversation.setModelPreset(name)}
           onModelChange={(key) => {
