@@ -823,7 +823,7 @@ it("shows linked local images and keeps only the label of other local links", as
   ]);
 });
 
-it("loads a linked video or sound on click, frees it, and explains a failure", async () => {
+function stubObjectURL() {
   const createObjectURL = vi.fn((_: Blob) => "blob:media");
   const revokeObjectURL = vi.fn();
   vi.stubGlobal(
@@ -833,8 +833,81 @@ it("loads a linked video or sound on click, frees it, and explains a failure", a
       static revokeObjectURL = revokeObjectURL;
     },
   );
+  return { createObjectURL, revokeObjectURL };
+}
+
+it("refuses files dropped on the media viewer, then takes them once it is closed", async () => {
+  stubObjectURL();
+  const { emit, sent } = await openConversation();
+  await act(async () => {
+    respond(emit, sent());
+    emit({
+      type: "message_end",
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: "[Boss](out/boss.webm)" }],
+      },
+    });
+  });
+  const composer = container.querySelector("textarea")!;
+  await act(async () => setInputValue(composer, "bonjour "));
+  const link = container.querySelector<HTMLButtonElement>(
+    `button[aria-label="${s.playMedia("Boss")}"]`,
+  )!;
+  const drag = async (target: Element, type: string) => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", {
+      value: {
+        files: [new File([new Uint8Array(300 * 1024)], "report.pdf")],
+        types: ["Files"],
+        dropEffect: "none",
+      },
+    });
+    await act(async () => target.dispatchEvent(event));
+    // Unprevented, the webview would open the file.
+    expect(event.defaultPrevented).toBe(true);
+  };
+  const highlight = () =>
+    container.querySelector(".agent-conversation-file-drop");
+  const expectRefused = async (selector: string) => {
+    const target = document.querySelector(selector)!;
+    for (const type of ["dragenter", "dragover"]) {
+      await drag(target, type);
+      expect(highlight()).toBeNull();
+    }
+    await drag(target, "drop");
+    expect(attachAgentFile).not.toHaveBeenCalled();
+    expect(composer.value).toBe("bonjour ");
+  };
+
+  const media = deferred<ArrayBuffer>();
+  vi.mocked(loadLinkedMedia).mockReturnValueOnce(media.promise);
+  await act(async () => link.click());
+  await expectRefused(".app-dialog-overlay");
+  await expectRefused('[role="dialog"] header span');
+  await expectRefused('[role="dialog"] [aria-busy="true"]');
+  await act(async () => media.resolve(new ArrayBuffer(1)));
+  await expectRefused('[role="dialog"] video');
+  await act(async () =>
+    document.querySelector("video")!.dispatchEvent(new Event("error")),
+  );
+  await expectRefused('[role="dialog"] [role="alert"]');
+  await keydown(document, "Escape");
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+  vi.mocked(attachAgentFile).mockResolvedValueOnce("'/tmp/a/report.pdf'");
+  await drag(link, "dragenter");
+  expect(highlight()).not.toBeNull();
+  await drag(link, "drop");
+  expect(highlight()).toBeNull();
+  expect(attachAgentFile).toHaveBeenCalledTimes(1);
+  expect(composer.value).toBe("bonjour '/tmp/a/report.pdf' ");
+});
+
+it("loads a linked video or sound on click, frees it, and explains a failure", async () => {
+  const { createObjectURL, revokeObjectURL } = stubObjectURL();
   const content =
-    "![Intro](out/intro.mp4) [Saut](/tmp/jump.WAV) [Boss](out/boss.webm)";
+    "- Combat : ![Intro](out/intro.mp4) et [Boss](out/boss.webm)\n- [Saut](/tmp/jump.WAV)";
   await act(async () =>
     root.render(
       <MarkdownContent
@@ -850,49 +923,93 @@ it("loads a linked video or sound on click, frees it, and explains a failure", a
     );
   expect(loadLinkedMedia).not.toHaveBeenCalled();
 
+  const dialog = () => document.querySelector('[role="dialog"]');
+  const closeButton = () => dialog()!.querySelector("header button");
+  /** Whether the dialog moved the focus itself instead of leaving Tab to the browser. */
+  const trapsTab = async (shiftKey = false) => {
+    const event = new KeyboardEvent("keydown", {
+      key: "Tab",
+      shiftKey,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => document.activeElement!.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
+  const close = () =>
+    act(async () =>
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
+    );
+  const first = deferred<ArrayBuffer>();
   const video = deferred<ArrayBuffer>();
-  vi.mocked(loadLinkedMedia).mockReturnValueOnce(video.promise);
+  vi.mocked(loadLinkedMedia)
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(video.promise);
   await act(async () => play("Intro")!.click());
   await act(async () => play("Intro")!.click());
   expect(vi.mocked(loadLinkedMedia).mock.calls).toEqual([
     ["p1", "out/intro.mp4"],
   ]);
+  await close();
+  expect(document.activeElement).toBe(play("Intro"));
+  await act(async () => play("Intro")!.click());
+  await act(async () => first.resolve(new ArrayBuffer(1)));
+  expect(createObjectURL).not.toHaveBeenCalled();
   await act(async () => video.resolve(new ArrayBuffer(1)));
   expect(createObjectURL.mock.calls[0][0].type).toBe("video/mp4");
-  expect(container.querySelector("video")?.src).toBe("blob:media");
+  expect(dialog()?.querySelector("video")?.src).toBe("blob:media");
+  expect(container.querySelector("li")?.textContent).toBe(
+    "Combat : Intro et Boss",
+  );
+
+  // The browser tabs through the native controls, both ways, and the focus stays in the viewer.
+  const player = dialog()!.querySelector("video")!;
+  const end = dialog()!.lastElementChild as HTMLElement;
+  expect(document.activeElement).toBe(closeButton());
+  expect(await trapsTab(true)).toBe(false);
+  expect(document.activeElement).toBe(end);
+  await act(async () => player.focus());
+  expect(await trapsTab()).toBe(false);
+  expect(document.activeElement).toBe(player);
+  await act(async () => end.focus());
+  expect(document.activeElement).toBe(closeButton());
 
   // A missing codec only shows once the player reads the file.
-  await act(async () =>
-    container.querySelector("video")!.dispatchEvent(new Event("error")),
-  );
-  expect(container.querySelector("video")).toBeNull();
+  await act(async () => player.focus());
+  await act(async () => player.dispatchEvent(new Event("error")));
+  expect(document.activeElement).toBe(closeButton());
+  expect(dialog()?.querySelector("video")).toBeNull();
   expect(revokeObjectURL).toHaveBeenCalledTimes(1);
-  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+  expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe(
     s.mediaUnplayable,
   );
-  expect(play("Intro")).not.toBeNull();
+  await close();
 
   vi.mocked(loadLinkedMedia).mockResolvedValueOnce(new ArrayBuffer(1));
   await act(async () => play("Saut")!.click());
-  expect(container.querySelector("audio")?.src).toBe("blob:media");
+  expect(dialog()?.querySelector("audio")?.src).toBe("blob:media");
+  await close();
+  expect(dialog()).toBeNull();
+  expect(revokeObjectURL).toHaveBeenCalledTimes(2);
 
   vi.mocked(loadLinkedMedia).mockRejectedValueOnce({
     code: "mediaTooLarge",
     message: "raw",
   });
   await act(async () => play("Boss")!.click());
-  expect(container.textContent).toContain(
+  expect(dialog()?.textContent).toContain(
     agentStringsForLocale("fr-FR").operationFileMediaTooLarge,
   );
 
-  // When the message goes away, a file loaded but not yet shown is freed, and one still loading never becomes a URL.
+  // A file loaded but not yet shown is freed when the message goes away.
   const unshown = deferred<ArrayBuffer>();
-  const late = deferred<ArrayBuffer>();
-  vi.mocked(loadLinkedMedia)
-    .mockReturnValueOnce(unshown.promise)
-    .mockReturnValueOnce(late.promise);
-  await act(async () => play("Intro")!.click());
-  await act(async () => play("Boss")!.click());
+  vi.mocked(loadLinkedMedia).mockReturnValueOnce(unshown.promise);
+  const retry = [...dialog()!.querySelectorAll("button")].find(
+    (button) => button.textContent === agentStringsForLocale("fr-FR").retry,
+  );
+  await act(async () => retry!.focus());
+  await act(async () => retry!.click());
+  expect(document.activeElement).toBe(closeButton());
   await act(async () => {
     unshown.resolve(new ArrayBuffer(1));
     await unshown.promise;
@@ -900,8 +1017,6 @@ it("loads a linked video or sound on click, frees it, and explains a failure", a
   });
   expect(createObjectURL).toHaveBeenCalledTimes(3);
   expect(revokeObjectURL).toHaveBeenCalledTimes(3);
-  await act(async () => late.resolve(new ArrayBuffer(1)));
-  expect(createObjectURL).toHaveBeenCalledTimes(3);
 });
 
 it("shows the plan and its file without arming execution, then refreshes the mode after the decision", async () => {

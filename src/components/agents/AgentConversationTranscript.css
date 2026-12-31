@@ -117,11 +117,7 @@
 .agent-conversation-prose
   ul:has(
     > .markdown-link-item
-      > :is(
-        .agent-image-preview-trigger,
-        .agent-linked-media,
-        .agent-linked-media-play
-      )
+      > :is(.agent-image-preview-trigger, .agent-linked-media-play)
   ):not(:has(> li:not(.markdown-link-item))) {
   gap: 8px;
   padding-left: 0;
