@@ -1487,6 +1487,34 @@ describe("OMP conversation transcript", () => {
         automatic,
       ),
     ).toMatchObject({ compacting: false, entries: [] });
+    // A method that leaves it to the next one is not a failure; one that broke is.
+    const smolscan =
+      "Auto-smolscan could not free enough context; trying the next method.";
+    const broken = "Auto-compaction failed: provider error";
+    expect(
+      apply(
+        [
+          {
+            type: "auto_compaction_end",
+            aborted: false,
+            skipped: true,
+            errorMessage: smolscan,
+          },
+          {
+            type: "auto_compaction_end",
+            aborted: false,
+            errorMessage: broken,
+          },
+        ],
+        automatic,
+      ),
+    ).toMatchObject({
+      compacting: false,
+      entries: [
+        { notice: { kind: "info", message: smolscan } },
+        { notice: { kind: "error", message: broken } },
+      ],
+    });
     // OMP 18.13.3 also announces a manual one; its text still brings the result.
     const compact = apply([{ type: "manual_compaction_start" }]);
     expect(compact.compacting).toBe(true);

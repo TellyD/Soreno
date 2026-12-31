@@ -1141,9 +1141,10 @@ export function applyAgentConversationRecord(
     case "auto_compaction_end": {
       const ended = { ...state, compacting: false };
       if (record.aborted === true) return ended;
+      // OMP explains some skips, such as an automatic smolscan leaving it to the next method: no failure.
       if (record.errorMessage)
         return noticeBeforeStream(ended, {
-          kind: "error",
+          kind: record.skipped === true ? "info" : "error",
           message: text(record.errorMessage),
         });
       // Nothing was compacted: OMP 19.8.13 also skips when the session changes meanwhile.
