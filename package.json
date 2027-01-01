@@ -1,7 +1,7 @@
 {
   "name": "soreno",
   "private": true,
-  "version": "1.7.16",
+  "version": "1.7.17",
   "license": "MIT",
   "type": "module",
   "scripts": {
