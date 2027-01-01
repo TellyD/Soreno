@@ -11,6 +11,7 @@ import {
   KeyRound,
   Keyboard,
   Languages,
+  PaintbrushVertical,
   PanelLeftDashed,
   Palette,
   Scaling,
@@ -348,6 +349,30 @@ export function SettingsModal({
                         onValueChange={(value) =>
                           handleSettingsPatch({
                             agentTextSize: Number(value) as AgentTextSize,
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="settings-section">
+                      <SettingsIcon icon={PaintbrushVertical} />
+                      <div>
+                        <h5>
+                          {t("settings.appearance.colorfulChatMarkdown.title")}
+                        </h5>
+                        <p>
+                          {t(
+                            "settings.appearance.colorfulChatMarkdown.description",
+                          )}
+                        </p>
+                      </div>
+                      <Switch
+                        aria-label={t(
+                          "settings.appearance.colorfulChatMarkdown.title",
+                        )}
+                        checked={settings.colorfulChatMarkdown}
+                        onCheckedChange={(enabled) =>
+                          handleSettingsPatch({
+                            colorfulChatMarkdown: enabled,
                           })
                         }
                       />

@@ -89,6 +89,13 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
     );
   }, [settings.agentTextSize]);
 
+  useEffect(() => {
+    document.documentElement.toggleAttribute(
+      "data-colorful-chat-markdown",
+      settings.colorfulChatMarkdown,
+    );
+  }, [settings.colorfulChatMarkdown]);
+
   const setThemePreference = useCallback(
     async (preference: ThemePreference) => {
       await updateSettings({

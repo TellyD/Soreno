@@ -997,6 +997,9 @@ export const fr = {
   "settings.appearance.agentTextSize.description":
     "Agrandir ou réduire le texte des terminaux et des conversations des agents.",
   "settings.appearance.agentTextSize.title": "Taille du texte des agents",
+  "settings.appearance.colorfulChatMarkdown.description":
+    "Colorer les titres, le gras, l’italique, le code en ligne et les en-têtes de tableau dans le chat OMP.",
+  "settings.appearance.colorfulChatMarkdown.title": "Markdown coloré",
   "settings.terminalLog.title": "Journal du terminal",
   "settings.terminalLog.description":
     "Enregistre les performances du terminal et des lectures Git, ainsi que les erreurs de lecture Git, pour aider au dépannage.",

@@ -146,6 +146,11 @@
   --cm-syntax-function: #32699a;
   --cm-syntax-type: #376d72;
   --cm-quote-text: #5f655c;
+  /* OMP's dark-nord hues, darkened to stay readable on light surfaces. */
+  --chat-markdown-magenta: #8a5a82;
+  --chat-markdown-yellow: #866213;
+  --chat-markdown-blue: #4a6d94;
+  --chat-markdown-green: #55713f;
   --terminal-bg: #ffffff;
   --terminal-text: #363832;
 }
@@ -239,6 +244,11 @@
   --cm-syntax-function: #82b9e6;
   --cm-syntax-type: #8ec6c9;
   --cm-quote-text: #abb2bf;
+  /* ANSI palette of OMP's dark-nord theme. */
+  --chat-markdown-magenta: #b892b1;
+  --chat-markdown-yellow: #ebcb8b;
+  --chat-markdown-blue: #81a1c1;
+  --chat-markdown-green: #a3be8c;
 }
 
 :root[data-terminal-theme="dark"] {

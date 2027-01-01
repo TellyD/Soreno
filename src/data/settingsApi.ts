@@ -50,6 +50,7 @@ export type AppSettings = {
   activityBarAutoHide: boolean;
   noteLockMinutes: NoteLockMinutes;
   agentTextSize: AgentTextSize;
+  colorfulChatMarkdown: boolean;
   settledSessionRetentionDays: SettledSessionRetentionDays;
   autoSettleSessions: boolean;
 };
@@ -73,6 +74,7 @@ export const defaultAppSettings: AppSettings = {
   activityBarAutoHide: false,
   noteLockMinutes: 10,
   agentTextSize: 100,
+  colorfulChatMarkdown: true,
   settledSessionRetentionDays: 14,
   autoSettleSessions: true,
 };
@@ -168,6 +170,7 @@ export function normalizeSettings(settings: Partial<AppSettings>): AppSettings {
     )
       ? (settings.agentTextSize as AgentTextSize)
       : defaultAppSettings.agentTextSize,
+    colorfulChatMarkdown: settings.colorfulChatMarkdown !== false,
     settledSessionRetentionDays: settledSessionRetentionDaysOptions.includes(
       settings.settledSessionRetentionDays as SettledSessionRetentionDays,
     )

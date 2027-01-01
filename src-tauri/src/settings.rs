@@ -99,6 +99,8 @@ pub struct AppSettings {
     pub note_lock_minutes: u32,
     #[serde(default = "default_agent_text_size")]
     pub agent_text_size: u32,
+    #[serde(default = "enabled")]
+    pub colorful_chat_markdown: bool,
     /// Days a session stays settled before its automatic deletion; 0 never deletes.
     #[serde(default = "default_settled_session_retention_days")]
     pub settled_session_retention_days: u32,
@@ -150,6 +152,7 @@ impl Default for AppSettings {
             activity_bar_auto_hide: false,
             note_lock_minutes: default_note_lock_minutes(),
             agent_text_size: default_agent_text_size(),
+            colorful_chat_markdown: true,
             settled_session_retention_days: default_settled_session_retention_days(),
             auto_settle_sessions: true,
         }
@@ -321,6 +324,7 @@ mod tests {
             activity_bar_auto_hide: true,
             note_lock_minutes: 30,
             agent_text_size: 125,
+            colorful_chat_markdown: false,
             settled_session_retention_days: 0,
             auto_settle_sessions: false,
         };
@@ -346,6 +350,7 @@ mod tests {
         assert_eq!(loaded_settings.hidden_agent_presets, ["pi"]);
         assert!(loaded_settings.hidden_chat_commands.is_empty());
         assert!(!loaded_settings.agent_notifications_enabled);
+        assert!(!loaded_settings.colorful_chat_markdown);
         assert!(!loaded_settings.codex_git_fast_mode);
         assert_eq!(
             loaded_settings.codex_git_commit_style,

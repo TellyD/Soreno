@@ -154,6 +154,36 @@
   white-space: pre;
 }
 
+/* Same roles as OMP's "Colorful Markdown". */
+:root[data-colorful-chat-markdown] .agent-conversation-prose h3[data-level="1"],
+:root[data-colorful-chat-markdown] .agent-conversation-prose :is(strong, em) {
+  color: var(--chat-markdown-magenta);
+}
+
+:root[data-colorful-chat-markdown]
+  .agent-conversation-prose
+  :is(h3[data-level="2"], th) {
+  color: var(--chat-markdown-yellow);
+}
+
+:root[data-colorful-chat-markdown]
+  .agent-conversation-prose
+  h3:not([data-level="1"], [data-level="2"]) {
+  color: var(--chat-markdown-blue);
+}
+
+:root[data-colorful-chat-markdown] .agent-conversation-prose :not(pre) > code {
+  color: var(--chat-markdown-green);
+}
+
+/* Emphasis keeps the hue of the heading or table header around it. */
+:root[data-colorful-chat-markdown]
+  .agent-conversation-prose
+  :is(h3, th)
+  :is(strong, em) {
+  color: inherit;
+}
+
 .agent-conversation-notice {
   margin: 0;
   color: var(--text-meta);

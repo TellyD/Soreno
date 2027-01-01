@@ -988,6 +988,9 @@ export const en = {
   "settings.appearance.agentTextSize.description":
     "Enlarge or shrink the text of agent terminals and conversations.",
   "settings.appearance.agentTextSize.title": "Agent text size",
+  "settings.appearance.colorfulChatMarkdown.description":
+    "Color headings, bold, italic, inline code and table headers in OMP chat.",
+  "settings.appearance.colorfulChatMarkdown.title": "Colorful Markdown",
   "settings.terminalLog.title": "Terminal log",
   "settings.terminalLog.description":
     "Records terminal and Git read performance, and Git read errors, to help with troubleshooting.",
