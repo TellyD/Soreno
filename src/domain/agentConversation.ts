@@ -74,6 +74,8 @@ type AgentConversationNotice =
       tokensAfter: number | null;
     }
   | { kind: "error"; message: string }
+  /** OMP gives a history too large for one response only while idle. */
+  | { kind: "history-deferred" }
   | { kind: "info"; message: string }
   | { kind: "goal"; goal: AgentConversationGoal | null }
   | { kind: "output"; message: string }
@@ -803,6 +805,13 @@ function response(
       record.command === "get_btw_history")
   )
     return state;
+  // The view pages a history OMP refuses whole, and reports what fails in the end.
+  if (
+    record.success !== true &&
+    (record.command === "get_messages" ||
+      record.command === "get_messages_page")
+  )
+    return state;
   // An older OMP without it gets a plain `abort` instead.
   if (record.success !== true && record.command === "abort_and_restore_queue")
     return state;
@@ -875,6 +884,7 @@ function response(
     case "get_messages": {
       const messages = Array.isArray(data.messages) ? data.messages : [];
       const index = streamingIndex(state);
+      // shortcut: notices shown while the history was deferred go with its replacement; keep them if users miss them.
       const loaded = messages.reduce<AgentConversationState>(appendMessage, {
         ...state,
         entries: [],
@@ -1092,6 +1102,14 @@ export function applyAgentConversationRecord(
             : topic,
         ),
       };
+    case "soreno_history_deferred":
+      // A retry can be deferred again.
+      return state.entries.some(
+        (entry) =>
+          entry.role === "notice" && entry.notice.kind === "history-deferred",
+      )
+        ? state
+        : noticeBeforeStream(state, { kind: "history-deferred" });
     case "soreno_btw_view":
       return {
         ...state,

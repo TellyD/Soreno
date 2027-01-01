@@ -297,6 +297,59 @@ it("keeps a startup draft and lets it send before model, command and stats repli
   expect(sentTypes().filter((type) => type === "prompt")).toHaveLength(prompts);
 });
 
+it("pages a history OMP refuses whole, waiting for it to be idle and restarting when it changes", async () => {
+  const { emit, sent } = await openConversation();
+  const requests = (command: string) =>
+    sent().filter(({ type }) => type === command);
+  const last = (command: string) => requests(command).pop();
+  const emitAnswer = (command: string, reply: AgentConversationRecord) =>
+    emit({ type: "response", id: last(command)?.id, command, ...reply });
+  const answer = (command: string, reply: AgentConversationRecord) =>
+    act(async () => emitAnswer(command, reply));
+  const page = (text: string, nextCursor?: string) => ({
+    success: true,
+    data: { messages: [{ role: "user", content: text }], nextCursor },
+  });
+  const tooLarge = {
+    success: false,
+    error: "RPC response exceeded the transport limit",
+  };
+
+  await answer("get_state", { success: true, data: { isCompacting: true } });
+  await answer("get_messages", tooLarge);
+  await answer("get_messages_page", { success: false, code: "session_busy" });
+  expect(container.textContent).toContain(s.historyDeferred);
+  expect(container.textContent).not.toContain(tooLarge.error);
+
+  // `/compact` ends with its output only: OMP's state tells when to ask again.
+  await act(async () => emit({ type: "command_output", text: "Annulé" }));
+  expect(requests("get_messages")).toHaveLength(1);
+  await answer("get_state", { success: true, data: { isCompacting: false } });
+  expect(requests("get_messages")).toHaveLength(2);
+  await answer("get_messages", tooLarge);
+  await answer("get_messages_page", page("périmé", "c1"));
+  expect(last("get_messages_page")).toMatchObject({ cursor: "c1" });
+  await answer("get_messages_page", { success: false, code: "stale_cursor" });
+  expect(last("get_messages_page")).not.toHaveProperty("cursor");
+  await answer("get_messages_page", page("premier", "c2"));
+  // A live message delivered along with the last page comes after the history.
+  await act(async () => {
+    emitAnswer("get_messages_page", page("second"));
+    emit({
+      type: "message_start",
+      message: { role: "user", content: "en direct" },
+    });
+  });
+  expect(container.textContent).toMatch(/premier.*second.*en direct/);
+  expect(container.textContent).not.toContain("périmé");
+  expect(container.textContent).not.toContain(s.historyDeferred);
+
+  // Loaded: the next turn's end asks for it no more.
+  await act(async () => emit({ type: "session_settled" }));
+  await answer("get_state", { success: true, data: { isStreaming: false } });
+  expect(requests("get_messages")).toHaveLength(2);
+});
+
 it("sends other files by path, showing each until done and dropping a cancelled one", async () => {
   const upload = deferred<string>();
   vi.mocked(attachAgentFile).mockReturnValueOnce(upload.promise);

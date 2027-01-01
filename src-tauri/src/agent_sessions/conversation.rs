@@ -82,6 +82,7 @@ const COMMANDS: &[&str] = &[
     "switch_session",
     "get_state",
     "get_messages",
+    "get_messages_page",
     "get_session_stats",
     "get_available_models",
     "get_available_commands",

@@ -316,7 +316,9 @@ export const ConversationEntry = memo(function ConversationEntry({
           ? s.retry(notice.attempt, notice.maxAttempts, notice.message)
           : notice.kind === "compacted"
             ? s.compacted(notice.tokensBefore, notice.tokensAfter)
-            : notice.message}
+            : notice.kind === "history-deferred"
+              ? s.historyDeferred
+              : notice.message}
       </p>
     );
   }

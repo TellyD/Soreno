@@ -39,11 +39,11 @@ function reducer(
 }
 
 /** Asks OMP for the conversation it holds; false when a request went unanswered. */
-async function loadConversation(request: Request) {
-  const answers = Promise.all([
-    request({ type: "get_state" }),
-    request({ type: "get_messages" }),
-  ]);
+async function loadConversation(
+  request: Request,
+  loadMessages: () => Promise<boolean>,
+) {
+  const answers = Promise.all([request({ type: "get_state" }), loadMessages()]);
   // Not awaited: an OMP older than 18.5 refuses a command it does not know without its id.
   void request({ type: "get_btw_history" });
   return (await answers).every((answer) => answer);
@@ -107,26 +107,99 @@ export function useAgentConversation(
     [fail, sessionId],
   );
 
-  /** Resolves with OMP's response, or `null` if the command could not be sent or answered. */
-  const request = useCallback<Request>(
-    async (record) => {
+  /**
+   * Calls `onAnswer` with OMP's response before the next record is handled, or with `null` if
+   * the command could not be sent or answered.
+   */
+  const ask = useCallback(
+    (
+      record: AgentConversationRecord,
+      onAnswer: (answer: AgentConversationRecord | null) => void,
+    ) => {
       const subscription = subscribed.current;
-      // The run may have been replaced or closed while the subscription settled.
-      if (!(await subscription) || subscription !== subscribed.current)
-        return null;
-      const id = `view-${nextRequest.current++}`;
-      return new Promise<AgentConversationRecord | null>((resolve) => {
-        pending.current.set(id, resolve);
+      void subscription.then((ready) => {
+        // The run may have been replaced or closed while the subscription settled.
+        if (!ready || subscription !== subscribed.current)
+          return onAnswer(null);
+        const id = `view-${nextRequest.current++}`;
+        pending.current.set(id, onAnswer);
         api
           .sendAgentConversationCommand(sessionId, { ...record, id })
           .catch((reason) => {
-            pending.current.delete(id);
             fail(reason);
-            resolve(null);
+            if (pending.current.delete(id)) onAnswer(null);
           });
       });
     },
     [fail, sessionId],
+  );
+
+  /** `ask` as a promise. */
+  const request = useCallback<Request>(
+    (record) => new Promise((resolve) => ask(record, resolve)),
+    [ask],
+  );
+
+  // OMP refused the whole history and pages it only while idle: loaded once its state says so.
+  const historyDeferred = useRef(false);
+  const latestLoad = useRef(0);
+  /**
+   * Loads the transcript; false when a request went unanswered. Each answer takes effect at once:
+   * a live record handled first would be erased by the older history.
+   */
+  const loadMessages = useCallback(
+    () =>
+      new Promise<boolean>((resolve) => {
+        const load = ++latestLoad.current;
+        historyDeferred.current = false;
+        let refusal: unknown;
+        let messages: unknown[] = [];
+        let restarts = 0;
+        const askPage = (cursor?: string): void =>
+          ask(
+            {
+              type: "get_messages_page",
+              limit: 256,
+              ...(cursor ? { cursor } : {}),
+            },
+            (page) => {
+              if (!page) return resolve(false);
+              if (load !== latestLoad.current) return resolve(true);
+              if (page.success === true) {
+                const data = page.data as {
+                  messages: unknown[];
+                  nextCursor?: string;
+                };
+                messages.push(...data.messages);
+                if (data.nextCursor) return askPage(data.nextCursor);
+                dispatch({
+                  type: "response",
+                  command: "get_messages",
+                  success: true,
+                  data: { messages },
+                });
+              } else if (page.code === "stale_cursor" && restarts < 3) {
+                // A message arrived between two pages: start over.
+                restarts += 1;
+                messages = [];
+                return askPage();
+              } else if (page.code === "session_busy") {
+                historyDeferred.current = true;
+                dispatch({ type: "soreno_history_deferred" });
+              } else fail(refusal);
+              resolve(true);
+            },
+          );
+        ask({ type: "get_messages" }, (whole) => {
+          if (!whole) return resolve(false);
+          if (whole.success === true || load !== latestLoad.current)
+            return resolve(true);
+          // OMP refuses a response over 64 MiB, which the audio and images of a conversation can exceed.
+          refusal = whole.error;
+          askPage();
+        });
+      }),
+    [ask, fail],
   );
 
   // Thinking levels and the context window depend on the model.
@@ -143,6 +216,7 @@ export function useAgentConversation(
     dispatch({ type: "soreno_reset" });
     setLoaded(false);
     models.current = null;
+    historyDeferred.current = false;
     setModelsLoading(false);
     let ready = (_subscribed: boolean) => {};
     subscribed.current = new Promise((resolve) => (ready = resolve));
@@ -200,7 +274,8 @@ export function useAgentConversation(
               void send({ type: "get_state" });
             if (record.command !== "get_state" || record.success !== true)
               break;
-            const data = record.data as { isCompacting?: unknown } | undefined;
+            const data = record.data as
+              { isCompacting?: unknown; isStreaming?: unknown } | undefined;
             const ended = compacting && data?.isCompacting !== true;
             compacting = data?.isCompacting === true;
             if (!compacting) stopPolling();
@@ -211,6 +286,13 @@ export function useAgentConversation(
               }, 1000);
             // Like OMP's own view, the transcript stays: only the context usage changed.
             if (ended) void send({ type: "get_session_stats" });
+            // Every end of a turn or compaction, even a silent one, leads to this state.
+            if (
+              historyDeferred.current &&
+              !compacting &&
+              data?.isStreaming !== true
+            )
+              void loadMessages();
             break;
           }
           // `/compact` runs in the background and ends with its output only.
@@ -263,7 +345,7 @@ export function useAgentConversation(
           close = unsubscribe;
           ready(!exited);
           if (exited) return setLoaded(true);
-          void loadConversation(request).then(() => {
+          void loadConversation(request, loadMessages).then(() => {
             if (closed) return;
             setLoaded(true);
             if (exited) return;
@@ -288,7 +370,16 @@ export function useAgentConversation(
       close();
       settle(waiting);
     };
-  }, [fail, hasRun, loadModelDetails, request, runRevision, send, sessionId]);
+  }, [
+    fail,
+    hasRun,
+    loadMessages,
+    loadModelDetails,
+    request,
+    runRevision,
+    send,
+    sessionId,
+  ]);
 
   const busy = state.busy;
   /** OMP accepts a prompt before its turn shows: `turnStarting` holds until its state tells. */
@@ -449,12 +540,12 @@ export function useAgentConversation(
       if (response?.success !== true) return false;
       if (data.cancelled === true) return "cancelled";
       const [loaded, details] = await Promise.all([
-        loadConversation(request),
+        loadConversation(request, loadMessages),
         loadModelDetails(),
       ]);
       return loaded && details.every((answer) => answer);
     },
-    [loadModelDetails, request],
+    [loadMessages, loadModelDetails, request],
   );
 
   const newConversation = useCallback(

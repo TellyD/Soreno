@@ -56,6 +56,8 @@ export const agentConversationStringsEn = {
   aborted: "Stopped.",
   retry: (attempt: number, maxAttempts: number, message: string) =>
     `Retrying (${attempt}/${maxAttempts})${message ? ` after: ${message}` : ""}…`,
+  historyDeferred:
+    "This conversation is large: its earlier messages will appear once OMP finishes.",
   compacted: (before: number | null, after: number | null) =>
     `Earlier messages were summarized so the conversation can continue${
       before === null
@@ -363,6 +365,8 @@ export const agentConversationStringsFr: typeof agentConversationStringsEn = {
   aborted: "Arrêté.",
   retry: (attempt: number, maxAttempts: number, message: string) =>
     `Nouvelle tentative (${attempt}/${maxAttempts})${message ? ` après : ${message}` : ""}…`,
+  historyDeferred:
+    "Cette conversation est volumineuse : ses messages précédents s’afficheront quand OMP aura terminé.",
   compacted: (before: number | null, after: number | null) =>
     `Les messages précédents ont été résumés pour poursuivre la conversation${
       before === null
