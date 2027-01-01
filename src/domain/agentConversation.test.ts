@@ -446,9 +446,17 @@ describe("OMP conversation transcript", () => {
             },
             {
               role: "compactionSummary",
-              summary: "…",
+              method: "handoff",
+              summary:
+                "## Goal\n\nStrip the `<files>` block.\n\n## Next\n\n<files>\na.ts (Read)\n</files>",
               tokensBefore: 21000,
               tokensAfter: 18000,
+            },
+            {
+              role: "compactionSummary",
+              summary:
+                "<context-window-rollover>\nContinue the task.\n</context-window-rollover>",
+              tokensBefore: 50000,
             },
             {
               role: "assistant",
@@ -464,7 +472,17 @@ describe("OMP conversation transcript", () => {
       { role: "user", text: "Bonjour" },
       {
         role: "notice",
-        notice: { kind: "compacted", tokensBefore: 21000, tokensAfter: 18000 },
+        notice: {
+          kind: "compacted",
+          method: "handoff",
+          tokensBefore: 21000,
+          tokensAfter: 18000,
+          summary: "## Goal\n\nStrip the `<files>` block.\n\n## Next",
+        },
+      },
+      {
+        role: "notice",
+        notice: { kind: "compacted", tokensBefore: 50000, summary: "" },
       },
       { role: "assistant", blocks: [{ type: "text", text: "Salut" }] },
     ]);
@@ -1532,8 +1550,64 @@ describe("OMP conversation transcript", () => {
         text: "Compaction complete. Tokens: 21000 -> 18000 (saved 3000).",
       },
       { type: "command_output", text: "Compaction failed: provider error" },
-      // OMP 18.10 reports only the count before an automatic compaction.
-      { type: "auto_compaction_end", result: { tokensBefore: 90000 } },
+      // OMP 19.9.1 names the method instead.
+      {
+        type: "manual_compaction_end",
+        aborted: false,
+        result: { summary: "## Goal", tokensBefore: 43509 },
+      },
+      {
+        type: "command_output",
+        text: "Handed off. Tokens: 42952 -> 31137 (saved 11815).",
+      },
+      {
+        type: "message_start",
+        message: {
+          role: "custom",
+          customType: "idle-compaction-marker",
+          content: "Shaken · 60 tokens freed",
+          display: true,
+          details: {
+            method: "shake",
+            trigger: "shake",
+            tokensBefore: 42952,
+            tokensFreed: 60,
+          },
+          attribution: "agent",
+        },
+      },
+      { type: "command_output", text: "Shaken." },
+      {
+        type: "command_output",
+        text: "Session renamed to Bench. Tokens: 90000 -> 30000.",
+      },
+      // An automatic compaction reports only the count before; the context usage that follows is the one after.
+      {
+        type: "auto_compaction_end",
+        action: "context-full",
+        result: { summary: "## Next", tokensBefore: 90000 },
+      },
+      {
+        type: "response",
+        command: "get_session_stats",
+        success: true,
+        data: { contextUsage: { tokens: 20000 } },
+      },
+      {
+        type: "auto_compaction_end",
+        action: "remote",
+        result: {
+          summary: "Remote compaction preserved provider history.",
+          tokensBefore: 80000,
+        },
+      },
+      { type: "message_start", message: { role: "user", content: "Suite" } },
+      {
+        type: "response",
+        command: "get_session_stats",
+        success: true,
+        data: { contextUsage: { tokens: 30000 } },
+      },
     ]).entries;
     expect(notices).toMatchObject([
       {
@@ -1546,8 +1620,38 @@ describe("OMP conversation transcript", () => {
         },
       },
       {
-        notice: { kind: "compacted", tokensBefore: 90000, tokensAfter: null },
+        notice: {
+          method: "handoff",
+          tokensBefore: 42952,
+          tokensAfter: 31137,
+          summary: "## Goal",
+        },
       },
+      // The summary went to the compaction it came with.
+      { notice: { method: "shake", tokensBefore: null, summary: "" } },
+      {
+        notice: {
+          kind: "output",
+          message: "Session renamed to Bench. Tokens: 90000 -> 30000.",
+        },
+      },
+      {
+        notice: {
+          method: "soft",
+          tokensBefore: 90000,
+          tokensAfter: 20000,
+          summary: "## Next",
+        },
+      },
+      {
+        notice: {
+          method: "remote",
+          tokensBefore: 80000,
+          tokensAfter: null,
+          summary: "",
+        },
+      },
+      { role: "user", text: "Suite" },
     ]);
   });
 

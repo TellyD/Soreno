@@ -70,8 +70,12 @@ type AgentConversationNotice =
   | { kind: "retry"; attempt: number; maxAttempts: number; message: string }
   | {
       kind: "compacted";
+      /** OMP's compaction method, such as `handoff`; null when it does not say. */
+      method: string | null;
       tokensBefore: number | null;
       tokensAfter: number | null;
+      /** What the agent continues from, in Markdown; empty when it is not meant to be read. */
+      summary: string;
     }
   | { kind: "error"; message: string }
   /** OMP gives a history too large for one response only while idle. */
@@ -292,6 +296,8 @@ export type AgentConversationState = {
   historyLoaded: boolean;
   /** OMP reports a compaction, automatic or not. */
   compacting: boolean;
+  /** Summary of a manual compaction that ended, until its text brings the method and the token counts. */
+  compactedSummary: unknown;
   /** OMP 19.9.0: context usage, in percent, at which it compacts on its own; null when it will not or does not say. */
   compactionPercent: number | null;
   stats: AgentConversationStats | null;
@@ -358,6 +364,7 @@ export const initialAgentConversationState: AgentConversationState = {
   aborting: false,
   historyLoaded: false,
   compacting: false,
+  compactedSummary: null,
   compactionPercent: null,
   stats: null,
   subagents: [],
@@ -538,6 +545,49 @@ function finishedAssistant(message: Json, aborting = false) {
   };
 }
 
+/** How OMP 19.9.1 announces the end of `/compact` and `/handoff`, by method; "Compaction complete" came before. */
+const COMPACTION_LABELS: Record<string, string | null> = {
+  "Compaction complete": null,
+  Compacted: null,
+  "Server compacted": "remote",
+  Snapcompacted: "snapcompact",
+  "Handed off": "handoff",
+  "Soft compacted": "soft",
+  Spotlit: "spotlight",
+  Shaken: "shake",
+  Smolscanned: "smolscan",
+};
+
+function compactedNotice(
+  method: unknown,
+  tokensBefore: unknown,
+  tokensAfter: unknown,
+  summary: unknown,
+): AgentConversationNotice {
+  // The list of files OMP appends is for the model; the summary itself may mention the tag.
+  const full = text(summary).trim();
+  const filesStart = full.endsWith("</files>")
+    ? full.lastIndexOf("<files>")
+    : -1;
+  const readable =
+    filesStart === -1 ? full : full.slice(0, filesStart).trimEnd();
+  return {
+    kind: "compacted",
+    // Automatic compactions name the local summary after its engine.
+    method: method === "context-full" ? "soft" : text(method) || null,
+    tokensBefore: count(tokensBefore),
+    tokensAfter: count(tokensAfter),
+    // Snapcompact explains its images to the model; a server keeps its summary and leaves a placeholder;
+    // a context window rollover only holds instructions for the model.
+    summary:
+      method === "snapcompact" ||
+      readable.startsWith("Remote compaction preserved") ||
+      readable.startsWith("<context-window-rollover>")
+        ? ""
+        : readable,
+  };
+}
+
 /** Adds a finished message: from history, or as the authoritative end of a stream. */
 function appendMessage(
   state: AgentConversationState,
@@ -573,6 +623,8 @@ function appendMessage(
       }
       // The others are instructions for the model.
       if (message.display !== true) return state;
+      // The end event of the compaction already adds its line.
+      if (message.customType === "idle-compaction-marker") return state;
       // OMP 19.8.2 sends a steer drafted by `/btw` as this custom message, no longer as a user one.
       if (message.customType === "btw-inject")
         return withEntry(state, {
@@ -621,11 +673,12 @@ function appendMessage(
     case "compactionSummary":
       return withEntry(state, {
         role: "notice",
-        notice: {
-          kind: "compacted",
-          tokensBefore: count(message.tokensBefore),
-          tokensAfter: count(message.tokensAfter),
-        },
+        notice: compactedNotice(
+          message.method,
+          message.tokensBefore,
+          message.tokensAfter,
+          message.summary,
+        ),
       });
     default:
       return state;
@@ -938,8 +991,24 @@ function response(
           (level): level is string => typeof level === "string",
         ),
       };
-    case "get_session_stats":
-      return { ...state, stats: stats(data) };
+    case "get_session_stats": {
+      const current = stats(data);
+      const last = state.entries[state.entries.length - 1];
+      // An automatic compaction ends without its resulting count: until something follows it, the context is that result.
+      const entries =
+        last?.role === "notice" &&
+        last.notice.kind === "compacted" &&
+        last.notice.tokensAfter === null
+          ? [
+              ...state.entries.slice(0, -1),
+              {
+                ...last,
+                notice: { ...last.notice, tokensAfter: current.contextTokens },
+              },
+            ]
+          : state.entries;
+      return { ...state, stats: current, entries };
+    }
     case "get_subagents":
       return (Array.isArray(data.subagents) ? data.subagents : []).reduce(
         withSubagent,
@@ -1152,9 +1221,15 @@ export function applyAgentConversationRecord(
     case "auto_compaction_start":
     case "manual_compaction_start":
       return { ...state, compacting: true, background: false };
-    // `/compact` reports its result through `command_output`.
+    // `/compact` reports its method and token counts through `command_output`, right after.
     case "manual_compaction_end":
-      return { ...state, compacting: false };
+      return {
+        ...state,
+        compacting: false,
+        compactedSummary: isObject(record.result)
+          ? record.result.summary
+          : null,
+      };
     case "compaction_end":
     case "auto_compaction_end": {
       const ended = { ...state, compacting: false };
@@ -1168,23 +1243,36 @@ export function applyAgentConversationRecord(
       // Nothing was compacted: OMP 19.8.13 also skips when the session changes meanwhile.
       if (record.skipped === true) return ended;
       const result = isObject(record.result) ? record.result : {};
-      return noticeBeforeStream(ended, {
-        kind: "compacted",
-        tokensBefore: count(result.tokensBefore),
-        tokensAfter: count(result.tokensAfter),
-      });
+      const details = isObject(result.details) ? result.details : {};
+      return noticeBeforeStream(
+        ended,
+        compactedNotice(
+          details.method ?? record.action,
+          result.tokensBefore,
+          result.tokensAfter,
+          result.summary,
+        ),
+      );
     }
     case "command_output": {
       const output = text(record.text).replace(ANSI, "").trim();
       // `/compact` reports its end only as text: shown like any other compaction.
-      const compacted =
-        /^Compaction complete\.(?: Tokens: (\d+) -> (\d+))?/.exec(output);
-      if (compacted)
-        return noticeBeforeStream(state, {
-          kind: "compacted",
-          tokensBefore: compacted[1] ? Number(compacted[1]) : null,
-          tokensAfter: compacted[2] ? Number(compacted[2]) : null,
-        });
+      const compacted = /^([^.\n]+)\.(?: Tokens: (\d+) -> (\d+)|$)/.exec(
+        output,
+      );
+      if (
+        compacted &&
+        Object.prototype.hasOwnProperty.call(COMPACTION_LABELS, compacted[1])
+      )
+        return noticeBeforeStream(
+          { ...state, compactedSummary: null },
+          compactedNotice(
+            COMPACTION_LABELS[compacted[1]],
+            compacted[2] ? Number(compacted[2]) : null,
+            compacted[3] ? Number(compacted[3]) : null,
+            state.compactedSummary,
+          ),
+        );
       if (!output) return state;
       const preset =
         /^(?:Switched to|Session is on) preset "([^"]+)"/.exec(output)?.[1] ??

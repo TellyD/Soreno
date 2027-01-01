@@ -294,6 +294,25 @@ export const ConversationEntry = memo(function ConversationEntry({
         </article>
       );
     }
+    if (notice.kind === "compacted") {
+      const title = `${
+        notice.method ? label(s.compactionMethods, notice.method) : s.compaction
+      }${s.compacted(notice.tokensBefore, notice.tokensAfter)}`;
+      if (!notice.summary)
+        return <p className="agent-conversation-notice">{title}</p>;
+      return (
+        <details className="agent-conversation-thinking">
+          <summary>
+            <ChevronRight size={14} aria-hidden="true" />
+            <span className="agent-conversation-notice-summary">{title}</span>
+          </summary>
+          <MarkdownContent
+            className="agent-conversation-prose"
+            content={notice.summary}
+          />
+        </details>
+      );
+    }
     // OMP info notices can list hundreds of names (e.g. mounted MCP tools).
     if (notice.kind === "info" && notice.message.length > 200)
       return (
@@ -314,11 +333,9 @@ export const ConversationEntry = memo(function ConversationEntry({
       >
         {notice.kind === "retry"
           ? s.retry(notice.attempt, notice.maxAttempts, notice.message)
-          : notice.kind === "compacted"
-            ? s.compacted(notice.tokensBefore, notice.tokensAfter)
-            : notice.kind === "history-deferred"
-              ? s.historyDeferred
-              : notice.message}
+          : notice.kind === "history-deferred"
+            ? s.historyDeferred
+            : notice.message}
       </p>
     );
   }

@@ -59,13 +59,21 @@ export const agentConversationStringsEn = {
   historyDeferred:
     "This conversation is large: its earlier messages will appear once OMP finishes.",
   compacted: (before: number | null, after: number | null) =>
-    `Earlier messages were summarized so the conversation can continue${
-      before === null
-        ? ""
-        : after === null
-          ? ` (${Math.round(before / 1000)}k tokens before)`
-          : ` (${Math.round(before / 1000)}k → ${Math.round(after / 1000)}k tokens)`
-    }.`,
+    before === null
+      ? ""
+      : after === null
+        ? ` · ${Math.round(before / 1000)}k tokens before`
+        : ` · ${Math.round(before / 1000)}k → ${Math.round(after / 1000)}k tokens`,
+  compaction: "Compaction",
+  compactionMethods: {
+    remote: "Server compaction",
+    handoff: "Handoff",
+    soft: "Soft compaction",
+    snapcompact: "Snapcompact",
+    spotlight: "Spotlight",
+    shake: "Shake",
+    smolscan: "Smolscan",
+  } as Record<string, string>,
   goalStatuses: {
     active: "Active",
     paused: "Paused",
@@ -368,13 +376,21 @@ export const agentConversationStringsFr: typeof agentConversationStringsEn = {
   historyDeferred:
     "Cette conversation est volumineuse : ses messages précédents s’afficheront quand OMP aura terminé.",
   compacted: (before: number | null, after: number | null) =>
-    `Les messages précédents ont été résumés pour poursuivre la conversation${
-      before === null
-        ? ""
-        : after === null
-          ? ` (${Math.round(before / 1000)} k jetons avant)`
-          : ` (${Math.round(before / 1000)} k → ${Math.round(after / 1000)} k jetons)`
-    }.`,
+    before === null
+      ? ""
+      : after === null
+        ? ` · ${Math.round(before / 1000)} k jetons avant`
+        : ` · ${Math.round(before / 1000)} k → ${Math.round(after / 1000)} k jetons`,
+  compaction: "Compaction",
+  compactionMethods: {
+    remote: "Compaction serveur",
+    handoff: "Handoff",
+    soft: "Compaction locale",
+    snapcompact: "Snapcompact",
+    spotlight: "Spotlight",
+    shake: "Shake",
+    smolscan: "Smolscan",
+  } as Record<string, string>,
   goalStatuses: {
     active: "Actif",
     paused: "En pause",
